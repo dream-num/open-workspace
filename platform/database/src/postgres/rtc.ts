@@ -9,7 +9,7 @@ import {
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues, stageParticipantsSql,
-  bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
+  bindingColumns, bindingRow, bindingUpdate, bindingValues, reconnectingRoomsSql, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
   type BindingRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow,
   callAgentColumns, callAgentRow, callAgentUpdate, callAgentValues, voiceSessionColumns, voiceSessionRow, voiceSessionUpdate, voiceSessionValues,
   type CallAgentRow, type VoiceSessionRow,
@@ -48,6 +48,16 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
     async putBinding(on, entry) {
       await on.query(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`, bindingValues(entry));
     },
+    async renewBindings(on, bindings, expiresAt, at) {
+      if (!bindings.length) return;
+      await on.query(`UPDATE rtc_room_bindings AS b SET lease_expires_at = GREATEST(b.lease_expires_at, $1), updated_at = GREATEST(b.updated_at, $2)
+        FROM unnest($3::text[], $4::text[], $5::int[], $6::text[]) AS r(workspace_id, call_id, media_epoch, operation_id)
+        WHERE b.workspace_id = r.workspace_id AND b.call_id = r.call_id
+          AND b.media_epoch = r.media_epoch AND b.operation_id = r.operation_id AND b.state = 'ready'`,
+      [expiresAt, at, bindings.map(b => b.workspace), bindings.map(b => b.call), bindings.map(b => b.mediaEpoch), bindings.map(b => b.operationId)]);
+    },
+    reconnectingRooms: async (on, through, limit) => (await on.query<{ workspace: string; call: string }>(
+      reconnectingRoomsSql("$1", "$2"), [through, limit])).rows,
     bindings: async (on, states, limit) => (await on.query<BindingRow>(
       "SELECT * FROM rtc_room_bindings WHERE state = ANY($1) ORDER BY updated_at, workspace_id, call_id LIMIT $2", [states, limit])).rows.map(bindingRow),
     mediaObject: async (on, workspace, id) => one((await on.query<MediaObjectRow>("SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows, mediaObjectRow),

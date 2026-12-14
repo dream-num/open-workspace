@@ -23,14 +23,14 @@ const olga: ExecutionContext = { workspace: "default", actor: { id: "olga", name
 const FEATURES = ["drive", "office", "admin"];
 const STORES = { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: "postgres://workspace:pw@db:5432/workspace", WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "b", WORKSPACE_SECRET_KEY: "key" };
 
-function setup(options: { database?: string; objects?: string } = {}) {
+function setup(options: { database?: string; objects?: string; bus?: "memory" | "redis" } = {}) {
   let clock = Date.now();
   const repository = memoryCluster(() => clock);
   const audit = memoryAudit();
   const released: string[] = [];
   const cluster = createClusterService({
     repository, audit, sealer: sealer(randomBytes(32)), version: "1.2.0", features: FEATURES,
-    stores: { database: options.database ?? "postgres", objects: options.objects ?? "s3" },
+    stores: { database: options.database ?? "postgres", objects: options.objects ?? "s3", bus: options.bus ?? "redis" },
     handOver: () => ({ ...STORES }),
     release: async (node) => { released.push(node); return 1; },
   });
@@ -43,6 +43,24 @@ function setup(options: { database?: string; objects?: string } = {}) {
 const refused = async (work: Promise<unknown>, refusal: string) => {
   await assert.rejects(work, (error: unknown) => error instanceof JoinRefused && error.refusal === refusal && error.message.length > 20);
 };
+
+test("CL-02: admission rechecks the clock after waiting for the roster and init cannot reuse a live name", async () => {
+  const { cluster, repository, claims, tick } = setup();
+  const token = parseJoinToken((await cluster.createToken(olga, { roles: ["api"], expiresInMinutes: 5 })).token)!;
+  const { request } = makeJoinRequest(token, claims(["api"]));
+  const nodes = repository.nodes;
+  repository.nodes = async () => { tick(5 * 60_000); return nodes.call(repository); };
+  await assert.rejects(cluster.join(request), (error: unknown) => error instanceof JoinRefused && error.refusal === "token_expired");
+  repository.nodes = nodes;
+  assert.equal((await repository.nodes()).length, 0);
+  await assert.rejects(cluster.registerFirst(request.claims, undefined, () => { throw new Error("node file unavailable"); }), /node file unavailable/);
+  const [abandoned] = await repository.nodes();
+  assert.equal(abandoned.state, "left");
+  assert.equal(await cluster.authenticate(abandoned.serial), undefined);
+  await cluster.registerFirst(request.claims);
+  await assert.rejects(cluster.registerFirst(request.claims), (error: unknown) => error instanceof JoinRefused && error.refusal === "name_taken");
+  assert.equal((await repository.nodes()).filter(node => node.state === "active").length, 1);
+});
 
 test("CL-02: a token used twice, expired, for a role it does not name, or presented to another cluster is refused with the reason, and audited", async () => {
   const { cluster, claims, refusals, tick } = setup();
@@ -157,6 +175,14 @@ test("CL-03: a media machine receives no database, object store or secret key; a
   assert.deepEqual(openJoinAnswer(await cluster.join(second.request), api, second.request.claims, second.exchangeKey).environment, STORES);
 });
 
+test("CL-03: an in-process bus cannot admit a second store role, even with PostgreSQL and S3", async () => {
+  const { cluster, claims } = setup({ bus: "memory" });
+  assert.equal((await cluster.view()).stores.shared, false);
+  await assert.rejects(cluster.createToken(olga, { roles: ["live"] }), /Redis/);
+  const media = parseJoinToken((await cluster.createToken(olga, { roles: ["media"] })).token)!;
+  assert.ok(await cluster.join(makeJoinRequest(media, claims(["media"])).request));
+});
+
 test("CL-03: on a cluster that keeps its data on one machine, only the optional services may join", async () => {
   const { cluster, claims } = setup({ database: "sqlite", objects: "local" });
   await assert.rejects(cluster.createToken(olga, { roles: ["worker"] }), /PostgreSQL/);
@@ -196,7 +222,7 @@ test("CL-04 and CL-12: the roster gives work to machines heard from; one removed
 test("the cluster keeps the version and features of the machine that runs alone, and keeps its own while others run", async () => {
   const repository = memoryCluster();
   const make = (version: string) => createClusterService({
-    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 1)), version, features: FEATURES, stores: { database: "postgres", objects: "s3" }, handOver: () => ({}),
+    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 1)), version, features: FEATURES, stores: { database: "postgres", objects: "s3", bus: "redis" }, handOver: () => ({}),
   });
   const older = make("1.0.0");
   const made = await older.ensure();
@@ -211,7 +237,7 @@ test("the cluster keeps the version and features of the machine that runs alone,
 test("CL-05: machines upgraded one at a time each say what they run; the cluster follows the last, and a third release is refused", async () => {
   const repository = memoryCluster();
   const make = (version: string, self?: string, features = FEATURES) => createClusterService({
-    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 1)), version, features, stores: { database: "postgres", objects: "s3" }, handOver: () => ({}), self,
+    repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 1)), version, features, stores: { database: "postgres", objects: "s3", bus: "redis" }, handOver: () => ({}), self,
   });
   const keys = makeJoinRequest({ cluster: "c", secret: "s".repeat(20), fingerprint: "f".repeat(20) }, { name: "x", roles: ["api"], address: "a:1", version: "", features: [] }).request.claims.publicKey;
   const machines: string[] = [];
@@ -243,7 +269,7 @@ test("each change of the roster is told on the bus to every machine, and a reade
   const repository = memoryCluster();
   const make = (notices: ReturnType<typeof machine>) => createClusterService({
     repository, audit: memoryAudit(), sealer: sealer(Buffer.alloc(32, 7)), version: "1.2.0", features: FEATURES,
-    stores: { database: "postgres", objects: "s3" }, handOver: () => ({}), notices,
+    stores: { database: "postgres", objects: "s3", bus: "redis" }, handOver: () => ({}), notices,
   });
   const here = make(machine("here"));
   const there = make(machine("there"));

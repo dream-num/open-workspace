@@ -9,7 +9,7 @@ import {
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues, stageParticipantsSql,
-  bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
+  bindingColumns, bindingRow, bindingUpdate, bindingValues, reconnectingRoomsSql, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
   callAgentColumns, callAgentRow, callAgentUpdate, callAgentValues, voiceSessionColumns, voiceSessionRow, voiceSessionUpdate, voiceSessionValues,
   type BindingRow, type CallAgentRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow, type VoiceSessionRow,
 } from "../schema/rtc.ts";
@@ -41,6 +41,9 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const endpoint = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND id = ?");
   const putEndpoint = sql(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`);
   const binding = sql("SELECT * FROM rtc_room_bindings WHERE workspace_id = ? AND call_id = ?");
+  const renewBinding = sql(`UPDATE rtc_room_bindings SET lease_expires_at = max(lease_expires_at, ?), updated_at = max(updated_at, ?)
+    WHERE workspace_id = ? AND call_id = ? AND media_epoch = ? AND operation_id = ? AND state = 'ready'`);
+  const reconnectingRooms = sql(reconnectingRoomsSql("?", "?"));
   const putBinding = sql(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`);
   const mediaObject = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND id = ?");
   const openMediaObjects = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND state <> 'closed' ORDER BY created_at, id");
@@ -82,6 +85,10 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
       .map(({ kind, ...interval }) => ({ ...interval, ...(kind === "agent" && { agent: true }) })),
     binding: (workspace, id) => one(binding.get(workspace, id), bindingRow),
     putBinding: (entry) => void putBinding.run(...bindingValues(entry)),
+    renewBindings(bindings, expiresAt, at) {
+      for (const b of bindings) renewBinding.run(expiresAt, at, b.workspace, b.call, b.mediaEpoch, b.operationId);
+    },
+    reconnectingRooms: (through, limit) => reconnectingRooms.all(through, limit) as { workspace: string; call: string }[],
     bindings: (states, limit) => (database.prepare(`SELECT * FROM rtc_room_bindings WHERE state IN (${marks(states.length)}) ORDER BY updated_at, workspace_id, call_id LIMIT ?`)
       .all(...states, limit) as BindingRow[]).map(bindingRow),
     mediaObject: (workspace, id) => one(mediaObject.get(workspace, id), mediaObjectRow),

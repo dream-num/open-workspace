@@ -1,3 +1,4 @@
+import { DECISION_GOAL_CAPABILITIES } from "@open-workspace/core/decision-goals";
 import {
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES,
   DECISION_CAPABILITIES,
@@ -174,6 +175,32 @@ export function registerDecisionRightsRoutes(
     },
     async (request, reply) =>
       handle(reply, () => run(request, AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.upsert, request.body)),
+  );
+
+  app.get(
+    "/workspace-api/authorization/goal-policy",
+    {
+      preHandler: allow("read", { pipeline: true }),
+      schema: {
+        tags: ["authorization"],
+        summary: "Read the organization Decision Goal initiation policy",
+      },
+    },
+    async (request, reply) =>
+      handle(reply, () => run(request, DECISION_GOAL_CAPABILITIES.policyGet, {})),
+  );
+
+  app.put<{ Body: Record<string, unknown> }>(
+    "/workspace-api/authorization/goal-policy",
+    {
+      preHandler: allow("write", { pipeline: true }),
+      schema: {
+        tags: ["authorization"],
+        summary: "Update the organization Decision Goal initiation policy",
+      },
+    },
+    async (request, reply) =>
+      handle(reply, () => run(request, DECISION_GOAL_CAPABILITIES.policySet, request.body ?? {})),
   );
 
   app.delete<{ Params: { id: string } }>(

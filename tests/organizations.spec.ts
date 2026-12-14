@@ -32,7 +32,8 @@ test("a deployment's administrator makes an organization, and its owner runs it 
   test.setTimeout(180_000);
   const name = `Analytical Engines ${Date.now()}`;
   // Each person has a browser of their own.
-  const [hedyPage, adaPage, katherinePage] = accounts;
+  const [hedyPage, owner, katherinePage] = accounts;
+  let adaPage = owner;
 
   // Hedy signs in: she administers the deployment, and owns its first organization.
   await expect(account(hedyPage, "Hedy Lamarr")).toBeVisible();
@@ -113,7 +114,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
 
     // She owns it, so Admin is in her launcher; the deployment's organizations are not in her console.
     await adaPage.getByLabel("Apps").click();
-    await adaPage.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click();
+    [adaPage] = await Promise.all([owner.waitForEvent("popup"), owner.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click()]);
     const navigation = await expandAdmin(adaPage, "Directory");
     await expect(navigation.getByRole("link", { name: "Users", exact: true })).toBeVisible();
     await expect(navigation.getByRole("link", { name: "Organizations", exact: true, includeHidden: true })).toHaveCount(0);
@@ -222,6 +223,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await workIn(adaPage, made.id);
     expect(await adaPage.request.get(api(`files/${doc.id}/content`)).then((response) => response.json())).toEqual({ body: "Notes" });
   } finally {
+    if (adaPage !== owner) await adaPage.close();
     // Restore the first organization's admission policy for the next run.
     await workIn(hedyPage, "default");
     await call(hedyPage, "organization.organization.update", { joinPolicy: "anyone" });

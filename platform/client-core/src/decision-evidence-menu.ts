@@ -3,6 +3,7 @@ import type { EvidenceKind } from "@open-workspace/core/decisions";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { isCurrentSuiteEnabled, subscribeSession } from "./account.ts";
+import { mayShowDecisionButtons, subscribeDecisionIdentity } from "./decision-identity.ts";
 
 /*
  * Optional client-core contribution hook for "Use as evidence" (E.15, BP91).
@@ -49,15 +50,21 @@ export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHa
 }
 
 export function hasDecisionEvidencePicker(): boolean {
-  return pickerHandler !== undefined && isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore);
+  return (
+    pickerHandler !== undefined
+    && isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore)
+    && mayShowDecisionButtons()
+  );
 }
 
 export function subscribeDecisionEvidencePicker(listener: () => void): () => void {
   listeners.add(listener);
   const unsubSession = subscribeSession(listener);
+  const unsubIdentity = subscribeDecisionIdentity(listener);
   return () => {
     listeners.delete(listener);
     unsubSession();
+    unsubIdentity();
   };
 }
 

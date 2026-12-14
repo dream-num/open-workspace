@@ -132,8 +132,10 @@ test("SAT-13 an administrator sets the company home in Admin › Sites, and its 
     await expect(frame(grace).getByRole("heading", { name: "News of the week" })).toBeVisible();
     await expect(links.getByRole("link", { name: "News" })).toHaveAttribute("aria-current", "page");
     await grace.getByLabel("Apps").click();
-    await grace.locator(".apps-card").getByRole("link", { name: "Company home", exact: true }).click();
-    await expect(frame(grace).getByRole("heading", { name: "Welcome to Acme" })).toBeVisible();
+    const [homeTab] = await Promise.all([grace.waitForEvent("popup"), grace.locator(".apps-card").getByRole("link", { name: "Company home", exact: true }).click()]);
+    await expect(frame(homeTab).getByRole("heading", { name: "Welcome to Acme" })).toBeVisible();
+    await expect(grace).toHaveURL(/#\/company\/news\.html$/);
+    await homeTab.close();
     // On a phone the navigation sits under the header's first row.
     await grace.setViewportSize({ width: 390, height: 844 });
     await expect(bar).toHaveCSS("height", "108px");

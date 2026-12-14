@@ -76,6 +76,7 @@ import { inlinePicturesToParts, namedInHistory } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
 import { coverClient } from "./covers/client.ts";
 import { additionalExports } from "./additional-exports.ts";
@@ -111,7 +112,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, { ...AGENT_ACCOUNTS, lookup: "on-use" }, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
     events: Object.values(assignmentEvents),
     provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
@@ -143,8 +144,9 @@ export const exchange: ServerModule = {
     const documents = services.find(DOCUMENTS);
     const memberships = services.find(MEMBERSHIPS);
     const serviceAccounts = services.find(SERVICE_ACCOUNTS);
-    // People as the directory shows them, and a service account by its name, marked as an app (K6, people.ts).
-    const peopleIn = peopleOf(memberships, serviceAccounts);
+    const agentAccounts = () => services.find(AGENT_ACCOUNTS);
+    // People, service accounts, personal Workspace Agents, and delegated apps for Univer history & comments (ADR 0117).
+    const peopleIn = peopleOf(memberships, serviceAccounts, agentAccounts);
     const tasks = services.find(TASKS);
     const events = services.find(EVENTS);
     const bus = services.find(BUS);
@@ -316,7 +318,7 @@ export const exchange: ServerModule = {
     const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration), configuration, documents);
     const recordPart = partRecorder(services.find(AUDIT_LOG));
     const collaborating = setUpCollaboration({
-      service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
+      service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts, agentAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
       reviewHolds: holds, ...(pipeline ? { pipeline } : {}),

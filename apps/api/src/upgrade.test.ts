@@ -21,7 +21,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { joinCluster, runCluster, upgradeMember } from "./cluster-cli.ts";
 import { startGatewayProcess } from "./gateway.ts";
 import { installed, version } from "./server.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, clusterBus, PAGE, type Headers } from "./testing.ts";
 import { holdUpgradeTurn, UPGRADE_LEASE, upgradeTurn, waitUntilBack } from "./upgrade.ts";
 
 /*
@@ -236,7 +236,7 @@ async function cluster(t: TestContext, modules = MODULES) {
   postgres ??= await startTestPostgres();
   const stores = {
     WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database(),
-    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n7-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    WORKSPACE_BUS: await clusterBus(t), WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n7-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
   };
   const directory = (name: string) => {

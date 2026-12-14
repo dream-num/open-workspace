@@ -15,7 +15,8 @@ import {
 import { Popover } from "./shell";
 import { UserText } from "./text";
 
-const AccountPanel = lazy(() => import("./AccountPanel"));
+const loadAccountPanel = () => import("./AccountPanel");
+const LazyAccountPanel = lazy(loadAccountPanel);
 
 const TOOLTIP_DELAY_MS = 160;
 const TOOLTIP_GAP_PX = 6;
@@ -60,6 +61,11 @@ export function AccountMenu({ organization = true, status, children }: {
   const who = useSession();
   const tooltipId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
+  // Start the split chunk on intent so opening a warm menu needs no Suspense fallback.
+  const [AccountPanel, setAccountPanel] = useState<typeof LazyAccountPanel | typeof import("./AccountPanel").default>(() => LazyAccountPanel);
+  const preparePanel = () => {
+    if (AccountPanel === LazyAccountPanel) void loadAccountPanel().then(module => setAccountPanel(() => module.default), () => {});
+  };
   const [tip, setTip] = useState<TooltipPosition | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | undefined>(undefined);
@@ -161,13 +167,13 @@ export function AccountMenu({ organization = true, status, children }: {
     tooltip={tooltip}
     describedBy={tooltip ? tooltipId : undefined}
     onOpenChange={(open) => { setMenuOpen(open); if (open) hideTooltip(); }}
-    onTriggerPointerEnter={(event) => { if (event.pointerType !== "touch") scheduleTooltip(event.currentTarget, false); }}
+    onTriggerPointerEnter={(event) => { preparePanel(); if (event.pointerType !== "touch") scheduleTooltip(event.currentTarget, false); }}
     onTriggerPointerLeave={hideTooltip}
     onTriggerPointerDown={hideTooltip}
     onTriggerFocus={(event) => {
       let keyboardFocus = false;
       try { keyboardFocus = event.currentTarget.matches(":focus-visible"); } catch { keyboardFocus = false; }
-      if (keyboardFocus) scheduleTooltip(event.currentTarget, true);
+      if (keyboardFocus) { preparePanel(); scheduleTooltip(event.currentTarget, true); }
     }}
     onTriggerBlur={hideTooltip}
     offset={10}

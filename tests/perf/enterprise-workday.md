@@ -2,6 +2,18 @@
 
 This drill covers the discuss and review stages (RT1, W7, W14, DS1, KAT-01, GLB-048). It extends the [enterprise API fixture](enterprise-load.md). It measures the impact of simultaneous work on the same organization. The [dedicated Chat drill](chat-live.md) still owns the original Chat targets.
 
+## Deployment qualification
+
+With a shared bus and `--httpGateway`, compare `--apiCount 2 --primaryWriter` with `--apiCount 2 --writers 2` at the same total connection budget. The latter uses the gateway's production conversation routing. Check `gatewayWrites` for the actual distribution of forwarded writes, including read markers. One hot conversation still has one owner. Use `--splitForms` with the suite to place Forms on the second API while keeping the Office sheet and interactive agent on the first. Compare one to four APIs and adjust the per-API pool for each trial.
+
+Agent traffic is opt-in. The loopback relay speaks the compatible wire protocol. Select the upstream connection, credential and supported model together for the intended use. Never infer a vendor from the key or put an upstream key in the workload report. Keep agent traffic off when isolating database and gateway effects.
+
+On 2026-12-14 the local drill used 100,000 accounts and 10,000 active employees plus an observer, the office profile, a shared test S3 endpoint, the HTTP gateway, one designated writer, database search, 48 base actions/s, eight searches/s and six suite activities/s. The 30 and 200 post/s stages each ran for 12 seconds. PostgreSQL 15 had synchronous commits and fsync enabled. The API pool budget was 24 connections across roles on one physical host. The driver, gateway, stores and service processes shared that host.
+
+At 200 scheduled posts/s, two APIs sharing 12 + 12 connections with an embedded worker confirmed 851 posts within 12 seconds with per-event lookups. A trial prefetching agent appointments and forwarding sources for the whole dispatch page confirmed 611. Pending outbox records after draining fell from 2,199 to 557, but the additional downstream work coincided with a peak of 41 pool waiters on the writer. With a separate worker (8 + 12 + 4 connections), prefetch confirmed 789 posts and left two outbox records, 178 queued event deliveries and 158 queued index jobs. The sender limit skipped 1,580 planned posts in that run. The search probe found the last admitted post and returned no result to the observer.
+
+Keep embedded workers on demand-driven lookups. Only a dedicated worker prefetches candidates per workspace, type and dispatch page. Every delivery still checks current access. The comparison does not isolate process placement from query scheduling, and the separate worker consumes additional CPU. None of these high-rate trials met the arrival target. Report the misses and the downstream queues even when every admitted post arrives. Sustained capacity and cross-host scaling are unqualified.
+
 ## Installation, modules and roles
 
 The feature manifests in this checkout define seven core installation features (identity, organization, authorization, localization, region, admin and drive) and 22 optional ones. The generator builds the installed contributions. A deployment may limit which installed server modules it starts with `WORKSPACE_MODULES`. Organizations can disable supported modules. These decisions happen at different boundaries. Removing a feature may require removing dependents, regenerating the lists and rebuilding. The repository still installs shared dependencies together.
@@ -31,6 +43,8 @@ flowchart LR
 Keep single-server delivery in process. Use the existing PostgreSQL task and event stores plus the configured bus in a cluster. Neither the in-memory bus nor Redis replaces durable task records. Dedicated workers and search replicas can be sized separately. A shared database, queue limits and per-organization concurrency can still constrain the whole installation.
 
 ## Running the drill
+
+For a shared object store, set `WORKSPACE_TEST_S3_ENDPOINT` and `WORKSPACE_TEST_S3_BUCKET` on the driver. Use only an isolated test bucket. All local roles in one trial share `workday/<test-database>` within it. Use the same settings on the single-server control. Remove the test prefixes after the run. Without this fixture, the driver keeps local directories and cannot qualify shared storage.
 
 Repeat each placement on fresh clones with the same duration, session set, schedule and total connection budget. Use `--searchMode on` for the default workload, `--searchMode idle` for indexing with only preflight and recovery probes, and `--searchMode off` to omit Knowledge on every API and worker. The office stream still includes Drive search. The search stage keeps its duration in every mode. An external primary factory must apply the same module choice. Report missing search measurements as unavailable.
 

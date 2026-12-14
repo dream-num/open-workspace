@@ -63,6 +63,7 @@ const map = {
   Mic: "mic", SpeechToText: "speech_to_text", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
   ThumbUp: "thumb_up", ThumbDown: "thumb_down", Heart: "favorite", Flag: "flag",
   Pin: ["keep", "push_pin"], PinOff: ["keep_off", "push_pin"],
+  Target: "target", FactCheck: "fact_check", Share2: "share", Radar: "radar", SupportAgent: "support_agent",
 };
 
 /**
@@ -72,13 +73,13 @@ const map = {
 const solid = new Set([
   "AppWindow", "Archive", "Assistant", "Bell", "BellOff", "Bolt", "BookOpen", "Bookmark", "Building",
   "CalendarDays", "CircleAlert", "CircleCheck", "CircleCheckBig", "CircleHelp", "CirclePause", "ClipboardList",
-  "Clock3", "ClosedCaption", "Cloud", "CloudCheck", "CloudUpload", "Compass", "Contact", "Dataset", "Eye", "EyeOff",
+  "Clock3", "ClosedCaption", "Cloud", "CloudCheck", "CloudUpload", "Compass", "Contact", "Dataset", "Eye", "EyeOff", "FactCheck",
   "File", "FileArchive", "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo",
   "Flag", "Folder", "FolderClosed", "FolderKanban", "FolderOpen", "Hand", "HardDrive", "Heart", "House", "Info", "KeyRound",
   "Layers", "LayoutGrid", "ListChecks", "Lock", "Mail", "MessageCircleReply", "MessageSquare", "MessageSquareText",
   "MessagesSquare", "Mic", "MicOff", "Moon", "MoveToInbox", "Pin", "PinOff", "Play", "Presentation", "Send", "Settings",
   "Shapes", "Sheet", "ShieldCheck", "Slideshow", "Sparkles", "SquareCheck", "Star", "StickyNote", "Stop", "StopCircle",
-  "TableProperties", "Tag", "ThumbDown", "ThumbUp", "Trash2", "TriangleAlert", "Users", "Video", "VideoCall", "VideoOff",
+  "TableProperties", "Tag", "Target", "ThumbDown", "ThumbUp", "Trash2", "TriangleAlert", "Users", "Video", "VideoCall", "VideoOff",
   "Workflow",
 ]);
 
@@ -89,7 +90,7 @@ const large = new Set([
   "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo", "Folder",
   "FolderClosed", "FolderKanban", "FolderOpen", "HardDrive", "House", "Info", "ListChecks", "Lock", "Mail",
   "MessagesSquare", "Presentation", "Search", "Settings", "Sheet", "ShieldCheck", "Slideshow", "Star",
-  "TableProperties", "Trash2", "TriangleAlert", "Users", "Video", "Workflow",
+  "TableProperties", "Target", "Trash2", "TriangleAlert", "Users", "Video", "Workflow",
 ]);
 
 const require = createRequire(import.meta.url);

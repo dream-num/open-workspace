@@ -9,7 +9,7 @@ interface Drill {
   sample(): Promise<Seats>;
   encoders: typeof stageStats;
   change(person: number, enabled: boolean): Promise<void>;
-  navigate(page: number): Promise<void>;
+  navigate(page: number): Promise<{ viewMs: number; readersMs: number; narrationMs?: number } | void>;
   disconnected(): number;
   resilience: boolean;
   steadySeconds: number;
@@ -102,16 +102,49 @@ export function assessSeat(row: ReturnType<typeof summarizeSeat>) {
   return failures;
 }
 
-export async function measureResilience(drill: Drill) {
-  const { sample, encoders, change, navigate, steadySeconds, report } = drill;
-  const faults: Fault[] = [], budgets = Array.from({ length: 25 }, seatBudget);
-  const timeline = [], slides: { at: number; ms: number; ok: boolean }[] = [];
+/** A slow slide or speech must not postpone media samples or prolong the injected outage. */
+export function drillClocks(drill: Pick<Drill, "navigate" | "change">, now: () => number, sleep: (ms: number) => Promise<void> = wait) {
+  const slides: { at: number; ms: number; ok: boolean; viewMs?: number; readersMs?: number; narrationMs?: number }[] = [];
   const failures = new Set<string>();
+  let pending: Promise<void> | undefined, release: Promise<void> | undefined;
+  return {
+    slides, failures,
+    navigate() {
+      // No overlapping writes to the same presentation. A missed deadline still fails the drill.
+      if (pending) { failures.add("document"); return; }
+      const at = now();
+      pending = drill.navigate(slides.length + 1).then(timing => {
+        const ms = now() - at;
+        slides.push({ at, ms, ok: true, ...timing });
+        if (ms > 5000) failures.add("document");
+      }, () => {
+        slides.push({ at, ms: now() - at, ok: false });
+        failures.add("document");
+      }).finally(() => { pending = undefined; });
+    },
+    restore(fault: Fault) {
+      release = sleep(3500).then(async () => {
+        await drill.change(fault.receiver + 1, true);
+        fault.released = now();
+      }).catch(() => { failures.add("recovery"); });
+    },
+    async finish() {
+      await Promise.all([pending, release]);
+    },
+  };
+}
+
+export async function measureResilience(drill: Drill) {
+  const { sample, encoders, change, steadySeconds, report } = drill;
+  const faults: Fault[] = [], budgets = Array.from({ length: 25 }, seatBudget);
+  const timeline = [];
   await wait(5000);
   let previous = await sample(), sending = await encoders();
   const initial = processSnapshot(), native = workers(), start = performance.now();
   let cpu = cpuTime(), nextFault = 8000, nextSlide = 0;
   const now = () => Math.round(performance.now() - start);
+  const clocks = drillClocks(drill, now);
+  const { slides, failures } = clocks;
   // Keep sampling after any quality failure. Tick against elapsed time so collecting
   // 25 sets of native stats does not add another full polling delay every second.
   for (let i = 1; i <= steadySeconds || now() < steadySeconds * 1000; i++) {
@@ -122,21 +155,15 @@ export async function measureResilience(drill: Drill) {
       await change(receiver + 1, false);
       fault = { receiver, priorHeight: previous[receiver].camera!.height, priorHolds: previous[receiver].nextPaused ?? 0, started: now() };
       faults.push(fault);
+      clocks.restore(fault);
       nextFault += 300_000;
       nextSlide = now();
     }
-    if (fault && !fault.released && now() - fault.started >= 3500) {
-      await change(fault.receiver + 1, true);
-      fault.released = now();
+    if (now() >= nextSlide) {
+      nextSlide = now() + 30_000;
+      clocks.navigate();
     }
-    const slide = now() >= nextSlide;
-    const at = now();
-    const navigation = slide ? navigate(slides.length + 1).then(() => true, () => false).then(ok => {
-      slides.push({ at, ms: now() - at, ok });
-      if (!ok || now() - at > 5000) failures.add("document");
-      nextSlide = at + 30_000;
-    }) : undefined;
-    const [current, publishers] = await Promise.all([sample(), encoders(), navigation]);
+    const [current, publishers] = await Promise.all([sample(), encoders()]);
     const elapsed = now();
     if (current.length !== 25 || publishers.length !== 25) failures.add("attendance");
     const host = cpuTime();
@@ -177,6 +204,7 @@ export async function measureResilience(drill: Drill) {
   const steadyMs = now(), hostCores = processCores(initial, processSnapshot());
   const end = workers();
   const workerCpu = native.map(row => Math.round(100000 * (end.find(worker => worker.pid === row.pid)!.seconds - row.seconds) / steadyMs));
+  await clocks.finish();
   const seats = budgets.map(summarizeSeat);
   for (const seat of seats) for (const failure of assessSeat(seat)) failures.add(failure);
   if (!faults.length || faults.some(row => !row.low || !row.held || !row.released ||

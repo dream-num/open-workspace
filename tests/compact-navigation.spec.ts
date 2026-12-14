@@ -32,8 +32,14 @@ test("phone notification filters and the last launcher row have separate hit are
   await page.getByRole("button", { name: "应用", exact: true }).click();
   await expect(page.getByRole("link", { name: "群组", exact: true })).toBeVisible();
   // The floating New button used to cover the caption below the icon.
-  await page.getByRole("link", { name: "管理控制台", exact: true }).click({ position: { x: 42, y: 68 } });
-  await expect(page).toHaveURL(/#\/admin/);
+  const source = page.url();
+  const [admin] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("link", { name: "管理控制台", exact: true }).click({ position: { x: 42, y: 68 } }),
+  ]);
+  await expect(admin).toHaveURL(/#\/admin/);
+  await expect(page).toHaveURL(source);
+  await admin.close();
 });
 
 test("a narrow product search can be used without covering the account", async ({ page }) => {

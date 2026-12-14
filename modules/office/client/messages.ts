@@ -308,4 +308,10 @@ export default {
   "office.comments.open": "Open",
   "office.comments.forYou": "For you",
   "office.comments.today": "{time} Today",
+  "office.snapshot.viewingVersion": "Historical snapshot · Version {version} (read-only)",
+  "office.snapshot.viewingRevision": "Historical snapshot · Revision #{revision} (read-only)",
+  "office.snapshot.currentVersionNote": "The live file has moved to revision #{current}.",
+  "office.snapshot.viewLatest": "View latest version",
+  "office.snapshot.openEditHistory": "Edit History",
+  "office.snapshot.loading": "Loading historical snapshot…",
 } satisfies Record<string, string>;

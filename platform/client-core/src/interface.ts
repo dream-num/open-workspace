@@ -31,6 +31,8 @@ export interface InterfacePackCapabilities {
   persistentChrome?: boolean;
   /** How the workspace apps launcher renders its entries ("grid" waffle vs "list" overflow menu for rail layouts). */
   launcherStyle?: "grid" | "list";
+  /** Keep the working tab open when following full-page links from the workspace launcher. */
+  launcherNewTab?: boolean;
   /** Optional default start page app id (for example `"chat"`) when arriving at bare root `""` with no explicit org/group/personal start-page policy. */
   defaultStartPage?: string;
   /** Where a page's primary sidebar creation action sits ("fab" at top of sidebar in Google; "header" as a compact icon button beside the sidebar title in Slack). */

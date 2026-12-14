@@ -12,6 +12,7 @@ import type { EditorSession, OfficeMountOptions, ProductModule } from "./session
 import { watchPassage } from "./knowledge-navigation";
 import { watchCommentStances } from "./comment-stances";
 import { watchOfficeLinkTarget } from "./link-target";
+import { resolvePinnedFileRevision } from "./historical-snapshot";
 import { comparisonOf } from "./compare";
 import { agentApp } from "./agent-page";
 
@@ -103,9 +104,18 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       return Object.assign(session, {
         watch(events: EditorEvents) {
           const stop = watch(session, file.id, events, grown);
-          // Temporary import/template editors are mounted too; only the shell's live session is watched.
+          // Temporary import/template editors and merge/snapshot previews skip live navigation hooks,
+          // while read-only viewers opening a live file MUST still resolve evidence anchors and historical snapshots (ADR 0117).
+          const isViewOverlay = Boolean((options as OfficeMountOptions).view);
+          const isLiveCanvas = app === undefined && !isViewOverlay && !presenting;
           const isInteractive = app === undefined && !viewer && !presenting;
-          const stopPassage = !file.protected && isInteractive
+          let latestPinnedRevision = String(contentRevision(file));
+          if (isLiveCanvas && options.collaboration) {
+            void resolvePinnedFileRevision(file.id, latestPinnedRevision).then((resolved) => {
+              latestPinnedRevision = resolved;
+            });
+          }
+          const stopPassage = !file.protected && isLiveCanvas
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentStances = !file.protected && isInteractive
             ? watchCommentStances(
@@ -113,10 +123,10 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
                 file.id,
                 Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),
                 file.name,
-                () => String(contentRevision(file)),
+                () => latestPinnedRevision,
               )
             : undefined;
-          const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
+          const stopTarget = isLiveCanvas ? watchOfficeLinkTarget(session, file.id) : undefined;
           // @ in the text, for whoever may write in it (MN2), and in comments, for whoever may comment (MN3). Loaded with its editor's SDK packages, apart from the shell.
           let stopMentions: (() => void) | undefined, stopped = false;
           if (isInteractive && session.mentionHost && (file.capabilities?.canEdit !== false || file.capabilities.canComment)) {

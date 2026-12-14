@@ -785,6 +785,7 @@ export interface ChatRepository {
 
   incomingRule(workspace: string, address: PrivateChannelAddress): Promise<StoredForwardRule | undefined>;
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;
+  forwardingSources(workspace: string, conversations: string[]): Promise<string[]>;
   forwardingRules(workspace: string, source: string | undefined, after: string, limit: number): Promise<StoredForwardRule[]>;
   /** Read and write under the same organization's atomically fence. */
   putForwardingRule(entry: StoredForwardRule): Promise<void>;

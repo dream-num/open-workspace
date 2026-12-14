@@ -27,6 +27,7 @@ import { answerMessages, spaceAnswers } from "./answers.ts";
 import { MANAGED_TASK, managedWake, type ManagedTask } from "./managed.ts";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import type { EventEnvelope } from "@open-workspace/core/event";
 import { spaceAgentEvents, type SpaceAgentDuty } from "@open-workspace/core/space-agent";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
@@ -588,27 +589,51 @@ export const chat: ServerModule = {
       } });
     // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
     // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
-    // Several subscribers inspect the same event while dispatching it. Share
-    // only that event's lookup. A later dispatch reads the current appointment.
-    const appointments = new WeakMap<object, ReturnType<typeof repository.spaceAgent>>();
-    const appointment = (event: { workspace: string }, conversation: string) => {
-      let found = appointments.get(event);
-      if (!found) {
-        found = repository.spaceAgent(event.workspace, conversation);
-        appointments.set(event, found);
+    // A dispatch page contains one workspace and event type. Never share the appointment snapshot with a retry.
+    const conversationOf = (event: EventEnvelope) => (event.data as { conversation?: string } | undefined)?.conversation;
+    const conversationsOf = (page: readonly EventEnvelope[]) =>
+      [...new Set(page.map(conversationOf).filter((id): id is string => !!id))];
+    // Bulk admission can move a backlog into indexing faster than a shared API pool can drain it.
+    // Keep embedded work demand-driven. Only a separate worker has its own connection budget.
+    const prefetch = config.worker === "only";
+    const readAppointments = async (workspace: string, page: readonly EventEnvelope[]) => {
+      if (!prefetch) {
+        const seen = new WeakMap<EventEnvelope, ReturnType<typeof repository.spaceAgent>>();
+        return (event: EventEnvelope) => {
+          const conversation = conversationOf(event);
+          if (!conversation) return undefined;
+          let pending = seen.get(event);
+          if (!pending) {
+            pending = repository.spaceAgent(workspace, conversation);
+            seen.set(event, pending);
+          }
+          return pending;
+        };
       }
-      return found;
+      const records = await repository.spaceAgents(workspace, conversationsOf(page));
+      const byConversation = new Map(records.map(record => [record.conversation, record]));
+      return (event: EventEnvelope) => byConversation.get(conversationOf(event) ?? "");
     };
-    const managedDuty = async (event: { workspace: string; type?: string; actorkind?: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
-      if (event.type === "chat.message.created" && event.actorkind !== undefined && event.actorkind !== "person") return false;
-      const conversation = (event.data as { conversation?: string } | undefined)?.conversation;
-      if (!conversation) return false;
-      const record = await appointment(event, conversation);
-      return Boolean(record?.delegation && record.agent && record.mode === "managed" && duties.some((duty) => record.duties.includes(duty)));
+    const appointments = new WeakMap<readonly EventEnvelope[], ReturnType<typeof readAppointments>>();
+    const lookup = (workspace: string, page: readonly EventEnvelope[]) => {
+      let batch = appointments.get(page);
+      if (!batch) {
+        batch = readAppointments(workspace, page);
+        appointments.set(page, batch);
+      }
+      return batch;
+    };
+    const managedDuty = (...duties: SpaceAgentDuty[]) => async (workspace: string, type: string, page: readonly EventEnvelope[]) => {
+      const appointment = await lookup(workspace, page);
+      return async (event: EventEnvelope) => {
+        if (type === "chat.message.created" && event.actorkind !== undefined && event.actorkind !== "person") return false;
+        const record = await appointment(event);
+        return Boolean(record?.delegation && record.agent && record.mode === "managed" && duties.some(duty => record.duties.includes(duty)));
+      };
     };
     events?.subscribe({
       name: "chat.spaceAgent.managed", types: ["chat.message.created"],
-      wants: (event) => managedDuty(event, "answering", "housekeeping"),
+      select: managedDuty("answering", "housekeeping"),
       async handle(event) { if (queue && await isOn(event.workspace)) await managed.created(event); },
     });
     // Summaries (CA5): the digest at its time, and a thread's conclusion when it is resolved or goes quiet.
@@ -641,17 +666,17 @@ export const chat: ServerModule = {
       } });
     events?.subscribe({
       name: "chat.spaceAgent.welcome", types: ["chat.member.added"],
-      wants: (event) => managedDuty(event, "welcoming"),
+      select: managedDuty("welcoming"),
       async handle(event) { if (queue && await isOn(event.workspace)) await management.onMemberAdded(event); },
     });
     events?.subscribe({
       name: "chat.spaceAgent.housekeeping", types: ["chat.message.created"],
-      wants: (event) => managedDuty(event, "housekeeping"),
+      select: managedDuty("housekeeping"),
       async handle(event) { if (await isOn(event.workspace)) await management.onMessageCreated(event); },
     });
     events?.subscribe({
       name: "chat.spaceAgent.resolvedPin", types: ["chat.thread.resolved"],
-      wants: (event) => managedDuty(event, "housekeeping"),
+      select: managedDuty("housekeeping"),
       async handle(event) { if (await isOn(event.workspace)) await management.onThreadResolved(event); },
     });
     events?.subscribe({
@@ -701,7 +726,7 @@ export const chat: ServerModule = {
       } });
     events?.subscribe({
       name: "chat.spaceAgent.concluded", types: ["chat.thread.resolved"],
-      wants: (event) => managedDuty(event, "summaries"),
+      select: managedDuty("summaries"),
       async handle(event) {
         const { conversation, thread } = event.data as { conversation: string; thread: string };
         if (await isOn(event.workspace)) await summaries.closed(event.workspace, conversation, thread, event);
@@ -709,7 +734,7 @@ export const chat: ServerModule = {
     });
     events?.subscribe({
       name: "chat.spaceAgent.quiet", types: ["chat.message.created"],
-      wants: (event) => managedDuty(event, "summaries"),
+      select: managedDuty("summaries"),
       async handle(event) { if (queue && await isOn(event.workspace)) await summaries.replied(event); },
     });
     events?.subscribe({
@@ -782,15 +807,18 @@ export const chat: ServerModule = {
       } });
     events?.subscribe({
       name: "chat.spaceTodos.messages", types: ["chat.message.created"],
-      async wants(event) {
-        if (event.actorkind !== undefined && event.actorkind !== "person") return false;
-        const { conversation, thread } = event.data as { conversation?: string; thread?: string };
-        if (!conversation) return false;
-        const record = await appointment(event, conversation);
-        if (record?.delegation && record.agent && record.duties.includes("todos")) return true;
-        if (!thread) return false;
-        return (await repository.todoRemindersInThread(event.workspace, conversation, thread)).length > 0
-          || Boolean(await repository.todoReminderByMessage(event.workspace, thread));
+      async select(workspace, _type, page) {
+        const appointment = await lookup(workspace, page);
+        return async event => {
+          if (event.actorkind !== undefined && event.actorkind !== "person") return false;
+          const { conversation, thread } = event.data as { conversation?: string; thread?: string };
+          if (!conversation) return false;
+          const record = await appointment(event);
+          if (record?.delegation && record.agent && record.duties.includes("todos")) return true;
+          if (!thread) return false;
+          return (await repository.todoRemindersInThread(workspace, conversation, thread)).length > 0
+            || Boolean(await repository.todoReminderByMessage(workspace, thread));
+        };
       },
       async handle(event) { if (await isOn(event.workspace)) await spaceTodos.messageCreated(event); },
     });
@@ -872,12 +900,15 @@ export const chat: ServerModule = {
       finished: deliveries.finished,
     });
     events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.message", "chat.forwardrule.changed", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
-      async wants(event) {
-        // Rule edits have their own events. An ordinary post with no rule
-        // needs no durable forwarding task or subsequent lease.
-        if (event.type !== "chat.message.created") return true;
-        const { conversation } = event.data as { conversation: string };
-        return (await repository.forwardingRules(event.workspace, conversation, "", 1)).length > 0;
+      async select(workspace, type, page) {
+        // Rule edits and progress must still wake the delivery handler.
+        if (type !== "chat.message.created") return () => true;
+        if (!prefetch) return async event => {
+          const conversation = conversationOf(event);
+          return !!conversation && (await repository.forwardingRules(workspace, conversation, "", 1)).length > 0;
+        };
+        const sources = new Set(await repository.forwardingSources(workspace, conversationsOf(page)));
+        return event => sources.has(conversationOf(event) ?? "");
       },
       async handle(event) {
         if (!await isOn(event.workspace)) return;

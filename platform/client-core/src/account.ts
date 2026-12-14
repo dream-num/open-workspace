@@ -76,6 +76,9 @@ const sessions = createSessionReader(
 /** Asks the server once who this browser is. `undefined` when there is no server to ask. */
 export const session = sessions.read;
 
+/** Synchronous read of the latest confirmed session, if already loaded. */
+export const currentSession = sessions.current;
+
 /** Identifies both the active organization and the person whose view of it this page holds. */
 export function sessionScope(who: Session | null | undefined) {
   const principal = who?.principal;

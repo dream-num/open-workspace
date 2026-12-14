@@ -1,13 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { s3BlobStores, s3Client, openBlobStores } from "@open-workspace/connector-storage";
+import { s3Client, s3BlobStores, objectAreas as managedAreas, openBlobStores } from "@open-workspace/connector-storage";
 import type { DatabaseKind } from "@open-workspace/database/open";
 import { backUp, restore } from "@open-workspace/database/operations";
 import { readConfig, type Config } from "@open-workspace/server-core/config";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { verifySet } from "@open-workspace/server-core/operations/backup";
 import { createJournal, journalKey, journalTarget, readJournalExport } from "@open-workspace/server-core/operations/journal";
-import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { CliError, exitCodes, type Terminal } from "./cli.ts";
 
 /*
@@ -103,14 +102,8 @@ export function readDeploymentSettings(env: NodeJS.ProcessEnv): Config {
 /** The areas of an object store a set keeps: the workspace's own, and the Univer Server SDK's under its prefix. */
 export function objectAreas(config: Config) {
   if (config.storage.kind !== "s3") return undefined;
-  const { objects, stores } = openBlobStores(config.storage, config.data);
-  const sdk = s3BlobStores({ ...objects!, prefix: [objects!.prefix, "univer"].filter(Boolean).join("/") });
-  const areas: Record<string, BlobStorage> = {
-    blobs: stores.area("blobs"), brand: stores.area("brand"), exports: stores.area("exports"),
-    "agent-voice": stores.area("agent-voice"), "chat-voice": stores.area("chat-voice"), recording: stores.area("recording"), "recording-speech": stores.area("recording-speech"),
-    "univer-files": sdk.area("files"), "univer-blocks": sdk.area("blocks"),
-  };
-  return { areas, close: async () => { await stores.close(); await sdk.close(); } };
+  const opened = openBlobStores(config.storage, config.data);
+  return { areas: managedAreas(opened), close: () => opened.stores.close() };
 }
 
 export function journalOf(config: Config) {

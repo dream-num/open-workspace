@@ -12,13 +12,25 @@ export type SearchMode = "on" | "idle" | "off";
 export interface WorkdayOptions {
   seconds: number; baseRate: number; searchRate: number; rates: number[];
   workerPool?: number; soakSeconds?: number; suiteRate?: number; agentEvery?: number; splitForms?: boolean;
-  profile?: Profile; searchMode?: SearchMode; primaryWriter?: boolean; httpGateway?: boolean;
+  profile?: Profile; searchMode?: SearchMode; apiCount?: number; writers?: number; primaryWriter?: boolean; httpGateway?: boolean;
 }
 
 export function suiteSchedule({ suiteRate = 0, agentEvery = 0 }: Pick<WorkdayOptions, "suiteRate" | "agentEvery">) {
   assert([suiteRate, agentEvery].every(n => Number.isSafeInteger(n) && n >= 0) && (!agentEvery || suiteRate),
     "Suite rate and agent interval must be nonnegative integers. The agent requires a positive suite rate.");
   return { suiteRate, agentEvery };
+}
+
+export function workdayPlacement(options: Pick<WorkdayOptions, "apiCount" | "writers" | "primaryWriter" | "httpGateway" | "splitForms">, shared: boolean) {
+  const apis = options.apiCount ?? (shared ? 2 : 1);
+  assert(Number.isSafeInteger(apis) && apis >= 1 && apis <= 4 && (shared || apis === 1),
+    "Use one to four APIs. More than one requires a shared bus.");
+  if (options.writers !== undefined) {
+    assert(options.httpGateway && !options.primaryWriter && Number.isSafeInteger(options.writers)
+      && options.writers > 0 && options.writers <= apis, "Choose one write policy and no more writers than gateway APIs.");
+  }
+  assert(!options.splitForms || apis >= 2, "A separate Forms host needs at least two APIs.");
+  return apis;
 }
 
 /** Model the gateway's one-writer placement. A reader's Live socket never moves. */
@@ -367,7 +379,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const drainMs = Math.round(performance.now() - stop);
     const queues = await work.queues();
     const after = await work.wal?.();
-    const report = { name, profile, searchMode, suiteRate, agentEvery, splitForms: !!options.splitForms, apis: nodes.length, workerPool: options.workerPool ?? 0, primaryWriter: !!options.primaryWriter, httpGateway: !!options.httpGateway, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
+    const report = { name, profile, searchMode, suiteRate, agentEvery, splitForms: !!options.splitForms, apis: nodes.length, workerPool: options.workerPool ?? 0, primaryWriter: !!options.primaryWriter, writers: options.writers, httpGateway: !!options.httpGateway, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
       wrong, duplicate, resets, resetReasons, failures, closed, closeCodes, drainMs, health, queues,
       ...(requests.size && { suiteRequests: Object.fromEntries([...requests].map(([key, times]) => [key, times.summary()])) }),
       ...(before && after && { wal: walDifference(before, after) }),

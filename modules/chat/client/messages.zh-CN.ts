@@ -240,6 +240,8 @@ export default {
   "chat.agents": "智能体",
   "chat.agentUnavailable": "此工作区无法使用你的智能体。",
   "chat.directMessages": "私信",
+  "chat.directMore": "展开更多（{count}）",
+  "chat.directLess": "收起",
   "chat.discoverable": "组织中的任何人都可以查找并加入",
   "chat.discoverableMeans": "成员可通过浏览聊天室找到此聊天室。",
   "chat.discoverableNoGuests": "允许访客的聊天室无法通过浏览找到。",

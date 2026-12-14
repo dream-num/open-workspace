@@ -185,9 +185,21 @@ From [the requirements on calls, Meet and meeting records](requirements-rtc-meet
 | R10 | [Native call protocol, conformance kit, incoming push and Admin diagnostics](protocols/rtc/README.md) | R3, K1, K3 | RAT-31, RAT-32 | parity only by [decision 0084](decisions/0084-phase-1-boundary.md). Workspace, reference receiver and mixed-version browser media verified. Production push and four phone profiles await operator verification. |
 | R11 | Where recordings are filed: an organization setting, shown only when Drive is installed, that files a finished recording in its organizer's My Drive (the default, as Google Meet does), in a shared drive the administrator chooses, or only in the recording's own store, as without Drive; "Copy to…" a connected Drive source once its connector writes back, and the same copy as a flow step, so that a flow started by `recording.recording.filed` copies every finished recording to another drive by itself. People do not choose, as in Google Meet; where the bytes are kept stays the storage connector's | R5, W11, F4 | Scenarios of its own | parity only by [decision 0084](decisions/0084-phase-1-boundary.md) if a parity row needs it; otherwise phase 2 (planned) |
 
+## Deployment qualification
+
+N0–N7 and RT1, in this order. Acceptance covers ARC-01, DI-04, NFR-03, NFR-04, NFR-06, NFR-08, AT-14, CL-01 to CL-06 and CL-13. These checks protect the records used to prepare, discuss and review a decision.
+
+1. Run both offline moves against the same area inventory. Verify every object, resume a partial copy, reject a conflicting object, preserve the source and test populated Office refusal or lossless transfer. Bound the memory used by a large table. Test rollback and reopen the result.
+2. Check shared data services at initialization, store-role admission and startup. Keep optional roles usable on one machine. Reject mismatches before issuing credentials. Exercise removal, revoked access and delayed notices.
+3. Start SQLite and PostgreSQL separately without external messaging, then a shared PostgreSQL, object store and Redis deployment. Verify actual data through a second member. Report substitutes, failed gates and omissions separately.
+4. Only after step 3, profile individual paths. Measure RTC lease headroom and separate slide, speech, sampling and outage clocks. Test presentation revocation and voice handoff. Measure Chat commit, actual deliveries and read progress, Office mirrors, search lag and background recovery.
+5. Compare matched budgets and added capacity separately. Record p95/p99, complete deliveries, errors, SQL per successful action, CPU, memory and oldest task. Keep 25-seat media recovery and a separate 30-minute quality run. Use 100,000 directory entries, 10,000 live connections and up to 200 Chat submissions/s with and without indexing. Add editing, conversions, Meet, agents, Calendar, Flow, Sites and Forms individually before combining them. Test failover independently.
+
+**Local qualification, 2026-12-14.** Both single-server profiles and a joined pair ran against isolated data. A PostgreSQL installation retained its edited sheet. The pinned SDK refused a populated SQLite Office store and left it editable. HTTP joins, competing names, shared object reads, access revocation and isolated restore were exercised. See the [mixed-load results](../tests/perf/enterprise-workday.md#deployment-qualification). Real host failover, native Office history transfer and sustained media and mixed-workload targets remain open.
+
 ## Several machines
 
-From [design/cluster.md](design/cluster.md) and [decision 0017](decisions/0017-several-machines.md): one package, several roles, a cluster on PostgreSQL with a standby, an S3-compatible store and Valkey, machines that join with a token over npm and systemd. One company's cluster comes first; Kubernetes and cells later. The scenarios `CL-…` are in the design.
+The [deployment profiles](design/cluster.md#1-tiers) use one set of packages and optional services. [Decision 0017](decisions/0017-several-machines.md) defines the cluster. The scenarios `CL-…` are in the design.
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |

@@ -206,5 +206,24 @@ for (const backend of ["sqlite", "postgres"] as const) {
       throw new Error("Roll back the new epoch");
     }));
     assert.deepEqual([(await store.binding("default", "call"))?.mediaEpoch, (await store.mediaObject("default", "t1"))?.state], [1, "active"]);
+
+    await store.putBinding({ ...ready, version: 11 });
+    await store.atomically(tx => tx.renewBindings([ready, { ...ready, call: "other", operationId: "close-1" }], 8100, 300));
+    const renewed = { ...ready, version: 11, leaseExpiresAt: 8100, updatedAt: 300 };
+    assert.deepEqual(await store.binding("default", "call"), renewed, "renewal preserves concurrent media changes");
+    await store.atomically(tx => tx.renewBindings([ready], 8000, 250));
+    assert.deepEqual(await store.binding("default", "call"), renewed, "a delayed renewal cannot shorten the current lease");
+    assert.equal((await store.binding("default", "other"))?.leaseExpiresAt, 0, "closing rooms are excluded");
+    for (const stale of [{ ...ready, mediaEpoch: 0 }, { ...ready, operationId: "old" }, { ...ready, workspace: "elsewhere" }]) {
+      await store.atomically(tx => tx.renewBindings([stale], 8200, 400));
+      assert.deepEqual(await store.binding("default", "call"), renewed);
+    }
+    const lost = { ...endpoint("lost"), mode: "listen" as const, state: "reconnecting" as const, seenAt: 500 };
+    await store.putEndpoint(lost);
+    assert.deepEqual(await store.reconnectingRooms(499, 10), []);
+    assert.deepEqual(await store.reconnectingRooms(500, 10), [{ workspace: "default", call: "call" }]);
+    await store.putEndpoint({ ...lost, state: "connected" });
+    await store.putEndpoint({ ...lost, id: "agent", clientKind: "agent" });
+    assert.deepEqual(await store.reconnectingRooms(600, 10), [], "ignore returned devices and agents");
   });
 }

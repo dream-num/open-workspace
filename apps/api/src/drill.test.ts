@@ -5,15 +5,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { text } from "node:stream/consumers";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
-import { openBlobStores, s3BlobStores } from "@open-workspace/connector-storage";
+import { objectAreas as managedAreas, openBlobStores } from "@open-workspace/connector-storage";
 import { backUp, restore } from "@open-workspace/database/operations";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import type { Config } from "@open-workspace/server-core/config";
-import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { verifySet } from "@open-workspace/server-core/operations/backup";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -47,10 +47,8 @@ function temporary(context: TestContext, name: string) {
 
 /** The areas of the object store a set keeps, as `ows backup` and `restore` open them (apps/cli). */
 function objectAreas(config: Config) {
-  const { objects, stores } = openBlobStores(config.storage, config.data);
-  const sdk = s3BlobStores({ ...objects!, prefix: [objects!.prefix, "univer"].filter(Boolean).join("/") });
-  const areas: Record<string, BlobStorage> = { blobs: stores.area("blobs"), brand: stores.area("brand"), "univer-files": sdk.area("files"), "univer-blocks": sdk.area("blocks") };
-  return { areas, close: async () => { await stores.close(); await sdk.close(); } };
+  const opened = openBlobStores(config.storage, config.data);
+  return { areas: managedAreas(opened), close: () => opened.stores.close() };
 }
 
 /** Whether this machine's pg_dump is of the server's version or newer. */
@@ -78,9 +76,13 @@ async function upload(server: Awaited<ReturnType<typeof accountsServer>>, who: H
 test("postgres with an object store: a backup of both, taken while the server runs, restored apart for a drill, reads the same files with the same access", async (t) => {
   const pg = await startTestPostgres();
   t.after(() => pg.stop());
+  const endpoint = process.env.WORKSPACE_TEST_S3_ENDPOINT;
   const s3 = (prefix: string) => ({
-    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: prefix,
-    WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
+    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_PREFIX: prefix,
+    WORKSPACE_S3_ENDPOINT: endpoint ?? standIn!.url,
+    WORKSPACE_S3_BUCKET: process.env.WORKSPACE_TEST_S3_BUCKET ?? "workspace",
+    WORKSPACE_S3_ACCESS_KEY_ID: endpoint ? process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID ?? "workspace" : "stand-in-key",
+    WORKSPACE_S3_SECRET_ACCESS_KEY: endpoint ? process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY ?? "workspace-test-only" : "stand-in-secret",
   });
   const run = `n7-drill-${Date.now()}`;
   const source = { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(), ...s3(`${run}-production`) };
@@ -101,7 +103,13 @@ test("postgres with an object store: a backup of both, taken while the server ru
   // The backup: the database and the object store together, while the server runs.
   const set = join(temporary(t, "sets"), "set");
   const taken = objectAreas(production.config);
+  const extra = ["agent-voice", "chat-emoji", "recording-speech", "univer-files", "univer-blocks"];
   try {
+    for (const area of extra) {
+      const pending = await taken.areas[area]!.begin("retained-1");
+      await pending.write([Buffer.from(area)], { final: true });
+      await pending.commit();
+    }
     const manifest = await backUp({ config: production.config, to: set, passphrase, objects: Object.entries(taken.areas).map(([area, store]) => ({ area, store })) });
     assert.ok(manifest.parts.some((part) => part.path.startsWith("objects/blobs/")), "the originals in the object store are in the set");
     assert.ok(manifest.parts.some((part) => part.path.startsWith("database/")), "and the database");
@@ -120,6 +128,7 @@ test("postgres with an object store: a backup of both, taken while the server ru
       objects: (area) => into.areas[area]!,
     });
     assert.equal(report.state, "held");
+    for (const area of extra) assert.equal(await text(await into.areas[area]!.read("retained-1")), area);
   } finally { await into.close(); }
 
   const restored = await accountsServer(t, { ...drill, WORKSPACE_DATA: data, WORKSPACE_MODULES: MODULES, WORKSPACE_SECRET_KEY: secret });

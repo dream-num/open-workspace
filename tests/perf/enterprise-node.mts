@@ -18,6 +18,14 @@ process.once("message", async ({ url, directory, pool, metrics, pgCalls, workday
   });
   const config = readConfig({
     WORKSPACE_DATA: directory, WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url,
+    // Use the same isolated object namespace for every role in a trial, including on the single-node control.
+    ...(workday && process.env.WORKSPACE_TEST_S3_ENDPOINT && {
+      WORKSPACE_STORAGE: "s3", WORKSPACE_S3_ENDPOINT: process.env.WORKSPACE_TEST_S3_ENDPOINT,
+      WORKSPACE_S3_BUCKET: process.env.WORKSPACE_TEST_S3_BUCKET ?? "workspace",
+      WORKSPACE_S3_PREFIX: "workday/" + new URL(url).pathname.slice(1), WORKSPACE_S3_FORCE_PATH_STYLE: "true",
+      WORKSPACE_S3_ACCESS_KEY_ID: process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID ?? "workspace",
+      WORKSPACE_S3_SECRET_ACCESS_KEY: process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY ?? "workspace-test-only",
+    }),
     WORKSPACE_DATABASE_POOL: String(pool), WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4999",
     WORKSPACE_METRICS: metrics ? "127.0.0.1:0" : "off",
     WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",

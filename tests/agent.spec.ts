@@ -172,13 +172,16 @@ test("with proactive mode on, the account menu has an Agent entry under the agen
   const chat = again.getByRole("link", { name: `Ask ${agent.name}`, exact: true });
   await expect(chat.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
-  await chat.click();
-  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
-  await expect(page.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
-  const header = page.locator(".ph-logo");
+  const source = page.url();
+  const [copilot] = await Promise.all([page.waitForEvent("popup"), chat.click()]);
+  await expect(page).toHaveURL(source);
+  await expect(copilot).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  await expect(copilot.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
+  await expect(copilot.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
+  const header = copilot.locator(".ph-logo");
   await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
   await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
+  await copilot.close();
   await ownRule(request, "copilot.agentProactive", null);
 });
 

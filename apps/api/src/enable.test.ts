@@ -14,11 +14,12 @@ import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/c
 import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
 import { openPostgres } from "@open-workspace/database/postgres/database";
 import { workspaceMigrations } from "@open-workspace/database/schema";
+import { moveToPostgres } from "@open-workspace/database/tools/move";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { readConfig } from "@open-workspace/server-core/config";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
-import { enablePending, objectsEnvironment, pendingPath } from "./enable.ts";
+import { checkTarget, enablePending, objectsEnvironment, pendingPath, targetEnvironment } from "./enable.ts";
 import { installed, version } from "./server.ts";
 import { accountsServer, PAGE, suiteDirectories, type Headers } from "./testing.ts";
 
@@ -76,9 +77,24 @@ async function alone(t: TestContext, modules = MODULES, settings: Record<string,
   const pending = await blobs.area("blobs").begin("report-1");
   await pending.write([Buffer.from("The quarterly report.")], { final: true });
   await pending.commit();
+  for (const area of ["chat-emoji", "chat-avatars", "agent-voice", "recording-speech", "exports"]) {
+    const writer = await blobs.area(area).begin("part-1");
+    await writer.write([Buffer.from(area)], { final: true });
+    await writer.commit();
+  }
   await blobs.close();
   return { app, data, hedy, olga, grace };
 }
+
+test("preflight checks the existing PostgreSQL and refuses a conflicting bus without exposing its credentials", async () => {
+  const config = readConfig({
+    WORKSPACE_DATA: directory("existing-"), WORKSPACE_DATABASE: "postgres",
+    WORKSPACE_DATABASE_URL: "postgres://127.0.0.1:1/unreachable", WORKSPACE_BUS: valkey!.url,
+  });
+  const checks = await checkTarget(config, {});
+  assert.equal(checks.find(check => check.store === "database")?.ok, false);
+  assert.throws(() => targetEnvironment(config, { objects: objects("existing"), bus: "redis://127.0.0.1:1" }), /same endpoints/);
+});
 
 test("cluster conversion refuses a destination claimed during the object copy", async t => {
   const pg = await startTestPostgres();
@@ -176,6 +192,56 @@ async function populateLocalOffice(app: Awaited<ReturnType<typeof accountsServer
   return { fileID, bytes, part, pictured, ctx, record, unit, sdk, blockID, block, documents, slide, originalSlide: originalSlide.body, units };
 }
 
+function sharedBucket() {
+  const destination = new URL(objects(`enable-${Date.now()}`));
+  if (process.env.WORKSPACE_TEST_S3_ENDPOINT) {
+    destination.hostname = process.env.WORKSPACE_TEST_S3_BUCKET ?? "workspace";
+    destination.username = process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID ?? "workspace";
+    destination.password = process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY ?? "workspace-test-only";
+    destination.searchParams.set("endpoint", process.env.WORKSPACE_TEST_S3_ENDPOINT);
+  }
+  return destination;
+}
+
+test("CL-13: a PostgreSQL installation keeps a populated Office sheet when moving only the files and bus", async t => {
+  const pg = await startTestPostgres();
+  try {
+    const modules = MODULES + ",files,drive,exchange,office";
+    const destination = sharedBucket();
+    const settings = {
+      WORKSPACE_S3_ENDPOINT: destination.searchParams.get("endpoint")!,
+      WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(),
+      WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    };
+    const { app, data, olga, hedy } = await alone(t, modules, settings);
+    assert.deepEqual([app.config.storage.kind, app.config.bus.kind], ["local", "memory"]);
+    const endpoint = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
+    const ready = await fetch(`${endpoint}/workspace-api/health/ready`);
+    assert.equal(ready.status, 200);
+    await ready.body?.cancel();
+    const made = await app.call("POST", "/workspace-api/files", { kind: "sheet", name: "Forecast", parentId: null }, hedy);
+    assert.equal(made.status, 201);
+    const id = made.body.id;
+    const write = await app.capability("office.sheet.write", { id, rows: [["Retained", 42]] }, hedy);
+    assert.equal(write.status, 200);
+    destination.searchParams.delete("endpoint");
+    const input = { objects: destination.href, bus: process.env.WORKSPACE_TEST_REDIS_URL ?? valkey!.url, address: `127.0.0.1:${await freePort()}`, name: "pg-first" };
+    const scheduled = await app.capability("workspace.cluster.enable", input, olga);
+    assert.equal(scheduled.status, 200);
+    await app.server.close();
+    assert.equal(await enablePending(app.config, { version, features, log: () => {} }), true);
+    assert.throws(() => readConfig({ ...settings, WORKSPACE_DATA: data, WORKSPACE_S3_ENDPOINT: "https://elsewhere.example" }), /S3 location/);
+    const member = await accountsServer(t, { ...settings, WORKSPACE_DATA: data, WORKSPACE_MODULES: modules });
+    assert.equal(member.config.databaseUrl === settings.WORKSPACE_DATABASE_URL, true);
+    assert.deepEqual([member.config.storage.kind, member.config.bus.kind], ["s3", "redis"]);
+    const sheet = await member.capability("office.sheet.read", { id, range: "A1:B1" }, hedy);
+    assert.equal(sheet.status, 200);
+    assert.deepEqual(sheet.body.values, [["Retained", 42]]);
+  } finally {
+    t.after(() => pg.stop());
+  }
+});
+
 test(nativeTransfer
   ? "CL-13: two editors open a migrated native sheet and its embedded attachment from another machine"
   : "CL-13: two editors keep their access and edits on a cataloged sheet after cluster conversion", async (t) => {
@@ -192,14 +258,9 @@ test(nativeTransfer
   const before = (await app.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
   assert.deepEqual([before.stores.database, before.stores.objects, before.stores.shared, before.nodes], ["sqlite", "local", false, []]);
   const address = `127.0.0.1:${await freePort()}`;
-  const destination = new URL(objects(`enable-${Date.now()}`));
-  if (native && process.env.WORKSPACE_TEST_S3_ENDPOINT) {
-    destination.hostname = process.env.WORKSPACE_TEST_S3_BUCKET ?? "workspace";
-    destination.username = process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID ?? "workspace";
-    destination.password = process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY ?? "workspace-test-only";
-    destination.searchParams.set("endpoint", process.env.WORKSPACE_TEST_S3_ENDPOINT);
-  }
-  const input = { database: await pg.database(), objects: destination.href, bus: valkey!.url, address, name: "first" };
+  const destination = sharedBucket();
+  const bus = process.env.WORKSPACE_TEST_REDIS_URL ?? valkey!.url;
+  const input = { database: await pg.database(), objects: destination.href, bus, address, name: "first" };
 
   // Only the deployment's administrators; a target that names no bus is refused with what to name.
   assert.equal((await app.capability("workspace.cluster.enable", { ...input, check: true }, grace)).status, 403);
@@ -242,7 +303,7 @@ test(nativeTransfer
   assert.equal(existsSync(pendingPath(data)), false);
   const file = readNodeFile(data)!;
   assert.deepEqual([file.name, file.address, file.roles, file.environment.WORKSPACE_DATABASE, file.environment.WORKSPACE_STORAGE, file.environment.WORKSPACE_BUS],
-    ["first", address, ["api", "collab", "worker"], "postgres", "s3", valkey!.url]);
+    ["first", address, ["api", "collab", "worker"], "postgres", "s3", bus]);
   const settings = { WORKSPACE_MODULES: modules, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" };
   const first = await accountsServer(t, { ...settings, WORKSPACE_DATA: data });
   assert.deepEqual([first.config.database, first.config.storage.kind, first.config.bus.kind, first.config.node?.name], ["postgres", "s3", "redis", "first"]);
@@ -258,6 +319,9 @@ test(nativeTransfer
   const read: Buffer[] = [];
   for await (const chunk of await stores.area("blobs").read("report-1")) read.push(chunk as Buffer);
   assert.equal(Buffer.concat(read).toString(), "The quarterly report.");
+  for (const area of ["chat-emoji", "chat-avatars", "agent-voice", "recording-speech", "exports"]) {
+    assert.equal(await text(await stores.area(area).read("part-1")), area);
+  }
   const kept = ((await first.capability("admin.event.list", { limit: 50 }, hedy)).body as { type: string }[]).map((event) => event.type);
   assert.ok(kept.includes("workspace.cluster.enabled") && kept.includes("workspace.cluster.enable.scheduled"), "the events moved with the data");
   // Asked again, it is a member already.
@@ -266,13 +330,9 @@ test(nativeTransfer
   // A second machine joins with a token for the roles that share the stores, and is given them.
   const token = ((await first.capability("workspace.cluster.token.create", { roles: ["api", "collab", "worker"] }, olga)).body as { token: string }).token;
   const secondData = directory("second-");
-  const joined = await joinCluster({ url: PAGE, token, roles: ["api", "collab", "worker"], name: "second", address: `127.0.0.1:${await freePort()}`, data: secondData, version: cluster.version, features: cluster.features }, {
-    fetch: (async (url: string | URL, init?: RequestInit) => {
-      const answer = await first.server.app.inject({ method: "POST", url: new URL(url).pathname, payload: init?.body as string, headers: { "content-type": "application/json", host: new URL(PAGE).host } });
-      return new Response(answer.body, { status: answer.statusCode });
-    }) as typeof fetch,
-  });
-  assert.equal(joined.given.environment.WORKSPACE_BUS, valkey!.url);
+  const ingress = await first.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const joined = await joinCluster({ url: ingress, token, roles: ["api", "collab", "worker"], name: "second", address: `127.0.0.1:${await freePort()}`, data: secondData, version: cluster.version, features: cluster.features });
+  assert.equal(joined.given.environment.WORKSPACE_BUS, bus);
   const second = await accountsServer(t, { ...settings, WORKSPACE_DATA: secondData });
   assert.equal((await second.capability("workspace.cluster.get", {}, olga)).status, 200, "signed in on the second machine too");
   if (native) {
@@ -323,8 +383,16 @@ test(nativeTransfer
   assert.ok([403, 404].includes(denied.status), JSON.stringify(denied.body));
   const range = { id, range: "A1:A2" };
   assert.deepEqual((await first.capability("office.sheet.read", range, hedy)).body.values, [["Opening"], ["Closing"]]);
+  assert.deepEqual((await second.capability("office.sheet.read", range, grace)).body.values, [["Opening"], ["Closing"]]);
+  const subject = { kind: "user", id: "grace" };
+  assert.equal((await first.capability("drive.access.revoke", { id, subject }, hedy)).status, 200);
+  const revoked = await second.capability("office.sheet.read", range, grace);
+  assert.ok([403, 404].includes(revoked.status), "a warm peer respects a revocation before serving another read");
+  assert.equal((await first.capability("drive.access.grant", { id, subject, role: "viewer" }, hedy)).status, 200);
   await first.server.close();
   assert.deepEqual((await second.capability("office.sheet.read", range, grace)).body.values, [["Opening"], ["Closing"]]);
+  const demoted = await second.capability("office.sheet.write", { id, cell: "A1", rows: [["Replaced"]] }, grace);
+  assert.ok([403, 404].includes(demoted.status), "the remaining machine cannot reuse a past editor grant");
   if (native) {
     assert.deepEqual(await native.sdk.database.getUnit(native.ctx, id), native.unit);
     assert.deepEqual(await native.sdk.database.getSheetBlock(native.ctx, id, native.blockID), native.block);
@@ -404,6 +472,22 @@ test("CL-13: a local SDK file alone stops cluster check and conversion and leave
   await assert.rejects(runCluster(args, env, terminal), /contains SDK data/);
   assert.equal(readNodeFile(data), undefined);
   assert.deepEqual(await sdk.files.get(FileId, ctx), file);
+});
+
+test("CL-13: a matching cluster id cannot authorize reuse of an earlier SQLite copy", async t => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const { app, data, olga } = await alone(t);
+  assert.equal((await app.capability("workspace.cluster.get", {}, olga)).status, 200);
+  await app.server.close();
+  const url = await pg.database();
+  await moveToPostgres({ directory: data, url });
+  // Simulate a source edit without changing the row count between two offline moves.
+  await app.database.accounts.putUser({ id: "olga", name: "Edited", email: "olga@example.com" }, Date.now(), true);
+  const config = readConfig({ WORKSPACE_DATA: data });
+  const checks = await checkTarget(config, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url });
+  assert.ok(checks.some(check => check.store === "database" && !check.ok && check.detail.includes("previous copy")));
+  assert.equal(readNodeFile(data), undefined);
 });
 
 test("on the command line, with the server stopped, the move is made at once; a server that runs is not moved under it", async (t) => {

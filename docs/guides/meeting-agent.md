@@ -39,6 +39,15 @@ In **Admin → Workspace Agent → Organization agents**, select the service acc
 
 To ask a question in the shared space, open **More options → Ask [agent name] about shared files**. The answer is private to you and links to the source files with quoted passages. Share a Drive file in that space and grant its service account read access before asking. The current members must also be able to open it. Removing a share takes effect on the next question and on an answer still being prepared.
 
+## Send your agent from reminders or incoming calls (dual-gated)
+
+When an administrator enables attending agents (`Admin › Apps › Meet`) **and** the organization has configured at least one AI model (`Admin › Apps › AI models`), two additional quick-delegate controls appear automatically:
+
+1. **Calendar meeting reminders:** the reminder attention card offers **Send [agent] to attend**, delegating your personal Workspace Agent straight into the linked meeting.
+2. **Incoming call ringing:** the incoming-call overlay (`Ringer`) offers **Send [agent] to attend** (`meet.call.answer.agent`), appointing your personal Workspace Agent into the incoming call and dismissing your personal ring across endpoints **without interrupting any other call you are already in**.
+
+If either the admin toggle is disabled or no AI model is configured, both controls stay hidden and `meet.call.answer.agent` fails closed (`forbidden` or `not_configured`). After the call ends, the agent delivers private notes to you and—when the meeting is bound to an active **Decision Goal**—records an `attending_agent_recap` finding on the Goal's Decision Advisor panel.
+
 ## Find the result after the meeting
 
 To let a task owner follow a meeting action back to the original words, open the finished minutes and select **Share meeting evidence**. Choose the employee, check their name and select **Share with**. This shares the whole recording, transcript and minutes. The task owner can then choose **Open where it came from** in Tasks and play the cited passage. To withdraw the direct viewer grants, return to the same control, choose the employee and select **Remove viewer access**.

@@ -37,8 +37,9 @@ for (const pack of ["google", "slack"]) {
     const progress = page.getByRole("progressbar", { name: "Loading page…" });
     await expect(search).toBeVisible();
     const before = await search.boundingBox();
-    if (pack === "google") await page.getByRole("button", { name: "Apps", exact: true }).click();
-    await page.getByRole("link", { name: "Calendar", exact: true }).click();
+    // Google launcher links open a new tab. Exercise a slow route in the existing tab here.
+    if (pack === "google") await page.evaluate(() => { location.hash = "/calendar"; });
+    else await page.getByRole("link", { name: "Calendar", exact: true }).click();
     try {
       await expect(progress).toBeVisible();
       await expect(search).toBeVisible();

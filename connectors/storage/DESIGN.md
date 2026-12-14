@@ -10,7 +10,7 @@ The [directory store](local.ts) stages uploads in the area's `.pending` folder. 
 
 Drive records the verified key in the same database transaction as the change to the file. It removes superseded bytes after that transaction commits. Its sweep checks old objects against the catalog before removing unreferenced ones.
 
-The offline storage move and cluster conversion share the same copy and readback verification. Both stream the SHA-256 of each source and destination, including keys already present after an interrupted transfer. A mismatch stops the move before the workspace switches stores.
+Offline storage moves, cluster conversion and backup use the same explicit [workspace area inventory](index.ts), including inactive applications and the SDK namespaces. Extend that inventory when introducing a persistent area. The external revocation journal stays independent of the backup. Both moves share the same copy and readback verification. Both stream the SHA-256 of each source and destination, including keys already present after an interrupted transfer. A mismatch stops the move before the workspace switches stores.
 
 ## Office files and sheet blocks
 

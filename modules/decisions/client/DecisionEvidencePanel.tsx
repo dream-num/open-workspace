@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   Check,
@@ -442,7 +443,11 @@ export function DecisionEvidencePanel({
         )}
 
         <div className="dc-card-meta">
-          <span>{t("decisions.evidence.attributedTo", { author: item.authorId })}</span>
+          {item.authorKind === "person" && item.authorId && item.authorId !== "restricted" ? (
+            <PersonChip id={item.authorId} size={18} />
+          ) : (
+            <span>{t("decisions.evidence.attributedTo", { author: item.authorId })}</span>
+          )}
           <span>{formatWhen(item.recordedAt, locale)}</span>
           {item.confirmedBy && (
             <span>{t("decisions.evidence.confirmedBy", { user: item.confirmedBy })}</span>

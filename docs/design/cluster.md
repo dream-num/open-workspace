@@ -1,6 +1,6 @@
 # Several machines: roles, joining, consistency and scale
 
-Status: design, accepted as the target on 2026-11-21 ([decision 0017](../decisions/0017-several-machines.md)). Nothing of it is built: today the workspace is one process on one machine. Answers ARC-01, DI-04, DOC-06, NFR-03, NFR-04, NFR-06 and NFR-08 of the [requirements](../requirements.md), and the deployment side of [decision 0016](../decisions/0016-heavy-work-optional-and-queued.md).
+Status: the [deployment profiles](#1-tiers) use the same modules. The [implementation and acceptance plan](../roadmap.md#deployment-qualification) separates current paths from the work to qualify them. See [decision 0017](../decisions/0017-several-machines.md). Answers ARC-01, DI-04, DOC-06, NFR-03, NFR-04, NFR-06 and NFR-08 of the [requirements](../requirements.md), and the deployment side of [decision 0016](../decisions/0016-heavy-work-optional-and-queued.md).
 
 The workspace runs on one machine or on many, from the same code and the same npm packages. On many, each machine runs one or more roles, a load balancer sits in front, and the machines share a PostgreSQL, an S3-compatible object store and a bus that speaks the Redis protocol, operator-provided Redis for new deployments ([decision 0101](../decisions/0101-chat-live-delivery.md)). A new machine joins with a token. The design follows what the Univer Server SDK does for collaboration on several nodes, and applies the same rules to the rest of the workspace.
 
@@ -8,12 +8,21 @@ The workspace runs on one machine or on many, from the same code and the same np
 
 | Tier | Machines | Stores | For |
 | --- | --- | --- | --- |
-| One machine | One process | SQLite or PostgreSQL, the data directory | A team, a trial, development. What exists today |
-| One machine with services | The workspace and the optional services of decision 0016 beside it | The same | A team that wants calls, recordings or local speech |
-| Cluster | Several machines, each with one or more roles, behind a load balancer | PostgreSQL with a standby, S3-compatible storage, Redis or compatible Valkey | One company, with no single point of failure. The first target |
-| Cells | Several clusters, each serving a set of organizations, with a global directory in front | One cluster's stores per cell | Many organizations, several regions. Designed here, built later |
+| Personal | One OWS process, embedded tasks | SQLite, local files by default, in-memory bus | A household, NAS or trial |
+| Team | One OWS process, embedded tasks | PostgreSQL 15+, local files or S3, in-memory bus | A company starting with Office or planning to add machines |
+| Cluster | One ingress, multiple role processes | Shared PostgreSQL, S3-compatible objects and a shared Redis bus | Separate resource budgets or rolling maintenance. Qualify failover separately |
 
-SQLite and the data directory serve one machine only. A cluster needs PostgreSQL, the object store and the bus, and refuses to start a second machine without them.
+These are deployment choices, not feature editions. Every profile can add optional services such as media or an external inference endpoint. A service without store access does not by itself require moving data. A second store-holding member does. A Redis endpoint is sufficient. Redis Cluster is optional. Cells remain a future design.
+
+**Ownership and recovery.** Route ordinary requests to available APIs, collaborative changes by document, buffered Chat writes by conversation and media by call. A worker claims durable work by lease. Bound queues independently of request processing. Commit business changes with their outbox, acknowledge after commit and fence stale owners. A shared notification can narrow the work but cannot grant access. Validate permission revisions on the primary and recheck delivery. Reserve capacity for interactive writes and media renewal before increasing conversion, indexing or inference parallelism.
+
+**Migration.** Stop all writers, verify an encrypted backup and prove a restore before cutover. Use one inventory of managed object areas for both copy paths, including inactive apps. Verify existing objects on retry. Keep SDK file keys under the Univer prefix. The external revocation journal and independent mail store have their own recovery procedures. A populated native Office store requires the SDK transfer hooks. Without them refuse before copying or changing the target. Move SQLite only into an empty PostgreSQL database. Even an earlier copy with the same installation ID can be stale. Keep that copy for recovery and retry into a fresh target. An installation already on PostgreSQL keeps its database and existing block format. After new writes restore bytes and records from the same point and replay revocations.
+
+**Current limits.** Keep one presenting API with the collaboration entry that checks temporary access until handoff and revocation are qualified. Multiple collaboration nodes require SDK entitlement. A peer that sees a slide has no authority to grant file access. One media pair puts all browser subscriptions on one edge. Voice handoff may buffer audio in the database. A queued request with a local model callback must still execute where the callback exists. Do not infer isolation or capacity from a role name alone.
+
+A joining member keeps the shared Redis addresses and S3 location in its node file. Credentials may rotate. Changing the location on just one member is refused at startup. A failed first installation releases its new roster entry so the operator can retry the same name.
+
+For embedded workers, event delivery and indexing each adapt new leases to the spare connections in the local API pool. A queue keeps one slot for progress under pressure. This is a local scheduling hint, not a reservation across processes. Budget dedicated workers and all API pools together on the primary.
 
 ## 2. One machine, one command
 

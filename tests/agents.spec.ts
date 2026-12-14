@@ -32,7 +32,7 @@ async function listTools(page: (cursor?: string) => Promise<{ tools: Tool[]; nex
 
 async function openConnect(page: Page) {
   await page.getByRole("button", { name: /^Account:/ }).click();
-  await page.getByRole("link", { name: "MCP / CLI settings", exact: true }).click();
+  await page.locator(".account-panel").getByRole("link", { name: "MCP / CLI settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "MCP / CLI settings", level: 1 })).toBeVisible();
 }
 

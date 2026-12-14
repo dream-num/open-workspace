@@ -67,7 +67,12 @@ export async function openProduct(page: Page, name: string) {
     }
   }
   await page.getByLabel("Apps").click();
-  await page.locator(".apps-card").getByRole("link", { name, exact: true }).click();
+  // Keep the fixture's page and its request hooks. The launcher popup itself is exercised in home.spec.ts.
+  const tile = page.locator(".apps-card").getByRole("link", { name, exact: true });
+  await expect(tile).toBeVisible();
+  const href = await tile.evaluate(link => (link as HTMLAnchorElement).href);
+  await page.keyboard.press("Escape");
+  await page.goto(href);
 }
 
 /** Runs a menu entry by its visible path, for example `menu(page, "Insert", "Chart", "Column chart")`. */

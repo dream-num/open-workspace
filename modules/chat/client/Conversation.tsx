@@ -1,5 +1,6 @@
 import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
+import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -9,11 +10,13 @@ import {
   openDecisionEvidencePicker,
   subscribeDecisionEvidencePicker,
 } from "@open-workspace/client-core/decision-evidence-menu";
+import { useDecisionIdentity } from "@open-workspace/client-core/decision-identity";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { ChatLoading } from "./ChatLoading";
 import { VisibleReceipts } from "./Receipts";
 import { liveChannel, useLiveEvents } from "@open-workspace/client-core/live";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
@@ -237,8 +240,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     subscribeDecisionEvidencePicker,
     hasDecisionEvidencePicker,
   );
-  const decisionsCoreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore);
-  const decisionsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const decisionIdentity = useDecisionIdentity({ type: ["chat", "conversation"].join("."), id });
+  const decisionsCoreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore) && decisionIdentity.mayShowDecisionButtons;
+  const decisionsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance) && decisionIdentity.mayShowDecisionButtons;
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
     if (!decisionsGovernanceEnabled) {
@@ -1144,7 +1148,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       <h1>{t("chat.cannotOpen")}</h1><p role="alert">{unavailable}</p><a href="#/chat">{t("chat.backHome")}</a>
     </section>;
   }
-  if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")} role="status">{loading ? t("chat.loading") : error}</section>;
+  if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")}>
+    {loading ? <ChatLoading/> : <p className="ch-empty" role="alert">{error}</p>}
+  </section>;
   const formatTime = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   const name = nameOf(view, me, t);
   const memberList = view.people;
@@ -1265,6 +1271,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         </Popover>
       </div>
     </header>
+    <div className="ch-attention" ref={attentionCardHost}/>
     <div className="ch-conversation-body">
       <div className="ch-main">
         {view.kind === "ephemeral" && view.ephemeral && (

@@ -1,4 +1,13 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import type {
+  ActiveGoalSummary,
+  DecisionIdentitySnapshot,
+  GoalAdvisorFinding,
+  GoalAdvisorFindingKind,
+  GoalAdvisorSeverity,
+  GoalInitiationMode,
+  GoalInitiationPolicy,
+} from "@open-workspace/core/decision-goals";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type {
   AgentDecisionMode,
@@ -560,5 +569,81 @@ export interface DecisionTraceExportPort {
 export const DECISION_TRACE_EXPORT_PORT = token<DecisionTraceExportPort>(
   "decisions.trace-export",
   "supplies structured decision traces with bitemporal evidence assertions, lineage, and E.2 option-version adoption labels for BP54 dataset export",
+  "on-use",
+);
+
+// ---------------------------------------------------------------------------
+// 6. GOAL_INITIATION_POLICY_PORT (ADR 0117 — Single authorization service)
+// ---------------------------------------------------------------------------
+
+export interface GoalInitiationPolicyPort {
+  /** Reads the workspace's configured goal-initiation policy (everyone vs scoped groups/departments/users). */
+  getPolicy(context: ExecutionContext): Promise<GoalInitiationPolicy>;
+  /** Updates the workspace's goal-initiation policy (requires organization/decision-rights administration privilege). */
+  setPolicy(
+    context: ExecutionContext,
+    input: {
+      mode: GoalInitiationMode;
+      groupIds?: string[];
+      departmentIds?: string[];
+      userIds?: string[];
+      expectedVersion?: number;
+    },
+  ): Promise<GoalInitiationPolicy>;
+  /** Evaluates whether the caller may initiate a new Decision Goal under the current live policy. */
+  canInitiateGoal(context: ExecutionContext): Promise<{ allowed: boolean; mode: GoalInitiationMode; reason?: string }>;
+}
+
+export const GOAL_INITIATION_POLICY_PORT = token<GoalInitiationPolicyPort>(
+  "authorization.goal-initiation-policy",
+  "evaluates and administers who may initiate Decision Goals (everyone, groups, departments, or individual users; ADR 0117)",
+  "on-use",
+);
+
+// ---------------------------------------------------------------------------
+// 7. DECISION_IDENTITY_PORT (ADR 0117 — Shared server-side Decision Identity)
+// ---------------------------------------------------------------------------
+
+export interface DecisionIdentityPort {
+  /** Returns the caller's live decision identity snapshot across all active goals. */
+  identityFor(context: ExecutionContext): Promise<DecisionIdentitySnapshot>;
+  /** Lists active goals bound to `resource` that the caller participates in. */
+  goalsForResource(context: ExecutionContext, resource: ResourceRef): Promise<ActiveGoalSummary[]>;
+  /** Records an asynchronous advisor finding (for example, an attending-agent meeting recap or consistency warning). */
+  recordAdvisorFinding(
+    context: ExecutionContext,
+    input: {
+      goalId: string;
+      kind: GoalAdvisorFindingKind;
+      severity: GoalAdvisorSeverity;
+      title: string;
+      summary: string;
+      anchors?: PinnedAnchor[];
+      sourcePath?: "rule" | "model" | "attending_agent";
+    },
+  ): Promise<GoalAdvisorFinding>;
+  /** Links an existing or newly created Decision ID into a Decision Goal. */
+  linkDecisionToGoal(context: ExecutionContext, goalId: string, decisionId: string): Promise<void>;
+  /**
+   * Notifies the goal watch & advisor layer that a workspace resource changed (for example, an
+   * approved quote sheet was unlocked/edited to a newer version), triggering post-decision watches.
+   */
+  onResourceChanged(
+    workspaceId: string,
+    resource: ResourceRef,
+    detail: {
+      revision?: string;
+      nativeRevision?: number;
+      versionNumber?: number;
+      actorId?: string;
+      eventType: string;
+      summary?: string;
+    },
+  ): Promise<void>;
+}
+
+export const DECISION_IDENTITY_PORT = token<DecisionIdentityPort>(
+  "decisions.identity-port",
+  "queries active Decision Goal identity, resource bindings, advisor findings, and post-decision watches across modules (ADR 0117)",
   "on-use",
 );

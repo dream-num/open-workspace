@@ -113,7 +113,7 @@ export interface ClusterView {
   features: string[];
   /** The SHA-256 of the authority's certificate, base64url: the last part of every token. */
   fingerprint: string;
-  /** What the cluster keeps its data in. Machines that share the stores can join only with PostgreSQL and an object store. */
+  /** What the cluster keeps its data in. Store roles require shared PostgreSQL, object storage and Redis. */
   stores: { database: string; objects: string; shared: boolean };
   createdAt: string;
   nodes: NodeView[];

@@ -10,7 +10,7 @@ import { startMediaAgent } from "@open-workspace/rtc-server/media-cluster";
 import { createBusNetwork } from "@open-workspace/server-core/bus";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
-import { accountsServer, PAGE } from "./testing.ts";
+import { accountsServer, clusterBus, PAGE } from "./testing.ts";
 
 async function controlAddress() {
   const server = createServer();
@@ -30,7 +30,7 @@ export async function mediaClusterServer(t: TestContext, settings: Record<string
   const env = {
     WORKSPACE_DATA: data, WORKSPACE_URL: PAGE, WORKSPACE_AUTH: "oidc",
     WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(),
-    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: s3.url, WORKSPACE_S3_BUCKET: "workspace",
+    WORKSPACE_BUS: await clusterBus(t), WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: s3.url, WORKSPACE_S3_BUCKET: "workspace",
     WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
   };
   const network = createBusNetwork();

@@ -679,4 +679,15 @@ test("passageAnchorHref produces canonical deep links for mailPart, transcriptSe
     { passageId: "p-doc", revision: "5" },
   );
   assert.equal(officeHref, "#/file/doc-1?passage=p-doc&revision=5&quote=85%25+discount&anchorKind=paragraph");
+
+  // Decision evidence anchors have no knowledge passageId; revision, nativeRevision, docVersion, and cell coordinates must be preserved.
+  const decisionCellHref = passageAnchorHref(
+    { workspace: "default", type: "drive.file", id: "quote-1" },
+    { kind: "cell", sheetId: "sheet-1", row: 4, column: 2, quote: { exact: "85% discount" } },
+    { revision: "collab:7", docVersion: 2, viewSnapshot: true },
+  );
+  assert.equal(
+    decisionCellHref,
+    "#/file/quote-1?revision=collab%3A7&nativeRevision=7&docVersion=2&viewSnapshot=1&quote=85%25+discount&anchorKind=cell&sheet=sheet-1&row=4&col=2",
+  );
 });

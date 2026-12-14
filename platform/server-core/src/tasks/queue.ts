@@ -34,6 +34,8 @@ export interface QueueDefinition {
   name: string;
   /** How many of its tasks one process runs at once. */
   concurrency: number;
+  /** A shared API may reduce new leases for this queue under database pressure. */
+  sharesDatabase?: boolean;
   /** Independent internal tasks can commit their successful leases together. */
   pageCompletions?: boolean;
   /** Limit how much of a workspace's share a background admission may occupy. */
@@ -197,6 +199,8 @@ export const TASKS = token<Tasks>("workspace.tasks", "tasks and their queues");
 
 export interface TaskOptions {
   repository: TaskRepository;
+  /** Only embedded workers share the interactive connection pool. */
+  databasePool?(): { max: number; open: number; idle: number; waiting: number } | undefined;
   localize?: LocalizationResolver;
   /**
    * The context a task runs in now, or `undefined` when its actor no longer belongs to the organization (or is
@@ -468,7 +472,15 @@ export function createTasks(options: TaskOptions): Tasks {
       const state = breaker(queue.name);
       if (state.restingUntil && state.restingUntil > now()) continue;
       if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
-      let free = queue.concurrency - (runningHere.get(queue.name) ?? 0);
+      const active = runningHere.get(queue.name) ?? 0;
+      let free = queue.concurrency - active;
+      const pool = queue.sharesDatabase && options.databasePool?.();
+      if (pool) {
+        // Keep half of the spare connections available to foreground requests. Count running work
+        // against the local limit, but always let one lease progress even under sustained load.
+        const spare = pool.waiting ? 0 : pool.max - pool.open + pool.idle;
+        free = Math.min(free, Math.max(1, Math.floor(spare / 2)) - active);
+      }
       if (queue.perMinute) {
         const recent = (started.get(queue.name) ?? []).filter((at) => at > now() - 60_000);
         started.set(queue.name, recent);

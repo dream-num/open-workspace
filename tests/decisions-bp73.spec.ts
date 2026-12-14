@@ -196,7 +196,7 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
   await visit(ada, `#/chat/c/${room.id}`);
   const msgArticle = ada.getByRole("log", { name: "Messages" }).locator(`[id="message-${sentMsg.id}"]`);
   await expect(msgArticle).toBeVisible();
-  await msgArticle.hover();
+  await msgArticle.locator("[data-message-content]").hover();
   await msgArticle.getByRole("button", { name: "More options" }).click();
   await msgArticle.getByTestId("chat-make-decision").click();
 

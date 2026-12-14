@@ -7,6 +7,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
 import { translateEntry } from "./translation-entry";
 import { buildDocParagraphEvidenceTarget } from "./evidence-anchor";
+import { resolvePinnedFileRevision } from "./historical-snapshot";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
@@ -293,6 +294,7 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
           const active = currentSession.activeParagraph();
           const account = await readAccountSession().catch(() => undefined);
           const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+          const pinnedRevision = await resolvePinnedFileRevision(file.id, String(contentRevision(file)));
           return openDecisionEvidencePicker(
             buildDocParagraphEvidenceTarget({
               workspace,
@@ -303,7 +305,7 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
               text: active?.text,
               prefix: active?.prefix,
               suffix: active?.suffix,
-              revision: String(contentRevision(file)),
+              revision: pinnedRevision,
             }),
           );
         },

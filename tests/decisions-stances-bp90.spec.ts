@@ -99,7 +99,7 @@ test("BP90: Chat Propose for decision, 4 stances on proposal only, Agree with co
   await expect(hedyProposal.getByTestId("decision-stance-bar")).toHaveCount(0);
 
   // Hedy marks proposalMsg via "Propose for decision…"
-  await hedyProposal.hover();
+  await hedyProposal.locator("[data-message-content]").hover();
   await hedyProposal.getByRole("button", { name: "More options" }).click();
   await hedyProposal.getByTestId("chat-propose-for-decision").click();
 

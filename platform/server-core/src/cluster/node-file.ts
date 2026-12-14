@@ -13,6 +13,8 @@ export interface NodeFile extends NodeIdentity {
   /** The cluster's address, where the machine joined. */
   url: string;
   environment: Record<string, string>;
+  /** Effective addresses on the first member, independent of its partial environment and credentials. */
+  locations?: { redis: string[]; s3?: { bucket: string; region: string; endpoint?: string; prefix?: string } };
   joinedAt: string;
 }
 

@@ -82,7 +82,7 @@ export function orderedReads(database: PostgresDatabase): NonNullable<ChatReposi
     const result = promise.then(() => {
       if (pending.get(workspace)?.reads === reads) pending.delete(workspace);
       const resources = [...readers.keys(), ...reads.map(({ entry }) => ({ shared: "conversation:" + entry.conversation }))];
-      if (publish.project && "projectedReads" in database.pool && database.pool.projectedReads) {
+      if (publish.project && (!("projectedReads" in database.pool) || database.pool.projectedReads)) {
         return scopedProjection(database, "chat", workspace, undefined, () => resources,
           (on, finish) => mark(on, workspace, reads, publish, { database, finish }), true);
       }

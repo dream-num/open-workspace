@@ -142,14 +142,17 @@ test.describe("U9: Slack interface pack", () => {
     await expect(morePopup.getByRole("link", { name: "Slides", exact: true })).toHaveCount(0);
 
     // Pin Decisions from `··· More`, verify it appears on the rail and persists across reload, then unpin via hover flyout.
-    await morePopup.locator('[data-rail-pin="decisions"]').click();
+    const layoutSaved = () => page.waitForResponse(response => response.url().endsWith("/capabilities/admin.appearance.update") && response.ok());
+    await Promise.all([layoutSaved(), morePopup.locator('[data-rail-pin="decisions"]').click()]);
     await expect(rail.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
     await page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true }).hover();
     await expect(page.getByTestId("rail-flyout-unpin-decisions")).toBeVisible();
-    await page.getByTestId("rail-flyout-unpin-decisions").click();
+    await Promise.all([layoutSaved(), page.getByTestId("rail-flyout-unpin-decisions").click()]);
+    await page.reload();
+    await expect(page.getByTestId("slack-rail")).toBeVisible();
     await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toHaveCount(0);
 
     // S1 Chat + flat message presentation (`chat.message: "flat"`)

@@ -615,12 +615,7 @@ export function createOfficeFormsPort(options: {
         throw new WorkspaceError("not_found", "Linked spreadsheet not found.");
       }
 
-      const runSheet = async (
-        api: Parameters<typeof openWorkbook>[0],
-        before: unknown,
-        revision: number,
-        useCollab: boolean,
-      ) => {
+      const runSheet = async (api: Parameters<typeof openWorkbook>[0], before: unknown) => {
         const workbook = openWorkbook(api, file.id, file.name, before);
         const allRows: (string | number | boolean | null)[][] = [input.headers, ...input.rows];
         const desired = input.sheetName ?? "Form Responses";
@@ -632,30 +627,27 @@ export function createOfficeFormsPort(options: {
           await writeRows(api, workbook, targetSheet.getSheetName(), "A1", allRows);
           return { rowCount: input.rows.length };
         };
-        if (useCollab && collaboration) {
+        if (collaboration) {
           const { result, mutations } = await recorded(api, applyWork);
-          const changes = ofUnit(mutations, file.id);
-          if (changes.length) {
-            await collaboration.submit(ownerCaller, file.id, changes, revision, { capability: "office.sheet.write", kind: file.kind });
-          }
-          return result;
+          return { result, changes: ofUnit(mutations, file.id) };
         }
         const result = await applyWork();
-        const savedSnap = keepResources(workbook.save(), before);
-        await saveSnapshot(ownerCaller, file, savedSnap, sheetPreview(workbook), revision, "office.sheet.write", ownerCtx);
-        return result;
+        return { result, savedSnap: keepResources(workbook.save(), before), preview: sheetPreview(workbook) };
       };
 
-      if (collaboration) {
-        return withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
-          const { snapshot: before, revision } = await collaboration.read(ownerCaller, file.id);
-          return runSheet(api, before, revision, true);
-        });
-      }
-      return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
-        const { snapshot: before, revision } = await documents.read(ownerCaller, file.id);
-        return runSheet(api, before, revision, false);
-      }));
+      const attempt = () => withUnitTurn(file.id, async open => {
+        const { snapshot, revision } = await (collaboration ?? documents).read(ownerCaller, file.id);
+        const edit = await open(license, { id: file.id, type: kinds.sheet }, api => runSheet(api, snapshot));
+        if (edit.changes) {
+          if (edit.changes.length) {
+            await collaboration!.submit(ownerCaller, file.id, edit.changes, revision, { capability: "office.sheet.write", kind: file.kind });
+          }
+        } else {
+          await saveSnapshot(ownerCaller, file, edit.savedSnap, edit.preview, revision, "office.sheet.write", ownerCtx);
+        }
+        return edit.result;
+      });
+      return collaboration ? attempt() : onLatest(attempt);
     },
   };
 }

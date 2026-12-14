@@ -16,6 +16,7 @@ import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
+import { EditorGoalSlot } from "../decision-identity";
 import { PanelButtons } from "../panels";
 import { provideSurface } from "../surface";
 import { composing, limited, limitedInput, NAME_LENGTH } from "../text";
@@ -895,7 +896,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
     // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
     toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={editable && loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
-    error={(actionError || (offered && !unsaved?.open && !lost) || (freshness && !lost)) && <>
+    error={<>
+      {!lost && <EditorGoalSlot fileId={file.id} fileName={file.name} fileKind={file.kind} canEdit={editable}/>}
       {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
       {freshness && !lost && <div className="editor-freshness" role="region" aria-label={t("workspace.sync.freshnessLabel")}>
         <span>

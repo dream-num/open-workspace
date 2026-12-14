@@ -15,6 +15,7 @@ import { contentDigest } from "@open-workspace/server-core/requests";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -92,6 +93,7 @@ import { officeReviewNotificationTexts } from "../review/notification-texts.ts";
 import { documentReviews, worktreeStalenessSettings } from "../review/service.ts";
 import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
 import { restoreSnapshotToMain } from "./restore.ts";
+import { versionSnapshotTools } from "./version-snapshot.ts";
 import { documentLocales } from "../locale/settings.ts";
 import { localeEvents, localeTools } from "../locale/tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readInputCell, readSheet, reshape, setInputCell, writeRows, type Cell, type Change, type Workbook } from "./sheets.ts";
@@ -154,7 +156,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, TEXT_TRANSLATOR, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings, quietMentions], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...DRIVE_APPROVALS_PORT, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, TEXT_TRANSLATOR, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings, quietMentions], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -839,6 +841,7 @@ export const office: ServerModule = {
     const preferences = configuration ? mentionPreferences(configuration) : [];
     const branding = brandingCapabilities({ configuration, events });
     const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, configuration, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
+    const snapshots = versionSnapshotTools({ documents, collaboration: main, driveApprovals: () => services.find(DRIVE_APPROVALS_PORT) });
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
     let staleTimer: NodeJS.Timeout | undefined;
     if (reviews && config.worker !== "off") {
@@ -856,7 +859,7 @@ export const office: ServerModule = {
     }
     return {
       // Protected parts need no headless editor: they read and submit through collaboration, outside the queue.
-      capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...preferences, ...branding, ...templates],
+      capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...preferences, ...branding, ...templates, ...snapshots],
       close: async () => { if (staleTimer) clearInterval(staleTimer); },
     };
   },

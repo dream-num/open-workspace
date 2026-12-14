@@ -1730,6 +1730,12 @@ export const chatStatements: ChatStatements = {
     const [row] = yield q("SELECT rule_json FROM chat_forward_rules WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && JSON.parse(String(row.rule_json)) as StoredForwardRule;
   },
+  *forwardingSources(workspace, conversations) {
+    if (!conversations.length) return [];
+    const rows = yield q(`SELECT DISTINCT conversation_id FROM chat_forward_rules
+      WHERE workspace_id = ? AND removed = 0 AND conversation_id IN (${list(conversations)})`, workspace, ...conversations);
+    return rows.map(row => String(row.conversation_id));
+  },
   *forwardingRules(workspace, conversation, after, limit) {
     const where = ["workspace_id = ?", "removed = 0", "id > ?"];
     const args: (string | number)[] = [workspace, after];

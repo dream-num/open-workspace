@@ -10,6 +10,7 @@ import {
 } from "@open-workspace/core/cluster";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { openBlobStores } from "@open-workspace/connector-storage";
 import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import { createNotices } from "@open-workspace/server-core/bus/notices";
@@ -19,7 +20,7 @@ import { balancerConfig, balancers, type Balancer } from "@open-workspace/server
 import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "@open-workspace/server-core/cluster/join";
 import { nodeFilePath, readNodeFile, writeNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
-import { readConfig, type Config } from "@open-workspace/server-core/config";
+import { readConfig, storeLocations, type Config } from "@open-workspace/server-core/config";
 import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
@@ -77,7 +78,7 @@ Options:
   --check                Verify connectivity to target stores without changing data`,
   init: `Usage: ows init --url <url> [--address <host:port>] [--name <name>]
 
-Initialize this machine as the first member of a cluster (requires shared PostgreSQL and S3 storage).`,
+Initialize this machine as the first member of a cluster (requires shared PostgreSQL, S3 storage and Redis).`,
   token: `Usage: ows token create --roles <roles> [--expires 1h] [--uses 1] [--note <text>]
        ows token list
        ows token revoke <id>
@@ -155,7 +156,7 @@ async function openCluster(config: Config, options: { bus?: boolean } = {}) {
   events.declare("workspace", clusterEvents);
   const cluster = createClusterService({
     repository: database.cluster, audit: database.work.audit, events, sealer: sealer(key), version, features: features(),
-    stores: { database: config.database, objects: config.storage.kind }, self: config.node?.node, handOver: handOver(config, key),
+    stores: { database: config.database, objects: config.storage.kind, bus: config.bus.kind }, self: config.node?.node, handOver: handOver(config, key),
     release: (node, at) => database.work.tasks.releaseHeld(`${node}/`, at), ...(notices ? { notices } : {}),
   });
   return {
@@ -405,7 +406,7 @@ async function runClusterInner(args: string[], env: NodeJS.ProcessEnv = process.
 
   const local = async <T>(work: (cluster: Awaited<ReturnType<typeof openCluster>>["cluster"], settings: Config) => Promise<T>) => {
     const settings = config();
-    const opened = await openCluster(settings);
+    const opened = await openCluster(settings, { bus: command === "init" });
     try { return await work(opened.cluster, settings); } finally { await opened.close(); }
   };
   if (command === "init") {
@@ -414,17 +415,19 @@ async function runClusterInner(args: string[], env: NodeJS.ProcessEnv = process.
     return await local(async (cluster, settings) => {
       if (settings.node) throw new Usage(`This machine is in cluster ${settings.node.cluster} already.`);
       if (!cluster.shared) {
-        throw new Usage("A cluster's machines share PostgreSQL and an S3-compatible object store: start this machine with WORKSPACE_DATABASE=postgres and WORKSPACE_STORAGE=s3 first. One machine needs no init.");
+        throw new Usage("A cluster requires PostgreSQL, S3-compatible storage and a shared Redis bus. Set WORKSPACE_DATABASE=postgres, WORKSPACE_STORAGE=s3 and WORKSPACE_BUS first. One machine needs no init.");
       }
+      // Do not issue the first membership if the selected bucket is unreachable.
+      const { stores } = openBlobStores(settings.storage, settings.data);
+      try { await stores.ping(); } finally { await stores.close(); }
       const url = values.url ?? settings.url;
       if (!url) throw new Usage("ows init --url <the address people open the workspace at> [--address HOST:PORT]");
       const keys = makeNodeKeys();
       const name = values.name ?? hostname();
-      const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address: address(values.address), publicKey: keys.publicKey }, operator().actor);
-      writeNodeFile(settings.data, {
+      const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address: address(values.address), publicKey: keys.publicKey }, operator().actor, first => writeNodeFile(settings.data, {
         cluster: first.cluster.id, node: first.node.id, name, roles: first.node.roles, address: first.node.address, certificate: first.node.certificate,
-        privateKey: keys.privateKey, authority: first.authority, control: [], url, environment: {}, joinedAt: new Date().toISOString(),
-      });
+        privateKey: keys.privateKey, authority: first.authority, control: [], url, environment: {}, locations: storeLocations(settings), joinedAt: new Date().toISOString(),
+      }));
       terminal.out(`Cluster ${first.cluster.id}, version ${first.cluster.version}; this machine is ${name} (${first.node.id}).`);
       terminal.out(`Its authority's fingerprint is ${first.cluster.fingerprint}. Make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with ows token create.`);
       return 0;

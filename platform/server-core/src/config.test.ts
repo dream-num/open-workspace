@@ -150,9 +150,20 @@ test("a machine that joined runs the roles it joined for, and only those", async
   const { writeNodeFile } = await import("./cluster/node-file.ts");
   const data = mkdtempSync(join(tmpdir(), "workspace-roles-"));
   try {
-    const node = (roles: string[]) => writeNodeFile(data, {
-      cluster: "c", node: "n", name: "m", roles: roles as never, address: "10.0.0.2:3011", certificate: "", privateKey: "", authority: "", control: [], url: "https://work.example.com", environment: {}, joinedAt: "",
+    const node = (roles: string[], environment: Record<string, string> = {}) => writeNodeFile(data, {
+      cluster: "c", node: "n", name: "m", roles: roles as never, address: "10.0.0.2:3011", certificate: "", privateKey: "", authority: "", control: ["10.0.0.1:3011"], url: "https://work.example.com", environment, joinedAt: "",
     });
+    node(["api"], {
+      WORKSPACE_BUS: "redis://one,redis://two", WORKSPACE_STORAGE: "s3",
+      WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_PREFIX: "prod",
+    });
+    const rotated = readConfig({ WORKSPACE_DATA: data, WORKSPACE_BUS: "redis://:changed@two,redis://one", WORKSPACE_S3_PREFIX: "/prod/" });
+    assert.equal(rotated.bus.kind, "redis");
+    assert.throws(() => readConfig({ WORKSPACE_DATA: data, WORKSPACE_BUS: "redis://:hidden@elsewhere" }),
+      (e: unknown) => e instanceof Error && e.message.includes("Redis") && !e.message.includes("hidden"));
+    for (const name of ["WORKSPACE_S3_PREFIX", "WORKSPACE_S3_BUCKET", "WORKSPACE_S3_REGION", "WORKSPACE_S3_ENDPOINT"]) {
+      assert.throws(() => readConfig({ WORKSPACE_DATA: data, [name]: "https://elsewhere.example" }), /S3 location/);
+    }
     node(["api", "worker"]);
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["api", "worker"]);
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "worker" }).roles, ["worker"]);

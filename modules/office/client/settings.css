@@ -89,6 +89,35 @@
   border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
   background: var(--ow-color-surface-container-low);
 }
+
+/* Read-only historical snapshot viewer (ADR 0117). */
+.office-historical-overlay {
+  position: absolute; inset: 0; z-index: 1200;
+  display: grid; grid-template-rows: auto 1fr;
+  background: var(--ow-color-surface);
+}
+.office-historical-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding-block: 10px; padding-inline: 16px;
+  background: var(--ow-color-surface-container-high);
+  border-block-end: 1px solid var(--ow-color-outline-variant);
+  color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-13);
+}
+.office-historical-info { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0; }
+.office-historical-title { font-weight: var(--ow-font-weight-medium); }
+.office-historical-meta { color: var(--ow-color-on-surface-variant); }
+.office-historical-stamps { display: flex; flex-wrap: wrap; gap: 6px; }
+.office-historical-stamp {
+  display: inline-flex; align-items: center; padding-block: 2px; padding-inline: 10px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-success-container);
+  color: var(--ow-color-on-success-container);
+  font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium);
+}
+.office-historical-actions { display: flex; align-items: center; gap: 8px; }
+.office-historical-canvas { position: relative; min-block-size: 0; inline-size: 100%; block-size: 100%; overflow: hidden; }
+.office-historical-loading { padding: 24px; color: var(--ow-color-on-surface-variant); }
 .office-review-facts ul { margin-block: 6px 0; padding-inline-start: 18px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-18); color: var(--ow-color-on-surface); }
 .office-review-rejected { text-decoration: line-through; color: var(--ow-color-on-surface-muted); }
 .office-review-decision {

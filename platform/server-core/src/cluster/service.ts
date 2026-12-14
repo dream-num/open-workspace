@@ -53,8 +53,8 @@ export interface ClusterOptions {
   /** What this machine runs: a machine that joins must run the same. */
   version: string;
   features: string[];
-  /** What the cluster keeps its data in. Only PostgreSQL and an object store can be shared by several machines. */
-  stores: { database: string; objects: string };
+  /** A store role needs a shared notification path as well as shared data. */
+  stores: ClusterStores;
   /** The settings the roles that share the stores are given, as the variables the server reads. */
   handOver(roles: ClusterRole[]): Record<string, string> | Promise<Record<string, string>>;
   /** Gives back to the queues what a machine held, for others to take: answers how many tasks. */
@@ -81,11 +81,23 @@ export interface Routes { api: Endpoint[]; collab: Endpoint[]; live?: Endpoint[]
 const iso = (at: number) => new Date(at).toISOString();
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && [...left].sort().every((value, at) => value === [...right].sort()[at]);
 
+interface ClusterStores {
+  database: string;
+  objects: string;
+  bus: "memory" | "redis";
+}
+
+export function sharedStores(stores: ClusterStores) {
+  return stores.database === "postgres" && stores.objects === "s3" && stores.bus === "redis";
+}
+
+const sharedStoreRequirement = "Store roles require PostgreSQL, S3-compatible storage and a shared Redis bus (WORKSPACE_BUS).";
+
 export function createClusterService(options: ClusterOptions) {
   const { repository, sealer } = options;
   const features = [...new Set(options.features)].sort();
   const now = async () => options.now ? await options.now() : await repository.now();
-  const shared = options.stores.database === "postgres" && options.stores.objects === "s3";
+  const shared = sharedStores(options.stores);
 
   /*
    * The roster's changes, told on the bus. A notice is a hint (design, section 5, rule 7): a reader that misses one
@@ -157,6 +169,13 @@ export function createClusterService(options: ClusterOptions) {
     usesLeft: token.usesLeft, uses: token.uses, ...(token.note ? { note: token.note } : {}),
     state: token.revokedAt !== undefined ? "revoked" : token.usesLeft <= 0 ? "used" : token.expiresAt <= at ? "expired" : "usable",
   });
+
+  /** Check the name while holding the roster lock, before spending a token or issuing a certificate. */
+  async function requireFreeName(store: ClusterRepository, name: string) {
+    if ((await store.nodes()).some(node => node.name === name && (node.state === "active" || node.state === "draining"))) {
+      throw new JoinRefused("name_taken", `A machine named ${name} is in the cluster already. Give this one another name, or remove that one first.`);
+    }
+  }
 
   /** A machine's certificate and its row in the roster, for a machine that joins and for the one `init` makes the first. */
   async function admit(store: ClusterRepository, claims: { name: string; roles: ClusterRole[]; address: string; version: string; features: string[]; publicKey: string }, at: number, token?: string) {
@@ -237,7 +256,7 @@ export function createClusterService(options: ClusterOptions) {
       const roles = [...new Set(input.roles)];
       if (!roles.length || roles.some((role) => !clusterRoles.includes(role))) throw new WorkspaceError("invalid_input", `Name the roles a machine may run with it: ${clusterRoles.join(", ")}.`);
       if (holdsStores(roles) && !shared) {
-        throw new WorkspaceError("precondition_failed", `The roles ${roles.filter((role) => holdsStores([role])).join(", ")} share the database and the object store, and this cluster keeps them on one machine (${options.stores.database}, ${options.stores.objects} storage). Move it to PostgreSQL and an S3-compatible store first; a token for media, recorder, speech, chat or llm works now.`);
+        throw new WorkspaceError("precondition_failed", sharedStoreRequirement);
       }
       const at = await now();
       const secret = randomBytes(32).toString("base64url");
@@ -310,13 +329,14 @@ export function createClusterService(options: ClusterOptions) {
         const more = mine.filter((feature) => !cluster.features.includes(feature));
         return refuse("features_mismatch", `The cluster's features differ from this machine's.${missing.length ? ` It lacks ${missing.join(", ")}.` : ""}${more.length ? ` It has ${more.join(", ")}, which the cluster does not.` : ""} Choose the same features, then join.`);
       }
-      if (holdsStores(roles) && !shared) return refuse("needs_shared_stores", `The roles ${roles.filter((role) => holdsStores([role])).join(", ")} share the database and the object store, and this cluster keeps them on one machine. Move it to PostgreSQL and an S3-compatible store first.`);
-      if ((await repository.nodes()).some((node) => node.name === name && (node.state === "active" || node.state === "draining"))) {
-        return refuse("name_taken", `A machine named ${name} is in the cluster already. Give this one another name, or remove that one first.`);
-      }
+      if (holdsStores(roles) && !shared) return refuse("needs_shared_stores", sharedStoreRequirement);
       const node = await repository.atomically(async (store) => {
-        if (!await store.spendToken(token.id, at)) throw new JoinRefused("token_used", "The token was used already; each is used once unless made for more. Make a new one.");
-        const admitted = await admit(store, { name, roles, address: claims.address, version: claims.version, features: mine, publicKey: claims.publicKey }, at, token.id);
+        await requireFreeName(store, name);
+        // A token can expire while waiting for a concurrent join on another API.
+        const admittedAt = options.now ? await options.now() : await store.now();
+        if (token.expiresAt <= admittedAt) throw new JoinRefused("token_expired", `The token expired at ${iso(token.expiresAt)}. Make a new one.`);
+        if (!await store.spendToken(token.id, admittedAt)) throw new JoinRefused("token_used", "The token was used already; each is used once unless made for more. Make a new one.");
+        const admitted = await admit(store, { name, roles, address: claims.address, version: claims.version, features: mine, publicKey: claims.publicKey }, admittedAt, token.id);
         await options.events?.publish(contextIn(workspace), "workspace.cluster.node.joined", { id: admitted.id, name, roles }, { subject: admitted.id });
         return admitted;
       }).catch(async (error: unknown) => {
@@ -334,13 +354,26 @@ export function createClusterService(options: ClusterOptions) {
     },
 
     /** The first machine of a cluster, which `init` registers with the stores it was started on: no token. */
-    async registerFirst(claims: { name: string; roles: ClusterRole[]; address: string; publicKey: string }, actor: Actor = SYSTEM_ACTOR) {
+    async registerFirst(claims: { name: string; roles: ClusterRole[]; address: string; publicKey: string }, actor: Actor = SYSTEM_ACTOR,
+      install?: (first: { cluster: ClusterRecord; node: NodeRecord; authority: string }) => void | Promise<void>) {
+      if (holdsStores(claims.roles) && !shared) throw new WorkspaceError("precondition_failed", sharedStoreRequirement);
       const cluster = await adopt();
       const at = await now();
-      const node = await repository.atomically((store) => admit(store, { ...claims, version: options.version, features }, at));
-      await audit(DEFAULT_WORKSPACE, JOIN, "done", { node: node.id, name: claims.name, roles: claims.roles }, actor, "cli");
+      const node = await repository.atomically(async store => {
+        await requireFreeName(store, claims.name);
+        return admit(store, { ...claims, version: options.version, features }, at);
+      });
+      const first = { cluster, node, authority: cluster.authority.certificate };
+      try {
+        await audit(DEFAULT_WORKSPACE, JOIN, "done", { node: node.id, name: claims.name, roles: claims.roles }, actor, "cli");
+        await install?.(first);
+      } catch (error) {
+        // Only this registration can be abandoned. Never reclaim another machine by its name.
+        await service.leave(node.id);
+        throw error;
+      }
       changed(node.id);
-      return { cluster, node, authority: cluster.authority.certificate };
+      return first;
     },
 
     /** A heartbeat with the machine's load. A machine that was removed is told so, and stops. */

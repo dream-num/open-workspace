@@ -77,6 +77,21 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
       expect.objectContaining({ title: p0Title }),
     ]);
 
+    // A persistent card must not intercept the launcher controls above it.
+    await hedy.getByRole("button", { name: "Apps", exact: true }).click();
+    await hedy.locator('button[data-panel-pin="calendar"]').click({ trial: true });
+    await hedy.keyboard.press("Escape");
+
+    // A notification must not cover the composer even while the person is editing.
+    const self = await call<{ id: string }>(hedy, "chat.conversation.self");
+    await visit(hedy, "#/chat/c/" + self.id);
+    await expect(hedy.locator(".ch-conversation").getByTestId("attention-card")).toBeVisible();
+    const composer = hedy.locator(".ch-composer").getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Still reachable");
+    await hedy.getByRole("button", { name: "Send message", exact: true }).click({ trial: true });
+    await composer.fill("");
+    await visit(hedy, "#/files");
+
     // Open Bell popover: P0 comes before P2, and To do / Done / Kind filters exist.
     await hedy.locator(".nt-bell > .popover-trigger").click();
     const list = hedy.getByRole("list", { name: "Notifications" });

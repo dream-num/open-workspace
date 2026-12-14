@@ -525,9 +525,11 @@ test("RT1: a projected commit filters paused recipients, rolls back the outbox a
   const context: import("@open-workspace/core/context").ExecutionContext = { workspace, actor: { id: "ada", kind: "person", name: "Ada" }, requestId: "ordered",
     role: "member", channel: "http", scopes: ["write"] };
   function api(db: PostgresDatabase) {
-    Object.assign(db.pool, { projectedWrites: true, projectedReads: true, projectionLanes: 1 });
+    // Exercise the standard PostgreSQL client's projection, with a single lane for the fencing case.
+    Object.assign(db.pool, { projectionLanes: 1 });
     const store = postgresChat(db);
     const outbox = postgresOutbox(db);
+    assert.ok(outbox.project);
     const events = createEvents({ outbox, tasks: createTasks({ repository: postgresTasks(db) }) });
     events.declare("chat", ["chat.message.created", "chat.notification.created", "chat.read.changed"].map(type => ({
       type, version: 1, description: "Projected event", data: { type: "object" },

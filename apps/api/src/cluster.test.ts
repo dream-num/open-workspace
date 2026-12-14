@@ -15,7 +15,7 @@ import { makeJoinRequest } from "@open-workspace/server-core/cluster/join";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
 import { version } from "./server.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, clusterBus, type Headers } from "./testing.ts";
 
 /*
  * The cluster through the composed server on both databases (N2): Admin's capabilities over HTTP and MCP, joining
@@ -55,7 +55,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     if (pg && !database) t.after(() => pg.stop());
     const stores: Record<string, string> = pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {};
     const objects: Record<string, string> = shared ? {
-      WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n2-${Date.now()}`,
+      WORKSPACE_BUS: await clusterBus(t), WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n2-${Date.now()}`,
       WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
     } : {};
     const app = await accountsServer(t, { WORKSPACE_MODULES: modules, WORKSPACE_TESTING: "1", ...stores, ...objects });
@@ -189,6 +189,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
       ["forbidden", "cluster_mismatch"], ["conflict", "features_mismatch"], ["conflict", "version_mismatch"], ["forbidden", "role_not_allowed"],
       ["forbidden", "token_used"], ["done", null],
     ]);
+    const pair = (await http<{ token: string }>("workspace.cluster.token.create", { roles: ["media"], uses: 2 })).token;
+    const attempts = await Promise.all([join(pair, ["media"], { name: "racing" }), join(pair, ["media"], { name: "racing" })]);
+    assert.deepEqual(attempts.map(reply => reply.status).sort(), [200, 409]);
+    assert.equal(attempts.find(reply => reply.status === 409)?.body.refusal, "name_taken");
+    assert.equal((await join(pair, ["media"], { name: "spare" })).status, 200, "refusal preserves the unused admission");
     // A token that ran out, and a machine in the middle that cannot learn the secret: the service's tests show both
     // (platform/server-core/src/cluster/service.test.ts); here the reasons above reach the machine over HTTP.
   });
@@ -223,6 +228,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const terminal = { out: (line: string) => output.push(line), err: (line: string) => output.push(line), fetch: fetchOf(first.app) };
     const firstAddress = `127.0.0.1:${await freePort()}`;
     const env = { WORKSPACE_DATA: first.app.data, WORKSPACE_URL: "http://127.0.0.1:4999", WORKSPACE_AUTH: "oidc", ...first.stores, ...first.objects };
+    await assert.rejects(runCluster(["init", "--address", firstAddress], { ...env, WORKSPACE_BUS: "memory" }, terminal), /Redis/);
+    assert.equal(readNodeFile(first.app.data), undefined);
     assert.equal(await runCluster(["init", "--address", firstAddress, "--name", "first"], env, terminal), 0);
     assert.match(output.join("\n"), new RegExp(`Cluster ${cluster.id}`));
     // Started again, it reads its node file: its control listener runs and its heartbeat keeps it in the roster. The
@@ -240,6 +247,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(joined.given.environment.WORKSPACE_S3_BUCKET, "workspace");
     assert.ok(joined.given.environment.WORKSPACE_SECRET_KEY);
     assert.ok(!("WORKSPACE_DATA" in joined.given.environment), "where it keeps its own files is its own");
+    await assert.rejects(accountsServer(t, { WORKSPACE_DATA: secondData, WORKSPACE_BUS: "memory", WORKSPACE_MODULES: MODULES }), /Redis/);
     const second = await accountsServer(t, { WORKSPACE_DATA: secondData, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" }, undefined, { bus: network.connect() });
     const roster = await first.view();
     assert.deepEqual(roster.nodes.map((node) => [node.name, node.state, node.reachable]), [["media-1", "active", true], ["first", "active", true], ["second", "active", true]]);

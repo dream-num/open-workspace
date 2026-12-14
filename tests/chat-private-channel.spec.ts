@@ -205,7 +205,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await expect(thread.getByText("Please use the west entrance.", { exact: true })).toHaveCount(0);
     await expect(thread.getByText("We will meet you there.", { exact: true })).toBeVisible();
     const native = thread.getByRole("article").filter({ hasText: "We will meet you there." });
-    await native.hover();
+    await native.locator("[data-message-content]").hover();
     await native.getByRole("button", { name: "Edit" }).click();
     await draft.fill("We will meet you at the gate.");
     await draft.press("Enter");
@@ -217,13 +217,13 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
       .filter((record: { actor: { kind: string }; operation?: { ending?: string } }) => record.actor.kind === "system" && record.operation?.ending === "sent").length;
     await expect.poll(() => delivered("edit")).toBe(1);
     await info.attach("Paired private thread", { body: await thread.screenshot(), contentType: "image/png" });
-    await updated.hover();
+    await updated.locator("[data-message-content]").hover();
     await updated.getByRole("button", { name: "More options" }).click();
     await updated.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await expect.poll(() => delivered("remove")).toBe(1);
     await thread.getByRole("link", { name: "Close thread" }).click();
     await expect(post.getByRole("link", { name: /1 reply/ })).toHaveCount(0);
-    await post.hover();
+    await post.locator("[data-message-content]").hover();
     await post.getByRole("button", { name: "More options" }).click();
     await post.getByRole("menuitem", { name: "Forward message", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /Forward/ });

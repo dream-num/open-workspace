@@ -47,10 +47,12 @@ test("dispatch reuses candidates only for one subscriber, workspace, type and pa
   let enabled = true;
   for (const name of ["first", "second"]) events.subscribe({
     name, types: ["notes.*"],
-    async select(workspace, type) {
+    async select(workspace, type, page) {
+      assert.ok(page.every(event => event.workspace === workspace && event.type === type));
+      assert.equal(page.length, enabled && workspace === "acme" && type === "notes.note.added" ? 2 : 1);
       selections.push(`${name}:${workspace}:${type}`);
       const current = enabled && name === "first" && workspace === "acme" && type === "notes.note.added";
-      return event => current && event.subject === "visible";
+      return async event => current && event.subject === "visible";
     },
     async handle(event) { handed.push(event.id); },
   });

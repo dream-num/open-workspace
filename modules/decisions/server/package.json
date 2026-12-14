@@ -16,7 +16,8 @@
     "./governance-repository": "./governance-repository.ts",
     "./time-service": "./time-service.ts",
     "./policy-repository": "./policy-repository.ts",
-    "./policy-service": "./policy-service.ts"
+    "./policy-service": "./policy-service.ts",
+    "./goal-repository": "./goal-repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

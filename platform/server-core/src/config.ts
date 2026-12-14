@@ -481,6 +481,39 @@ function localOcr(env: NodeJS.ProcessEnv): Config["localOcr"] {
   return { port: Number(value), region: env.WORKSPACE_OCR_REGION?.trim() || undefined };
 }
 
+/** The first member may take some of its settings from the deployment file or the
+ * environment. Record only the effective locations, without copying credentials. */
+export function storeLocations({ bus, storage }: Pick<Config, "bus" | "storage">): NonNullable<NodeFile["locations"]> {
+  const redis = bus.kind === "redis" ? bus.urls.map(value => {
+    const url = new URL(value);
+    return url.protocol + "//" + url.host + url.pathname;
+  }).sort() : [];
+  if (storage.kind !== "s3") return { redis };
+  const { bucket, region, endpoint, prefix } = storage.s3;
+  return { redis, s3: { bucket, region, endpoint, prefix } };
+}
+
+function verifyMemberStores(node: NodeFile, bus: BusSettings, storage: StorageSettings) {
+  const saved = node.environment;
+  // A join receives complete settings. An older first member stored only the CLI
+  // overrides. For those members check only the fields actually recorded.
+  const previous = node.locations ?? storeLocations({
+    bus: busOf(saved.WORKSPACE_BUS), storage: storageOf(saved, undefined),
+  });
+  const current = storeLocations({ bus, storage });
+  if (previous.redis.length && (previous.redis.length !== current.redis.length || previous.redis.some((address, i) => address !== current.redis[i]))) {
+    throw new Error("This member must use the Redis endpoints saved at join. Change the shared bus across the cluster before rejoining.");
+  }
+  if (!previous.s3) return;
+  const complete = node.locations || node.control.length;
+  if (!current.s3 || previous.s3.bucket !== current.s3.bucket
+    || ((complete || saved.WORKSPACE_S3_PREFIX) && previous.s3.prefix !== current.s3.prefix)
+    || ((complete || saved.WORKSPACE_S3_REGION) && previous.s3.region !== current.s3.region)
+    || ((complete || saved.WORKSPACE_S3_ENDPOINT) && previous.s3.endpoint !== current.s3.endpoint)) {
+    throw new Error("This member must use the S3 location saved at join. Move the shared store across the cluster before rejoining.");
+  }
+}
+
 export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   // A machine that joined a cluster was given its settings then; what the environment sets still wins.
   const node = readNodeFile(resolve(given.WORKSPACE_DATA ?? ".data"));
@@ -494,6 +527,9 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   };
   const chatWriterNode = (routing(chatWriterNodeSetting, env.WORKSPACE_CHAT_WRITER_NODE) as string | undefined)?.trim() || undefined;
   const chatWriters = routing(chatWritersSetting, env.WORKSPACE_CHAT_WRITERS) as number | undefined;
+  const storage = storageOf(env, deploymentFile);
+  const bus = busOf(env.WORKSPACE_BUS);
+  if (node) verifyMemberStores(node, bus, storage);
   const metrics = metricsOf(env.WORKSPACE_METRICS, env.WORKSPACE_METRICS_TOKEN);
   const server = serverLicense(env);
   const searchEngine = env.WORKSPACE_SEARCH_ENGINE?.trim() || "tantivy";
@@ -528,8 +564,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     databaseReplicaUrl: env.WORKSPACE_DATABASE_REPLICA_URL?.trim() || undefined,
     databasePool: Math.max(2, Number(env.WORKSPACE_DATABASE_POOL?.trim() || 10) || 10),
     databaseFailoverWait: Math.max(0, Number(env.WORKSPACE_DATABASE_FAILOVER_WAIT?.trim() || 60) || 0) * 1000,
-    storage: storageOf(env, deploymentFile),
-    bus: busOf(env.WORKSPACE_BUS),
+    storage, bus,
     liveRouter: env.WORKSPACE_LIVE_ROUTER?.trim() || undefined,
     liveDirect: routing(liveDirectSetting, env.WORKSPACE_LIVE_DIRECT) === true,
     chatBatchReads: routing(chatBatchReadsSetting, env.WORKSPACE_CHAT_BATCH_READS) === true,

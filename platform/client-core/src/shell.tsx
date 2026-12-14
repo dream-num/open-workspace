@@ -6,6 +6,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import type { ModalProps, PopoverProps } from "./overlays";
 export { PopoverPlacement, type PopoverPlacementOptions } from "./overlays/placement";
 import { isSuiteEnabled, sessionScope, useSession } from "./account";
+import { useDecisionIdentity } from "./decision-identity";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appIdentityName, appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
@@ -162,12 +163,74 @@ export function AppsLauncherButton({ current }: { current: string }) {
 }
 
 /**
+ * Calm, restrained top-bar indicator for the user's focused Decision Goal (ADR 0117).
+ * Completely invisible (`null`) whenever the user holds zero active Decision Goal roles.
+ */
+function DecisionGoalIndicator() {
+  const t = useT();
+  const { activeGoals, focusedGoal, setFocusedGoalId } = useDecisionIdentity();
+  if (!focusedGoal || activeGoals.length === 0) return null;
+  const roleLabel = t(`workspace.decisionGoal.role.${focusedGoal.myRole}`);
+  return (
+    <Popover
+      className="ow-goal-indicator"
+      label={t("workspace.decisionGoal.switchLabel")}
+      title={`${focusedGoal.title} · ${roleLabel}`}
+      icon={
+        <span
+          data-testid="shell-goal-indicator"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            maxWidth: "220px",
+            padding: "4px 10px",
+            borderRadius: "var(--ow-radius-pill)",
+            background: "var(--ow-color-surface-container-high)",
+            border: "1px solid var(--ow-color-outline-variant)",
+            fontSize: "var(--ow-font-size-12)",
+            color: "var(--ow-color-on-surface)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{focusedGoal.title}</span>
+          <span style={{ color: "var(--ow-color-on-surface-variant)", fontSize: "var(--ow-font-size-11)" }}>
+            · {roleLabel}
+          </span>
+        </span>
+      }
+      offset={8}
+    >
+      <div style={{ padding: "6px 10px", fontSize: "var(--ow-font-size-12)", color: "var(--ow-color-on-surface-variant)" }}>
+        {t("workspace.decisionGoal.activeHeading")}
+      </div>
+      {activeGoals.map((g) => (
+        <button
+          key={g.id}
+          type="button"
+          data-testid={`shell-goal-option-${g.id}`}
+          onClick={() => setFocusedGoalId(g.id)}
+          style={{ fontWeight: g.id === focusedGoal.id ? 600 : 400 }}
+        >
+          {g.title} ({t(`workspace.decisionGoal.role.${g.myRole}`)})
+        </button>
+      ))}
+      <a href={`#/decisions/goals/${encodeURIComponent(focusedGoal.id)}`} data-testid="shell-goal-open-dashboard">
+        {t("workspace.decisionGoal.openDashboard")}
+      </a>
+    </Popover>
+  );
+}
+
+/**
  * The apps behind the nine-dot button: the apps this person is offered and their organization's links, in the groups
  * the interface pack arranges them in (navigation.ts), each group a card of tiles. It closes when an app is chosen, on
  * Escape, and on a click anywhere else.
  */
 export function AppsLauncher({ current, help, beforeLauncher }: { current: string; beforeLauncher?: ReactNode; help?: { label: string; action: string; open(): void } }) {
-  return <><PanelButtons/><HeaderStatusWidgets/><HelpTrigger help={help}/>{beforeLauncher}<AppsLauncherButton current={current}/></>;
+  return <><DecisionGoalIndicator/><PanelButtons/><HeaderStatusWidgets/><HelpTrigger help={help}/>{beforeLauncher}<AppsLauncherButton current={current}/></>;
 }
 
 const LAUNCHER_COMMUNICATION = new Set(["mail", "meet", "chat", "calendar", "contacts", "groups"]);
@@ -274,9 +337,8 @@ export function useRailPinActions(offered: readonly LauncherEntry[]) {
     persistLocalLayout(packId, clean);
     if (signedIn) {
       void callCapability("admin.appearance.update", {
-        layout: clean
-          ? { pack: packId, pinnedApps: [...(clean.pinnedApps ?? [])], hiddenApps: [...(clean.hiddenApps ?? [])] }
-          : null,
+        // A null layout resets the server default, which can differ from the active pack.
+        layout: { pack: packId, pinnedApps: [...(clean?.pinnedApps ?? [])], hiddenApps: [...(clean?.hiddenApps ?? [])] },
       }).catch(() => {});
     }
   }, [packId, signedIn]);
@@ -406,17 +468,19 @@ function LauncherApps({ current }: { current: string }) {
   const brand = useBrand();
   const entries = useOfferedWorkspaceEntries();
   const packCapabilities = currentPack()?.capabilities;
+  const newTab = { target: "_blank", rel: "noopener noreferrer" };
+  const launch = packCapabilities?.launcherNewTab ? newTab : {};
   const compactLauncher = packCapabilities?.launcherStyle === "list";
   const pinnableRail = Boolean(packCapabilities?.pinnableRail);
   const rail = useRailPinActions(entries);
 
   const tile = (entry: LauncherEntry) => entry.app
-    ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
+    ? <a key={entry.id} href={appPath(entry.app)} {...launch} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
       <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 40}/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
-    : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
+    : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? launch : newTab)}>
       <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
     </a>;
 
@@ -532,7 +596,7 @@ function LauncherApps({ current }: { current: string }) {
               <span>{label}</span>
             </button>
             <div className="apps-panel-actions">
-              {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+              {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
                 <ExternalLink size={16}/>
               </a>}
               <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
@@ -584,7 +648,7 @@ function LauncherApps({ current }: { current: string }) {
             <span>{label}</span>
           </button>
           <div className="apps-panel-actions">
-            {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+            {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
               <ExternalLink size={16}/>
             </a>}
             <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}

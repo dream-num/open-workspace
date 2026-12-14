@@ -792,6 +792,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
     const formsPriority = mentionsForms(live.record.prompt) ? 1 : mentionsForms(previousPrompt) ? 2 : undefined;
+    // Bilingual priority boost for Decision Goals, Sharing, OA Approvals, Ontology, and Goal Reports (ADR 0117).
+    const decisionGoalPattern = /\b(?:decision\s+goals?|goal\s+reports?|briefing\s+site|evidence\s+chain|decision\s+chain|decision\s+advisor|post-decision|archive\s+goal|ontology|approval\s+workflow)\b|\u51b3\u7b56|\u76ee\u6807|\u6c47\u62a5|\u7b80\u62a5|\u8bc1\u636e\u94fe|\u590d\u76d8|\u5ba1\u6279|\u672c\u4f53/iu;
+    const decisionGoalPriority = decisionGoalPattern.test(live.record.prompt) ? 1 : decisionGoalPattern.test(previousPrompt) ? 2 : undefined;
     const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
     const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
     const searchChat = searching && /\b(?:chats?|messages?|threads?|conversations?)\b|\u804a\u5929|[\u5bf9\u5c0d][\u8bdd\u8a71]|\u6d88\u606f|\u8a0a\u606f/iu.test(live.record.prompt);
@@ -800,11 +803,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    let outside = live.setup || live.bounded || live.flowProposal || live.shared ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
-    const nodes = live.setup || live.bounded || live.flowProposal || live.shared || connector || sources
-      ? []
-      : await dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep);
-    if (nodes.length) outside = [...outside, ...nodes];
+    const localOnly = live.setup || live.bounded || live.flowProposal || live.shared;
+    const [connections, nodes] = await Promise.all([
+      localOnly ? [] : outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection")),
+      localOnly || connector || sources ? [] : dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep),
+    ]);
+    let outside = [...connections, ...nodes];
     const budget = Math.max(0, MAX_TOOLS - reserve);
     if (sources && outside.length > budget - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
@@ -833,6 +837,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
       if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
       if (crowded && formsPriority && entry.module === "forms") return formsPriority;
+      if (crowded && decisionGoalPriority && /^(?:decisions\.goal\.|decisions\.identity\.me$|decisions\.decision\.(?:get|list)$|approvals\.(?:template\.list|request\.(?:get|list|create))$|knowledge\.(?:ontology|search|entity\.))/.test(entry.id)) return decisionGoalPriority;
       if (crowded && ((entry.id === "drive.file.search" && searchFiles) || (entry.id === "chat.message.search" && searchChat))) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
@@ -842,8 +847,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && /^(?:drive\.file\.(?:access\.check|part\.fromimage|sent\.list)$|(?:mail|meet)\.upload\.prepare$|meet\.file\.list$|office\.part\.)/.test(entry.id)) return 4;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
-      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, Decisions, decision-rights delegations & guidance, cross-system stage/outcome/trace/external-ref/driver telemetry, forward-only evidence extraction, external calendar coexistence setup, mail anchor resolution, personal learning & AI disclosure settings, bitemporal knowledge management, attention-kind catalog, mention management and secondary comment actions wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
-      if (crowded && /^(?:admin\.(?:import|export\.personal|interface|appearance)\.|authorization\.decisionRights\.|automation\.(?:outcomes|stages|trace|externalRef|driver)\.|calendar\.(?:ics\.import$|provider\.|externalAccount\.|external\.write$)|copilot\.(?:decisions\.route$|wake\.(?:get|set)$)|decisions\.|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.|extraction\.)|mail\.anchor\.resolve$|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$|office\.(?:mention\.(?:create|list|preference\.(?:get|set))|comment\.(?:edit|delete|reaction\.set|translate))$)/.test(entry.id)) return 4;
+      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, Decisions, decision-rights/goal-policy delegations & guidance, cross-system stage/outcome/trace/external-ref/driver telemetry, forward-only evidence extraction, external calendar coexistence setup, mail anchor resolution, personal learning & AI disclosure settings, bitemporal knowledge management, specialized office snapshot/compose tools, incoming-call agent answer, attention-kind catalog, mention management and secondary comment actions wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
+      if (crowded && /^(?:admin\.(?:import|export\.personal|interface|appearance)\.|authorization\.(?:decisionRights|goal)\.|automation\.(?:outcomes|stages|trace|externalRef|driver)\.|calendar\.(?:ics\.import$|provider\.|externalAccount\.|external\.write$)|copilot\.(?:decisions\.route$|wake\.(?:get|set)$)|decisions\.|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.|extraction\.)|mail\.anchor\.resolve$|meet\.call\.answer\.agent$|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$|office\.(?:version\.(?:current|snapshot)|slide\.compose|mention\.(?:create|list|preference\.(?:get|set))|comment\.(?:edit|delete|reaction\.set|translate))$)/.test(entry.id)) return 4;
       return 3;
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
@@ -1797,11 +1802,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
-      const profile = await profiles.inEffect(context);
-      // The time the prompt is read in, fixed now and kept with the run (G8).
-      const timing = await timeOf(input, prompt, context, target);
-      // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
-      const chosen = bounded || connectorMention || identity || sources ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
+      // Resolve independent inputs for this turn under the same caller. No model selection
+      // or tool authorization is reused across turns.
+      const [profile, timing, chosen] = await Promise.all([
+        profiles.inEffect(context),
+        timeOf(input, prompt, context, target),
+        bounded || connectorMention || identity || sources ? undefined : options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined),
+      ]);
       const used = chosen?.used.length ? { skills: chosen.used } : {};
       const preferences = profile.items.instructions;
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text

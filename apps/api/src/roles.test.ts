@@ -15,7 +15,7 @@ import { createBusNetwork } from "@open-workspace/server-core/bus";
 import { readConfig } from "@open-workspace/server-core/config";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
 import { startGatewayProcess } from "./gateway.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, clusterBus, PAGE, type Headers } from "./testing.ts";
 
 /*
  * Roles as processes (N5; docs/design/cluster.md, sections 3, 9 and 10), through the composed server:
@@ -101,7 +101,7 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
   const pg = await testPostgres();
   const stores = {
     WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(),
-    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n5-${Date.now()}`,
+    WORKSPACE_BUS: await clusterBus(t), WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n5-${Date.now()}`,
     WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
   };
   const directory = (name: string) => {

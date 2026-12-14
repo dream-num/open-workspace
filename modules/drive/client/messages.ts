@@ -508,6 +508,7 @@ export default {
   "drive.approvals.requestedBy": "Requested by {who}",
   "drive.approvals.decidedBy": "Decided by {who}",
   "drive.approvals.versionHistory": "Version history",
+  "drive.approvals.viewVersion": "View version",
   "drive.teamDrives.governance.title": "Organization governance & approvals",
   "drive.teamDrives.governance.ownerDepartment": "Owning department",
   "drive.teamDrives.governance.ownerDeptNone": "None (organization-wide)",

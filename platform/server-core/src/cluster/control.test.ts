@@ -36,7 +36,7 @@ async function cluster(t: test.TestContext, options: { notices?: Notices } = {})
   const repository = memoryCluster();
   const service = createClusterService({
     repository, audit: memoryAudit(), sealer: sealer(randomBytes(32)), version: "1.0.0", features: FEATURES,
-    stores: { database: "postgres", objects: "s3" }, handOver: () => ({ WORKSPACE_DATABASE: "postgres" }), ...options,
+    stores: { database: "postgres", objects: "s3", bus: "redis" }, handOver: () => ({ WORKSPACE_DATABASE: "postgres" }), ...options,
   });
   // The first machine, as `init` makes it: it holds the stores and runs the control listener.
   const keys = makeNodeKeys();

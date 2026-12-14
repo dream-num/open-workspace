@@ -155,7 +155,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   const sent = await call<Message>(ada, "chat.message.send", { conversation: own.id, text, files: [file] });
   await visit(ada, `#/chat/c/${encodeURIComponent(own.id)}?message=${encodeURIComponent(sent.id)}`);
   const source = message(timeline(ada), text);
-  await source.hover();
+  await source.locator("[data-message-content]").hover();
   await source.getByRole("button", { name: "More options" }).click();
   const forwardAction = source.getByRole("menuitem", { name: "Forward message", exact: true });
   await expect(forwardAction).toBeVisible();
@@ -190,7 +190,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   await expect(received).toContainText("Forwarded from");
   await expect(received.getByRole("link", { name: "Open original message" })).toHaveCount(0);
   const attribution = await received.locator(".ch-forward-origin").innerText();
-  await received.hover();
+  await received.locator("[data-message-content]").hover();
   await received.getByRole("button", { name: "More options" }).click();
   await received.getByRole("menuitem", { name: "Forward message", exact: true }).click();
   const again = grace.getByRole("dialog", { name: "Forward message", exact: true });

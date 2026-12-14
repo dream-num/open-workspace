@@ -30,8 +30,8 @@ export interface Subscriber {
   types: string[];
   /** Whether it wants this event after all, asked before a delivery is made: a flow's starters, say. Default: yes. */
   wants?(event: EventEnvelope): boolean | Promise<boolean>;
-  /** Optional prefilter for one workspace and event type in one dispatch. Delivery must still check current access. */
-  select?(workspace: string, type: string): Promise<(event: EventEnvelope) => boolean>;
+  /** Candidates from this workspace and type in one dispatch only. Delivery still checks current access. */
+  select?(workspace: string, type: string, page: readonly EventEnvelope[]): Promise<(event: EventEnvelope) => boolean | Promise<boolean>>;
   handle(event: EventEnvelope): Promise<void>;
 }
 
@@ -296,7 +296,7 @@ export function createEvents(options: {
     })();
   });
 
-  tasks.defineQueue({ name: "events", concurrency: 8, pageCompletions: true, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: 4 });
+  tasks.defineQueue({ name: "events", concurrency: 8, sharesDatabase: true, pageCompletions: true, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: 4 });
   tasks.define({
     kind: DELIVERY, queue: "events", maxAttempts: 8,
     description: "Hands one event to one subscriber.",
@@ -468,21 +468,29 @@ export function createEvents(options: {
       // A subscriber whose module the event's organization turned off is not handed it.
       const off = new Map<string, Promise<ReadonlySet<string>>>();
       const offIn = (workspace: string) => off.get(workspace) ?? off.set(workspace, options.modulesOff?.(workspace) ?? Promise.resolve(new Set<string>())).get(workspace)!;
-      const filters = new Map<Subscriber, Map<string, (event: EventEnvelope) => boolean>>();
+      const pageKey = (event: EventEnvelope) => JSON.stringify([event.workspace, event.type]);
+      const pages = new Map<string, EventEnvelope[]>();
+      for (const event of events) {
+        const key = pageKey(event);
+        const page = pages.get(key);
+        if (page) page.push(event);
+        else pages.set(key, [event]);
+      }
+      const filters = new Map<Subscriber, Map<string, (event: EventEnvelope) => boolean | Promise<boolean>>>();
       for (const event of events) {
         const disabled = await offIn(event.workspace);
+        const key = pageKey(event);
         for (const subscriber of subscribers.values()) {
           if (!wants(subscriber, event.type) || disabled.has(subscriber.name.split(".")[0])) continue;
           if (subscriber.select) {
             let workspaces = filters.get(subscriber);
             if (!workspaces) filters.set(subscriber, workspaces = new Map());
-            const key = JSON.stringify([event.workspace, event.type]);
             let selected = workspaces.get(key);
             if (!selected) {
-              selected = await subscriber.select(event.workspace, event.type);
+              selected = await subscriber.select(event.workspace, event.type, pages.get(key)!);
               workspaces.set(key, selected);
             }
-            if (!selected(event)) continue;
+            if (!await selected(event)) continue;
           }
           if (await subscriber.wants?.(event) ?? true) deliveries.push({ event, subscriber: subscriber.name });
         }

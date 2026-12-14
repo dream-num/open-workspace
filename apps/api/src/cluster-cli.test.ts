@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { runCluster, Usage } from "./cluster-cli.ts";
 
 function captureTerminal() {
@@ -21,7 +22,7 @@ function captureTerminal() {
 
 test("cluster CLI subcommands handle --help and -h without mutating state or touching the database", async (t) => {
   const data = mkdtempSync(join(tmpdir(), "cluster-cli-help-"));
-  t.after(() => rmSync(data, { recursive: true, force: true }));
+  t.after(() => removeTestDirectory(data));
   const env = { WORKSPACE_DATA: data };
 
   const cases = [
@@ -55,7 +56,7 @@ test("cluster CLI subcommands handle --help and -h without mutating state or tou
 
 test("cluster CLI maps unknown parseArgs options to Usage and supports cluster status alias", async (t) => {
   const data = mkdtempSync(join(tmpdir(), "cluster-cli-status-"));
-  t.after(() => rmSync(data, { recursive: true, force: true }));
+  t.after(() => removeTestDirectory(data));
   const env = { WORKSPACE_DATA: data };
 
   await assert.rejects(() => runCluster(["init", "--bogus-flag"], env, captureTerminal().terminal), Usage);

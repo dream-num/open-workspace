@@ -4,7 +4,24 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readConfig } from "@open-workspace/server-core/config";
 import type { BlobFacts, BlobStorage } from "@open-workspace/server-core/storage";
-import { localBlobStores, openBlobStores, s3BlobStores } from "./index.ts";
+import { localBlobStores, objectAreas, openBlobStores, type OpenedStores } from "./index.ts";
+
+/** Copy the same object namespaces on both paths, including the SDK's separate prefix. */
+export async function* moveLocalAreas(directory: string, destination: OpenedStores) {
+  const areas = objectAreas(destination);
+  const source = localBlobStores(directory);
+  try {
+    await destination.stores.ping();
+    for (const [name, target] of Object.entries(areas)) {
+      // SQLite and existing PG installations keep their sheet blocks in their database.
+      if (name === "univer-blocks") continue;
+      const area = name === "univer-files" ? "files" : name;
+      yield { area, ...await moveBytes(area, source.area(area), target) };
+    }
+  } finally {
+    await source.close();
+  }
+}
 
 const legacyDriveUpload = /^[A-Za-z0-9_-]{1,80}\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
 
@@ -60,20 +77,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const config = readConfig();
     if (config.storage.kind !== "s3") throw new Error("Set WORKSPACE_STORAGE=s3 and configure the destination bucket.");
     if (!(await stat(config.data)).isDirectory()) throw new Error("WORKSPACE_DATA must name the source data directory.");
-    const source = localBlobStores(config.data);
-    const { stores, objects } = openBlobStores(config.storage, config.data);
-    if (!objects) throw new Error("The configured store must be S3.");
-    // Converted files and files retained by the SDK use the SDK's own key prefix.
-    const sdk = s3BlobStores({ ...objects, prefix: [objects.prefix, "univer"].filter(Boolean).join("/") });
-
+    const opened = openBlobStores(config.storage, config.data);
     try {
-      await stores.ping();
-      for (const [area, target] of [["blobs", stores], ["agent-voice", stores], ["chat-voice", stores], ["files", sdk]] as const) {
-        const { copied, kept, bytes } = await moveBytes(area, source.area(area), target.area(area));
+      for await (const { area, copied, kept, bytes } of moveLocalAreas(config.data, opened)) {
         console.log(`${area} verified: ${copied} copied (${bytes} bytes), ${kept} already present.`);
       }
     } finally {
-      await stores.close();
+      await opened.stores.close();
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

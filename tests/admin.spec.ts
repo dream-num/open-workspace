@@ -116,10 +116,10 @@ const setting = (page: Page, name: string) => page.locator(".ad-setting").filter
 const change = (key: string, value: unknown, expectedVersion: number) =>
   fetch(`${SERVER}/workspace-api/capabilities/admin.setting.change`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, value, expectedVersion }) });
 
-test("an administrator finds every module's settings and changes the organization's, and a stale save is refused", async ({ page }) => {
-  await page.goto("/");
-  await page.getByLabel("Apps").click();
-  await page.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click();
+test("an administrator finds every module's settings and changes the organization's, and a stale save is refused", async ({ page: drive }) => {
+  await drive.goto("/");
+  await drive.getByLabel("Apps").click();
+  const [page] = await Promise.all([drive.waitForEvent("popup"), drive.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click()]);
   await expect(page.getByRole("heading", { name: "Welcome to the Admin console" })).toBeVisible();
   // The files module declared its setting; Admin lists it under Drive without having been told.
   await openAdminPage(page, "Apps", "Files & documents", "Drive");

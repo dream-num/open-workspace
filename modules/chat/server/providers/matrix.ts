@@ -3,7 +3,7 @@ import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-time
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { answerKeptReasons, chatTaskStates, WAVEFORM_BARS, WAVEFORM_MAX, type SharedRole } from "@open-workspace/chat-contracts";
 import { isMentionRef } from "@open-workspace/core/mention";
-import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderState, type ProviderVoice } from "../provider.ts";
+import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderState, type ProviderVoice, type RedactionDecision } from "../provider.ts";
 
 /*
  * The Matrix provider (decisions 0006 and 0039): an organization's conversations carried by a homeserver of its own,
@@ -107,6 +107,22 @@ function sharedProof(key: string, workspace: string, room: string, sender: strin
 }
 
 interface Session { userId: string; url: string; accessToken: string; http: { authedRequest<T>(method: string, path: string, query?: Record<string, string>, body?: unknown, options?: { prefix?: string; abortSignal?: AbortSignal }): Promise<T> } }
+// A homeserver can drop custom redaction fields. Only the workspace service's own
+// fixed reasons describe an authorized decision, never text from another sender.
+function removalReason({ by, kind, mode }: RedactionDecision) {
+  return `Open Workspace (${by}, ${kind}, ${mode})`;
+}
+
+const removalDecisions: RedactionDecision[] = [
+  { by: "author", kind: "recall", mode: "recall" },
+  { by: "author", kind: "remove", mode: "recall" },
+  { by: "author", kind: "remove", mode: "remove" },
+  { by: "manager", kind: "remove", mode: "recall" },
+  { by: "manager", kind: "remove", mode: "remove" },
+  { by: "administrator", kind: "remove", mode: "recall" },
+  { by: "administrator", kind: "remove", mode: "remove" },
+];
+
 interface MatrixEventJson { event_id: string; type: string; sender: string; room_id?: string; origin_server_ts: number; content: Record<string, unknown>; redacts?: string; state_key?: string }
 
 const errcodeOf = (error: unknown) => (error as { errcode?: string })?.errcode;
@@ -292,7 +308,10 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const relates = event.content["m.relates_to"] as { rel_type?: string; event_id?: string; key?: string; is_falling_back?: boolean; "m.in_reply_to"?: { event_id?: unknown } } | undefined;
     if (event.type === "m.room.redaction") {
       const target = event.redacts ?? (event.content.redacts as string | undefined);
-      return target ? { ...base, type: "redaction", target } : undefined;
+      if (!target) return undefined;
+      const decision = removalDecisions.find(entry => removalReason(entry) === event.content.reason);
+      if (decision && await isService(workspace, event.sender)) return { ...base, type: "redaction", target, decision };
+      return { ...base, type: "redaction", target };
     }
     if (event.type === "m.reaction") {
       return relates?.rel_type === "m.annotation" && relates.event_id && relates.key ? { ...base, type: "reaction", target: relates.event_id, emoji: relates.key } : undefined;
@@ -517,7 +536,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       });
       return { eventId: answer.event_id, at };
     },
-    async redact(workspace, roomId, target, reason, authorize) {
+    async redact(workspace, roomId, target, reason, authorize, decision) {
+      if (decision) reason = removalReason(decision);
       // The service account removes what the workspace decided may be removed: an author's own, or a manager's choice.
       await call(workspace, service(workspace), "PUT", `${room(roomId)}/redact/${encodeURIComponent(target)}/${encodeURIComponent(`r-${target}`)}`, reason ? { reason } : {}, undefined, { authorize })
         .catch((error: unknown) => { if (statusOf(error) !== 404 || errcodeOf(error) !== "M_NOT_FOUND") throw error; });

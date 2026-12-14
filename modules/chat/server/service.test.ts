@@ -39,30 +39,32 @@ async function space(setup: ReturnType<typeof chatFor>, people: string[], extra:
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
 
-test("CHAT-114: a built-in echo arriving before the remove response preserves the author's recall", async t => {
-  const setup = chatFor(homeserver.url, { "chat.messageTakeBack": "recall" }, {
-    provider: repository => builtinChatProvider({ repository, blobs: memoryBlobStores().area("chat-voice") }),
+for (const backend of ["builtin", "matrix"]) {
+  test(`CHAT-114: a ${backend} echo arriving before the remove response preserves the author's recall`, async t => {
+    const setup = chatFor(homeserver.url, { "chat.messageTakeBack": "recall" }, backend === "matrix" ? {} : {
+      provider: repository => builtinChatProvider({ repository, blobs: memoryBlobStores().area("chat-voice") }),
+    });
+    const { id: conversation } = await space(setup, ["grace"]);
+    const sent = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Draft" }, as("ada"));
+    const ref = { conversation, message: sent.id };
+    await setup.consumer.round("acme");
+    const redact = setup.provider.redact.bind(setup.provider);
+    t.mock.method(setup.provider, "redact", async (...args: Parameters<typeof redact>) => {
+      await redact(...args);
+      assert.equal(await setup.consumer.round("acme"), 1);
+    });
+    const result = await setup.call<{ mode: string }>("chat.message.remove", ref, as("ada"));
+    assert.equal(result.mode, "recall");
+    for (const who of ["ada", "grace"]) {
+      const message = await setup.call<ChatMessage>("chat.message.get", ref, as(who));
+      assert.equal(message.removed?.kind, "recall");
+      assert.equal(message.removed?.by, "author");
+      assert.equal(message.removed?.mode, "recall");
+      assert.equal(message.text, "");
+    }
+    assert.equal(setup.of("chat.message.removed").length, 1);
   });
-  const { id: conversation } = await space(setup, ["grace"]);
-  const sent = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Draft" }, as("ada"));
-  const ref = { conversation, message: sent.id };
-  await setup.consumer.round("acme");
-  const redact = setup.provider.redact.bind(setup.provider);
-  t.mock.method(setup.provider, "redact", async (...args: Parameters<typeof redact>) => {
-    await redact(...args);
-    assert.equal(await setup.consumer.round("acme"), 1);
-  });
-  const result = await setup.call<{ mode: string }>("chat.message.remove", ref, as("ada"));
-  assert.equal(result.mode, "recall");
-  for (const who of ["ada", "grace"]) {
-    const message = await setup.call<ChatMessage>("chat.message.get", ref, as(who));
-    assert.equal(message.removed?.kind, "recall");
-    assert.equal(message.removed?.by, "author");
-    assert.equal(message.removed?.mode, "recall");
-    assert.equal(message.text, "");
-  }
-  assert.equal(setup.of("chat.message.removed").length, 1);
-});
+}
 
 test("CHAT-015: switching API processes cannot bypass the sender's rolling limit", async () => {
   let now = 0;

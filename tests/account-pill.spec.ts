@@ -64,6 +64,9 @@ test("first-time setup counts remaining steps and gives the other shortcuts its 
     expect(edit!.y).toBe(settings!.y);
     expect(Math.abs(edit!.width - settings!.width)).toBeLessThan(1);
     expect(edit!.height).toBeLessThanOrEqual(44);
+    const themes = member.locator(".account-appearance-theme button");
+    await expect(themes).toHaveCount(3);
+    expect(await themes.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().top)).size)).toBe(1);
   } finally {
     await closeAccounts(accounts);
   }
@@ -188,11 +191,12 @@ test("signed-in account pill, hover tooltip and account panel show organization,
   }
 });
 
-test("the Meet date strip leaves the first launcher row clickable", async ({ page }) => {
+test("the Meet date strip leaves the first launcher row clickable", async ({ page }, info) => {
   await page.setViewportSize({ width: 1256, height: 800 });
   await page.goto("/?pack=google#/meet");
   await expect(page.locator(".mh-day-head")).toBeVisible();
   await page.getByRole("button", { name: "Apps", exact: true }).click();
   const first = page.locator(".apps-card a").first();
   await first.click({ trial: true, position: { x: 8, y: 8 } });
+  await info.attach("Meet launcher", { body: await page.screenshot(), contentType: "image/png" });
 });

@@ -72,6 +72,8 @@ test("one person reads captions with the speakers' names, the other sees none, a
   await live(ada);
 
   // Nobody reads captions: the call is not heard, and no speech engine was sent anything while Hedy spoke (AGH-113).
+  const languages = control(ada, "Captions and translation");
+  await languages.click();
   const on = control(ada, "Turn on captions");
   await expect(on).toBeEnabled();
   await expect(on).toHaveAttribute("aria-pressed", "false");
@@ -80,19 +82,19 @@ test("one person reads captions with the speakers' names, the other sees none, a
 
   // Ada turns captions on for herself and reads Hedy's words under Hedy's name.
   await on.click();
-  const off = control(ada, "Turn off captions");
-  await expect(off).toHaveAttribute("aria-pressed", "true");
+  await expect(languages).toHaveClass(/\bon\b/);
   const line = band(ada).locator(".mc-caption").filter({ hasText: SAID }).first();
   await expect(line, "the words arrive while Hedy speaks").toBeVisible({ timeout: 30_000 });
   await expect(line.locator(".mc-caption-name")).toHaveText("Hedy Lamarr");
   expect((await sentToSpeech()).length).toBeGreaterThan(0);
   // Hedy was not told and reads none: captions are each person's own.
+  await control(hedy, "Captions and translation").click();
   await expect(control(hedy, "Turn on captions")).toHaveAttribute("aria-pressed", "false");
   await expect(band(hedy)).toHaveCount(0);
 
   // The button and the band, by the values recorded from Google Meet (docs/ui/meet.md, Captions).
-  expect(await box(off)).toMatchObject({ width: 56, height: 48 });
-  expect(await style(off, "background-color")).toBe("rgb(168, 199, 250)");
+  expect(await box(languages)).toMatchObject({ width: 56, height: 48 });
+  expect(await style(languages, "background-color")).toBe("rgb(168, 199, 250)");
   const region = band(ada);
   const bar = await box(ada.locator(".mc-bar"));
   const desktop = await box(region);
@@ -116,7 +118,10 @@ test("one person reads captions with the speakers' names, the other sees none, a
   await ada.setViewportSize({ width: 1440, height: 900 });
 
   // Off, the band goes and keeps nothing.
-  await off.click();
+  await languages.click();
+  await control(ada, "Turn off captions").click();
+  await expect(languages).not.toHaveClass(/\bon\b/);
+  await languages.click();
   await expect(control(ada, "Turn on captions")).toHaveAttribute("aria-pressed", "false");
   await expect(band(ada)).toHaveCount(0);
 });

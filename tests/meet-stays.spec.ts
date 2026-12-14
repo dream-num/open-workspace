@@ -66,9 +66,16 @@ test("the call stays while the person opens a Doc, the docked call acts on it, a
     const bar = host.locator(".mc-controls");
     await bar.getByRole("button", { name: "Raise hand" }).click();
     await expect(bar.getByRole("button", { name: "Lower hand" })).toHaveAttribute("aria-pressed", "true");
-    const captions = bar.getByRole("button", { name: /captions/ });
-    if (await captions.isEnabled()) await captions.click();
+    const languages = bar.getByRole("button", { name: "Captions and translation" });
+    await languages.click();
+    const captions = bar.getByRole("button", { name: /^Turn (on|off) captions$/ });
+    if (await captions.isEnabled()) {
+      await captions.click();
+      await languages.click();
+      await expect(captions).toHaveAttribute("aria-pressed", "true");
+    }
     const captionsBefore = await captions.getAttribute("aria-pressed");
+    await host.keyboard.press("Escape");
 
     // A Doc opened in the same tab: the call goes on, docked, and the others still see the person in it.
     await go(host, `#/file/${doc}`);
@@ -137,7 +144,9 @@ test("the call stays while the person opens a Doc, the docked call acts on it, a
     await expect(host.locator(".mc")).toBeVisible();
     await expect(dock).toHaveCount(0);
     await expect(bar.getByRole("button", { name: "Lower hand" })).toHaveAttribute("aria-pressed", "true");
+    await languages.click();
     expect(await captions.getAttribute("aria-pressed")).toBe(captionsBefore);
+    await host.keyboard.press("Escape");
     expect(await inTheCall(member, callId)).toEqual(["Ada Lovelace", "Hedy Lamarr"]);
 
     // Leave from the dock: the call is left and nothing is left of it on the page.

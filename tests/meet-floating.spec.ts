@@ -91,11 +91,14 @@ test("picture-in-picture opens from More options, acts on the call, and closing 
     await expect.poll(() => handOf(member, callId, "Hedy Lamarr")).toBe(false);
     // Captions and the microphone as the call's own buttons are: usable, or disabled with the reason.
     const captions = window.getByRole("button", { name: /captions/ });
-    const barCaptions = host.locator(".mc-controls").getByRole("button", { name: /captions/ });
+    const languages = host.getByTestId("caption-translation-button");
+    await languages.click();
+    const barCaptions = host.getByRole("button", { name: "Turn on captions", exact: true });
     expect(await captions.isEnabled()).toBe(await barCaptions.isEnabled());
+    await host.keyboard.press("Escape");
     if (await captions.isEnabled()) {
       await captions.click();
-      await expect(barCaptions).toHaveAttribute("aria-pressed", "true");
+      await expect(languages).toHaveClass(/\bon\b/);
     }
     const microphone = window.getByRole("button", { name: /microphone/ });
     if (media) {

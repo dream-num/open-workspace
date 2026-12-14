@@ -84,6 +84,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a spoken commi
     await admin("minutes.summary.share", { ...evidence, shared: true });
     await bob.goto(site.origin + "/" + meeting.link);
     await bob.getByRole("button", { name: "Join now" }).click();
+    await bob.getByRole("button", { name: "Private agent tools for Juniper" }).click();
     await bob.getByRole("button", { name: "Search privately with Juniper" }).click();
     const lookup = bob.getByRole("dialog", { name: "Search workspace content" });
     await expect(lookup.getByLabel("Search in")).toHaveValue("place");

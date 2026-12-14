@@ -137,6 +137,30 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     await expect(tiles).toHaveCount(3);
 
     await host.setViewportSize({ width: 1360, height: 880 });
+    const media = bar.locator(".mc-controls");
+    await expect(media.locator(":scope > .mc-group + .mc-group")).toHaveCount(1);
+    await expect(media.getByRole("button", { name: /Search privately|listen to my microphone/ })).toHaveCount(0);
+    const tools = top.getByRole("button", { name: /^Private agent tools/ });
+    await tools.click();
+    await expect(host.getByRole("button", { name: /Search privately with/ })).toBeVisible();
+    await expect(host.getByRole("button", { name: /listen to my microphone/ })).toBeDisabled();
+    await host.keyboard.press("Escape");
+    await expect(tools).toBeFocused();
+    const languages = media.getByRole("button", { name: "Captions and translation" });
+    const options = host.getByTestId("caption-translation-popover");
+    await languages.hover();
+    await expect(options).toBeVisible();
+    await options.hover();
+    await expect(options.getByRole("button", { name: "Turn on captions" })).toBeVisible();
+    await expect(options.getByRole("switch", { name: "Spoken interpretation" })).toBeVisible();
+    await host.mouse.move(10, 10);
+    await expect(options).toBeHidden();
+    await languages.focus();
+    await host.keyboard.press("Enter");
+    await expect(options).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(options).toBeHidden();
+    await expect(languages).toBeFocused();
     const hints = [
       ["Backgrounds and effects", "Backgrounds and effects"], ["AI assistant", "AI assistant"],
       ["Agenda", "Agenda"], ["Sources", "Sources and open questions"],
@@ -190,14 +214,15 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     expect((await layout()).coverage).toBeGreaterThan(0.94);
     await host.getByRole("button", { name: "People", exact: true }).click();
 
-    for (const [width, height] of [[2560, 1350], [1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+    for (const [width, height] of [[2560, 1350], [1440, 900], [1280, 800], [1024, 768], [900, 768], [390, 844]]) {
       await host.setViewportSize({ width, height });
       await expect.poll(async () => (await layout()).inside).toBe(true);
       const result = await layout();
       expect(result.coverage).toBeGreaterThan(0.94);
       expect(result.offset).toBeLessThan(1);
       expect(result.overflow).toBeLessThanOrEqual(1);
-      if (width === 1280 || width === 1024) {
+      if (width >= 1024) expect((await bar.boundingBox())!.height).toBe(80);
+      if (width === 900) {
         const controls = await host.locator(".mc-controls").boundingBox();
         for (const label of ["Sources", "Activities"]) {
           await bar.getByRole("button", { name: label, exact: true }).hover();

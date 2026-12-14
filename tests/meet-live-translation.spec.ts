@@ -216,6 +216,7 @@ test("each listener chooses a caption language and optional spoken interpretatio
     await host.getByRole("button", { name: "Host controls" }).click();
 
     // Host Ada turns on captions in Original language.
+    await host.getByTestId("caption-translation-button").click();
     await host.getByRole("button", { name: "Turn on captions" }).click();
 
     // Grace joins and opens the caption translation popover, selects Chinese, and enables private spoken interpretation.
@@ -240,9 +241,10 @@ test("each listener chooses a caption language and optional spoken interpretatio
     await interpToggle.click();
     await expect(interpToggle).toBeChecked({ timeout: 15_000 });
     await info.attach("translation-popover-desktop", { body: await member.screenshot(), contentType: "image/png" });
-    // Close popover and turn on captions for Grace.
-    await member.getByTestId("caption-translation-button").click();
+    // Start captions for Grace from the same surface.
     await member.getByRole("button", { name: "Turn on captions" }).click();
+
+    await expect(popover).toBeHidden();
 
     // Publish Bob's synthetic microphone track over signaling so the call voice stand-in sends his English speech to STT.
     const bobCookies = await speakerContext.cookies(server.origin);
@@ -284,6 +286,16 @@ test("each listener chooses a caption language and optional spoken interpretatio
     await expect(hostBand).not.toContainText("zh-CN:");
     await expect(hostBand.getByTestId("caption-language-chip")).toHaveCount(0);
     await expect(hostBand.getByTestId("machine-interpretation-badge")).toHaveCount(0);
+
+    // The language chip opens the same panel. Tab reaches its controls before leaving the group.
+    const chip = memberBand.getByTestId("caption-language-chip");
+    await chip.press("Enter");
+    await expect(member.getByTestId("caption-translation-button")).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(popover.getByRole("button", { name: "Close" })).toBeFocused();
+    await member.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+    await expect(member.getByTestId("caption-translation-button")).toBeFocused();
 
     // Hard invariant (AGH-197): the kept live transcript stores ONLY the original English words.
     const found = await call<{ transcript?: string }>(host, server.origin, "transcription.transcript.find", { call: syntheticJoin.call.id });

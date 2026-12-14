@@ -83,9 +83,14 @@ test("only an addressed final from the employee's meeting microphone creates a p
     const microphone = await synthesizedMicrophone(page, pageUrl, true);
     await page.goto(pageUrl + "/#/meet/" + meeting.code);
     await page.getByRole("button", { name: "Join now", exact: true }).click();
+    const tools = page.getByRole("button", { name: /^Private agent tools/ });
+    await tools.click();
     const enable = page.getByRole("button", { name: "Let Robin listen to my microphone", exact: true });
     await expect(enable).toBeDisabled();
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Turn on microphone", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Turn off microphone", exact: true })).toBeEnabled();
+    await tools.click();
     await expect(enable).toHaveAccessibleDescription(/workspace speech provider transcribes your meeting microphone/);
     await enable.click();
     const original = page.getByText("Your microphone · Say “Robin” followed by your request.");
@@ -103,7 +108,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
     const renamed = await call("copilot.agent.update", { name: "Lumen", expectedVersion: (await call("copilot.agent.get")).version });
     const listening = page.getByText("Your microphone · Say “Lumen” followed by your request.");
     await expect(listening).toBeVisible();
-    await expect(page.getByRole("button", { name: "Stop Lumen listening" }).getByRole("img")).toHaveAttribute("data-shape", renamed.face.shape);
+    await expect(tools.getByRole("img")).toHaveAttribute("data-shape", renamed.face.shape);
     await microphone.pulse();
     await expect.poll(speechCalls, { timeout: 15_000 }).toBe(3);
     await expect(listening).toBeVisible();
@@ -166,6 +171,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await expect(page.getByRole("button", { name: "Turn off microphone", exact: true })).toBeEnabled();
     assert.deepEqual(await microphone.tracks(), ["live"]);
 
+    await tools.click();
     await page.getByRole("button", { name: "Let Lumen listen to my microphone" }).click();
     await expect(listening).toBeVisible();
     const last = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));

@@ -9,7 +9,14 @@ export function postgresTodos(database: PostgresDatabase): TodoRepository {
 }
 
 function todos(database: PostgresDatabase, reads: string[]) {
-  return repositoryOf<TodoStore>(database, {
+  return repositoryOf<TodoStore & Required<Pick<TodoRepository, "itemsForIndex">>>(database, {
+    async itemsForIndex(on, workspace, ids) {
+      const result = await on.query<{ item: TodoRow; parent: TodoListRow | null }>(`
+        SELECT row_to_json(t) AS item, row_to_json(l) AS parent FROM todos t
+        LEFT JOIN todo_lists l ON l.workspace_id=t.workspace_id AND l.id=t.list_id
+        WHERE t.workspace_id=$1 AND t.id=ANY($2::text[])`, [workspace, ids]);
+      return result.rows.map(({ item, parent }) => ({ item: todoRow(item), ...(parent && { list: todoListRow(parent) }) }));
+    },
     async listForIndex(on, workspace, after, limit) {
       const { rows } = await on.query<{ id: string }>("SELECT id FROM todos WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit]);
       return rows.map(row => row.id);

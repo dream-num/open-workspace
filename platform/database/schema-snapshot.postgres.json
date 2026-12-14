@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 849,
-  "migrationCount": 347,
+  "lastMigrationId": 852,
+  "migrationCount": 350,
   "migrations": {
     "1": {
       "name": "files",
@@ -1390,9 +1390,21 @@
     "849": {
       "name": "pending event timestamps for outbox statistics",
       "sha256": "285b74cbd3a91258d4ef0fa349fcc94beb4727d2d9d65fe0193e6a8fe6aca5b7"
+    },
+    "850": {
+      "name": "chat: share read receipts separately from private read positions",
+      "sha256": "701b6ecfb017dd75f7532a1c5baab3aef7734bcbc1f723ef8eafcb6e64da2512"
+    },
+    "851": {
+      "name": "chat: bound unread mention probes to one conversation",
+      "sha256": "1c9e1477c9b5a4739e70f20b6672eeff55cd952014a362f42719bd47b0486630"
+    },
+    "852": {
+      "name": "validate authorization inputs against transactionally updated revisions",
+      "sha256": "f80dd7feab98fafbe1d6f999097b95a420d4f0336062d356c98c9838424073c5"
     }
   },
-  "migrationsHash": "978edd73b09d7ef0fedd9f0b0757de088fa137f0a5a78e5ec6a0ca2355b20ab2",
+  "migrationsHash": "872f9d71f55229ad35fff9052d3a1b724979d2aaded2185311d417655330f713",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -5635,6 +5647,58 @@
       "primaryKey": [
         "workspace_id",
         "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "authorization_revisions": {
+      "columns": {
+        "kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "revision": {
+          "default": "gen_random_uuid()",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "uuid"
+        },
+        "slot": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "kind",
+        "slot"
       ],
       "uniqueConstraints": []
     },
@@ -12089,6 +12153,10 @@
       },
       "foreignKeys": [],
       "indexes": {
+        "chat_mentions_conversation": {
+          "definition": "CREATE INDEX chat_mentions_conversation ON public.chat_mentions USING btree (workspace_id, user_id, conversation_id, \"position\")",
+          "unique": false
+        },
         "chat_mentions_user": {
           "definition": "CREATE INDEX chat_mentions_user ON public.chat_mentions USING btree (workspace_id, user_id, \"position\")",
           "unique": false
@@ -14082,6 +14150,41 @@
           "primaryKey": 0,
           "type": "bigint"
         },
+        "receipt_from": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "receipt_joined": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "receipt_policy": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "receipt_revision": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "receipt_through": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
         "thread_id": {
           "default": null,
           "generated": false,
@@ -14105,12 +14208,68 @@
         }
       },
       "foreignKeys": [],
-      "indexes": {},
+      "indexes": {
+        "chat_shared_reads": {
+          "definition": "CREATE INDEX chat_shared_reads ON public.chat_reads USING btree (workspace_id, conversation_id, thread_id, receipt_policy, user_id) WHERE (receipt_policy IS NOT NULL)",
+          "unique": false
+        }
+      },
       "primaryKey": [
         "workspace_id",
         "conversation_id",
         "user_id",
         "thread_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_receipt_preferences": {
+      "columns": {
+        "enabled": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "user_id"
       ],
       "uniqueConstraints": []
     },

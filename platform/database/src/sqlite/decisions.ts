@@ -145,6 +145,10 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       const row = getDecision.get(workspaceId, id) as DecisionRow | undefined;
       return row ? decisionFromRow(row) : undefined;
     },
+    listDecisionIdsForIndex(workspaceId, after, limit) {
+      const rows = sql("SELECT id FROM decisions WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(workspaceId, after, limit);
+      return (rows as { id: string }[]).map(row => row.id);
+    },
     listDecisions: (workspaceId, filter = {}) => {
       const where = ["workspace_id = ?"];
       const params: unknown[] = [workspaceId];

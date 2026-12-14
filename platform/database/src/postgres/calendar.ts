@@ -15,7 +15,14 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
 }
 
 function calendar(database: PostgresDatabase, reads: string[]) {
-  return repositoryOf<Omit<CalendarRepository, "deliverAtomically">>(database, {
+  return repositoryOf<Omit<CalendarRepository, "deliverAtomically"> & Required<Pick<CalendarRepository, "eventsForIndex">>>(database, {
+    async eventsForIndex(on, workspace, ids) {
+      const result = await on.query<{ item: EventRow; parent: CalendarRow | null }>(`
+        SELECT row_to_json(e) AS item, row_to_json(c) AS parent FROM calendar_events e
+        LEFT JOIN calendar_calendars c ON c.workspace_id=e.workspace_id AND c.id=e.calendar_id
+        WHERE e.workspace_id=$1 AND e.id=ANY($2::text[])`, [workspace, ids]);
+      return result.rows.map(({ item, parent }) => ({ event: eventRow(item), ...(parent && { calendar: calendarRow(parent) }) }));
+    },
     async listForIndex(on, workspace, after, limit) {
       const { rows } = await on.query<{ id: string }>("SELECT id FROM calendar_events WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit]);
       return rows.map(row => row.id);

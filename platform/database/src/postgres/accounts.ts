@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SignInWay } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
@@ -7,12 +8,58 @@ import {
   type ActivationCodeDbRow, type PersonalOnboardingDbRow, type UserAvatarDbRow, type UserProfileDbRow,
 } from "../schema/onboarding.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { credentialReads, primaryBatch } from "./credential-reads.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
 const person = (row: UserRow | undefined): User | undefined =>
   row && { id: row.id, name: row.name, email: row.email ?? undefined, picture: row.picture ?? undefined };
 
 export function postgresAccounts(database: PostgresDatabase): AccountsRepository {
+  // Fold two identity inputs into the web session statement. Membership
+  // selection stays with the organization's port, including custom providers.
+  const sessions = credentialReads(database.primary, async (on, partition, ids) => {
+    const access = partition === "web" && on === database.primary;
+    const columns = access ? `, CASE WHEN EXISTS (
+      SELECT 1 FROM administrators a WHERE a.user_id = users.id
+    ) THEN 1 ELSE 0 END AS administrator, (
+      SELECT o.signed_out_at FROM member_sign_outs o
+      WHERE o.user_id = users.id AND o.workspace_id = coalesce(sessions.workspace_id, $2::text)
+    ) AS signed_out_at` : "";
+    const { rows } = await on.query<UserRow & {
+      session: string; email_verified: number; workspace_id: string | null; signed_in_at: string; seen_at: string | null;
+      method: string | null; expires_at: string; administrator?: number; signed_out_at?: string | null;
+    }>(`
+      SELECT sessions.id AS session, users.id, users.name, users.email, users.picture, users.email_verified,
+        sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at, sessions.method, sessions.expires_at${columns}
+      FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.id = ANY($1::text[])
+    `, access ? [ids, DEFAULT_WORKSPACE] : [ids]);
+    return new Map(rows.map(row => [row.session, row]));
+  });
+  // Idle sockets in the same room become active together. Lock in session
+  // order across nodes and never move a later observation backwards.
+  const touch = primaryBatch(database.primary, async (on, _partition, entries: { id: string; at: number }[]) => {
+    const times = new Map<string, number>();
+    for (const { id, at } of entries) times.set(id, Math.max(times.get(id) ?? at, at));
+    if (times.size === 1) {
+      const [id, at] = [...times][0];
+      await on.query("UPDATE sessions SET seen_at = $1 WHERE id = $2 AND (seen_at IS NULL OR seen_at < $1)", [at, id]);
+      return;
+    }
+    await on.query(`WITH observed AS (
+      SELECT s.id, b.seen FROM sessions s JOIN unnest($1::text[], $2::bigint[]) AS b(id, seen) ON s.id = b.id
+      WHERE s.seen_at IS NULL OR s.seen_at < b.seen ORDER BY s.id FOR UPDATE OF s
+    ) UPDATE sessions s SET seen_at = observed.seen FROM observed WHERE s.id = observed.id`,
+    [[...times.keys()], [...times.values()]]);
+  });
+  const signOuts = credentialReads(database.primary, async (on, workspace, users) => {
+    const { rows } = await on.query<{ user_id: string; signed_out_at: string }>(
+      "SELECT user_id, signed_out_at FROM member_sign_outs WHERE workspace_id = $1 AND user_id = ANY($2::text[])", [workspace, users]);
+    return new Map(rows.map(row => [row.user_id, Number(row.signed_out_at)]));
+  });
+  const administrators = credentialReads(database.primary, async (on, _partition, users) => {
+    const { rows } = await on.query<{ user_id: string }>("SELECT user_id FROM administrators WHERE user_id = ANY($1::text[])", [users]);
+    return new Map(rows.map(row => [row.user_id, true]));
+  });
   return repositoryOf<AccountsRepository>(database, {
     // Accounts of the workspace's own (K7).
     async ownAccount(on, email) {
@@ -141,24 +188,26 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at, method) VALUES ($1, $2, $3, $4, $5, $3, $6)", [id, userId, now, expiresAt, userAgent ?? null, method ?? null]);
     },
     async setSessionMethod(on, id, method) { await on.query("UPDATE sessions SET method = $1 WHERE id = $2", [method, id]); },
-    async touchSession(on, id, now) { await on.query("UPDATE sessions SET seen_at = $1 WHERE id = $2", [now, id]); },
+    touchSession: (on, id, now) => touch(on, "", { id, at: now }),
     async signOut(on, workspace, userId, at) {
       await on.query(`INSERT INTO member_sign_outs (workspace_id, user_id, signed_out_at) VALUES ($1, $2, $3)
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET signed_out_at = GREATEST(member_sign_outs.signed_out_at, excluded.signed_out_at)`, [workspace, userId, at]);
     },
     async signedOutAt(on, workspace, userId) {
-      const [row] = (await on.query<{ signed_out_at: string }>("SELECT signed_out_at FROM member_sign_outs WHERE workspace_id = $1 AND user_id = $2", [workspace, userId])).rows;
-      return row && Number(row.signed_out_at);
+      return signOuts(on, workspace, userId);
     },
     async sessionsOf(on, userId, now) {
       return (await on.query<SessionDbRow>(`SELECT ${sessionColumns} FROM sessions WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id`, [userId, now])).rows.map(sessionRow);
     },
-    async session(on, id, now) {
-      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | string | null; method: string | null }>(`
-        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at, sessions.method FROM sessions
-        JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
-      `, [id, now])).rows;
-      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
+    async session(on, id, now, includeAccess) {
+      const row = await sessions(on, includeAccess ? "web" : "", id);
+      if (!row || !(Number(row.expires_at) > now)) return undefined;
+      return { user: person(row)!, emailVerified: Boolean(row.email_verified),
+        ...(row.administrator === undefined ? {} : { webAccess: {
+          workspace: row.workspace_id ?? DEFAULT_WORKSPACE, administrator: Number(row.administrator) === 1,
+          ...(row.signed_out_at == null ? {} : { signedOutAt: Number(row.signed_out_at) }),
+        } }),
+        ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
         ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }), ...(row.method ? { method: row.method as SignInWay } : {}) };
     },
     async setSessionWorkspace(on, id, workspace) { await on.query("UPDATE sessions SET workspace_id = $1 WHERE id = $2", [workspace, id]); },
@@ -188,7 +237,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("UPDATE administrators SET user_id = $1 WHERE email = $2 AND user_id IS NULL", [userId, email.toLowerCase()]);
     },
     hasAdministratorSignIn: async on => !!(await on.query(administratorSignIn)).rowCount,
-    isAdministrator: async (on, userId) => (await on.query("SELECT 1 FROM administrators WHERE user_id = $1", [userId])).rowCount! > 0,
+    isAdministrator: async (on, userId) => await administrators(on, "", userId) ?? false,
     agentAccount: async (on, workspace, id) => {
       const row = (await on.query<AgentAccountRow>(`${agentAccountSelect} WHERE a.workspace_id = $1 AND a.id = $2`, [workspace, id])).rows[0];
       return row && agentAccountRow(row);

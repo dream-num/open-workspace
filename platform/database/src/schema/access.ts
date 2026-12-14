@@ -1,6 +1,7 @@
 import type { Subject } from "@open-workspace/core/access";
 import type { GrantRow, SettingRow } from "@open-workspace/authorization-server/repository";
 import type { Part, PartLine } from "@open-workspace/core/parts";
+import { authorizationRevisions } from "./authorization-revisions.ts";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -120,6 +121,7 @@ export const accessMigrations: Migration[] = [
   { id: 13, name: "settings administrators set and lock", sqlite: administered, postgres: administered },
   { id: 197, name: "protected places", sqlite: protectedPlaces("INTEGER"), postgres: protectedPlaces("BIGINT") },
   { id: 841, name: "parts of resources", sqlite: resourceParts("INTEGER"), postgres: resourceParts("BIGINT") },
+  authorizationRevisions,
 ];
 
 // "members" names no one in particular; its id is empty, so that the key stays one row.

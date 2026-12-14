@@ -62,6 +62,11 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
       const row = (await on.query<DecisionRow>("SELECT * FROM decisions WHERE workspace_id = $1 AND id = $2", [workspaceId, id])).rows[0];
       return row ? decisionFromRow(row) : undefined;
     },
+    async listDecisionIdsForIndex(on, workspaceId, after, limit) {
+      const { rows } = await on.query<{ id: string }>("SELECT id FROM decisions WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3",
+        [workspaceId, after, limit]);
+      return rows.map(row => row.id);
+    },
     listDecisions: async (on, workspaceId, filter = {}) => {
       const where = ["workspace_id = $1"];
       const params: unknown[] = [workspaceId];

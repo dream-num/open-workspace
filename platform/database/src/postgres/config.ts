@@ -1,7 +1,8 @@
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import { placePairs, type ConfigRepository, type StoredExceptionOrder, type StoredSetting } from "@open-workspace/server-core/config/repository";
 import type { ExceptionOrderRow, SettingRow } from "../schema/config.ts";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+import { credentialReads, primaryBatch, primaryBatchLimit } from "./credential-reads.ts";
 
 const setting = (row: SettingRow): StoredSetting => ({
   scope: row.scope as ConfigScope, scopeId: row.scope_id, key: row.key, value: row.value, lock: row.lock,
@@ -14,7 +15,47 @@ const exceptionOrder = (row: ExceptionOrderRow): StoredExceptionOrder => ({
 const values = (entry: StoredSetting) => [entry.scope, entry.scopeId, entry.key, entry.value, entry.lock, entry.version, entry.changedBy, entry.changedAt];
 const columns = "scope, scope_id, key, value, lock, version, changed_by, changed_at";
 
+async function readPlaces(on: Queryable, pairs: [string, string][]) {
+  // Let the planner see the exact number of keys for ordinary reads. Keep
+  // a single JSON parameter for potentially large membership lists.
+  if (pairs.length <= 3) {
+    const keys = pairs.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`);
+    const result = await on.query<SettingRow>(
+      `SELECT * FROM config_values WHERE (scope, scope_id) IN (${keys.join(", ")})`, pairs.flat(),
+    );
+    return result.rows;
+  }
+  const result = await on.query<SettingRow>(`SELECT * FROM config_values
+    WHERE (scope, scope_id) IN (SELECT pair->>0, pair->>1 FROM jsonb_array_elements($1::jsonb) AS pair)`,
+  [JSON.stringify(pairs)]);
+  return result.rows;
+}
+
 export function postgresConfig(database: PostgresDatabase): ConfigRepository {
+  // "get" fans out over deployment, organization, department and user scopes.
+  // Fold independent points, never the Cartesian product of scopes and keys.
+  const settings = credentialReads(database.primary, async (on, _partition, points) => {
+    const keys = points.map(point => JSON.parse(point) as [string, string, string]);
+    const [scope, id] = keys[0];
+    const names = keys.map(key => key[2]);
+    const { rows } = keys.every(key => key[0] === scope && key[1] === id)
+      ? await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 AND key = ANY($3::text[])", [scope, id, names])
+      : await on.query<SettingRow>(`SELECT v.* FROM config_values v
+          JOIN unnest($1::text[], $2::text[], $3::text[]) AS asked(scope, scope_id, key)
+          USING (scope, scope_id, key)`, [keys.map(key => key[0]), keys.map(key => key[1]), names]);
+    return new Map(rows.map(row => [JSON.stringify([row.scope, row.scope_id, row.key]), row]));
+  });
+  const placesFor = primaryBatch(database.primary, async (on, _partition, requests: string[][]) => {
+    const pairs = [...new Set(requests.flat())].map(key => JSON.parse(key) as [string, string]);
+    const grouped = new Map<string, SettingRow[]>();
+    for (const row of await readPlaces(on, pairs)) {
+      const key = JSON.stringify([row.scope, row.scope_id]);
+      const group = grouped.get(key);
+      if (group) group.push(row);
+      else grouped.set(key, [row]);
+    }
+    return grouped;
+  }, points => points.length);
   const options = { lock: "config", reads: ["organization"], joins: true };
   const snapshots = repositoryOf<{ atomically<T>(read: () => Promise<T>): Promise<T> }>(database, {}, { ...options, readOnly: true });
   const config = repositoryOf<ConfigRepository>(database, {
@@ -22,22 +63,13 @@ export function postgresConfig(database: PostgresDatabase): ConfigRepository {
     async listAt(on, places) {
       const pairs = placePairs(places);
       if (!pairs.length) return [];
-      // Normal requests read the installation, organization and person. Let the planner see the exact
-      // number of keys. Keep a single JSON parameter for the potentially large membership lists.
-      if (pairs.length <= 3) {
-        const keys = pairs.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`);
-        const result = await on.query<SettingRow>(
-          `SELECT * FROM config_values WHERE (scope, scope_id) IN (${keys.join(", ")})`, pairs.flat(),
-        );
-        return result.rows.map(setting);
-      }
-      const result = await on.query<SettingRow>(`SELECT * FROM config_values
-        WHERE (scope, scope_id) IN (SELECT pair->>0, pair->>1 FROM jsonb_array_elements($1::jsonb) AS pair)`,
-      [JSON.stringify(pairs)]);
-      return result.rows.map(setting);
+      if (on !== database.primary || pairs.length > primaryBatchLimit) return (await readPlaces(on, pairs)).map(setting);
+      const points = [...new Set(pairs.map(pair => JSON.stringify(pair)))];
+      const grouped = await placesFor(on, "", points);
+      return points.flatMap(key => grouped.get(key) ?? []).map(setting);
     },
     async get(on, scope, scopeId, key) {
-      const [row] = (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 AND key = $3", [scope, scopeId, key])).rows;
+      const row = await settings(on, "", JSON.stringify([scope, scopeId, key]));
       return row && setting(row);
     },
     async put(on, entry) {

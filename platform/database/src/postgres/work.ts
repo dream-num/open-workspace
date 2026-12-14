@@ -5,12 +5,12 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { RequestRepository } from "@open-workspace/server-core/requests/repository";
-import { positionFromCounts, type TaskEnd, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { positionFromCounts, type TaskEnd, type TaskPositionCounts, type TaskRecord, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
   auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
-import { keyOf, lockResource, repositoryOf, resourceSpace, type PostgresDatabase, type Queryable } from "./database.ts";
+import { commitOutcome, keyOf, lockResource, repositoryOf, resourceSpace, type PostgresDatabase, type Queryable } from "./database.ts";
 
 /* The platform's own stores in PostgreSQL (schema/work.ts), with SQLite's rules. Each joins a transaction it is called in. */
 
@@ -23,10 +23,14 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
     (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [workspace, kind, key]))[0];
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
-  const finish = async (on: Queryable, id: string, owner: string, end: TaskEnd, returning: boolean) =>
+  const finish = async (on: Queryable, id: string, owner: string, end: TaskEnd, returning: boolean, queue?: string) =>
     on.query<TaskRow>(`UPDATE tasks SET state = $1, output = $2, error = $3, ended_at = $4, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
-      WHERE id = $5 AND state = 'running' AND lease_owner = $6${returning ? " RETURNING *" : ""}`, [end.state, json(end.output), json(end.error), end.at, id, owner]);
-  return repositoryOf<Required<TaskRepository>>(database, {
+      WHERE id = $5 AND state = 'running' AND lease_owner = $6 AND ($7::text IS NULL OR queue = $7)${returning ? " RETURNING *" : ""}`,
+    [end.state, json(end.output), json(end.error), end.at, id, owner, queue]);
+  type Queues = Required<Omit<TaskRepository, "inQueue">> & {
+    atomically<T>(parts: string[], change: (store: TaskRepository) => Promise<T>): Promise<T>;
+  };
+  const tasks = repositoryOf<Queues>(database, {
     async add(on, task) {
       // Joined publishers can hold different stores' locks. Order them by queue before
       // reserving any idempotency key, including a second key in the same transaction.
@@ -107,15 +111,17 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
           END GROUP BY workspace_id`, [queue, now]);
       return Object.fromEntries(found.rows.map((row) => [row.workspace_id, row.n]));
     },
-    async take(on, id, owner, now, leaseUntil) {
-      await on.query("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2, started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4",
-        [owner, leaseUntil, now, id]);
+    async take(on, id, owner, now, leaseUntil, queue) {
+      const changed = await on.query(`UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2,
+        started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4 AND ($5::text IS NULL OR queue = $5)`,
+      [owner, leaseUntil, now, id, queue]);
+      if (changed.rowCount !== 1) throw new Error("A task selected for a lease is missing.");
     },
-    async takeMany(on, leases, now, leaseUntil) {
+    async takeMany(on, leases, now, leaseUntil, queue) {
       const changed = await on.query(`UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = lease.owner,
         lease_until = $3, started_at = COALESCE(started_at, $4), waiting_for = NULL
-        FROM unnest($1::text[], $2::text[]) AS lease(id, owner) WHERE tasks.id = lease.id`,
-      [leases.map(lease => lease.id), leases.map(lease => lease.owner), leaseUntil, now]);
+        FROM unnest($1::text[], $2::text[]) AS lease(id, owner) WHERE tasks.id = lease.id AND ($5::text IS NULL OR tasks.queue = $5)`,
+      [leases.map(lease => lease.id), leases.map(lease => lease.owner), leaseUntil, now, queue]);
       if (changed.rowCount !== leases.length) throw new Error("A task selected for a lease is missing.");
     },
     async saveCheckpoint(on, id, owner, now, value) {
@@ -134,8 +140,8 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return { held: false, cancelRequested: Boolean(row?.cancel_requested) };
     },
     finish: async (on, id, owner, end) => (await finish(on, id, owner, end, false)).rowCount === 1,
-    async finishAndGet(on, id, owner, end) {
-      const [row] = (await finish(on, id, owner, end, true)).rows;
+    async finishAndGet(on, id, owner, end, queue) {
+      const [row] = (await finish(on, id, owner, end, true, queue)).rows;
       return row && taskRow(row);
     },
     async reschedule(on, id, owner, next) {
@@ -162,7 +168,20 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     async counts(on) {
       return (await on.query<{ queue: string; state: TaskState; count: number }>("SELECT queue, state, COUNT(*)::integer AS count FROM tasks GROUP BY queue, state ORDER BY queue, state")).rows;
     },
-  }, { lock: "tasks", joined: "none", joins: true });
+  }, { lock: "tasks", joined: "none", joins: true,
+    partOf(method, args) {
+      switch (method) {
+        case "add": case "admission": return (args[0] as TaskRecord).queue;
+        case "running": case "due": case "waiting": return args[0] as string;
+        case "take": return args[4] as string | undefined;
+        case "takeMany": case "finishAndGet": return args[3] as string | undefined;
+        default: return undefined;
+      }
+    },
+  });
+  // A queue still has a single lease scheduler. Whole-store operations and older
+  // workers take the parent exclusively. Joined writes retain the admission lock.
+  return { ...tasks, inQueue: (queue, change) => tasks.atomically([queue], change) };
 }
 
 /**
@@ -178,26 +197,70 @@ const publishing = `SELECT min(((classid::bigint - ${PUBLISHING}) << 31) + objid
   WHERE locktype = 'advisory' AND objsubid = 2 AND classid::bigint BETWEEN ${PUBLISHING} AND ${PUBLISHING + 1023}
   AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND pid <> pg_backend_pid()`;
 
+interface BatchOutbox extends OutboxRepository {
+  addBatch: NonNullable<OutboxRepository["addBatch"]>;
+  confirmed(ids: readonly string[]): Promise<Set<string>>;
+}
+
+type FreshEvents = Parameters<BatchOutbox["addBatch"]>[0];
+type Projection = { database: PostgresDatabase; write(entries: FreshEvents): Promise<ReadonlySet<string>> };
+const projections = new WeakMap<object, Projection>();
+
+export function projectionTicket(database: PostgresDatabase, write: Projection["write"]) {
+  const ticket = {};
+  projections.set(ticket, { database, write });
+  return ticket;
+}
+
+// Keep the same publication and per-event locks for regular inserts and
+// for a conditional outbox embedded in a larger data-modifying statement.
+export function outboxInsert(entries: FreshEvents, values: unknown[], conditions?: { required: (string | null)[]; inserted: string }) {
+  const parameter = (value: unknown) => "$" + values.push(value);
+  const space = parameter(eventLocks);
+  const parameters = [
+    parameter(entries.map(({ event }) => keyOf(event.id))) + "::integer[]",
+    parameter(entries.map(({ event }) => event.id)) + "::text[]",
+    parameter(entries.map(({ event }) => event.workspace)) + "::text[]",
+    parameter(entries.map(({ event }) => event.type)) + "::text[]",
+    parameter(entries.map(({ event }) => JSON.stringify(event))) + "::text[]",
+    parameter(entries.map(entry => entry.at)) + "::bigint[]",
+  ];
+  if (conditions) parameters.push(parameter(conditions.required) + "::text[]");
+  const filter = conditions ? `WHERE batch.required IS NULL OR batch.required = ANY(${conditions.inserted})` : "";
+  return `WITH publishing AS MATERIALIZED (
+    SELECT pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer)
+    FROM outbox_seq_seq
+  ), guarded AS MATERIALIZED (
+    SELECT batch.*, pg_advisory_xact_lock(${space}, batch.key)
+    FROM unnest(${parameters.join(", ")})
+      WITH ORDINALITY AS batch(key, id, workspace_id, type, envelope, created_at${conditions ? ", required" : ""}, ordinal)
+    ${filter}
+  ) INSERT INTO outbox (id, workspace_id, type, envelope, created_at)
+    SELECT id, workspace_id, type, envelope, created_at FROM publishing CROSS JOIN guarded ORDER BY ordinal`;
+}
+
 export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
   const envelopes = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ envelope: string }>(text, values)).rows.map(envelopeOf);
-  return repositoryOf<Required<OutboxRepository>>(database, {
+  const repository = repositoryOf<BatchOutbox>(database, {
     async add(on, event: EventEnvelope, at) {
-      // INSERT consumes the locked row before drawing its sequence number. Listeners wait on the
-      // event key, and a cursor stops at the publishing key until the transaction has ended.
-      await on.query(`WITH publishing AS MATERIALIZED (
+      // The event's own lock, kept to the end of the transaction it is published in: a reader that asks for it by its
+      // id waits for that transaction, which is how the events' listeners learn that it committed (server-core's
+      // events/bus.ts), now that transactions of different stores no longer take turns.
+      // Materialize the two guards before INSERT draws its sequence number. Keeping them in one
+      // statement also keeps the writer off the network between the locks and each outbox row.
+      await on.query(`WITH guarded AS MATERIALIZED (
         SELECT pg_advisory_xact_lock($6, $7),
           pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer)
         FROM outbox_seq_seq
-      ) INSERT INTO outbox (id, workspace_id, type, envelope, created_at)
-        SELECT $1, $2, $3, $4, $5 FROM publishing`,
+      ) INSERT INTO outbox (id, workspace_id, type, envelope, created_at) SELECT $1, $2, $3, $4, $5 FROM guarded`,
       [event.id, event.workspace, event.type, JSON.stringify(event), at, eventLocks, keyOf(event.id)]);
     },
-    async confirmed(on, ids) {
-      if (!ids.length) return new Set<string>();
-      await on.query("SELECT pg_advisory_xact_lock($1, key) FROM unnest($2::integer[]) AS locks(key)", [eventLocks, ids.map(keyOf)]);
-      // A separate statement takes a fresh snapshot after waiting for every publisher.
-      const result = await on.query<{ id: string }>("SELECT id FROM outbox WHERE id = ANY($1)", [ids]);
-      return new Set(result.rows.map(row => row.id));
+    async addBatch(on, entries) {
+      if (!entries.length) return;
+      // One publishing fence covers every sequence number drawn by the statement.
+      // Each event still has its own commit guard for listeners in other transactions.
+      const values: unknown[] = [];
+      await on.query(outboxInsert(entries, values), values);
     },
     undispatched: (on, limit) => envelopes(on, "SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT $1", [limit]),
     async stats(on) {
@@ -209,6 +272,19 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
     },
     async dispatched(on, ids, at) {
       if (ids.length) await on.query("UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2)", [at, ids]);
+    },
+    async confirmed(on, ids) {
+      const found = new Set<string>();
+      // Take the same event locks as get(). A separate statement sees commits that finished
+      // during the wait, because READ COMMITTED refreshes the snapshot between statements.
+      for (let i = 0; i < ids.length; i += 500) {
+        const batch = ids.slice(i, i + 500);
+        const keys = [...new Set(batch.map(keyOf))].sort((a, b) => a - b);
+        await on.query("SELECT pg_advisory_xact_lock($1, key) FROM unnest($2::integer[]) AS locks(key)", [eventLocks, keys]);
+        const { rows } = await on.query<{ id: string }>("SELECT id FROM outbox WHERE id = ANY($1::text[])", [batch]);
+        for (const row of rows) found.add(row.id);
+      }
+      return found;
     },
     async get(on, id) {
       await lockResource(on, "outbox", id);
@@ -239,6 +315,16 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
         AND seq < COALESCE((${publishing}), seq + 1) ORDER BY seq LIMIT $${values.length}`, values);
     },
   }, { lock: "outbox", joined: "none", joins: true });
+  const outbox: OutboxRepository = { ...repository, commitOutcome: () => commitOutcome(database) };
+  if (database.pool && "projectedWrites" in database.pool && database.pool.projectedWrites) {
+    outbox.project = async (ticket, entries) => {
+      const projection = projections.get(ticket);
+      if (!projection || projection.database !== database) throw new Error("Invalid outbox projection.");
+      projections.delete(ticket);
+      return projection.write(entries);
+    };
+  }
+  return outbox;
 }
 
 export function postgresAudit(database: PostgresDatabase): AuditRepository {

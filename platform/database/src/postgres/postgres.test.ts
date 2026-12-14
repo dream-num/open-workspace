@@ -6,6 +6,7 @@ import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract, appsRepositoryContract, browsersRepositoryContract, ssoRepositoryContract } from "@open-workspace/identity-server/testing";
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
+import { checkingLiveCredentials } from "@open-workspace/server-core/identity";
 import { subscriptionRepositoryContract } from "@open-workspace/server-core/subscriptions/testing";
 import { clusterRepositoryContract } from "@open-workspace/server-core/cluster/testing";
 import { outboxContract } from "@open-workspace/server-core/events/testing";
@@ -17,6 +18,7 @@ import { driveMigrations } from "../schema/drive.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
+import { postgresFeatureSuites } from "../feature-suites.ts";
 import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
 import { postgresBrowsers } from "./browsers.ts";
@@ -68,6 +70,101 @@ async function fresh(options: PostgresOptions = {}) {
   opened.push(database);
   return database;
 }
+
+test("live credential batches preserve expiry, membership and fresh revocation reads", async () => {
+  const database = await fresh();
+  const accounts = postgresAccounts(database);
+  const organization = postgresOrganization(database);
+  for (const user of ["ada", "bea"]) {
+    await accounts.putUser({ id: user, name: user }, 1, true);
+    await accounts.putSession(user, user, 1, 100);
+    await organization.putMember("default", user, "member", "active", "test", 1);
+  }
+  // An unselected session can use a sign-out proof only in its named workspace.
+  await accounts.setSessionWorkspace("bea", "default");
+  await accounts.addAdministrator("bea@example.test", 1);
+  await accounts.claimAdministrator("bea@example.test", "bea");
+  await accounts.signOut("default", "ada", 20);
+  await checkingLiveCredentials.run(true, async () => {
+    const holders = await Promise.all([accounts.session("ada", 99), accounts.session("ada", 100), accounts.session("bea", 99)]);
+    assert.deepEqual(holders.map(holder => holder?.user.id), ["ada", undefined, "bea"]);
+    assert.equal(holders[0]?.webAccess, undefined);
+    const [ada, bea] = await Promise.all([accounts.session("ada", 99, true), accounts.session("bea", 99, true)]);
+    assert.deepEqual(ada?.webAccess, { workspace: "default", administrator: false, signedOutAt: 20 });
+    assert.deepEqual(bea?.webAccess, { workspace: "default", administrator: true });
+    await accounts.removeAdministrator("bea@example.test");
+    assert.deepEqual((await accounts.session("bea", 99, true))?.webAccess, { workspace: "default", administrator: false });
+    const members = await Promise.all(["bea", "absent", "ada"].map(user => organization.membershipsOf(user)));
+    assert.deepEqual(members.map(rows => rows.map(row => row.workspace)), [["default"], [], ["default"]]);
+    assert.deepEqual(await Promise.all(["ada", "bea"].map(user => accounts.signedOutAt("default", user))), [20, undefined]);
+    await Promise.all([accounts.touchSession("ada", 4), accounts.touchSession("bea", 7), accounts.touchSession("bea", 5)]);
+    assert.equal((await accounts.session("ada", 99))?.seenAt, 4);
+    await accounts.removeSession("ada");
+    await Promise.all([accounts.touchSession("ada", 8), accounts.touchSession("bea", 6)]);
+    assert.equal((await accounts.session("bea", 99))?.seenAt, 7);
+    assert.equal(await accounts.session("ada", 99), undefined);
+    assert.equal((await accounts.session("bea", 99))?.user.id, "bea");
+  });
+});
+
+test("RT1: batched organization inputs isolate nested groups and department assignments", async () => {
+  const database = await fresh();
+  const organization = postgresOrganization(database);
+  const accounts = postgresAccounts(database);
+  for (const user of ["ada", "bea"]) {
+    await accounts.putUser({ id: user, name: user }, 1, true);
+    await organization.putMember("default", user, "member", "active", "test", 1);
+  }
+  for (const id of ["a", "b"]) {
+    await organization.putGroup({ id, workspace: "default", name: id, createdAt: 1 });
+    await organization.createDepartment({
+      id, name: id, workspaceId: "default", path: "/" + id, parentId: null, sortOrder: 0,
+      state: "active", createdAt: 1, updatedAt: 1, version: 1,
+    });
+  }
+  await organization.addGroupMember("default", "a", "user", "ada");
+  await organization.addGroupMember("default", "b", "group", "a");
+  await organization.addGroupMember("default", "b", "user", "bea");
+  await organization.setMemberDepartments("default", "ada", "a", ["b"], 1);
+  const read = (user: string) => Promise.all([
+    organization.groupsOf("default", user), organization.memberDepartments("default", user),
+  ]);
+  const [ada, bea, again] = await Promise.all([read("ada"), read("bea"), read("ada")]);
+  assert.deepEqual(ada, [["a", "b"], { primaryDepartmentId: "a", secondaryDepartmentIds: ["b"] }]);
+  assert.deepEqual(bea, [["b"], { primaryDepartmentId: null, secondaryDepartmentIds: [] }]);
+  ada[0].pop();
+  ada[1].secondaryDepartmentIds.pop();
+  assert.deepEqual(again[0], ["a", "b"]);
+  assert.deepEqual(again[1].secondaryDepartmentIds, ["b"]);
+  await organization.setGroupUserMembers("default", "a", []);
+  await organization.setMemberDepartments("default", "ada", null, [], 2);
+  assert.deepEqual(await read("ada"), [[], { primaryDepartmentId: null, secondaryDepartmentIds: [] }]);
+});
+
+test("RT1: primary batches isolate organizations, resource types and revocations", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  const access = postgresAccess(database);
+  const suites = postgresFeatureSuites(database);
+  const grant = { type: "drive.file", resource: "f1", subject: { kind: "user", id: "ada" }, role: "viewer", grantedBy: "bea", grantedAt: 1 } as const;
+  const setting = { type: grant.type, resource: grant.resource, key: "take_out", value: "editor", changedBy: "bea", changedAt: 2 } as const;
+  const suite = { suiteId: "automation.flows", enabled: false, updatedBy: "bea", updatedAt: 3 } as const;
+  await access.putGrant("default", grant);
+  await access.putSetting("default", setting, 0);
+  await suites.putMany("default", [suite]);
+  const read = (workspace: string, type: string, resource: string) => Promise.all([
+    access.grants(workspace, type, [resource]), access.settings(workspace, type, [resource]), suites.list(workspace),
+  ]);
+  assert.deepEqual(await Promise.all([
+    read("default", grant.type, "f1"), read("default", grant.type, "f2"),
+    read("other", grant.type, "f1"), read("default", "chat.conversation", "f1"),
+  ]), [
+    [[grant], [{ ...setting, version: 1 }], [suite]], [[], [], [suite]], [[], [], []], [[], [], [suite]],
+  ]);
+  await access.removeGrant("default", grant.type, "f1", grant.subject);
+  await suites.putMany("default", [{ ...suite, enabled: true }]);
+  assert.deepEqual(await read("default", grant.type, "f1"), [[], [{ ...setting, version: 1 }], [{ ...suite, enabled: true }]]);
+});
 
 meetRepositoryContract("postgres", async () => postgresMeet(await fresh()));
 filesRepositoryContract("postgres", async () => {

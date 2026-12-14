@@ -96,6 +96,34 @@ async function pending(promise: Promise<unknown>, after = 300) {
   return await Promise.race([promise.then(() => "settled", () => "settled"), wait(after, marker)]) === marker;
 }
 
+test("postgres: independent queues can advance while a scheduler holds one queue (W14)", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const first = postgresTasks(database), second = postgresTasks(other);
+  const entered = gate(), held = gate();
+  const scheduling = first.inQueue!("events", async store => {
+    await store.running("events", 100);
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const same = second.inQueue!("events", store => store.running("events", 101));
+  try {
+    await second.inQueue!("index", store => store.add(task("item", { queue: "index" })));
+    assert.ok(await pending(same));
+    await assert.rejects(second.inQueue!("different", store => store.take("item", "wrong", 100, 200, "different")), /missing/);
+    assert.equal((await second.get("item"))?.state, "queued");
+    const all = second.atomically(store => store.get("item"));
+    assert.ok(await pending(all));
+    held.open();
+    await all;
+  } finally {
+    held.open();
+    await Promise.all([scheduling, same]);
+  }
+});
+
 test("postgres: contacts serialize one book across nodes while other owners keep writing", { timeout: LIMIT }, async () => {
   const { database, url } = await fresh();
   const other = await openPostgres(url, workspaceMigrations);
@@ -200,6 +228,230 @@ const withOther = async (database: PostgresDatabase) => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
 };
 
+test("RT1: batched config lookups keep scope, id and key together", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const store = postgresConfig(database);
+  const common = { key: "chat.receipts", lock: "none", version: 1, changedBy: "ada", changedAt: 1 } as const;
+  await store.put({ ...common, scope: "organization", scopeId: "default", value: "on" });
+  await store.put({ ...common, scope: "user", scopeId: "default", value: "off" });
+  await store.put({ ...common, scope: "user", scopeId: "grace", value: "personal" });
+  const values = await Promise.all([
+    store.get("user", "default", common.key), store.get("organization", "default", common.key),
+    store.get("user", "grace", common.key), store.get("organization", "grace", common.key),
+    store.get("user", "grace", "other"), store.get("user", "default", common.key),
+  ]);
+  assert.deepEqual(values.map(value => value?.value), ["off", "on", "personal", undefined, undefined, "off"]);
+  assert.notEqual(values[0], values[5]);
+  const [mine, yours, missing] = await Promise.all([
+    store.listAt({ organization: "default", user: ["default", "default"] }),
+    store.listAt({ organization: "default", user: "grace" }),
+    store.listAt({ organization: "grace" }),
+  ]);
+  assert.deepEqual(mine.map(entry => entry.value).sort(), ["off", "on"]);
+  assert.deepEqual(yours.map(entry => entry.value).sort(), ["on", "personal"]);
+  assert.deepEqual(missing, []);
+  assert.notEqual(mine.find(entry => entry.value === "on"), yours.find(entry => entry.value === "on"));
+  await store.remove("user", "default", common.key);
+  assert.equal(await store.get("user", "default", common.key), undefined);
+  assert.deepEqual(await store.listAt({ user: "default" }), []);
+});
+
+test("RT1: cached reader rules always see another API's grants, settings and removals without a notice", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  await withOther(database);
+  const peer = await openPostgres(url, workspaceMigrations);
+  opened.push(peer);
+  const access = postgresAccess(database);
+  const batch = access.readerRules!;
+  const read = (workspace: string, type: string, id: string) => batch(workspace, type, [id]);
+  const writer = postgresAccess(peer);
+  const type = "chat.conversation", resource = "same";
+  const empty = { grants: [], settings: [] };
+  assert.deepEqual(await read("default", type, resource), empty);
+  const subject = { kind: "user" as const, id: "grace" };
+  await writer.putGrant("default", { type, resource, role: "editor", subject, grantedBy: "ada", grantedAt: 1 });
+  const first = await read("default", type, resource);
+  assert.equal(first.grants[0].role, "editor");
+  first.grants[0].role = "manager";
+  const [again, other, missing] = await Promise.all([
+    read("default", type, resource), read("other", type, resource), read("default", type, "elsewhere"),
+  ]);
+  assert.equal(again.grants[0].role, "editor");
+  assert.deepEqual(other, empty);
+  assert.deepEqual(missing, empty);
+  await writer.putGrant("default", { type: "drive.file", resource, role: "viewer", subject, grantedBy: "ada", grantedAt: 1 });
+  await writer.putGrant("default", { type: "drive.file", resource: "parent", role: "editor", subject, grantedBy: "ada", grantedAt: 2 });
+  const [page, folder, chat] = await Promise.all([
+    batch("default", "drive.file", [resource, "absent", resource]),
+    batch("default", "drive.file", ["parent", "absent"]),
+    read("default", type, resource),
+  ]);
+  assert.deepEqual(page.grants.map(grant => grant.role), ["viewer"]);
+  assert.deepEqual(folder.grants.map(grant => grant.resource), ["parent"]);
+  assert.deepEqual(chat.grants.map(grant => grant.role), ["editor"]);
+  await assert.rejects(access.atomically(async transaction => {
+    await transaction.removeGrant("default", "drive.file", resource, subject);
+    await access.withTransactionReads!(async () => {
+      assert.deepEqual(await read("default", "drive.file", resource), empty);
+    });
+    throw new Error("Roll back the revocation");
+  }), /Roll back the revocation/);
+  assert.deepEqual(await read("default", "drive.file", resource), page);
+  // Equal timestamps do not imply equal grants. A key change must invalidate
+  // the old and new locations, even when a peer bypasses this adapter.
+  await writer.putGrant("default", { type: "drive.file", resource, role: "editor", subject, grantedBy: "ada", grantedAt: 1 });
+  assert.equal((await read("default", "drive.file", resource)).grants[0].role, "editor");
+  assert.deepEqual(await read("default", "drive.file", "renamed"), empty);
+  await peer.pool.query("UPDATE grants SET resource_id = 'renamed' WHERE resource_type = 'drive.file' AND resource_id = $1", [resource]);
+  assert.deepEqual(await read("default", "drive.file", resource), empty);
+  assert.equal((await read("default", "drive.file", "renamed")).grants[0].role, "editor");
+  await writer.putGrant("default", { type: "drive.file", resource, role: "viewer", subject, grantedBy: "ada", grantedAt: 1 });
+  await writer.removeGrant("default", "drive.file", "parent", subject);
+  const ids = Array.from({ length: 129 }, (_, i) => String(i));
+  for (const extra of [[], ids]) {
+    const current = await batch("default", "drive.file", [resource, "parent", ...extra]);
+    assert.deepEqual(current.grants.map(grant => grant.resource), [resource]);
+  }
+  await writer.putSetting("default", { type, resource, key: "copy", value: "manager", changedBy: "ada", changedAt: 2 }, 0);
+  await writer.removeGrant("default", type, resource, subject);
+  const revoked = await read("default", type, resource);
+  assert.deepEqual(revoked.grants, []);
+  assert.equal(revoked.settings[0].value, "manager");
+  await writer.forget("default", type, [resource]);
+  assert.deepEqual(await read("default", type, resource), empty);
+});
+
+test("RT1: concurrent requests behind a different API's stream lock share the append and retry correctly", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const peer = await openPostgres(url, workspaceMigrations);
+  opened.push(peer);
+  const held = gate(), entered = gate();
+  const holder = postgresChat(database).scoped!("default", { kind: "stream", transaction: "hold" }, async () => {
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const send = postgresChat(peer).orderedProviderMessage!;
+  const append = (id: string) => send({ workspace: "default", room: "c1", eventId: id, at: 1, txKey: id, payload: { id } });
+  const first = append("a");
+  const waiting = await pending(first);
+  const next = [append("b"), append("c"), append("a")];
+  held.open();
+  await holder;
+  assert.ok(waiting);
+  const [a, b, c, retry] = await Promise.all([first, ...next]);
+  assert.equal(b.seq, a.seq + 1);
+  assert.equal(c.seq, b.seq + 1);
+  assert.deepEqual(a, retry);
+  // Native atomic calls seal when handed off to libpq, before lock acquisition.
+  if (!("nativeBatch" in peer.pool)) {
+    const result = await database.pool.query("SELECT count(DISTINCT xmin::text) AS commits FROM chat_provider_events WHERE workspace_id = 'default'");
+    assert.equal(Number(result.rows[0].commits), 1);
+  }
+});
+
+test("RT1: the ordinary writer accepts another room while waiting for pool admission", { timeout: LIMIT }, async () => {
+  const { database } = await fresh({ max: 2 });
+  const chat = postgresChat(database);
+  const workspace = "default";
+  for (const room of ["a", "b"]) await chat.putConversation(space(workspace, room));
+  const entered = gate(), release = gate();
+  const holder = database.withWriter(async () => {
+    entered.open();
+    await release.opened;
+  });
+  await entered.opened;
+  let calls = 0;
+  const publish = async () => { calls++; };
+  const post = (room: string) => chat.orderedPost!(workspace,
+    { kind: "post", conversation: room, message: room, event: "$" + room }, 100, async () => ({
+      entry: { workspace, conversation: room, id: room, eventId: "$" + room, thread: "", sender: "ada", sentAt: 2, mentions: [], everyone: false, files: [] },
+      at: 2, alerts: [], publications: () => [],
+    }), publish);
+  const first = post("a");
+  const waiting = await pending(first, 50);
+  const second = post("b");
+  release.open();
+  await holder;
+  assert.ok(waiting);
+  assert.deepEqual((await Promise.all([first, second])).map(row => row?.message?.position), [1, 2]);
+  assert.equal(calls, 1);
+});
+
+test("RT1: a projected commit filters paused recipients, rolls back the outbox and fences competing APIs", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const delivered: string[] = [];
+  const workspace = "default";
+  const context: import("@open-workspace/core/context").ExecutionContext = { workspace, actor: { id: "ada", kind: "person", name: "Ada" }, requestId: "ordered",
+    role: "member", channel: "http", scopes: ["write"] };
+  function api(db: PostgresDatabase) {
+    Object.assign(db.pool, { projectedWrites: true, projectedReads: true, projectionLanes: 1 });
+    const store = postgresChat(db);
+    const outbox = postgresOutbox(db);
+    const events = createEvents({ outbox, tasks: createTasks({ repository: postgresTasks(db) }) });
+    events.declare("chat", ["chat.message.created", "chat.notification.created", "chat.read.changed"].map(type => ({
+      type, version: 1, description: "Projected event", data: { type: "object" },
+    })));
+    events.listen(event => { delivered.push(event.subject!); });
+    const send = (room: string, id: string, pause?: () => Promise<void>) => store.orderedPost!(workspace,
+      { kind: "post", conversation: room, message: id, event: "$" + id }, 500, async () => {
+        await pause?.();
+        const alerts = ["paused", "reader"].map(user => ({
+          workspace, conversation: room, id: id + "-" + user, user, thread: "", message: id, reason: "direct" as const, at: 2,
+        }));
+        return {
+          entry: { workspace, conversation: room, id, eventId: "$" + id, thread: "", sender: "ada", sentAt: 2, mentions: [], everyone: false, files: [] },
+          at: 2, alerts, publications: added => [
+            { context, type: "chat.message.created", subject: room, data: { message: id } },
+            ...added.map(row => ({ context, type: "chat.notification.created", subject: row.user, data: { notification: row.id } })),
+          ],
+        };
+      }, events.publishOrdered!);
+    const mark = (user: string, position: number) => store.orderedRead!({
+      entry: { workspace, conversation: "a", user, thread: "", position, at: position },
+      receipt: { personal: true, policy: "test", joined: 1, floor: 1 },
+      publication: {
+        context: { ...context, actor: { ...context.actor, id: user } },
+        subject: user, type: "chat.read.changed", data: { conversation: "a", thread: null },
+      },
+    }, events.publishOrdered!);
+    return { store, send, outbox, mark };
+  }
+  const first = api(database), second = api(other);
+  for (const id of ["a", "b"]) await first.store.putConversation(space(workspace, id));
+  await first.store.putPause(workspace, "paused", 3);
+  await database.pool.query("ALTER TABLE outbox ADD CONSTRAINT reject_projection CHECK (type <> 'chat.notification.created')");
+  await assert.rejects(first.send("a", "one"));
+  assert.equal(await first.store.message(workspace, "one"), undefined);
+  assert.deepEqual(await first.outbox.undispatched(10), []);
+  await database.pool.query("ALTER TABLE outbox DROP CONSTRAINT reject_projection");
+  const entered = gate(), held = gate();
+  const a = first.send("a", "one", async () => { entered.open(); await held.opened; });
+  await Promise.race([entered.opened, a.then(() => { throw new Error("Missing projection"); })]);
+  const b = second.send("b", "two");
+  try {
+    assert.ok(await pending(b));
+    assert.deepEqual(await second.outbox.undispatched(10), []);
+  } finally { held.open(); }
+  assert.deepEqual((await Promise.all([a, b])).map(row => row?.message?.position), [1, 2]);
+  assert.equal((await second.send("a", "one"))?.message, undefined);
+  assert.deepEqual((await first.outbox.undispatched(10)).map(row => row.subject), ["a", "reader", "b", "reader"]);
+  assert.deepEqual(await second.store.notifications(workspace, "paused", { limit: 5 }), []);
+  for (let i = 0; i < 50 && delivered.length < 4; i++) await wait(10);
+  assert.deepEqual(delivered.sort(), ["a", "b", "reader", "reader"]);
+  await first.store.setReceiptPreference(workspace, "paused", false);
+  await database.pool.query("ALTER TABLE outbox ADD CONSTRAINT reject_read CHECK (type <> 'chat.read.changed')");
+  await assert.rejects(first.mark("reader", 1));
+  assert.deepEqual(await second.store.reads(workspace, "reader", "a"), []);
+  await database.pool.query("ALTER TABLE outbox DROP CONSTRAINT reject_read");
+  assert.deepEqual(await Promise.all([first.mark("reader", 1), first.mark("paused", 1)]), [true, true]);
+  assert.deepEqual(await Promise.all([second.mark("reader", 1), second.mark("paused", 1)]), [false, false]);
+  const changes = (await second.outbox.undispatched(10)).filter(event => event.type === "chat.read.changed");
+  assert.deepEqual(changes.map(row => row.subject), ["reader", "paused"]);
+});
+
 test("postgres: Flow transitions run across organizations and remain ordered with whole-store changes (FLW-032, FLW-053)", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   await withOther(database);
@@ -298,6 +550,133 @@ test("postgres: Chat's transactions of two organizations do not wait for each ot
   held.open();
   assert.equal(await first, 1);
   assert.deepEqual([(await second)?.version, (await second)?.lastPosition], [2, 1]);
+});
+
+test("postgres: RT1 an independent pool cannot publish past an uncommitted range", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const peer = await openPostgres(url, workspaceMigrations);
+  opened.push(peer);
+  const chat = postgresChat(database), other = postgresChat(peer);
+  const workspace = "default";
+  for (const id of ["one", "two", "three"]) await chat.putConversation(space(workspace, id));
+  const scope = (id: string) => ({ kind: "post" as const, conversation: id, message: id, event: "$" + id });
+  const draft = (id: string) => ({
+    workspace, conversation: id, id, eventId: "$" + id, thread: "", sender: "grace", sentAt: 42,
+    mentions: [], everyone: false, files: [],
+  });
+  const allocated = gate(), release = gate(), prepared = gate();
+  const hold = async () => {
+    allocated.open();
+    await release.opened;
+    throw new Error("reject publication");
+  };
+  const stage = (id: string) => chat.orderedPost!(workspace, scope(id), 500,
+    async () => ({ entry: draft(id), at: 43, alerts: [], publications: () => [] }), hold);
+  const rejected = Promise.all([stage("two"), stage("one")].map(p => assert.rejects(p, /reject publication/)));
+  await Promise.race([allocated.opened, rejected.then(() => { throw new Error("No range allocated."); })]);
+  const next = other.scoped!(workspace, scope("three"), async store => {
+    prepared.open();
+    return store.appendPlainMessage(draft("three"), 43);
+  });
+  try {
+    await prepared.opened;
+    assert.ok(await pending(next));
+    for (const id of ["one", "two", "three"]) assert.equal(await other.message(workspace, id), undefined);
+  } finally { release.open(); }
+  await rejected;
+  assert.equal(await next, 1);
+  assert.equal((await chat.message(workspace, "three"))?.position, 1);
+});
+
+test("postgres: Chat locks only the named conversation until the ordered publication step", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const peer = await openPostgres(url, workspaceMigrations);
+  opened.push(peer);
+  const chat = postgresChat(database);
+  const other = postgresChat(peer);
+  const post = (conversation: string, message: string) => ({ kind: "post" as const, conversation, message, event: "$" + message });
+  const read = (conversation: string) => ({ kind: "read" as const, conversation, user: "grace" });
+  await chat.putConversation(space("default", "one"));
+  const draft = (id: string) => ({
+    workspace: "default", conversation: "one", id, eventId: "$" + id, thread: "", sender: "grace", sentAt: 42,
+    mentions: [], everyone: false, files: [],
+  });
+  const entered = gate(), release = gate();
+  const first = chat.scoped!("default", post("one", "a"), async store => {
+    const position = await store.appendPlainMessage(draft("a"), 43);
+    entered.open();
+    await release.opened;
+    return position;
+  });
+  await entered.opened;
+  const same = other.scoped!("default", read("one"), async () => true);
+  const duplicate = other.scoped!("default", post("other", "a"), async () => true);
+  const prepared = gate();
+  const next = other.scoped!("default", post("two", "b"), async store => {
+    prepared.open();
+    return store.nextPosition("default");
+  });
+  try {
+    await prepared.opened;
+    assert.equal(await other.message("default", "a"), undefined);
+    assert.equal(await chat.scoped!("default", read("three"), async () => true), true);
+    assert.ok(await pending(same), "same conversation waits");
+    assert.ok(await pending(duplicate), "same id in another room waits");
+    assert.ok(await pending(next), "the higher position cannot commit first");
+  } finally { release.open(); }
+  assert.deepEqual(await Promise.all([first, next, same, duplicate]), [1, 2, true, true]);
+
+  const reading = gate(), finish = gate();
+  const busy = chat.scoped!("default", read("one"), async () => { reading.open(); await finish.opened; });
+  await reading.opened;
+  const device = other.scoped!("default", read("one"), async () => true);
+  try {
+    const another = other.scoped!("default", { ...read("one"), user: "ada" }, async () => true);
+    assert.ok(!await pending(another, 3000), "different members mark the same conversation concurrently");
+    assert.equal(await another, true);
+    assert.ok(await pending(device), "a second device of the same reader waits");
+  } finally { finish.open(); }
+  await Promise.all([busy, device]);
+
+  const holding = gate(), resume = gate();
+  const marking = chat.scoped!("default", read("one"), async () => { holding.open(); await resume.opened; });
+  await holding.opened;
+  const writing = other.scoped!("default", post("one", "d"), async () => true);
+  const general = other.atomically("default", async () => true);
+  try {
+    assert.ok(await pending(writing), "a post waits for pending marks");
+    assert.ok(await pending(general), "a membership change waits for the scoped writer");
+  } finally { resume.open(); }
+  await Promise.all([marking, writing, general]);
+  await assert.rejects(chat.scoped!("default", read("one"), store => store.acknowledgeRead({
+    workspace: "default", conversation: "one", user: "ada", thread: "", position: 1, at: 5,
+  })), /outside the declared write scope/);
+  await assert.rejects(chat.scoped!("default", read("one"), store =>
+    store.readNotifications("default", "grace", "another", "", 1, 1)), /outside the declared write scope/);
+  await assert.rejects(chat.scoped!("default", post("one", "a"), store =>
+    store.nextPosition("other")), /outside the declared write scope/);
+  await assert.rejects(chat.scoped!("default", read("one"), store =>
+    store.atomically("default", async () => true)), /Cannot widen/);
+  await chat.putNotification({
+    workspace: "default", id: "pending", user: "grace", conversation: "one", thread: "", message: "a",
+    position: 1, reason: "mention", at: 43,
+  });
+  await assert.rejects(chat.scoped!("default", post("one", "c"), store =>
+    store.appendPlainMessage(draft("another"), 44)), /outside the declared write scope/);
+  await assert.rejects(chat.scoped!("default", post("one", "c"), async store => {
+    assert.equal(await store.appendPlainMessage(draft("c"), 44), 3);
+    throw new Error("abort post");
+  }), /abort post/);
+  assert.equal(await other.message("default", "c"), undefined);
+  assert.equal((await other.notification("default", "pending"))?.readAt, undefined);
+  assert.equal((await other.message("default", "a"))?.position, 1);
+  assert.equal((await other.conversation("default", "one"))?.lastPosition, 1);
+  assert.equal((await other.reads("default", "grace", "one"))[0]?.position, 1);
+  assert.equal(await other.scoped!("default", post("one", "c"), store => store.appendPlainMessage(draft("c"), 45)), 3);
+  assert.equal((await chat.message("default", "c"))?.position, 3);
+  assert.equal((await chat.notification("default", "pending"))?.readAt, 45);
+  assert.equal((await chat.conversation("default", "one"))?.lastPosition, 3);
+  assert.equal((await chat.reads("default", "grace", "one"))[0]?.position, 3);
 });
 
 test("postgres: a hot part leaves a writer for another organization and drains on rollback", { timeout: LIMIT }, async () => {
@@ -421,6 +800,110 @@ const member = (workspace: string, user: string) => ({
   addedAt: 1, notify: "default", muted: false, starred: false, changedAt: 1,
 }) as const;
 
+test("RT1: a uniform live audience stops matching on removal, suspension or role change", { timeout: LIMIT }, async context => {
+  const { database, url } = await fresh();
+  const peer = await openPostgres(url, workspaceMigrations);
+  opened.push(peer);
+  const workspace = "default", room = "c1";
+  const users = Array.from({ length: 40 }, (_, i) => "reader-" + i);
+  const chat = postgresChat(database), organization = postgresOrganization(database);
+  await database.pool.query("INSERT INTO users (id, name, created_at) SELECT id, id, 1 FROM unnest($1::text[]) AS t(id)", [users]);
+  await chat.putConversation(space(workspace, room));
+  for (const id of users) {
+    await organization.putMember(workspace, id, "member", "active", "open", 1);
+    await chat.putMember(member(workspace, id));
+  }
+  const readers = postgresChat(peer), memberships = postgresOrganization(peer);
+  const active = async (ids: string[]) => new Map((await memberships.activeRoles(workspace, ids)).map(r => [r.userId, r.role]));
+  const all = new Map(users.map(id => [id, "member"]));
+  assert.deepEqual(await readers.readerRoles(workspace, room, users), all);
+  assert.deepEqual(await active(users), all);
+  const subset = users.slice(4).reverse();
+  const selected = new Map(subset.map(id => [id, "member"]));
+  const proofs = context.mock.method(peer.primary, "query");
+  const returned = await readers.readerRoles(workspace, room, subset);
+  assert.deepEqual(returned, selected);
+  returned.clear();
+  assert.deepEqual(await readers.readerRoles(workspace, room, subset), selected);
+  assert.deepEqual(await active(subset), selected);
+  assert.deepEqual(proofs.mock.calls.map(call => call.arguments[1]), [[workspace, room], [workspace, room], [workspace]]);
+  proofs.mock.restore();
+  const versions = async () => (await database.pool.query(
+    "SELECT kind, slot, revision FROM authorization_revisions WHERE workspace_id = $1 ORDER BY kind, slot", [workspace])).rows;
+  const initial = await versions();
+  await chat.putMember({ ...member(workspace, users[0]), muted: true, changedAt: 2 });
+  assert.deepEqual(await versions(), initial, "notification edits cannot invalidate reader roles");
+  await assert.rejects(organization.atomically(async store => {
+    await store.putMember(workspace, users[0], "member", "suspended", "open", 2);
+    assert.equal((await store.activeRoles(workspace, users)).length, users.length - 1);
+    assert.deepEqual(await active(users), all);
+    throw new Error("Undo the suspension");
+  }), /Undo the suspension/);
+  assert.deepEqual(await versions(), initial);
+  assert.deepEqual(await active(users), all);
+  await chat.putMember({ ...member(workspace, users[0]), state: "left" });
+  await organization.putMember(workspace, users[0], "member", "suspended", "open", 2);
+  all.delete(users[0]);
+  assert.deepEqual(await readers.readerRoles(workspace, room, users), all);
+  assert.deepEqual(await active(users), all);
+  await chat.putMember({ ...member(workspace, users[1]), role: "manager" });
+  await organization.putMember(workspace, users[1], "owner", "active", "open", 3);
+  const repeated = [...users, users[2], "unknown"];
+  assert.deepEqual(await readers.readerRoles(workspace, room, repeated), all.set(users[1], "manager"));
+  assert.deepEqual(await active(repeated), all.set(users[1], "owner"));
+});
+
+test("RT1: concurrent activity snapshots and provider reads follow commits from another API", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const peer = await openPostgres(url, workspaceMigrations);
+  opened.push(peer);
+  const chat = postgresChat(database), writer = postgresChat(peer);
+  const workspace = "default", room = "c1";
+  await writer.putConversation(space(workspace, room));
+  for (const user of ["ada", "grace"]) await writer.putMember(member(workspace, user));
+  for (const position of [1, 2]) {
+    const id = "post" + position;
+    await writer.putMessage({ workspace, conversation: room, id, eventId: id, position, thread: "", sender: "grace",
+      mentions: [], everyone: false, files: [], sentAt: 5, ...(position === 2 ? { expiresAt: 100 } : {}) });
+    await writer.putProviderEvent({ workspace, room, seq: position, eventId: id, type: "message", at: 5, payload: { id } });
+  }
+  await writer.putRead({ workspace, conversation: room, thread: "", user: "ada", at: 9, position: 1 });
+  const snapshot = (user: string, at = 10) => chat.activitySnapshot!(workspace, user, [room], at);
+  const compare = async (user: string, at: number) => {
+    const actual = await snapshot(user, at);
+    assert.deepEqual(actual.details, await chat.conversationDetails(workspace, user, [room], at, false));
+    assert.deepEqual(actual.unread, await chat.unread(workspace, user, at, [room]));
+  };
+  await Promise.all([compare("ada", 10), compare("grace", 10), compare("ada", 100)]);
+  const timeline = (now: number, from = 1) => chat.timeline(workspace, room, { from, now, thread: "", after: 1, order: "asc", limit: 1 });
+  const [early, late, restricted] = await Promise.all([timeline(10), timeline(100), timeline(10, 3)]);
+  assert.deepEqual(early.map(row => row.id), ["post2"]);
+  assert.deepEqual(late, []);
+  assert.deepEqual(restricted, []);
+  await writer.starMessage({ workspace, personId: "ada", conversationId: room, messageId: "post2", starredAt: 10 });
+  const flags = (user: string, ids: string[]) => chat.pageFeatures!(workspace, room, user, ids);
+  const pages = await Promise.all([flags("ada", ["post1", "post2"]), flags("grace", ["post2"]), flags("ada", ["post1"])]);
+  assert.deepEqual(pages.map(item => item.stars), [true, false, false]);
+  await writer.unstarMessage(workspace, "ada", "post2");
+  assert.equal((await flags("ada", ["post2"])).stars, false);
+  const fetch = () => chat.providerEventsByIds(workspace, room, ["post1", "post2"]);
+  const preview = () => chat.providerPreviews(workspace, new Map([["post1", "other"], ["post2", room]]));
+  const [page, previews, wrong] = await Promise.all([fetch(), preview(), chat.providerEventsByIds(workspace, "other", ["post2"])]);
+  assert.deepEqual(page.map(row => row.eventId), ["post1", "post2"]);
+  assert.deepEqual(previews, [page[1]]);
+  assert.deepEqual(wrong, []);
+  page[1].payload.id = "changed";
+  assert.equal(previews[0].payload.id, "post2");
+  await writer.redactProviderEvent(workspace, room, "post2", 11);
+  assert.deepEqual(await preview(), []);
+  assert.deepEqual(await fetch(), [page[0]]);
+  await writer.clearHistory(workspace, room, "ada", 2, 12);
+  await compare("ada", 13);
+  assert.equal((await snapshot("ada", 13)).details.get(room)?.last, undefined);
+  await writer.putMember({ ...member(workspace, "ada"), state: "left" });
+  assert.deepEqual(await snapshot("ada", 14), { details: new Map(), unread: [] });
+});
+
 test("postgres: two Chat transactions that reach two organizations in opposite orders take turns and do not deadlock", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   await withOther(database);
@@ -515,7 +998,7 @@ test("postgres: a cursor over the outbox never steps past an event whose transac
     const later = `later-${keep}`;
     // The first is numbered first and commits last.
     const slow = files.atomically(async (store) => {
-      await outbox.add(event(first), 1);
+      await outbox.addBatch!([{ event: event(first), at: 1 }, { event: event(first + "-second"), at: 1 }]);
       await store.put("default", "me", folder(first));
       published.open();
       await held.opened;
@@ -530,7 +1013,8 @@ test("postgres: a cursor over the outbox never steps past an event whose transac
     const seen = await following();
     assert.ok(seen.includes(later));
     assert.equal(seen.includes(first), keep);
-    if (keep) assert.ok(seen.indexOf(first) < seen.indexOf(later), "in the order they were numbered");
+    assert.equal(seen.includes(first + "-second"), keep);
+    if (keep) assert.deepEqual(seen.slice(seen.indexOf(first), seen.indexOf(later) + 1), [first, first + "-second", later]);
   }
 });
 
@@ -662,11 +1146,18 @@ test("postgres: the queues, the outbox and the audit log joined in a transaction
   });
   await added.opened;
   // A worker's pass takes what is due meanwhile: the task added in the open transaction is not there yet.
+  assert.deepEqual([...(await tasks.dueQueues!(["empty", "test"], 1_000))], []);
   assert.deepEqual((await tasks.atomically((store) => store.due("test", 1_000, 10))).map((entry) => entry.id), []);
   assert.deepEqual(await outbox.atomically((store) => store.undispatched(10)), []);
   held.open();
   await change;
   assert.deepEqual((await tasks.due("test", 1_000, 10)).map((entry) => entry.id), ["t-joined"]);
+  const ready = async (at: number) => [...await tasks.dueQueues!(["empty", "test"], at)];
+  assert.deepEqual(await ready(99), []);
+  assert.deepEqual(await ready(100), ["test"]);
+  await tasks.atomically(store => store.take("t-joined", "worker", 100, 200));
+  assert.deepEqual(await ready(200), []);
+  assert.deepEqual(await ready(201), ["test"]);
 });
 
 test("postgres: batch outbox confirmation waits for a transaction and omits its rolled back events", { timeout: LIMIT }, async () => {
@@ -700,21 +1191,40 @@ test("postgres: an event asked for by its id is answered once the transaction th
   for (const [id, keep] of [["e-kept", true], ["e-dropped", false]] as const) {
     const held = gate();
     const published = gate();
+    assert.equal(outbox.commitOutcome!(), undefined);
+    let outcome!: Promise<boolean | undefined>;
     const change = files.atomically(async (store) => {
       await store.put("default", "me", folder(id));
       await outbox.add(event(id), 1);
+      outcome = outbox.commitOutcome!()!;
+      await outbox.addBatch!([{ event: event(id + "-a"), at: 2 }, { event: event(id + "-b"), at: 3 }]);
+      assert.equal(outbox.commitOutcome!(), outcome);
       published.open();
       await held.opened;
       if (!keep) throw new Error("changed my mind");
     });
     await published.opened;
+    assert.ok(await pending(outcome));
     // As the events' listeners confirm what was published (server-core's events/bus.ts): in a transaction of the outbox's own.
+    const batch = outbox.atomically(store => store.confirmed!([id, "absent", id, id + "-b"]));
+    assert.ok(await pending(batch));
     const confirmed = outbox.atomically((store) => store.get(id));
     assert.ok(await pending(confirmed));
     held.open();
     await change.catch(() => undefined);
+    assert.equal(await outcome, keep);
+    assert.deepEqual([...(await batch)].sort(), keep ? [id, id + "-b"] : []);
     assert.equal((await confirmed)?.id, keep ? id : undefined);
   }
+  // A caller can catch a statement error inside a transaction, in which case COMMIT returns ROLLBACK.
+  let aborted!: Promise<boolean | undefined>;
+  await files.atomically(async () => {
+    await outbox.add(event("e-aborted"), 1);
+    aborted = outbox.commitOutcome!()!;
+    await assert.rejects(outbox.add(event("e-aborted"), 2));
+  });
+  assert.equal(await aborted, false);
+  assert.equal(await outbox.get("e-aborted"), undefined);
 });
 
 test("postgres: while machines are upgraded one at a time, the release before's transactions and this one's never overlap (CL-05)", { timeout: 30_000 }, async () => {
@@ -795,19 +1305,45 @@ test("postgres: while the primary fails over, writes wait and then resume, each 
     await cut(url);
     const transaction = files.atomically((store) => store.put("default", "me", folder("in-a-transaction")));
     const alone = files.put("default", "me", folder("alone"));
+    let entered = 0;
+    const scoped = postgresChat(database).scoped!("default", { kind: "read", conversation: "one", user: "grace" }, async () => ++entered);
     const read = files.list("default", "me");
     assert.ok(await pending(transaction, 600), "a transaction waits for a primary that may write");
     assert.ok(await pending(alone, 10), "a write of its own waits too");
+    assert.equal(entered, 0, "a scoped transaction cannot begin on a standby");
     // The standby is promoted.
     await standby(url, false);
     await cut(url);
     await Promise.all([transaction, alone, read]);
+    assert.equal(await scoped, 1, "the scoped transaction runs once after promotion");
   } finally { await standby(url, false); }
   assert.deepEqual((await files.list("default", "me")).map((file) => file.id).sort(), ["alone", "before", "in-a-transaction"]);
   // Connections cut while idle are replaced by the next call.
   await cut(url);
   await files.atomically((store) => store.put("default", "me", folder("after")));
   assert.equal((await files.list("default", "me")).length, 4);
+});
+
+test("postgres: a stalled wall clock cannot extend the failover wait for standalone and scoped writes (CL-07)", { timeout: LIMIT }, async context => {
+  const { url, database } = await fresh({ failoverWait: 250 });
+  const files = postgresFiles(database);
+  const frozen = Date.now();
+  const clock = context.mock.method(Date, "now", () => frozen);
+  try {
+    await standby(url, true);
+    await cut(url);
+    const refused = (error: unknown) => isWorkspaceError(error) && error.code === "unavailable" && error.toBody().retryable === true;
+    const writes = Promise.all([
+      assert.rejects(files.put("default", "me", folder("alone")), refused),
+      assert.rejects(postgresChat(database).scoped!("default", { kind: "read", conversation: "one", user: "grace" },
+        async () => assert.fail("A standby cannot admit a writer")), refused),
+    ]);
+    assert.equal(await pending(writes, 3_000), false, "retrying must stop even with a frozen wall clock");
+    await writes;
+  } finally {
+    clock.mock.restore();
+    await standby(url, false);
+  }
 });
 
 test("postgres: a transaction under way when the primary is lost is refused as one to try again, and keeps nothing (CL-07)", { timeout: 60_000 }, async () => {

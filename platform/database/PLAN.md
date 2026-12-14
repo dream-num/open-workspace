@@ -57,7 +57,7 @@ Needs: N2. Design: [docs/design/cluster.md](../../docs/design/cluster.md), secti
 7. Finer locks where CAT-27 asks: a store names the part each statement touches (`partOf`), its transactions take the store's lock shared and each part's exclusively; Chat's parts are its organizations. Done
 8. Every lock when a transaction begins ([decision 0068](../../docs/decisions/0068-chat-locks-per-organization-taken-at-start.md)): a transaction names its parts, Chat's its organization, and takes their locks in its first statement in one order; a statement that reaches a part not named is refused; a call's transaction names the organization whose Chat it reads (`readParts`). Done
 
-Proves: CL-05 (the database's share: transactions of two releases on one store never overlap; a step that removes waits for the machines that read it) and CL-07 (writes wait and resume; nothing of a transaction cut off is kept; a lease held before a failover is refused once another machine took it) in `src/postgres/cluster-database.test.ts`, and the transaction rules and every repository's contract on PostgreSQL in `src/postgres/postgres.test.ts`. Finer locks in `src/postgres/cluster-database.test.ts`: two organizations' Chat transactions do not wait for each other while one organization's take turns and lose no update; a statement that names no part waits for every part and every part for it; another store's transaction that read a part holds up that part's writers and no other's; two Chat transactions that reach two organizations in opposite orders take turns and do not deadlock; a statement that reaches an organization its transaction did not name is refused and nothing of it is kept; a call's transaction holds the organization's Chat from when it begins.
+Proves: CL-05 (the database's share: transactions of two releases on one store never overlap; a step that removes waits for the machines that read it) and CL-07 (standalone and scoped writes time out even with a frozen wall clock, writes wait and resume; nothing of a transaction cut off is kept; a lease held before a failover is refused once another machine took it) in `src/postgres/cluster-database.test.ts`, and the transaction rules and every repository's contract on PostgreSQL in `src/postgres/postgres.test.ts`. Finer locks in `src/postgres/cluster-database.test.ts`: two organizations' Chat transactions do not wait for each other while one organization's take turns and lose no update; a statement that names no part waits for every part and every part for it; another store's transaction that read a part holds up that part's writers and no other's; two Chat transactions that reach two organizations in opposite orders take turns and do not deadlock; a statement that reaches an organization its transaction did not name is refused and nothing of it is kept; a call's transaction holds the organization's Chat from when it begins.
 
 Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), the load test of CAT-27 on its reference deployment, and locks finer than an organization if it asks for them ([DESIGN](DESIGN.md#open)).
 
@@ -118,7 +118,39 @@ Proves: the contract in `modules/drive/server/testing.ts` on both databases, `sr
 
 ## RT1 Writer admission
 
+Exercise overlapping primary reads across collectors, a full page, a second pool and a failing query. Check that a revoked reader cannot attach to a statement already in flight. Measure driver calls per submitted post together with scheduled latency and admission in the [company profiles](../../tests/perf/chat-live.md#company-profiles-and-host-placement).
+
+Exercise migration 852 on a populated PostgreSQL fixture. Warm the role cache, change roles through another pool and verify reordered subsets and duplicates. Check suspension rollback, same-time grant replacement, resource moves and notification-only updates. Compare the [company workload](../../tests/perf/chat-live.md) with identical offers and connection budgets. Track the additional cost of updating shared slots on large membership imports.
+
+Verify bounded primary batches for overlapping pages, including the same id in different workspaces and types. Test a joined revocation and its rollback, a large list and disjoint configuration scopes. Compare calls per request in the [enterprise workload](../../tests/perf/enterprise-load.md) on one and two APIs.
+
+Hold the only writer slot, add two distinct rooms on separate turns, release it and verify one ordinary commit. Hold the stream lock on another API and check retry keys, contiguous positions and the transaction id of the waiting group. Verify uniform and partial live audiences and simultaneous configuration keys across scopes in the [cluster suite](src/postgres/cluster-database.test.ts).
+
+Compare grouped activity against the portable queries at different clocks and history floors. Verify per-reader stars, an expired page boundary, redaction and membership removal through an independent PostgreSQL pool.
+
+Compare simultaneous role requests for different conversations, workspaces and disjoint audiences. Run the [native client tests](src/testing/native-client.test.ts) with a small libuv worker pool. Hold one advisory lock, observe five waiters and release the holder. Require every waiter to finish. Catch a failed statement and verify the server reports rollback on commit. Exercise a duplicate key in the native batch and verify no partial insert. Compare [the company workload](../../tests/perf/chat-live.md) with and without the native transport.
+
+Compare the ordinary transaction, Node projection and native projection on separate test pools. For the Node projection preload `platform/database/src/testing/native-client.mts` with `WORKSPACE_TEST_PG_PROJECTION=1` and no native path. The test native pool always enables projected posts. Opt into projected read marks separately with `WORKSPACE_TEST_PG_READS=1`. Vary `WORKSPACE_TEST_PG_LANES` over 0 (no extra gate), 1, 2 and 4. Keep ordinary resource locks in every arm. Check a failed outbox insert from another connection and compare stored messages, counters, notifications and read positions after retry.
+
+Exercise read groups with conflicting consent, a stale device and a failing outbox. Verify that preferences remain private and that rollback leaves both cursors unchanged.
+
+Hold a group before commit, check visibility from another connection and verify contiguous positions after rollback and retry. Check duplicate provider keys within a group and across commits. Record effective group sizes as APIs scale out.
+
+Check simultaneous room and message reads against the common repository contract. Isolate resource ids across types and workspaces, then revoke access and repeat. Exercise duplicate, out-of-order and deleted sessions in the same activity batch. Probe tasks before commit, at the run time and on both sides of lease expiry.
+
+For scoped writes, combine transaction start and the ordered lock list in one PostgreSQL round trip. Check standby handling, rollback, reader isolation and disjoint writers. Group simultaneous primary credential reads through the current poll cycle and discard the batch before SQL starts. Keep transactions and replicas isolated.
+
+Hold a read mark open across pools. Verify that a different member advances, a second device waits and neither posts nor membership changes pass the mark. Exercise stale marks against late notifications. Check empty and populated timeline pages and keep user-specific stars and follows isolated.
+
+Run the shared Chat repository cases for a new post, sender read mark, cleared and expired history, and restricted unread selection on both databases and in memory. Exercise the same write with concurrent receivers using the [mixed probe](../../tests/perf/chat-builtin.mts).
+
+Exercise restricted writers in two pools. Verify same-room exclusion, cross-room progress, mixed-version exclusion, rollback and publication order. Hold a combined plain post open while a separate counter increment waits in another pool. Check that a failed post leaves no message, cursor change or position gap, then retry the same id on the peer. Check confirmation across committed and rolled-back outbox events. Verify that the transaction result and the independent event row check agree even when COMMIT answers ROLLBACK. Compare unread totals and mention counts on deep history before and after migration 851.
+
 Hold one partition open, queue eight more writers on it and prove another organization progresses with three connections. Roll back the holder and drain the queue. Run the common retry, sequence and reader-role contracts on both engines.
+
+## Queue isolation (W14)
+
+Use two PostgreSQL pools to hold a scheduler in one queue, advance another, block a second scheduler of the first queue and block a whole-store change. Reject a lease for the wrong queue. Recheck quota rollback, lease expiry and stale owners in `src/postgres/cluster-database.test.ts`.
 
 ## Every step
 

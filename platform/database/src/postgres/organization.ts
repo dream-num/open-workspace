@@ -1,4 +1,6 @@
 import { rewriteSubtreePath } from "@open-workspace/core/departments";
+import { roleInputs } from "./role-inputs.ts";
+import { credentialReads, primaryBatch } from "./credential-reads.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupRole } from "@open-workspace/core/groups";
 import type { GroupMember } from "@open-workspace/core/organization";
@@ -40,6 +42,80 @@ const holding = (start: string) => `
 `;
 
 export function postgresOrganization(database: PostgresDatabase): OrganizationRepository {
+  async function allMemberDepartments(on: Queryable, workspace: string, userIds?: string[]) {
+    const result = userIds
+      ? await on.query<{ member_id: string; department_id: string; is_primary: number }>(
+          "SELECT member_id, department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 AND member_id = ANY($2::text[]) ORDER BY added_at, department_id",
+          [workspace, userIds],
+        )
+      : await on.query<{ member_id: string; department_id: string; is_primary: number }>(
+          "SELECT member_id, department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 ORDER BY added_at, department_id",
+          [workspace],
+        );
+    const map = new Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>();
+    for (const row of result.rows) {
+      let bucket = map.get(row.member_id);
+      if (!bucket) { bucket = { primaryDepartmentId: null, secondaryDepartmentIds: [] }; map.set(row.member_id, bucket); }
+      if (Number(row.is_primary) === 1) bucket.primaryDepartmentId = row.department_id;
+      else bucket.secondaryDepartmentIds.push(row.department_id);
+    }
+    return map;
+  }
+  const departments = credentialReads(database.primary, allMemberDepartments);
+  const groups = credentialReads(database.primary, async (on, workspace, users) => {
+    // Keep the original person on each recursive edge. UNION breaks cycles
+    // independently for each person, even when two paths share a parent.
+    const { rows } = await on.query<{ person: string; id: string }>(`
+      WITH RECURSIVE holding(person, id) AS (
+        SELECT member_id, group_id FROM workspace_group_members
+        WHERE workspace_id = $1 AND member_kind = 'user' AND member_id = ANY($2::text[])
+        UNION
+        SELECT h.person, g.group_id FROM workspace_group_members g JOIN holding h
+          ON g.member_kind = 'group' AND g.member_id = h.id WHERE g.workspace_id = $1
+      ) SELECT person, id FROM holding ORDER BY id
+    `, [workspace, users]);
+    const result = new Map<string, string[]>();
+    for (const { person, id } of rows) {
+      const ids = result.get(person);
+      if (ids) ids.push(id);
+      else result.set(person, [id]);
+    }
+    return result;
+  });
+  const snapshots = credentialReads(database.primary, async (on, workspace, users) => {
+    const { rows } = await on.query<MemberRow>(
+      `SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = ANY($2::text[])`, [workspace, users]);
+    return new Map(rows.map(row => [row.user_id, row]));
+  });
+  const memberships = credentialReads(database.primary, async (on, _partition, users) => {
+    const { rows } = await on.query<MembershipOf & { user_id: string }>(`
+      SELECT memberships.user_id, memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state
+      FROM memberships JOIN workspaces ON workspaces.id = memberships.workspace_id
+      WHERE memberships.user_id = ANY($1::text[]) ORDER BY memberships.joined_at, workspaces.id
+    `, [users]);
+    const byUser = new Map<string, MembershipOf[]>();
+    for (const { user_id, ...membership } of rows) {
+      const current = byUser.get(user_id);
+      if (current) current.push(membership);
+      else byUser.set(user_id, [membership]);
+    }
+    return byUser;
+  });
+  const largeRoles = roleInputs<ActiveMemberRole["role"]>(database.primary, "organization");
+  async function activeRoles(on: Queryable, workspace: string, users: string[]) {
+    if (users.length > 32) {
+      const roles = await largeRoles(on, workspace, users);
+      return Array.from(roles, ([userId, role]) => ({ userId, role }));
+    }
+    return (await on.query<ActiveMemberRole>(`
+      SELECT user_id AS "userId", role FROM memberships WHERE workspace_id = $1 AND state = 'active' AND user_id = ANY($2::text[])
+    `, [workspace, users])).rows;
+  }
+  const collectRoles = primaryBatch(database.primary, async (on, workspace, groups: string[][]) => {
+    const users = [...new Set(groups.flat())];
+    const rows = await activeRoles(on, workspace, users);
+    return new Map(rows.map(row => [row.userId, row]));
+  });
   const store = repositoryOf<OrganizationRepository>(database, {
     organization: async (on, id) => {
       const [row] = (await on.query<OrganizationRow>("SELECT * FROM workspaces WHERE id = $1", [id])).rows;
@@ -57,10 +133,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     async setGroupMembers(on, id, visibility) { await on.query("UPDATE workspaces SET group_members = $1 WHERE id = $2", [visibility, id]); },
     async rename(on, id, name) { await on.query("UPDATE workspaces SET name = $1 WHERE id = $2", [name, id]); },
     openOrganizations: async (on) => (await on.query<{ id: string }>("SELECT id FROM workspaces WHERE join_policy = 'anyone' ORDER BY created_at, id")).rows.map((row) => row.id),
-    membershipsOf: async (on, userId) => (await on.query<MembershipOf>(`
-      SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
-      JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = $1 ORDER BY memberships.joined_at, workspaces.id
-    `, [userId])).rows,
+    membershipsOf: async (on, userId) => await memberships(on, "", userId) ?? [],
     member: async (on, workspace, userId) => {
       const [row] = (await on.query<MemberRow>(`SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = $2`, [workspace, userId])).rows;
       return row && memberRow(row);
@@ -71,9 +144,17 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         userIds ? [workspace, userIds] : [workspace]);
       return result.rows.map(memberRow);
     },
-    activeRoles: async (on, workspace, userIds) => (await on.query<ActiveMemberRole>(`
-      SELECT user_id AS "userId", role FROM memberships WHERE workspace_id = $1 AND state = 'active' AND user_id = ANY($2::text[])
-    `, [workspace, userIds])).rows,
+    async activeRoles(on, workspace, userIds) {
+      if (!userIds.length) return [];
+      if (userIds.length > 32 || on !== database.primary) return activeRoles(on, workspace, userIds);
+      const rows = await collectRoles(on, workspace, userIds);
+      const selected: ActiveMemberRole[] = [];
+      for (const id of new Set(userIds)) {
+        const row = rows.get(id);
+        if (row) selected.push({ ...row });
+      }
+      return selected;
+    },
     async putMember(on, workspace, userId, role, state, source, now, destination) {
       await on.query(`
         INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at, invitation_destination) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -160,6 +241,10 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       return { members: rows.map(memberSnapshotRow) as MemberSnapshotRecord[], total };
     },
     async memberSnapshots(on, workspace, userIds) {
+      if (userIds.length === 1) {
+        const row = await snapshots(on, workspace, userIds[0]);
+        return row ? [memberSnapshotRow(row) as MemberSnapshotRecord] : [];
+      }
       if (!userIds.length) return [];
       const result = await on.query<MemberRow>(
         `SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = ANY($2::text[]) ORDER BY lower(users.name), users.id`,
@@ -310,7 +395,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         );
       }
     },
-    groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
+    groupsOf: async (on, workspace, userId) => (await groups(on, workspace, userId))?.slice() ?? [],
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
     groupSettings: async (on, workspace, groupId) => {
       const [row] = (await on.query<GroupSettingsRow>("SELECT * FROM workspace_group_settings WHERE workspace_id = $1 AND group_id = $2", [workspace, groupId])).rows;
@@ -587,37 +672,10 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       return deduped;
     },
     async memberDepartments(on, workspace, userId) {
-      const { rows } = await on.query<{ department_id: string; is_primary: number }>(
-        "SELECT department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 AND member_id = $2 ORDER BY added_at, department_id",
-        [workspace, userId],
-      );
-      let primaryDepartmentId: string | null = null;
-      const secondaryDepartmentIds: string[] = [];
-      for (const row of rows) {
-        if (Number(row.is_primary) === 1) primaryDepartmentId = row.department_id;
-        else secondaryDepartmentIds.push(row.department_id);
-      }
-      return { primaryDepartmentId, secondaryDepartmentIds };
+      const row = await departments(on, workspace, userId);
+      return { primaryDepartmentId: row?.primaryDepartmentId ?? null, secondaryDepartmentIds: row?.secondaryDepartmentIds.slice() ?? [] };
     },
-    async allMemberDepartments(on, workspace, userIds) {
-      const result = userIds
-        ? await on.query<{ member_id: string; department_id: string; is_primary: number }>(
-            "SELECT member_id, department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 AND member_id = ANY($2::text[]) ORDER BY added_at, department_id",
-            [workspace, userIds],
-          )
-        : await on.query<{ member_id: string; department_id: string; is_primary: number }>(
-            "SELECT member_id, department_id, is_primary FROM workspace_department_members WHERE workspace_id = $1 ORDER BY added_at, department_id",
-            [workspace],
-          );
-      const map = new Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>();
-      for (const row of result.rows) {
-        let bucket = map.get(row.member_id);
-        if (!bucket) { bucket = { primaryDepartmentId: null, secondaryDepartmentIds: [] }; map.set(row.member_id, bucket); }
-        if (Number(row.is_primary) === 1) bucket.primaryDepartmentId = row.department_id;
-        else bucket.secondaryDepartmentIds.push(row.department_id);
-      }
-      return map;
-    },
+    allMemberDepartments,
     async setMemberDepartments(on, workspace, userId, primaryDepartmentId, secondaryDepartmentIds, at) {
       await on.query("DELETE FROM workspace_department_members WHERE workspace_id = $1 AND member_id = $2", [workspace, userId]);
       if (primaryDepartmentId !== null) {

@@ -3,12 +3,45 @@ import type { AccessRepository } from "@open-workspace/authorization-server/repo
 import {
   administeredColumns, grantRow, partColumns, partRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type PartDbRow, type ProtectedPlaceDbRow, type SettingDbRow,
 } from "../schema/access.ts";
-import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
+import { readerRules } from "./reader-rules.ts";
+import { credentialReads, primaryBatchLimit } from "./credential-reads.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
 export function postgresAccess(database: PostgresDatabase): AccessRepository {
-  const store = repositoryOf<AccessRepository>(database, {
-    grants: async (on, workspace, type, resources) => (await on.query<GrantDbRow>(
-      "SELECT * FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY granted_at, subject_kind, subject_id", [workspace, type, resources])).rows.map(grantRow),
+  function byResource<T extends { resource_id: string }>(sql: string) {
+    const read = async (on: Queryable, workspace: string, type: string, ids: string[]) =>
+      (await on.query<T>(sql, [workspace, type, ids])).rows;
+    const one = credentialReads(database.primary, async (on, partition, ids) => {
+      const [workspace, type] = JSON.parse(partition) as [string, string];
+      const groups = new Map<string, T[]>();
+      for (const row of await read(on, workspace, type, ids)) {
+        const group = groups.get(row.resource_id);
+        if (group) group.push(row);
+        else groups.set(row.resource_id, [row]);
+      }
+      return groups;
+    });
+    return async (on: Queryable, workspace: string, type: string, ids: string[]) => {
+      // Preserve the database order across resources for multi-resource reads.
+      if (ids.length !== 1) return read(on, workspace, type, ids);
+      return await one(on, JSON.stringify([workspace, type]), ids[0]) ?? [];
+    };
+  }
+  const grants = byResource<GrantDbRow>(
+    "SELECT * FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY granted_at, subject_kind, subject_id");
+  const settings = byResource<SettingDbRow>(
+    "SELECT * FROM resource_settings WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY resource_id, key");
+  type ReaderStore = AccessRepository & Required<Pick<AccessRepository, "readerRules">>;
+  const validated = readerRules(database.primary);
+  const store = repositoryOf<ReaderStore>(database, {
+    async readerRules(on, workspace, type, ids) {
+      if (on === database.primary && ids.length <= primaryBatchLimit) return validated(on, workspace, type, ids);
+      // Large listings use set scans. Joined reads stay on the caller's transaction.
+      const rows = await grants(on, workspace, type, ids);
+      const values = await settings(on, workspace, type, ids);
+      return { grants: rows.map(grantRow), settings: values.map(settingRow) };
+    },
+    grants: async (on, workspace, type, resources) => (await grants(on, workspace, type, resources)).map(grantRow),
     async grantedKinds(on, workspace, type, kinds) {
       // One bounded index probe per registered kind, even when a workspace has millions of grants.
       const rows = await on.query<{ kind: Subject["kind"] }>(`SELECT kind FROM unnest($3::text[]) AS candidate(kind)
@@ -33,8 +66,7 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async removeGrant(on, workspace, type, resource, subject) {
       await on.query("DELETE FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3 AND subject_kind = $4 AND subject_id = $5", [workspace, type, resource, ...subjectColumns(subject)]);
     },
-    settings: async (on, workspace, type, resources) => (await on.query<SettingDbRow>(
-      "SELECT * FROM resource_settings WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY resource_id, key", [workspace, type, resources])).rows.map(settingRow),
+    settings: async (on, workspace, type, resources) => (await settings(on, workspace, type, resources)).map(settingRow),
     async putSetting(on, workspace, setting, expectedVersion) {
       const values = [workspace, setting.type, setting.resource, setting.key, setting.value, setting.changedBy, setting.changedAt, ...administeredColumns(setting)];
       // Written only against the version it was read at, in one statement.
@@ -82,6 +114,6 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async forgetParts(on, workspace, type, ids) {
       await on.query("DELETE FROM resource_parts WHERE workspace_id = $1 AND part_type = $2 AND id = ANY($3)", [workspace, type, ids]);
     },
-  }, { lock: "access", readJoins: ["grants", "settings", "protections", "parts", "partsUnder"] });
+  }, { lock: "access", readJoins: ["readerRules", "grants", "settings", "protections", "parts", "partsUnder"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

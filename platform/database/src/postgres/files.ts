@@ -43,7 +43,7 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
 
 /** Only a checklist commit also holds the stores behind the registered setup probes, in the standard lock order. */
 function catalog(database: PostgresDatabase, reads: string[], bounded = false): FilesRepository {
-  return repositoryOf<FilesRepository>(database, {
+  return repositoryOf<FilesRepository & Required<Pick<FilesRepository, "catalogForReader">>>(database, {
     async firstDayOwners(on, workspace, after, limit) {
       return (await on.query<{ user_id: string }>(`SELECT f.user_id FROM drive_first_day_files f
         WHERE f.workspace_id = $1 AND f.user_id > $2 AND NOT EXISTS (
@@ -185,6 +185,14 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       "SELECT * FROM files WHERE workspace_id = $1 AND owner = $2 ORDER BY created_at, id", [workspace, owner])).rows.map(fileEntry),
     async catalogIds(on, workspace, after, limit) {
       return (await on.query<{ id: string }>("SELECT id FROM files WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit])).rows.map(row => row.id);
+    },
+    async catalogForReader(on, workspace, reader, shared) {
+      // Only discard someone else's unshared, ordinary root leaves. The recursive
+      // query also retains a legacy parent even if its kind has changed.
+      const requested = `SELECT id FROM files WHERE workspace_id=$1 AND
+        (owner=$2 OR id=ANY($3::text[]) OR parent_id IS NOT NULL OR source_json IS NOT NULL OR kind IN ('folder','project'))`;
+      const result = await on.query<FileRow & { owner_name: string | null }>(catalogQuery("$1", requested), [workspace, reader, shared]);
+      return result.rows.map(ownedEntry);
     },
     async catalog(on, workspace, ids) {
       // A single top-level entry needs no recursive plan. For a nested entry re-read the whole

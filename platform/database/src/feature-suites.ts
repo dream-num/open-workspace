@@ -1,5 +1,6 @@
 import { isFeatureSuiteId, type FeatureSuiteOverride } from "@open-workspace/core/feature-suites";
 import type { FeatureSuitesRepository } from "@open-workspace/server-core/feature-suites";
+import { primaryBatch } from "./postgres/credential-reads.ts";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
@@ -99,13 +100,16 @@ export function sqliteFeatureSuites(database: SqliteDatabase): FeatureSuitesRepo
 }
 
 export function postgresFeatureSuites(database: PostgresDatabase): FeatureSuitesRepository {
+  const suites = primaryBatch(database.primary, async (on, workspace, _keys: string[]) => {
+    const result = await on.query<SuiteRow>(
+      'SELECT workspace_id, suite_id, enabled, updated_by, updated_at FROM workspace_feature_suites WHERE workspace_id = $1 ORDER BY suite_id COLLATE "C" ASC',
+      [workspace],
+    );
+    return result.rows;
+  });
   return pgRepositoryOf<FeatureSuitesRepository>(database, {
     list: async (on, workspace) => {
-      const res = await on.query<SuiteRow>(
-        'SELECT workspace_id, suite_id, enabled, updated_by, updated_at FROM workspace_feature_suites WHERE workspace_id = $1 ORDER BY suite_id COLLATE "C" ASC',
-        [workspace],
-      );
-      return res.rows.map(mapRow).filter((entry): entry is FeatureSuiteOverride => Boolean(entry));
+      return (await suites(on, workspace, workspace)).map(mapRow).filter((entry): entry is FeatureSuiteOverride => Boolean(entry));
     },
     putMany: async (on, workspace, overrides) => {
       if (!overrides.length) return;

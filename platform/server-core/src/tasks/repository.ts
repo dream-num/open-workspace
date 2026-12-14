@@ -82,6 +82,9 @@ export function positionFromCounts(workspace: string, share: number, counts: Tas
 export interface TaskRepository {
   /** Adds a task. When the organization has one of its kind with its idempotency key, answers that one instead. */
   add(task: TaskRecord): Promise<TaskRecord>;
+  /** One admission lock, insert and quota snapshot for idempotent deliveries in one queue.
+   * Returns the counts for workspaces with new records. Replays consume no new capacity. */
+  addDeliveries?(queue: string, records: readonly TaskRecord[]): Promise<{ total: number; largest: number } | undefined>;
   get(id: string): Promise<TaskRecord | undefined>;
   byKey(workspace: string, kind: string, key: string): Promise<TaskRecord | undefined>;
   /** Newest first. */

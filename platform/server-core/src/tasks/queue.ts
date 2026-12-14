@@ -140,7 +140,14 @@ export interface QueueStats {
   restingUntil?: number;
 }
 
+interface TaskDelivery {
+  input: { event: string; subscriber: string };
+  context: ExecutionContext;
+  key: string;
+}
+
 export interface Tasks {
+  enqueueDeliveries?(kind: string, deliveries: readonly TaskDelivery[]): Promise<void>;
   registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
@@ -537,7 +544,71 @@ export function createTasks(options: TaskOptions): Tasks {
     });
   }
 
+  async function prepare(kindId: string, input: unknown, caller: ExecutionContext, enqueueOptions: EnqueueOptions, batchLocale?: TaskRecord["localization"]) {
+    const kind = kinds.get(kindId);
+    if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
+    // Modules enqueue outbox work for committed changes under the workspace's own scope-free identity.
+    const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
+      && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
+    const like = enqueueOptions.like;
+    const earlier = like !== undefined ? await repository.get(typeof like === "string" ? like : like.id) : undefined;
+    if (typeof like === "object" && (!completedFor(earlier, caller.workspace, kindId, input) || earlier.actor.kind !== like.actor.kind
+      || earlier.actor.id !== like.actor.id || !isDeepStrictEqual(earlier.output, like.output))) {
+      throw new WorkspaceError("not_found", "There is no matching completed task to go on from.");
+    }
+    // One no longer kept, its organization's retention past, leaves the work to the caller's context.
+    if (earlier && (earlier.workspace !== caller.workspace || earlier.kind !== kindId)) throw new WorkspaceError("not_found", "There is no such task to go on from.");
+    const context: GrantContext = systemEvent || earlier ? caller : withinTask(caller);
+    // A queued child cannot restore a connector's live credential from the person's app grant.
+    if (context.delegation?.task) throw missingGrant();
+    const queue = queues.get(kind.queue)!;
+    const at = now();
+    const localization = context.localization ?? batchLocale ?? await options.localize?.(subjectOf(context)) ?? productLocalization;
+    const reach = context[admittedReach];
+    const parent = systemEvent ? undefined : taskPrincipal.getStore();
+    if (enqueueOptions.parent !== undefined && enqueueOptions.parent !== parent?.taskId) {
+      throw new WorkspaceError("forbidden", "Only the executing task can start work as its child.");
+    }
+    const rootTask = parent?.[receiptRoot]?.id;
+    const record: TaskRecord = {
+      id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch",
+      state: enqueueOptions.waitingFor ? "waiting" : "queued", ...(enqueueOptions.waitingFor && { waitingFor: enqueueOptions.waitingFor }),
+      input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
+      runAfter: enqueueOptions.runAfter ?? (enqueueOptions.waitingFor ? untilSignalled : at), ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
+      actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
+      cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
+      // As the earlier task was asked for: the same principal, reach, scopes and app.
+      ...(earlier ? { actor: earlier.actor, scopes: earlier.scopes, localization: earlier.localization, correlationId: earlier.correlationId, ...(earlier.grantId ? { grantId: earlier.grantId } : {}) } : {}),
+    };
+    if (earlier && !earlier.grantId) delete record.grantId;
+    return { record, queue, context };
+  }
+
   return {
+    ...(repository.addDeliveries && {
+      async enqueueDeliveries(kindId: string, deliveries: readonly TaskDelivery[]) {
+        const name = kinds.get(kindId)?.queue;
+        const queue = name && queues.get(name);
+        if (!queue || queue.name !== "events") throw new Error("Only outbox deliveries can be scheduled together.");
+        const locales = new Map<string, TaskRecord["localization"]>();
+        const records: TaskRecord[] = [];
+        for (const { input, context, key } of deliveries) {
+          if (context.actor !== SYSTEM_ACTOR || context.scopes.length || context.delegation || context.channel !== "automation" || !key) {
+            throw new Error("An event handoff requires the internal principal and an idempotency key.");
+          }
+          const { record } = await prepare(kindId, input, context, { idempotencyKey: key }, locales.get(context.workspace));
+          locales.set(context.workspace, record.localization);
+          records.push(record);
+        }
+        await inQueue(queue.name, async store => {
+          const counts = await store.addDeliveries!(queue.name, records);
+          if (counts && (counts.total > queue.maxWaiting || counts.largest > queue.maxWaitingPerOrganization)) {
+            throw new WorkspaceError("rate_limited", "The events queue has no room for this batch.");
+          }
+        });
+        if (timer) soon(queue.name);
+      },
+    }),
     defineQueue(queue) {
       if (queues.has(queue.name)) throw new Error(`The queue ${queue.name} is defined twice.`);
       queues.set(queue.name, queue);
@@ -552,42 +623,7 @@ export function createTasks(options: TaskOptions): Tasks {
       agentCheck = check;
     },
     async enqueue(kindId, input, caller, enqueueOptions = {}) {
-      const kind = kinds.get(kindId);
-      if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
-      // Modules enqueue outbox work for committed changes under the workspace's own scope-free identity.
-      const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
-        && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
-      const like = enqueueOptions.like;
-      const earlier = like !== undefined ? await repository.get(typeof like === "string" ? like : like.id) : undefined;
-      if (typeof like === "object" && (!completedFor(earlier, caller.workspace, kindId, input) || earlier.actor.kind !== like.actor.kind
-        || earlier.actor.id !== like.actor.id || !isDeepStrictEqual(earlier.output, like.output))) {
-        throw new WorkspaceError("not_found", "There is no matching completed task to go on from.");
-      }
-      // One no longer kept, its organization's retention past, leaves the work to the caller's context.
-      if (earlier && (earlier.workspace !== caller.workspace || earlier.kind !== kindId)) throw new WorkspaceError("not_found", "There is no such task to go on from.");
-      const context: GrantContext = systemEvent || earlier ? caller : withinTask(caller);
-      // A queued child cannot restore a connector's live credential from the person's app grant.
-      if (context.delegation?.task) throw missingGrant();
-      const queue = queues.get(kind.queue)!;
-      const at = now();
-      const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;
-      const reach = context[admittedReach];
-      const parent = systemEvent ? undefined : taskPrincipal.getStore();
-      if (enqueueOptions.parent !== undefined && enqueueOptions.parent !== parent?.taskId) {
-        throw new WorkspaceError("forbidden", "Only the executing task can start work as its child.");
-      }
-      const rootTask = parent?.[receiptRoot]?.id;
-      const record: TaskRecord = {
-        id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch",
-        state: enqueueOptions.waitingFor ? "waiting" : "queued", ...(enqueueOptions.waitingFor && { waitingFor: enqueueOptions.waitingFor }),
-        input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
-        runAfter: enqueueOptions.runAfter ?? (enqueueOptions.waitingFor ? untilSignalled : at), ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
-        actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
-        cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
-        // As the earlier task was asked for: the same principal, reach, scopes and app.
-        ...(earlier ? { actor: earlier.actor, scopes: earlier.scopes, localization: earlier.localization, correlationId: earlier.correlationId, ...(earlier.grantId ? { grantId: earlier.grantId } : {}) } : {}),
-      };
-      if (earlier && !earlier.grantId) delete record.grantId;
+      const { record, queue, context } = await prepare(kindId, input, caller, enqueueOptions);
       const CapacityError = enqueueOptions.waitForCapacity && enqueueOptions.idempotencyKey ? CapacityWait : WorkspaceError;
       const { task, position } = await inQueue(queue.name, async (store) => {
         const added = await store.add(record);

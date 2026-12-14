@@ -461,13 +461,17 @@ export function createEvents(options: {
         }
       }
       return outbox.atomically(async (store) => {
-        for (const { event, subscriber } of deliveries) {
+        const batch = deliveries.map(({ event, subscriber }) => {
           const context: ExecutionContext = {
             workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID(),
             correlationId: event.correlationid, causationId: event.id,
             ...(event.traceparent ? { traceparent: event.traceparent } : {}),
           };
-          await tasks.enqueue(DELIVERY, { event: event.id, subscriber }, context, { idempotencyKey: `${event.id}:${subscriber}` });
+          return { input: { event: event.id, subscriber }, context, key: `${event.id}:${subscriber}` };
+        });
+        if (tasks.enqueueDeliveries && batch.length > 1) await tasks.enqueueDeliveries(DELIVERY, batch);
+        else for (const { input, context, key } of batch) {
+          await tasks.enqueue(DELIVERY, input, context, { idempotencyKey: key });
         }
         await store.dispatched(events.map((event) => event.id), now());
         return events.length;

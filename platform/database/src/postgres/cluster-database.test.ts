@@ -96,6 +96,30 @@ async function pending(promise: Promise<unknown>, after = 300) {
   return await Promise.race([promise.then(() => "settled", () => "settled"), wait(after, marker)]) === marker;
 }
 
+test("postgres: outbox batches reserve every subscriber once and roll back together at quota (W7, W14)", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const outbox = postgresOutbox(database);
+  const queue = postgresTasks(database);
+  function worker(on: PostgresDatabase, limit: number) {
+    const tasks = createTasks({ repository: postgresTasks(on) });
+    const events = createEvents({ outbox: postgresOutbox(on), tasks: {
+      ...tasks, defineQueue: definition => tasks.defineQueue({ ...definition, maxWaitingPerOrganization: limit }),
+    } });
+    for (const name of ["one", "two"]) events.subscribe({ name, types: ["drive.*"], async handle() {} });
+    return events;
+  }
+  for (const id of ["a", "b"]) await outbox.add(event(id), 1);
+  await assert.rejects(worker(database, 3).dispatch(), { code: "rate_limited" });
+  assert.equal(await queue.waiting("events"), 0);
+  assert.equal((await outbox.undispatched(10)).length, 2);
+  await Promise.all([worker(database, 4).dispatch(), worker(other, 4).dispatch()]);
+  assert.deepEqual(await outbox.undispatched(10), []);
+  const tasks = await queue.list({ queue: "events", limit: 10 });
+  assert.deepEqual(tasks.map(t => t.idempotencyKey).sort(), ["a:one", "a:two", "b:one", "b:two"]);
+});
+
 test("postgres: independent queues can advance while a scheduler holds one queue (W14)", { timeout: LIMIT }, async () => {
   const { database, url } = await fresh();
   const other = await openPostgres(url, workspaceMigrations);

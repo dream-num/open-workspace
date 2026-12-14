@@ -31,6 +31,34 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     atomically<T>(parts: string[], change: (store: TaskRepository) => Promise<T>): Promise<T>;
   };
   const tasks = repositoryOf<Queues>(database, {
+    async addDeliveries(on, queue, records) {
+      if (!records.length) return;
+      if (records.some(t => t.queue !== queue || !t.idempotencyKey || t.state !== "queued")) {
+        throw new Error("A delivery batch requires one queue and a key for every task.");
+      }
+      // Use the same guard as individual admissions, including inside the outbox transaction.
+      // Count with a fresh snapshot after acquiring it, and only charge rows we inserted.
+      await on.query("SELECT pg_advisory_xact_lock($1, $2)", [resourceSpace("task-admission"), keyOf(queue)]);
+      const changed = new Set<string>();
+      for (let offset = 0; offset < records.length; offset += 200) {
+        const args: unknown[] = [];
+        const tuples = records.slice(offset, offset + 200).map(record => {
+          const values = taskValues(record);
+          const tuple = "(" + placeholders(values.length, args.length + 1) + ")";
+          args.push(...values);
+          return tuple;
+        });
+        const result = await on.query<{ workspace_id: string }>(`INSERT INTO tasks (${taskColumns}) VALUES ${tuples.join(",")}
+          ON CONFLICT (workspace_id, kind, idempotency_key) DO NOTHING RETURNING workspace_id`, args);
+        for (const row of result.rows) changed.add(row.workspace_id);
+      }
+      if (!changed.size) return;
+      const result = await on.query<{ total: number; largest: number }>(`
+        SELECT SUM(n)::int AS total, MAX(n) FILTER (WHERE workspace_id=ANY($2::text[]))::int AS largest
+        FROM (SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue=$1 AND state IN (${WAITING}) GROUP BY workspace_id) counts`,
+      [queue, [...changed]]);
+      return result.rows[0];
+    },
     async add(on, task) {
       // Joined publishers can hold different stores' locks. Order them by queue before
       // reserving any idempotency key, including a second key in the same transaction.
@@ -172,7 +200,7 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     partOf(method, args) {
       switch (method) {
         case "add": case "admission": return (args[0] as TaskRecord).queue;
-        case "running": case "due": case "waiting": return args[0] as string;
+        case "running": case "due": case "waiting": case "addDeliveries": return args[0] as string;
         case "take": return args[4] as string | undefined;
         case "takeMany": case "finishAndGet": return args[3] as string | undefined;
         default: return undefined;

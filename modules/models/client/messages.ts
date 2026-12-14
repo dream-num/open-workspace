@@ -8,6 +8,8 @@ export default {
   "models.capability.image": "Draws images",
   "models.capability.images-in": "Reads images",
   "models.capability.reasoning": "Reasoning",
+  "models.capability.live-interpretation": "Speech-to-speech translation",
+  "models.capability.live-voice": "Live voice",
   "models.capability.speech": "Speech",
   "models.capability.structured-output": "Structured output",
   "models.capability.tools": "Tools",

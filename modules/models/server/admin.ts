@@ -9,7 +9,7 @@ import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import { isReasoningEffort, modelAllowances, modelKinds, reasoningEfforts, type ModelKind, type ReasoningEffort } from "@open-workspace/server-core/models";
 import type { Calls, DeclaredUse } from "./calls.ts";
-import { entryOf, serves } from "./catalog.ts";
+import { entryOf, liveBindingProblem, serves } from "./catalog.ts";
 import { presetOf, presets } from "./presets.ts";
 import { modelNetwork, type ModelNetwork } from "./network.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type FoundModel, type Provider } from "./providers/index.ts";
@@ -625,7 +625,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       }
       const { kind, needs = [] } = declared.declaration;
       for (const ref of [...(input.model ? [input.model] : []), ...input.fallbacks ?? []]) {
-        if (!serves(await modelOf(ref), kind, needs)) throw new WorkspaceError("invalid_input", `${ref.model} cannot serve ${declared.declaration.label}: it needs a ${kind} model${needs.length ? ` with ${needs.join(" and ")}` : ""}.`);
+        const model = await modelOf(ref);
+        const problem = await liveBindingProblem(repository, model, needs);
+        if (problem) throw new WorkspaceError("invalid_input", problem);
+        if (!serves(model, kind, needs)) throw new WorkspaceError("invalid_input", `${ref.model} cannot serve ${declared.declaration.label}: it needs a ${kind} model${needs.length ? ` with ${needs.join(" and ")}` : ""}.`);
       }
       await repository.atomically(async (store) => {
         const current = await store.use(context.workspace, input.use);

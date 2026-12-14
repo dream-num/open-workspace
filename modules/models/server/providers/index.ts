@@ -190,12 +190,36 @@ export function providerFor(endpoint: Endpoint): Provider {
       try {
         const body = await response.json() as {
           data: ListedModel[];
+          nextPageToken?: string;
           models: { name: string; displayName?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[];
         };
+        // Live models may appear after the first page of the Gemini catalog. Keep every
+        // request on the configured origin, including through the connection's proxy.
+        if (endpoint.family === "google") {
+          const seen = new Set<string>();
+          let token = body.nextPageToken;
+          while (token) {
+            if (typeof token !== "string" || seen.has(token) || seen.size >= 100) throw new Error("Invalid catalog pagination.");
+            seen.add(token);
+            const url = new URL(listUrl);
+            url.searchParams.set("pageToken", token);
+            const page = await (endpoint.transport?.send ?? fetch)(url.toString(), { headers, signal });
+            if (!page.ok) throw new Error("Catalog page unavailable.");
+            const next = await page.json() as typeof body;
+            body.models.push(...next.models);
+            token = next.nextPageToken;
+          }
+        }
         // The HTTP catalog omits the separate WebSocket preview. Show it
         // disabled until an administrator has obtained workspace access.
         if (openRouter && body.data.length && !body.data.some(entry => entry.id === scribeRealtime)) {
           body.data.push({ id: scribeRealtime, name: "Scribe v2 Realtime (preview, live only)" });
+        }
+        // Bailian's compatible HTTP catalog can omit its separate WebSocket models.
+        if (endpoint.preset === "qwen" && body.data.length) {
+          for (const id of ["qwen3.8-omni-flash-realtime", "qwen3.8-livetranslate-flash-realtime"]) {
+            if (!body.data.some(entry => entry.id === id)) body.data.push({ id, name: id });
+          }
         }
         const models = endpoint.family === "google"
           ? body.models.map((entry) => ({

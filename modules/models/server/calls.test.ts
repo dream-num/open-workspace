@@ -50,6 +50,8 @@ const uses = new Map([
   declared({ id: "translation.document", kind: "translation", label: "Document translation", description: "Translates content." }),
   declared({ id: "transcription.speech", kind: "transcription", label: "Recording", description: "Transcribes a recorded meeting.", priority: "batch" }),
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
+  declared({ id: "meet.liveInterpretation", kind: "speech", needs: ["live-interpretation"], label: "Interpret", description: "Translates a spoken turn." }),
+  declared({ id: "meet.agentLive", kind: "speech", needs: ["live-voice"], label: "Live", description: "Answers a spoken question." }),
   declared({ id: "copilot.speech", kind: "speech", label: "Read aloud", description: "Reads an answer aloud." }),
   declared({ id: "office.illustration", kind: "image", label: "Illustrations", description: "Draws a picture for a slide." }),
 ]);
@@ -612,6 +614,11 @@ test("a live utterance goes to the speech model as the Ogg Opus it is, at once a
   assert.match(requests[0].file, /\.ogg$/);
   const [usage] = await repository.usage("default", { limit: 1 });
   assert.deepEqual([usage.use, usage.outcome, usage.audioSeconds], [use, "done", 1.5]);
+  const pcm = { ...audio, mediaType: "audio/L16" as const, bytes: Buffer.alloc(48000) };
+  await assert.rejects(service.transcribe({ use, audio: { ...pcm, durationMs: 20 } }, context), { code: "invalid_input" });
+  await assert.rejects(calls.recording({ use, audio: pcm }, context, 10, () => {}), { code: "invalid_input" });
+  assert.equal((await service.transcribe({ use, audio: pcm }, context)).seconds, 1.5);
+  assert.equal(authorized, 2);
   assert.doesNotMatch(JSON.stringify(usage), /short meeting/, "usage keeps no word of what was said");
 });
 
@@ -804,6 +811,144 @@ test("OpenRouter Scribe commits the last PCM chunk once and can only fall back b
   assert.equal(next.partials, false);
   assert.equal((await next.done).seconds, 0.02);
   assert.deepEqual(packets, [[1, false], [2, true], [3, true]]);
+});
+
+test("Gemini voice reconnects before playback, streams PCM and never replays interrupted audio", { timeout: 10000 }, async t => {
+  const server = createServer();
+  let connections = 0;
+  let received = 0;
+  let scenario: "answer" | "interrupt" | "refuse" | "drop" = "answer";
+  let finish!: () => void;
+  server.on("upgrade", (req, socket, head) => {
+    assert.equal(req.url, "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent");
+    assert.equal(req.headers["x-goog-api-key"], "stub-key-for-tests");
+    const peer = acceptWebSocket(req, socket, head)!;
+    connections++;
+    peer.on("message", data => {
+      const { setup, realtimeInput } = JSON.parse(data);
+      if (setup) {
+        assert.equal(setup.model, "models/gemini-4-live");
+        assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
+        assert.equal(setup.realtimeInputConfig.automaticActivityDetection.disabled, true);
+        assert.doesNotMatch(data, /Private question/);
+        if (connections === 1) return peer.close();
+        if (scenario === "refuse") return peer.send(JSON.stringify({ error: { message: "provider secret" } }));
+        peer.send(JSON.stringify({ setupComplete: {} }));
+      } else if (realtimeInput.audio) {
+        assert.equal(realtimeInput.audio.mimeType, "audio/pcm;rate=16000");
+        received += Buffer.from(realtimeInput.audio.data, "base64").length;
+      } else if (realtimeInput.activityEnd) {
+        peer.send(JSON.stringify({ serverContent: { modelTurn: { parts: [
+          { inlineData: { mimeType: "audio/pcm;rate=24000", data: Buffer.alloc(960).toString("base64") } },
+        ] } } }));
+        finish = () => scenario === "drop" ? peer.close() : peer.send(JSON.stringify({
+          serverContent: { outputTranscription: { text: "Spoken answer" }, turnComplete: true },
+        }));
+      } else assert.ok(realtimeInput.activityStart);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { service, repository } = await setUp(patient);
+  const base = (await repository.connection("c1"))!;
+  const model = { connection: "google", model: "gemini-4-live" };
+  const use = "meet.agentLive";
+  await repository.putConnection({ ...base, id: model.connection, preset: "google", address: `http://127.0.0.1:${address.port}/v1beta` });
+  await repository.putModel({ ...model, name: "Live", capabilities: ["live-voice"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use, model, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  assert.equal(await service.supports!(use, "live-voice", context), true);
+  let checks = 0;
+  const start = (signal = t.signal, deny = false) => service.speakStream!({
+    use, text: "Private question", liveQuestion: Buffer.alloc(6400), signal, formats: ["pcm"],
+    async authorize() { if (++checks === 2 && deny) throw new Error("revoked"); },
+  }, context);
+  const answer = await start();
+  assert.equal(connections, 2);
+  assert.equal(received, 6400);
+  assert.equal(answer.sampleRate, 24000);
+  for await (const chunk of answer.audio) {
+    assert.equal(chunk.length, 960);
+    finish();
+  }
+  await answer.done;
+  assert.equal(answer.transcript?.(), "Spoken answer");
+  checks = 0;
+  await assert.rejects(start(t.signal, true), /hearing has ended/);
+  assert.equal(received, 6400);
+  for (scenario of ["interrupt", "drop"] as const) {
+    const before: number = connections;
+    const abort = new AbortController();
+    const stream = await start(abort.signal);
+    await assert.rejects(async () => {
+      for await (const _ of stream.audio) {
+        if (scenario === "interrupt") abort.abort();
+        else finish();
+      }
+    });
+    assert.equal(connections, before + 1);
+  }
+  scenario = "refuse";
+  await assert.rejects(start(), /None of the models/);
+  assert.doesNotMatch(JSON.stringify(await repository.usage("default", { use, limit: 10 })), /Private question|Spoken answer|provider secret/);
+});
+
+test("Bailian binds question and interpretation to separate uses and rechecks access before sending PCM", { timeout: 12000 }, async t => {
+  const server = createServer();
+  const models = ["qwen3.8-omni-flash-realtime", "qwen3.8-livetranslate-flash-realtime"];
+  let received = 0;
+  server.on("upgrade", (req, socket, head) => {
+    const translation = req.url?.includes("livetranslate");
+    assert.equal(req.url, "/api-ws/v1/realtime?model=" + models[translation ? 1 : 0]);
+    assert.equal(req.headers.authorization, "Bearer stub-key-for-tests");
+    const peer = acceptWebSocket(req, socket, head)!;
+    const send = (type: string, fields: object = {}) => peer.send(JSON.stringify({ type, ...fields }));
+    peer.on("message", data => {
+      const event = JSON.parse(data);
+      if (event.type === "session.update") {
+        if (translation) assert.equal(event.session.translation.language, "en");
+        else assert.equal(event.session.turn_detection, null);
+        send("session.updated");
+      } else if (event.type === "input_audio_buffer.append") {
+        received += Buffer.from(event.audio, "base64").length;
+      } else if (event.type === (translation ? "session.finish" : "response.create")) {
+        send("response.audio_transcript.delta", { delta: "Answer" });
+        send("response.audio.delta", { delta: Buffer.alloc(960).toString("base64") });
+        send("response.done", { response: { status: "completed" } });
+        if (translation) send("session.finished");
+      } else assert.equal(event.type, "input_audio_buffer.commit");
+    });
+    send("session.created");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { service, repository } = await setUp(patient);
+  const connection = "qwen";
+  await repository.putConnection({ ...(await repository.connection("c1"))!, id: connection, preset: connection,
+    address: `http://127.0.0.1:${address.port}/compatible-mode/v1` });
+  for (const [i, use] of ["meet.agentLive", "meet.liveInterpretation"].entries()) {
+    const model = models[i];
+    await repository.putModel({ ...entryOf(connection, { id: model }), enabled: true });
+    await repository.putUse({ workspace: "default", use, model: { connection, model }, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  }
+  const common = { text: "Private", language: "en-US", signal: t.signal, async authorize() {} };
+  const pcm = Buffer.alloc(6400);
+  const request = { ...common, use: "meet.agentLive", liveQuestion: pcm, formats: ["pcm"] as const };
+  const stream = await service.speakStream!(request, context);
+  for await (const chunk of stream.audio) assert.equal(chunk.length, 960);
+  await stream.done;
+  assert.equal(stream.transcript?.(), "Answer");
+  const translated = await service.speak({ ...common, use: "meet.liveInterpretation", liveInterpretation: pcm }, context);
+  assert.equal(translated.mediaType, "audio/wav");
+  assert.equal(translated.bytes.length, 1004);
+  assert.equal(translated.transcript, "Answer");
+  let checks = 0;
+  await assert.rejects(service.speakStream!({ ...request, async authorize() { if (++checks === 2) throw new Error("revoked"); } }, context), /hearing has ended/);
+  await assert.rejects(service.speakStream!({ ...request, use: "meet.liveInterpretation" }, context), /authorized/);
+  assert.equal(received, pcm.length * 2);
 });
 
 test("Gemini Live streams interim captions, commits one turn and falls back only before audio", { timeout: 12000 }, async (t) => {

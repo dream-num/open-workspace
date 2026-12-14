@@ -9,6 +9,8 @@ export default {
   "models.capability.image": "生成图片",
   "models.capability.images-in": "读取图片",
   "models.capability.reasoning": "推理",
+  "models.capability.live-interpretation": "实时语音翻译",
+  "models.capability.live-voice": "实时双向语音",
   "models.capability.speech": "语音合成",
   "models.capability.structured-output": "结构化输出",
   "models.capability.tools": "工具调用",

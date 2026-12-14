@@ -11,6 +11,22 @@ test("the catalog knows the families it keeps, through a relay's prefix, and tak
   assert.deepEqual(of("openai/o3"), ["chat", "tools", "structured-output", "images-in", "reasoning"]);
   assert.deepEqual(of("anthropic/claude-sonnet-4"), ["chat", "tools", "structured-output", "images-in"]);
   assert.deepEqual(of("text-embedding-3-small"), ["embedding"]);
+  for (const id of ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025"]) {
+    const entry = entryOf("google", { id });
+    assert.equal(entry.enabled, false);
+    assert.equal(serves(entry, "speech", ["live-voice"]), true);
+    assert.equal(serves(entry, "speech"), false);
+    assert.equal(serves(entry, "chat"), false);
+  }
+  const omni = entryOf("qwen", { id: "qwen3.8-omni-flash-realtime" });
+  const interpret = entryOf("qwen", { id: "qwen3.8-livetranslate-flash-realtime" });
+  assert.equal(omni.enabled || interpret.enabled, false);
+  assert.equal(serves(omni, "speech", ["live-voice"]), true);
+  assert.equal(serves(interpret, "speech", ["live-interpretation"]), true);
+  assert.equal(serves(interpret, "speech", ["live-voice"]), false);
+  assert.equal(serves(omni, "speech", ["live-interpretation"]), false);
+  assert.equal(serves(omni, "speech"), false);
+  assert.equal(serves(interpret, "chat"), false);
   assert.deepEqual(of("gemini-transcribe-live-1"), ["transcription", "streaming-transcription"]);
   assert.deepEqual(of("gemini-3.5-transcribe-live"), ["transcription", "streaming-transcription"]);
   assert.deepEqual(of("google/gemini-3.5-transcribe"), ["transcription"]);

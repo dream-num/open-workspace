@@ -15,7 +15,7 @@ import { token } from "@open-workspace/server-core/module";
  * `streaming-transcription` is a transcription model that gives words while audio arrives (design/voice-input.md,
  * section 2); one without it answers at the end.
  */
-export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "streaming-transcription", "speech", "translation", "image"] as const;
+export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "streaming-transcription", "live-voice", "live-interpretation", "speech", "translation", "image"] as const;
 export type ModelCapability = (typeof modelCapabilities)[number];
 
 /*

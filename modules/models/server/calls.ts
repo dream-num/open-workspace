@@ -16,10 +16,11 @@ import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { allowanceDenied, allowanceRefused } from "./allowances.ts";
 import { budgetRefused, createAttemptBudget, type AttemptBudget } from "./attempt-budget.ts";
 import { serves } from "./catalog.ts";
-import { recordingPcm, resampler } from "./engines/audio.ts";
+import { recordingPcm, resampler, wavOf } from "./engines/audio.ts";
 import { drawingEngineFor as sdkDrawing, type DrawingEngine } from "./engines/draw.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
 import { LIVE_MAX_SECONDS, MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
+import { liveReply } from "./engines/live-reply.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
@@ -1019,9 +1020,15 @@ export function createCalls(options: CallsOptions): Calls {
       const { bytes, durationMs, authorize } = input.audio;
       // Read no further than the longest utterance taken: a stream made to be long is refused before it is all read.
       const most = (await options.liveMaxSeconds?.() ?? LIVE_MAX_SECONDS) * 1000;
+      if (input.audio.live === true && input.audio.mediaType === "audio/L16" && maxSeconds === Infinity
+        && typeof authorize === "function" && bytes.length > 0 && bytes.length % 2 === 0
+        && durationMs === bytes.length / 32 && durationMs <= most) {
+        return await call("transcribe", input.use, context, { file: wavOf(bytes, ENGINE_RATE), live: true, recordedSeconds: durationMs / 1000,
+          authorize, language: input.language, hints: input.hints, priority: "interactive", signal: input.signal, ...m7 }, selected) as TranscriptResult;
+      }
       const read = input.audio.live === true && input.audio.mediaType === "audio/ogg" && maxSeconds === Infinity ? readOggOpus(bytes, { maxDurationMs: most }) : undefined;
       if (!read || "problem" in read || typeof authorize !== "function" || read.durationMs !== durationMs) {
-        throw new WorkspaceError("invalid_input", "A live utterance is one whole Ogg Opus stream with the duration its packets add up to." + (read && "problem" in read ? " " + read.problem : ""));
+        throw new WorkspaceError("invalid_input", "A live utterance needs Ogg Opus or mono 16 kHz PCM with the matching duration." + (read && "problem" in read ? " " + read.problem : ""));
       }
       return await call("transcribe", input.use, context, { file: bytes, live: true, recordedSeconds: durationMs / 1000, authorize,
         language: input.language, hints: input.hints, priority: "interactive", signal: input.signal, ...m7 }, selected) as TranscriptResult;
@@ -1061,6 +1068,16 @@ export function createCalls(options: CallsOptions): Calls {
     const use = uses.get(input.use);
     if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
     if (use.declaration.kind !== "speech") throw new WorkspaceError("invalid_input", `${input.use} is not a use that reads text aloud.`);
+    if (input.liveInterpretation) {
+      const stream = await speakStream({ ...input, formats: ["pcm"] }, context);
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of stream.audio) chunks.push(chunk);
+      const result = await stream.done;
+      return { ...result, transcript: stream.transcript?.(), bytes: wavOf(Buffer.concat(chunks), stream.sampleRate!), mediaType: "audio/wav" };
+    }
+    if (use.declaration.needs?.some(need => need === "live-voice" || need === "live-interpretation")) {
+      throw new WorkspaceError("invalid_input", "This use requires live microphone audio.");
+    }
     const reading = await options.reading?.(context) ?? { maxCharacters: MAX_SPEECH_CHARACTERS };
     const excerpt = speechExcerpt(input.text, reading.maxCharacters);
     if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
@@ -1089,6 +1106,12 @@ export function createCalls(options: CallsOptions): Calls {
     const declared = uses.get(input.use);
     if (!declared) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
     if (declared.declaration.kind !== "speech") throw new WorkspaceError("invalid_input", `${input.use} is not a use that reads text aloud.`);
+    const microphone = input.liveQuestion ?? input.liveInterpretation;
+    if (Boolean(input.liveQuestion) !== Boolean(declared.declaration.needs?.includes("live-voice")) ||
+        Boolean(input.liveInterpretation) !== Boolean(declared.declaration.needs?.includes("live-interpretation")) ||
+        (microphone && (!input.authorize || !input.formats.includes("pcm")))) {
+      throw new WorkspaceError("invalid_input", "Microphone turns require an authorized live voice use.");
+    }
     if (!input.formats.length || !input.formats.every((format) => (spokenFormats as readonly string[]).includes(format))) {
       throw new WorkspaceError("invalid_input", `Formats must be one or more of ${spokenFormats.join(", ")}.`);
     }
@@ -1160,7 +1183,9 @@ export function createCalls(options: CallsOptions): Calls {
         budget = await budgetFor({ context, use, priority }, model, dispatched);
         await budget?.reserveUnmetered();
         signal.throwIfAborted();
-        const stream = await engine.speakStream({
+        const stream = microphone
+          ? await liveReply(endpoint, model.model, microphone, signal, input.authorize!, input.language, !!input.liveInterpretation)
+          : await engine.speakStream({
           model: model.model, text: excerpt.text, voice: input.voice ?? reading.voice, language: input.language, formats: input.formats, signal,
         });
         let settled = false;
@@ -1216,7 +1241,7 @@ export function createCalls(options: CallsOptions): Calls {
             }
           }
         }
-        return { format: stream.format, ...(stream.sampleRate !== undefined ? { sampleRate: stream.sampleRate } : {}), audio: audio(), done };
+        return { ...("transcript" in stream && typeof stream.transcript === "function" ? { transcript: stream.transcript as () => string } : {}), format: stream.format, ...(stream.sampleRate !== undefined ? { sampleRate: stream.sampleRate } : {}), audio: audio(), done };
       } catch (error) {
         if (budgetDenied(error)) { held.release(); budgetRefusal = error; continue; }
         if (error instanceof WorkspaceError) { held.release(); throw error; }

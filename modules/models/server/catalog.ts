@@ -1,6 +1,6 @@
 import type { ModelKind, ModelNeed } from "@open-workspace/server-core/models";
 import type { Family, FoundModel } from "./providers/index.ts";
-import type { ModelCapability, ModelEntry } from "./repository.ts";
+import type { ModelCapability, ModelEntry, ModelsRepository } from "./repository.ts";
 
 /*
  * What the models a connection lists can do. Providers' lists name their models and little else, so the module keeps
@@ -11,6 +11,10 @@ import type { ModelCapability, ModelEntry } from "./repository.ts";
 /** A dedicated Live API recognizer cannot transcribe a stored recording or serve as a chat model. */
 export const geminiLiveTranscriber = /^gemini-(?:transcribe-live-1|3\.5-transcribe-live)$/;
 
+/** Native audio conversations cannot be used as text chat or as a verbatim TTS engine. */
+export const geminiConversation = /^gemini-(?:[\d.]+-(?:flash-)?live|live-[\d.]+-flash|[\d.]+-flash-native-audio)(?:-preview(?:-[\d-]+)?)?$/;
+export const qwenConversation = /^qwen3\.8-omni-flash-realtime(?:-\d{4}-\d{2}-\d{2})?$/;
+export const qwenInterpretation = /^qwen3\.8-livetranslate-flash-realtime(?:-\d{4}-\d{2}-\d{2})?$/;
 export const scribeRealtime = "elevenlabs/scribe-v2-realtime";
 
 const capable: ModelCapability[] = ["chat", "tools", "structured-output", "images-in"];
@@ -62,6 +66,8 @@ export function supportsReasoningEffort(
 
 /** What a model of this id can do, by the catalog; a model nobody knows is taken for a chat model. */
 export function capabilitiesOf(found: FoundModel): ModelCapability[] {
+  if (qwenInterpretation.test(found.id)) return ["live-interpretation"];
+  if (geminiConversation.test(found.id) || qwenConversation.test(found.id)) return ["live-voice"];
   if (found.capabilities) return found.capabilities;
   if (found.translates) return ["translation"];
   if (found.embeds) return ["embedding"];
@@ -74,12 +80,24 @@ export function entryOf(connection: string, found: FoundModel, known?: ModelEntr
   const entry: ModelEntry = {
     connection, model: found.id, name: known?.name ?? found.name ?? found.id,
     capabilities: known?.corrected ? known.capabilities : capabilitiesOf(found), corrected: known?.corrected ?? false,
-    enabled: known?.enabled ?? (found.id !== scribeRealtime),
+    enabled: known?.enabled ?? (found.id !== scribeRealtime && !geminiConversation.test(found.id) && !qwenConversation.test(found.id) && !qwenInterpretation.test(found.id)),
   };
   const contextLength = found.contextLength ?? known?.contextLength;
   if (contextLength) entry.contextLength = contextLength;
   if (known?.price) entry.price = known.price;
   return entry;
+}
+
+/** A live microphone use requires an enabled, matching transport, even for a manually corrected entry. */
+export async function liveBindingProblem(store: ModelsRepository, model: ModelEntry, needs: readonly ModelNeed[]) {
+  const interpret = needs.includes("live-interpretation");
+  if (!interpret && !needs.includes("live-voice")) return;
+  const connection = await store.connection(model.connection);
+  if (!connection?.enabled || !model.enabled) return "Enable the live model and its connection before assigning it.";
+  const compatible = connection.preset === "qwen"
+    ? (interpret ? qwenInterpretation : qwenConversation).test(model.model)
+    : !interpret && connection.preset === "google" && geminiConversation.test(model.model);
+  if (!compatible) return "This connection and model do not support the requested live audio protocol.";
 }
 
 /** What a model of each kind has to be able to do. */
@@ -89,4 +107,6 @@ export const kindNeeds: Record<ModelKind, ModelCapability[]> = {
 
 /** Whether a model can serve a use of this kind with these needs. */
 export const serves = (model: Pick<ModelEntry, "capabilities">, kind: ModelKind, needs: readonly ModelNeed[] = []) =>
+  needs.includes("live-voice") || needs.includes("live-interpretation")
+    ? kind === "speech" && needs.every(need => model.capabilities.includes(need)) :
   [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind]), ...needs].every((capability) => model.capabilities.includes(capability as ModelCapability));

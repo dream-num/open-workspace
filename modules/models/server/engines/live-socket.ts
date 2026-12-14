@@ -41,7 +41,11 @@ export function liveSocket(endpoint: Endpoint, model: string) {
   url.search = "";
   url.hash = "";
   const headers = new Headers();
-  if (endpoint.preset === "openrouter") {
+  if (endpoint.preset === "qwen") {
+    url.pathname = url.pathname.replace(/(?:\/compatible-mode)?(?:\/v1)?\/?$/, "") + "/api-ws/v1/realtime";
+    url.searchParams.set("model", model);
+    headers.set("Authorization", "Bearer " + (endpoint.key ?? ""));
+  } else if (endpoint.preset === "openrouter") {
     url.pathname = url.pathname.replace(/(?:\/v1)?\/?$/, "") + "/alpha/realtime";
     url.searchParams.set("model", model);
     headers.set("Authorization", "Bearer " + (endpoint.key ?? ""));

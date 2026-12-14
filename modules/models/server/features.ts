@@ -13,7 +13,7 @@ import { dataKinds } from "@open-workspace/server-core/data-policy";
 import { modelKinds, modelRuns, type ModelFeatureDeclaration, type ModelKind } from "@open-workspace/server-core/models";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
 import type { Calls, DeclaredUse } from "./calls.ts";
-import { kindNeeds, serves } from "./catalog.ts";
+import { kindNeeds, liveBindingProblem, serves } from "./catalog.ts";
 import type { FeatureSetting, KindDefault, ModelCapability, ModelRef, ModelsRepository, UseSetting } from "./repository.ts";
 
 /*
@@ -419,6 +419,8 @@ export function createFeatures(options: FeatureOptions) {
       for (const ref of [...(choice?.model ? [choice.model] : []), ...choice?.fallbacks ?? []]) {
         const model = (await store.models(ref.connection)).find((entry) => entry.model === ref.model);
         if (!model) throw new WorkspaceError("not_found", `The connection ${ref.connection} offers no model ${ref.model}.`);
+        const problem = await liveBindingProblem(store, model, use.declaration.needs ?? []);
+        if (problem) throw new WorkspaceError("invalid_input", problem);
         if (!serves(model, use.declaration.kind, use.declaration.needs ?? [])) {
           throw new WorkspaceError("invalid_input", `${ref.model} cannot serve ${use.declaration.label}: it needs a ${use.declaration.kind} model${use.declaration.needs?.length ? ` with ${use.declaration.needs.join(" and ")}` : ""}.`);
         }

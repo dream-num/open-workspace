@@ -105,7 +105,7 @@ const usableModels = (models: Model[] | undefined, kind: string, needs: string[]
   (models ?? []).filter((model) =>
     model.enabled
     && (!enabledConnections || enabledConnections.has(model.connection))
-    && [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind] ?? []), ...needs].every((need) => model.capabilities.includes(need)));
+    && [...(needs.includes("live-voice") || needs.includes("live-interpretation") ? [] : kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind] ?? []), ...needs].every((need) => model.capabilities.includes(need)));
 const modelLabel = (models: Model[] | undefined, ref: Ref) => {
   const model = models?.find((each) => same(each, ref));
   return model ? `${model.name} · ${model.connectionName}` : ref.model;
@@ -824,7 +824,7 @@ function EditModel({ model, onClose, onDone }: { model: Model; onClose: () => vo
   const priced = input.trim() !== "" && output.trim() !== "";
   return <FormDialog title={t("models.models.editTitle", { name: model.name })} action={t("models.save")} onClose={onClose}
     onSubmit={() => capability("models.model.update", {
-      connection: model.connection, model: model.model, capabilities: capabilities.filter((each) => can.has(each)),
+      connection: model.connection, model: model.model, capabilities: [...can],
       price: priced ? { input: Number(input), output: Number(output) } : null,
     }).then(onDone)}>
     <p>{t("models.models.editLead")}</p>

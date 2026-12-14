@@ -21,6 +21,10 @@ For recorded meetings, the OpenRouter connection requests segment timestamps. Pr
 
 An administrator can set a monthly dollar limit per person for autonomous work and another for conversations in **AI models › Policies**. A zero pauses that line. Blank leaves it unlimited. An autonomous run must also fit the existing daily call count. Estimates are reserved at dispatch and settled against reported usage, including attempts made through an agent's tools. See [dispatch and settlement](DESIGN.md).
 
+## Native meeting voice
+
+Google Gemini and Alibaba Qwen connections can expose `live-voice` models, initially disabled. Assign one to `meet.agentLive` separately from text-to-speech. Qwen LiveTranslate uses the separate `live-interpretation` capability assigned to `meet.liveInterpretation`. The server uses the same connection proxy, secret, queue, policy and budget checks. The [Live WebSocket protocol](https://ai.google.dev/gemini-api/docs/live-api/get-started-websocket) carries one gated 16 kHz microphone turn and a streamed 24 kHz answer. Each question opens a fresh socket. A disconnect before audio permits one reconnect with a new access check. No provider session or audio is stored for later reuse. See [Meet](../meet/DESIGN.md#optional-live-answers) for fallback.
+
 ## Per-connection network routes
 
 Deployment administrators can select **Proxy settings** when adding or editing a connection in Admin → Apps → AI models → Connections. Save and test each route to compare the time to list models during the current visit. This measures catalog access, not generation or speech latency.

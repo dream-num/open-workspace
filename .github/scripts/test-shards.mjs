@@ -5,7 +5,7 @@ import { spec } from "node:test/reporters";
 import { unitTestPatterns } from "../../scripts/unit-tests.ts";
 import times from "./test-times.json" with { type: "json" };
 
-// Seconds from successful Playwright cases on #1347 and #1354, and mean unit file times
+// Seconds from successful Playwright cases on #1347 and #1354 (Office estimates updated in #1426), and mean unit file times
 // from the first two full runs of #1360 (files averaging at least 20s). Shared helpers make
 // case titles ambiguous. Inventory always comes from the checkout.
 function seconds(file) {

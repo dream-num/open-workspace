@@ -487,7 +487,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.pr_shards || '[1,2,3]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.pr_shards || (github.event_name == 'push' && '[1,2,3,4,5,6]') || '[1,2,3]') }}
         storage: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["local","s3"]' || '["local"]') }}
     services:
       postgres:
@@ -537,11 +537,12 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
           fi
-      - if: matrix.storage == 'local' && github.event_name == 'pull_request'
+      - if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: |
           node .github/scripts/test-shards.mjs browser ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/browser-tests"
           pnpm test:e2e --test-list "$RUNNER_TEMP/browser-tests"
-      - if: matrix.storage == 'local' && github.event_name != 'pull_request'
+      # On the database matrix job-total includes both storage backends.
+      - if: matrix.storage == 'local' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: pnpm test:e2e --shard=${{ matrix.shard }}/3
       - name: Secondary interface pack regression (Slack)
         if: matrix.shard == 1 && matrix.storage == 'local' && needs.changes.outputs.interface_packs == 'true'

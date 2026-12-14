@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  cellAddress, columnToLetters, intersectFollowerCapabilities, openInEditorHash,
+  matchingFiles, cellAddress, columnToLetters, intersectFollowerCapabilities, openInEditorHash,
   presenterSheetPosition, presenterSlideNumber,
 } from "./presentation-helpers.ts";
+
+import { lectureFileTitle } from "@open-workspace/core/call-presentation";
+
+test("a named lecture filters locally, ranks exact names first and keeps ambiguous matches", () => {
+  assert.equal(lectureFileTitle("打开《季度规划》并开始演讲。"), "季度规划");
+  assert.equal(lectureFileTitle("please open Q4 Brief and start the lecture"), "Q4 Brief");
+  assert.equal(lectureFileTitle("present Q4 Brief"), "Q4 Brief");
+  assert.equal(lectureFileTitle("start lecture"), undefined);
+  assert.equal(lectureFileTitle("why did you present Q4 Brief?"), undefined);
+  const files = ["Q4 Brief draft", "Q4-Brief", "Q3 Brief", "Q4 Brief"].map(name => ({ name }));
+  assert.deepEqual(matchingFiles(files, "Ｑ４ brief"), [files[1], files[3], files[0]]);
+  assert.deepEqual(matchingFiles(files, "Q5"), []);
+});
 
 test("columnToLetters and cellAddress format A1 spreadsheet coordinates", () => {
   assert.equal(columnToLetters(0), "A");

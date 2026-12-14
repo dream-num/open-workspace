@@ -7,13 +7,14 @@ import { Search } from "@open-workspace/client-core/ui/icons";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { listen } from "@open-workspace/client-core/voice";
+import { lectureFileTitle } from "@open-workspace/core/call-presentation";
 import { COPILOT_VOICE_USE, type VoiceState } from "@open-workspace/core/voice";
 import { MeetingAgentReply, type MeetingRun } from "./MeetingAgentReply";
 import { listenForWakeName } from "./call/wake-name";
 
 type Phase = "off" | "starting" | "listening" | "transcribing";
 
-interface Microphone { call: string; endpoint: string; track?: MediaStreamTrack }
+interface Microphone { call: string; endpoint: string; track?: MediaStreamTrack; onLectureFile?(title: string): void }
 
 export function MeetingAgent(props: Microphone) {
   const app = appById("agent");
@@ -22,7 +23,7 @@ export function MeetingAgent(props: Microphone) {
   return <Identity>{identity => <Listener key={identity?.id} {...props} identity={identity} Mark={Mark}/>}</Identity>;
 }
 
-function Listener({ call, endpoint, track, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
+function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
   const t = useT(), session = useSession();
   const workspace = session?.principal?.workspace?.id;
   const [searchOpen, setSearchOpen] = useState(false);
@@ -32,6 +33,8 @@ function Listener({ call, endpoint, track, identity, Mark }: Microphone & { iden
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState("");
   const [submitted, setSubmitted] = useState<MeetingRun>();
+  const picker = useRef(onLectureFile);
+  picker.current = onLectureFile;
   const latestTurn = useRef(0);
   const forget = useCallback(() => setSubmitted(undefined), []);
   const lease = useRef(0);
@@ -75,6 +78,11 @@ function Listener({ call, endpoint, track, identity, Mark }: Microphone & { iden
           if (!active()) return;
           const turn = ++latestTurn.current;
           forget();
+          const title = lectureFileTitle(prompt);
+          if (title && picker.current) {
+            picker.current(title);
+            return;
+          }
           const run = await callCapability<Pick<MeetingRun, "id" | "session">>("copilot.meeting.ask", { call, endpoint, utterance, prompt, generation: conversation.generation ?? 0 });
           if (active() && turn === latestTurn.current) setSubmitted({ id: run.id, session: run.session, generation: conversation.generation ?? 0 });
         },

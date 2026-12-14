@@ -15,7 +15,7 @@ import {
 } from "@open-workspace/core/call-presentation";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import {
-  intersectFollowerCapabilities, openInEditorHash, presenterSheetPosition, presenterSlideNumber,
+  matchingFiles, intersectFollowerCapabilities, openInEditorHash, presenterSheetPosition, presenterSlideNumber,
 } from "./presentation-helpers";
 import type { HostingAgent } from "./AgentTile";
 import { MEET_EVENTS } from "./common";
@@ -44,6 +44,7 @@ async function narrationAvailability(): Promise<string | undefined> {
  */
 
 interface PresentDialogProps {
+  initialTitle?: string;
   call: string;
   presenting?: CallPresentation;
   host: boolean;
@@ -61,12 +62,15 @@ const iconForKind = (kind: PresentableKind) =>
     : <FileText size={18}/>;
 
 /** Modal picker that lets an admitted participant choose a workspace file to present in the call. */
-export function PresentFileDialog({ call, presenting, host, agent, me, listening, onError, onStarted, onClose }: PresentDialogProps) {
+export function PresentFileDialog({ initialTitle, call, presenting, host, agent, me, listening, onError, onStarted, onClose }: PresentDialogProps) {
   const t = useT();
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [problem, setProblem] = useState<string>();
   const [starting, setStarting] = useState<string>();
-  const [lecture, setLecture] = useState(false);
+  const [query, setQuery] = useState(initialTitle ?? "");
+  const [lecture, setLecture] = useState(!!initialTitle);
+  const [resume, setResume] = useState(true);
+  const matches = files && matchingFiles(files, query);
   const [hear, setHear] = useState(false);
   const [unavailable, setUnavailable] = useState<string>();
   const canLecture = host && (agent?.delegation ? agent.delegation.appointedBy === me : agent?.appoint?.allowed);
@@ -125,7 +129,9 @@ export function PresentFileDialog({ call, presenting, host, agent, me, listening
         try {
           if (!agent?.delegation) await callCapability("meet.agent.appoint", { call, hear });
           else if (hear && !listening) await callCapability("meet.listening.set", { call, on: true });
-          await callCapability(PRESENT_NARRATE, { call, action: "lecture", file: file.id });
+          await callCapability(PRESENT_NARRATE, {
+            call, action: "lecture", file: file.id, resumeAfterQuestions: resume && (listening || hear),
+          });
         } catch (error) {
           onError(errorText(error));
         }
@@ -159,7 +165,13 @@ export function PresentFileDialog({ call, presenting, host, agent, me, listening
             <input type="checkbox" checked={hear} disabled={!!starting} onChange={event => setHear(event.target.checked)} />
             {t("meet.present.voiceChoice")}
           </label>}
-          {(listening || hear) && <small>{t("meet.present.voiceHint")}</small>}
+          {(listening || hear) && <>
+            <small>{t("meet.present.voiceHint")}</small>
+            <label>
+              <input type="checkbox" checked={resume} disabled={!!starting} onChange={event => setResume(event.target.checked)} />
+              {t("meet.present.resumeAfterQuestions")}
+            </label>
+          </>}
         </>}
       {starting && lecture && <small role="status">{t("meet.present.preparingLecture")}</small>}
     </div>}
@@ -177,8 +189,11 @@ export function PresentFileDialog({ call, presenting, host, agent, me, listening
     {problem && <p className="mc-present-dialog-error" role="alert">{problem}</p>}
     {!files && !problem && <p className="mc-present-dialog-empty">{t("meet.present.loadingFiles")}</p>}
     {files && files.length === 0 && <p className="mc-present-dialog-empty">{t("meet.present.noFiles")}</p>}
-    {files && files.length > 0 && <ul className="mc-present-file-list">
-      {files.map((file) => <li key={file.id}>
+    {files && files.length > 0 && <input type="search" className="mc-present-search" aria-label={t("meet.present.search")}
+      placeholder={t("meet.present.search")} value={query} disabled={!!starting} onChange={event => setQuery(event.target.value)}/>}
+    {!!files?.length && !matches?.length && <p className="mc-present-dialog-empty" role="status">{t("meet.present.noMatch")}</p>}
+    {matches && matches.length > 0 && <ul className="mc-present-file-list">
+      {matches.map((file) => <li key={file.id}>
         <button type="button" className="mc-present-file-item" disabled={!!starting || (lecture && (!canLecture || !!unavailable || agent?.state === "held"))} data-file-id={file.id} onClick={() => void choose(file)}>
           <span className="mc-present-file-icon">{iconForKind(file.kind as PresentableKind)}</span>
           <span className="mc-present-file-name">{file.name}</span>

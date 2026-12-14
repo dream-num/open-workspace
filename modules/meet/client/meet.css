@@ -527,7 +527,8 @@ audio.mr-player { background: transparent; }
 .mc-deck-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--ow-color-on-surface-muted); }
 .mc-deck-toggle { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--ow-color-preview-control); color: var(--ow-color-on-preview-stage); font-size: 13px; cursor: pointer; }
 .mc-deck-toggle.on { background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); font-weight: 500; }
-.mc-present-dialog { width: min(480px, 94vw); max-height: min(560px, 84vh); display: flex; flex-direction: column; color: var(--ow-color-on-surface); }
+.mc-present-search { flex: none; width: 100%; box-sizing: border-box; border: 1px solid var(--ow-color-outline); border-radius: 20px; padding: 10px 16px; margin-bottom: 8px; font: inherit; color: inherit; background: var(--ow-color-page); }
+.mc-present-dialog { width: min(480px, 94vw); max-height: min(680px, 90dvh); overflow-y: auto; display: flex; flex-direction: column; color: var(--ow-color-on-surface); }
 .mc-present-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .mc-present-dialog-head h2 { margin: 0 !important; }
 .mc-present-dialog-head button { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
@@ -541,7 +542,7 @@ audio.mr-player { background: transparent; }
 .mc-present-viewonly-hint { color: var(--ow-color-on-surface-muted); font-size: 12px; }
 .mc-present-dialog-error { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: var(--ow-color-error-container); color: var(--ow-color-error); font-size: 13px; }
 .mc-present-dialog-empty { margin: 16px 0; color: var(--ow-color-on-surface-variant); text-align: center; }
-.mc-present-file-list { margin: 0; padding: 0; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.mc-present-file-list { min-height: 64px; margin: 0; padding: 0; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .mc-present-file-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ow-color-on-surface); text-align: start; cursor: pointer; }
 .mc-present-file-item:hover:not(:disabled) { background: var(--ow-color-surface-tonal); }
 .mc-present-file-icon { flex: none; color: var(--ow-color-primary); display: grid; place-items: center; }

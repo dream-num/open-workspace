@@ -42,6 +42,8 @@ import { recordingQualities, type RecordingQuality } from "@open-workspace/core/
 import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
+import { lectureFileTitle } from "@open-workspace/core/call-presentation";
+import { addressedTask } from "@open-workspace/core/wake-name";
 import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, CaptionTranslationControl, useCallCaptions } from "./Captions";
 import { LIVE_TRANSLATION_BOUNDS } from "@open-workspace/core/call-translation";
@@ -86,7 +88,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
   const [panel, setPanel] = useState<"effects" | "people" | "chat" | "assistant" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
-  const [presentDialog, setPresentDialog] = useState(false);
+  const [presentDialog, setPresentDialog] = useState<boolean | string>(false);
+  const showLecture = useCallback((title: string) => setPresentDialog(current => current || title), []);
   const [sourcesTick, setSourcesTick] = useState(0);
   const [translationOpen, setTranslationOpen] = useState(false);
   const [relayOnly, setRelayOnly] = useState(false);
@@ -202,15 +205,26 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const breakout = useCallBreakout(activeCall);
   const captionsLive = captions.live;
   const reactionsLive = reactions.live;
+  const lectureSpeaker = useRef<{ participant: string; name: string } | undefined>(undefined);
+  const lastRequest = useRef<string | undefined>(undefined);
   const onLive = useCallback((messages: CallLiveMessage[]) => {
     captionsLive(messages);
     reactionsLive(messages);
     for (const message of messages) {
+      const speaker = lectureSpeaker.current;
+      if (speaker && message.type === "caption" && message.caption.final && !message.caption.byAgent &&
+          message.caption.participant === speaker.participant && message.caption.id !== lastRequest.current) {
+        const title = lectureFileTitle(addressedTask(speaker.name, message.caption.text) ?? "");
+        if (title) {
+          lastRequest.current = message.caption.id;
+          showLecture(title);
+        }
+      }
       if (message.type === "listening") setLiveListening(message.listening);
       else if (message.type === "agent.state") setLiveAgentStates((prev) => ({ ...prev, [message.participant]: message.state }));
       else if (message.type === "sources.updated") setSourcesTick((count) => count + 1);
     }
-  }, [captionsLive, reactionsLive]);
+  }, [captionsLive, reactionsLive, showLecture]);
   const onAutoRelayFallback = useCallback(() => {
     if (hasTurnRelayServer(joined?.iceServers)) setRelayOnly(true);
   }, [joined?.iceServers]);
@@ -237,6 +251,11 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     };
   }, [call, ended, refresh, poll, live]);
   const currentListening = liveListening ?? snapshot?.call.listening ?? [];
+  const delegation = hosting.agent?.delegation;
+  lectureSpeaker.current = snapshot?.you.actions.includes("call.admit") && delegation &&
+    delegation.appointedBy === account?.principal?.user.id && hosting.agent?.state !== "held" &&
+    currentListening.some(entry => entry.participant === hosting.agent?.participant?.id)
+    ? { participant: snapshot.you.participant, name: delegation.agent.name } : undefined;
   const listeningKey = JSON.stringify(currentListening);
   const listeningTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (listeningTimer.current !== undefined) window.clearTimeout(listeningTimer.current); }, []);
@@ -573,7 +592,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
       <div className="mc-controls">
         {control("microphone")}
-        {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic}/>}
+        {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
         {control("camera")}
         {phone && own.camera === "on" && <button type="button" className="mc-round" aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}
           disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={22}/></button>}
@@ -617,7 +636,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
             mirror={own.facing !== "environment"} filter={videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment)}/></div>
         </div>
       </>}/>}
-    {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host}
+    {presentDialog && <PresentFileDialog initialTitle={typeof presentDialog === "string" ? presentDialog : undefined} call={snapshot.call.id} presenting={presenting} host={host}
       agent={hosting.agent} me={account?.principal?.user.id}
       listening={currentListening.some(entry => entry.participant === hosting.agent?.participant?.id)}
       onStarted={refreshAll} onError={setProblem} onClose={() => setPresentDialog(false)}/>}

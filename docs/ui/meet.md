@@ -316,6 +316,8 @@ Verified in production Chrome on both viewports by [`tests/meet-sources.spec.ts`
 
 The existing file picker includes an opt-in lecture group above the file list. It uses a 12px inset and radius, an 8px gap, 14px labels and 12px disclosure text. The secondary listening control appears only for a lecture and defaults off. The primary selection discloses both co-host appointment and public reading of notes. The desktop and phone widths are exercised by `tests/meet-present.spec.ts`.
 
+The picker uses the existing 480px desktop and 92vw narrow layout, capped at 90dvh with scrolling. A 20px-radius search field with 16px horizontal padding filters the host's own list. A spoken title pre-fills that field. Selecting a row still confirms the public presentation. When listening is enabled a separate checkbox controls continuation after questions.
+
 The presenting host's file bar reuses the existing 32px controls with a 16px radius, 14px horizontal padding and an 8px gap. Start AI lecture sits beside single-page narration. During a lecture the primary action changes between Pause and Resume. Stop discards progress. This workspace-specific control uses the same wrapping group on phones. The isolated presentation case in `tests/meet-present.spec.ts` exercises these transitions.
 
 ## Live caption translation and spoken interpretation

@@ -122,3 +122,17 @@ export function intersectFollowerCapabilities(
     canReadHistory: Boolean(effectiveRights.canViewHistory && has(driveCaps?.canReadHistory)),
   };
 }
+
+/** Preserve recency and duplicate names within each rank. Selecting a file always needs a click. */
+export function matchingFiles<T extends { name: string }>(files: T[], query: string): T[] {
+  const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}]+/gu, "");
+  const wanted = normalize(query);
+  if (!wanted) return files;
+  const exact: T[] = [], partial: T[] = [];
+  for (const file of files) {
+    const name = normalize(file.name);
+    if (name === wanted) exact.push(file);
+    else if (name.includes(wanted)) partial.push(file);
+  }
+  return [...exact, ...partial];
+}

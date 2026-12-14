@@ -57,6 +57,8 @@ interface ActiveNarration {
 
 /** Server-only. A paused checkpoint never leaves the active presentation or its appointment. */
 interface Lecture {
+  resumeAfterQuestions?: boolean;
+  resume?: () => void;
   state: "playing" | "paused";
   delegation: string;
   pages: string[];
@@ -92,6 +94,7 @@ interface ActivePresentation {
 }
 
 export interface NarrateInput {
+  resumeAfterQuestions?: boolean;
   call: string;
   file?: string;
   action?: "narrate" | "stop" | "lecture" | "pause" | "resume";
@@ -277,7 +280,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     const active = entry.activeNarration;
     const wasActive = Boolean(active || entry.narration?.active || entry.lecture);
     // Replace the cursor before yielding. A late completion cannot advance a paused or restarted lecture.
-    entry.lecture = pause && entry.lecture && entry.lecture.index < entry.lecture.pages.length ? { ...entry.lecture, state: "paused" } : undefined;
+    entry.lecture = pause && entry.lecture && entry.lecture.index < entry.lecture.pages.length ? { ...entry.lecture, state: "paused", resume: undefined } : undefined;
     if (active) {
       entry.activeNarration = undefined;
       active.endedReason = reason;
@@ -611,7 +614,19 @@ export function createPresentationService(options: PresentationServiceOptions) {
         const result = await narrate(context, {
           call: entry.call, pageId: lecture.pages[lecture.index], language: lecture.language,
         }, undefined, lecture);
-        if (entry.lecture !== lecture || result.interrupted) return;
+        if (entry.lecture !== lecture) return;
+        if (result.interrupted === "voice" && lecture.resumeAfterQuestions) {
+          // Bind consent to this exact interruption. Re-enter narration under the original host
+          // so every page and sentence checks the live appointment and file access again.
+          lecture.resume = () => {
+            if (byCall.get(callKey(entry.workspace, entry.call)) !== entry || entry.lecture !== lecture ||
+                lecture.state !== "paused" || entry.narration?.ended !== "barge_in" || entry.activeNarration) return;
+            const next: Lecture = { ...lecture, state: "playing", resume: undefined };
+            entry.lecture = next;
+            void runLecture({ ...context, requestId: randomUUID() }, entry, next);
+          };
+        }
+        if (result.interrupted) return;
       }
     } catch {
       // A failed delivery is not proof of playback. Keep the unfinished sentence for explicit resume.
@@ -795,9 +810,9 @@ export function createPresentationService(options: PresentationServiceOptions) {
         throw new WorkspaceError("conflict", "No paused lecture is available.");
       }
       const next: Lecture = action === "resume" && previous
-        ? { ...previous, state: "playing" }
+        ? { ...previous, state: "playing", resume: undefined }
         : { state: "playing", delegation: delegation.id, pages: doc.pages.slice(targetIndex).map(p => p.id),
-            index: 0, sentence: 0, language: input.language };
+            index: 0, sentence: 0, language: input.language, resumeAfterQuestions: input.resumeAfterQuestions };
       entry.lecture = next;
       entry.narration = { active: true, pageId: next.pages[next.index], totalPages, updatedAt: now() };
       const narration = snapshotOf(entry).narration!;
@@ -1050,6 +1065,10 @@ export function createPresentationService(options: PresentationServiceOptions) {
 
   /* ---- Port for RTC (CallView.presenting) and Office (temporary presentation view grant) ---- */
   const port: CallPresentations = {
+    afterQuestion(workspace, call, delegation) {
+      const lecture = byCall.get(callKey(workspace, call))?.lecture;
+      if (lecture?.delegation === delegation && lecture.state === "paused") return lecture.resume;
+    },
     get(workspace, call) {
       const entry = byCall.get(callKey(workspace, call));
       return entry ? snapshotOf(entry) : undefined;

@@ -189,6 +189,7 @@ test("a lecture survives client disconnect, pauses on a voice and resumes at the
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(snapshot()?.lecture, "paused");
   assert.equal(snapshot()?.ended, "barge_in");
+  assert.equal(h.service.port.afterQuestion?.("ws-1", call, "del-1"), undefined);
   assert.doesNotMatch(JSON.stringify([snapshot(), h.emitted]), /sentence/);
   h.setHeld(true);
   await assert.rejects(h.service.narrate(host, { call, action: "resume" }), /held/);
@@ -199,6 +200,34 @@ test("a lecture survives client disconnect, pauses on a voice and resumes at the
   assert.equal(snapshot()?.lecture, undefined);
   assert.equal(snapshot()?.pageId, "s2");
   assert.equal(snapshot()?.ended, "completed");
+});
+
+test("only the interrupted lecture can continue once after an answer and manual controls win", async () => {
+  const heard: string[] = [];
+  const h = harness(undefined, async text => {
+    heard.push(text);
+    return heard.length === 2 || heard.length === 3 ? { utterance: "second", interrupted: "voice" } : { utterance: "spoken" };
+  });
+  const call = "call-1", host = h.ctx("ada");
+  await h.service.start(host, { call, file: "deck-1" });
+  await h.service.narrate(host, { call, action: "lecture", resumeAfterQuestions: true });
+  await new Promise(resolve => setImmediate(resolve));
+  const afterQuestion = h.service.port.afterQuestion!;
+  assert.equal(afterQuestion("ws-1", call, "wrong"), undefined);
+  const first = afterQuestion("ws-1", call, "del-1")!;
+  first();
+  await new Promise(resolve => setImmediate(resolve));
+  first();
+  const second = afterQuestion("ws-1", call, "del-1")!;
+  assert.ok(second);
+  await h.service.narrate(host, { call, action: "pause" });
+  second();
+  assert.equal(afterQuestion("ws-1", call, "del-1"), undefined);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ["First sentence.", "Second sentence.", "Second sentence."]);
+  await h.service.narrate(host, { call, action: "resume" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(heard.at(-1), "Final slide.");
 });
 
 test("stopping before synthesis produces audio is a clean interruption", { timeout: 3000 }, async () => {

@@ -23,6 +23,14 @@ export interface TurnContext {
   maxSpeakingShare: number;
 }
 
+/** Only skip turn classification for a clear question after a lecture has yielded. */
+export function lectureQuestion(text: string): boolean {
+  const words = text.trim();
+  return /[?\uff1f]$/u.test(words) || /^(?:why|how|what|where|when|who|which)\b/iu.test(words)
+    || /^(?:\u8bf7\u95ee|\u4e3a\u4ec0\u4e48|\u600e\u4e48|\u5982\u4f55)/u.test(words)
+    || /[\u5417\u5462][\u3002!.\uff01]?$/u.test(words);
+}
+
 /** Decides whether a caption triggers a spoken turn, needs the fast turn model, or is ignored by rule. */
 export function decideTurn(input: TurnContext): TurnDecision {
   if (input.held) return { action: "ignore", reason: "held" };

@@ -17,7 +17,10 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
 import type { ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { citationFromPassage } from "./call-answers.ts";
-import { decideTurn, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
+import { lectureFileTitle } from "@open-workspace/core/call-presentation";
+import { addressedTask } from "@open-workspace/core/wake-name";
+import type { CallPresentations } from "@open-workspace/server-core/call-presentations";
+import { decideTurn, lectureQuestion, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
 import { roleSkillBlock } from "./prompt.ts";
 import type { createRuns } from "./runs.ts";
 import type { Heard } from "./shared-place.ts";
@@ -87,6 +90,7 @@ export interface CallLoopOptions {
   documents?: Pick<Documents, "entry">;
   skills?: Pick<SkillsPort, "forRole">;
   work?: Pick<Work, "record">;
+  presentations?(): CallPresentations | undefined;
   voiceSessions?(): CallVoiceSessions | undefined;
   hostActs?(): HostActs | undefined;
   placeMemory?: PlaceMemoryService;
@@ -252,6 +256,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       const history: Heard[] = [];
       let introduced = false;
       let expectingReply = false;
+      let activity = 0;
       let currentTurnAbort: AbortController | undefined;
       let activeTurnStart: number | undefined;
       let interruptible: { turn: AbortController; delay: number } | undefined;
@@ -380,6 +385,9 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
 
       function presentationSystemContext(presentation: CallPresentation | undefined): string {
         if (!presentation) return "";
+        if (presentation.narration?.lecture) {
+          return " Answer briefly using only information available to the audience. Lecture controls are handled separately. Do not narrate or change the presentation.";
+        }
         const activePage = activePresentationPageId(presentation.file.kind, presentation.view);
         const byAgent = presentation.presenter.kind === "agent" && presentation.presenter.user === session.delegation.agent.id;
         const lines: string[] = [
@@ -444,6 +452,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         if (session.signal.aborted || session.held() || activeSpeakers.size > 0 || budgetStopped) return;
         // Hard invariant (AGH-027, HAT-14): an agent's caption NEVER triggers any agent turn or model call.
         if (caption.byAgent || agentParticipants.has(caption.participant)) return;
+        const turnActivity = activity;
         const [roster, acting, limits] = await Promise.all([
           session.roster().catch(() => [] as ParticipantView[]),
           session.acting(),
@@ -506,6 +515,11 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           maxSpeakingShare: limits.maxShare,
         });
         if (decision.action === "ignore") return;
+        const questionText = decision.action === "speak" ? decision.task : decision.text;
+        const continueLecture = presentation?.narration?.lecture === "paused" && presentation.narration.ended === "barge_in"
+          && lectureQuestion(questionText) && session.listening?.()
+          ? options.presentations?.()?.afterQuestion?.(session.workspace, session.call.id, session.delegation.id)
+          : undefined;
         const unprompted = decision.action === "ask_model";
         const turnAt = now();
         if (unprompted && !await admitUnprompted(acting, limits, turnAt)) return;
@@ -516,7 +530,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const turnSignal = AbortSignal.any([session.signal, turnAbort.signal]);
         const turnId = randomUUID();
 
-        if (decision.action === "ask_model") {
+        if (decision.action === "ask_model" && !continueLecture) {
           const yes = await shouldSpeakByModel(acting, decision.text, turnSignal);
           if (!yes || turnSignal.aborted || session.held() || activeSpeakers.size > 0) return;
         }
@@ -533,7 +547,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const hostActIds = new Set(
           (options.hostActs?.()?.of("host") ?? [])
             .map((entry) => entry.capability)
-            .filter((id) => id !== "meet.agent.say"),
+            .filter((id) => id !== "meet.agent.say" && !(presentation?.narration?.lecture && id.startsWith("meet.present."))),
         );
         const before = history.slice(0, -1).slice(-HISTORY_LIMIT);
         const said: Heard = {
@@ -615,7 +629,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           }
         }) : undefined;
         if (turnSignal.aborted || session.held() || activeSpeakers.size) return;
-        if (stream) {
+        if (stream || continueLecture) {
           interruptible = { turn: turnAbort, delay: limits.bargeInMs };
           turnSignal.addEventListener("abort", () => {
             if (interruptible?.turn === turnAbort) interruptible = undefined;
@@ -709,14 +723,22 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const taskId = `copilot.run:${outcome.id}`;
         const sayContext = speechContext(outcome.id);
         try {
-          await registry.execute("meet.agent.say", {
+          const played = await registry.execute("meet.agent.say", {
             call: session.call.id,
             text: parts?.prefix ? parts.tail : reply,
             ...(sources.length ? { sources } : {}),
             ...(audience ? { audience } : {}),
             ...(chosenLanguage ? { language: chosenLanguage } : {}),
             answer: answerPayload,
-          }, withSpokenPrefix(sayContext, parts?.prefix), turnSignal);
+          }, withSpokenPrefix(sayContext, parts?.prefix), turnSignal) as { playedMs?: number; interrupted?: string };
+          if (continueLecture && outcome.state === "done" && status === "answered" && !expectingReply &&
+              !played.interrupted && (played.playedMs ?? 0) > 0) {
+            // A second speaker, lost consent or another turn during the quiet window vetoes continuation.
+            setTimeout(() => {
+              if (activity === turnActivity && currentTurnAbort === turnAbort && !turnSignal.aborted &&
+                  !pending && !activeSpeakers.size && !session.held() && session.listening?.()) continueLecture();
+            }, limits.pauseMs).unref();
+          }
           if (roleSkillRef && options.work) {
             await options.work.record(runContext, {
               capability: "meet.agent.say", effect: "write", outcome: "done",
@@ -781,6 +803,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           // Ignore any voice event attributed to an agent participant (AGH-026, AGH-027).
           if (agentParticipants.has(event.participant)) continue;
           if (event.speaking) {
+            activity++;
             activeSpeakers.add(event.participant);
             voiceStartedAt.set(event.participant, performance.now());
             clearPause();
@@ -1061,6 +1084,11 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         for await (const caption of session.captions()) {
           if (session.signal.aborted) break;
           if (!caption.final) continue;
+          if (!caption.byAgent && !agentParticipants.has(caption.participant)) {
+            activity++;
+            // Selection belongs to the speaker's own picker. Never give the model a file request as a host act.
+            if (lectureFileTitle(addressedTask(session.delegation.agent.name, caption.text) ?? "")) continue;
+          }
           const who = nameByParticipant.get(caption.participant) ?? { id: caption.participant, name: "Participant" };
           const fromAgent = Boolean(caption.byAgent || agentParticipants.has(caption.participant));
           history.push({ by: who, text: caption.text, ...(fromAgent ? { agent: true } : {}) });

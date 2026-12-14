@@ -307,6 +307,15 @@ test("presenting with an appointed hosting agent shows spoken narration controls
     await expect(page.getByTestId("present-file-dialog")).toBeVisible();
     await page.getByLabel("Start an AI lecture when I choose a file").check();
     await expect(page.getByLabel("Let the agent listen to the meeting for voice controls")).not.toBeChecked();
+    const search = page.getByRole("searchbox", { name: "Search files by name" });
+    await search.fill("missing deck");
+    await expect(page.getByText("No matching files. Try a shorter name.")).toBeVisible();
+    await search.fill("q4 launch");
+    const listen = page.getByLabel("Let the agent listen to the meeting for voice controls");
+    await listen.check();
+    await expect(page.getByLabel("Resume the lecture after answering a question")).toBeChecked();
+    await listen.uncheck();
+    await expect(page.getByLabel("Resume the lecture after answering a question")).toBeHidden();
     await page.locator(`[data-file-id="${deckId}"]`).click();
 
     const stage = page.getByTestId("presentation-stage");

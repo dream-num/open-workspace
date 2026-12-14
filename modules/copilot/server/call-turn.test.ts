@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Caption } from "@open-workspace/core/call-agent";
 import { callAgentLoop } from "./call-loop.ts";
-import { decideTurn, parseSpokenHostCommand, SpeakingTracker, splitSentences } from "./call-turn.ts";
+import { decideTurn, lectureQuestion, parseSpokenHostCommand, SpeakingTracker, splitSentences } from "./call-turn.ts";
 
 const caption = (overrides: Partial<Caption> = {}): Caption => ({
   id: "c1",
@@ -89,6 +89,55 @@ describe("call turn-taking rules", () => {
     // Ordinary speech is not matched
     assert.equal(parseSpokenHostCommand("Let's review the Q3 roadmap.", "Mochi"), undefined);
     assert.equal(parseSpokenHostCommand("Mochi, summarize the notes so far.", "Mochi"), undefined);
+  });
+
+  it("returns to a lecture only after an audible answer with an uninterrupted quiet window", async () => {
+    assert.ok(lectureQuestion("为什么这么做"));
+    assert.ok(lectureQuestion("Can we start?"));
+    assert.ok(!lectureQuestion("let me speak"));
+    for (const scenario of ["answered", "silent", "interrupted", "follow-up", "held", "unknown", "consent withdrawn"]) {
+      let returns = 0, answers = 0;
+      const errors: unknown[] = [];
+      const loop = callAgentLoop({
+        runs: { background: async () => ({
+          id: "run", state: "done", said: scenario === "follow-up" ? "Which slide?" : scenario === "unknown" ? "I don't know." : "In May.",
+        }) } as any,
+        presentations: () => ({ afterQuestion: () => () => { returns++; } }) as any,
+        registry: {
+          execute: async (id: string) => {
+            if (id === "meet.agent.get") return { settings: { quiet: true } };
+            if (id === "meet.present.get") return { presentation: {
+              presenter: { kind: "person" }, narration: { lecture: "paused", ended: "barge_in" },
+            } };
+            if (id === "meet.agent.say") {
+              answers++;
+              return { playedMs: scenario === "silent" ? 0 : 90, interrupted: scenario === "interrupted" ? "voice" : undefined };
+            }
+          },
+        } as any,
+        models: {} as any,
+        configuration: { value: async (key: string) => key === "copilot.callTurnPauseMs" ? 0 : undefined } as any,
+        log: error => errors.push(error),
+      });
+      await loop.run({
+        workspace: "default", call: { id: "call" }, participant: { id: "agent" },
+        delegation: { id: "dlg", appointedBy: "ada", agent: { id: "mochi", name: "Mochi" } },
+        listening: () => !answers || scenario !== "consent withdrawn",
+        held: () => answers > 0 && scenario === "held", signal: AbortSignal.timeout(3000),
+        acting: async () => ({ workspace: "default", actor: { id: "ada", kind: "person" } }),
+        roster: async () => [{ id: "p-bob", user: { id: "bob", name: "Bob" }, admission: "admitted" }],
+        state() {}, started() {}, timed() {},
+        async *voices() {}, async *spoken() {}, captionsAfter: async () => [],
+        async *captions() {
+          yield caption({ text: "Mochi, present Q4 Brief" });
+          yield caption({ text: "Mochi, when is the launch?" });
+          await new Promise(resolve => setTimeout(resolve, 30));
+        },
+      } as any);
+      assert.deepEqual(errors, []);
+      assert.equal(answers, 1, scenario);
+      assert.equal(returns, scenario === "answered" ? 1 : 0, scenario);
+    }
   });
 
   it("executes spoken host commands and confirmations only from authorized speaker tracks (AGH-171, AGH-175)", async () => {

@@ -134,7 +134,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ...(ephemeralUnreadExpiresAt !== undefined ? { unreadExpiresAt: ephemeralUnreadExpiresAt } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(isEphemeral && classifiedAt !== undefined ? { classifiedAt } : {}),
-      ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.spaceAgent === true && { spaceAgent: true }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
+      ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.spaceAgent === true && { spaceAgent: true, ...(isAgentFace(app.spaceFace) && { spaceFace: app.spaceFace }) }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(classified ? {
         ...(classified.hasImage ? { hasImage: true } : {}),

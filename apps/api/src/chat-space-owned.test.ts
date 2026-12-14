@@ -4,7 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
-interface ChatMessage { sender: { id: string; kind: string; spaceAgent?: boolean }; text: string }
+interface ChatMessage { sender: { id: string; kind: string; name: string; face?: { shape: string; color: string; eyes: string }; spaceAgent?: boolean }; text: string }
 
 test("a space-owned agent answers from shared files and messages through the model queue after a manager change (CA9)", async t => {
   const site = await accountsServer(t, {
@@ -29,7 +29,7 @@ test("a space-owned agent answers from shared files and messages through the mod
   await turnOnWithDefaults((id, args) => site.capability(id, args, admin), ["knowledge.answers"]);
   const { id: conversation } = await ok("chat.conversation.create", { kind: "space", name: "Sales", people: ["bob", "lee"] });
   const other = await ok("chat.conversation.create", { kind: "space", name: "Operations", people: ["bob", "lee"] });
-  const { id, name } = (await ok("chat.agent.get", { conversation })).offers.space;
+  const { id } = (await ok("chat.agent.get", { conversation })).offers.space;
   await ok("chat.agent.appoint", { conversation, agent: id, duties: ["answering", "summaries"] });
   await ok("chat.member.update", { conversation, user: "bob", role: "manager" });
   await ok("chat.member.update", { conversation, user: "ada", role: "member" }, bob);
@@ -40,7 +40,9 @@ test("a space-owned agent answers from shared files and messages through the mod
   await ok("chat.member.update", { conversation, user: "bob", role: "member" }, lee);
   assert.equal((await site.capability("chat.agent.stop", { conversation }, bob)).status, 403);
   const { agent } = await ok("chat.agent.get", { conversation }, lee);
-  await ok("chat.agent.update", { conversation, revision: agent.revision, duration: "P7D" }, lee);
+  const name = "Studio Guide";
+  const face = { shape: "cat", color: "#14b3a5", eyes: "#202124" };
+  await ok("chat.agent.update", { conversation, revision: agent.revision, duration: "P7D", displayName: name, face }, lee);
   assert.deepEqual((await ok("identity.delegation.list", {}, bob)).appointments, []);
   for (const [module, word, code] of [["chat", "Maplequartz", "BLUE-839"], ["drive", "Owlbirch", "GREEN-642"]]) {
     const text = word + " team code is " + code + ".";
@@ -68,6 +70,8 @@ test("a space-owned agent answers from shared files and messages through the mod
       if (!reply) await wait(100);
     }
     assert.ok(reply.sender.kind === "app" && reply.sender.spaceAgent);
+    assert.equal(reply.sender.name, name);
+    assert.deepEqual(reply.sender.face, face);
     assert.equal(reply.text, code);
     assert.ok(prompts.at(-1)?.includes(code));
     assert.ok(!prompts.at(-1)?.includes("RED-712"));

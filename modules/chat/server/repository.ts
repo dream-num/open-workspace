@@ -143,7 +143,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; organizationAgent?: true; spaceAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
+  app?: { name: string; organizationAgent?: true; spaceAgent?: true; spaceFace?: AgentFace; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;
@@ -285,7 +285,7 @@ export interface StoredSpaceAgent {
   conversation: string;
   delegation?: string;
   /** The agent appointed now, with whose it is; absent while the space has none. */
-  agent?: DelegatedAgent;
+  agent?: DelegatedAgent & { customName?: true; face?: AgentFace };
   mode: SpaceAgentMode;
   duties: SpaceAgentDuty[];
   /** The sources the managers named, by type and id: a name is read for each reader, never kept. */

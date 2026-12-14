@@ -21,7 +21,7 @@ interface Agent { kind: string; id: string; name: string; person?: string }
 interface View { conversation: string; agent: Agent; mode: string; duties: string[]; sources: { type: string; id: string; name?: string; restricted?: true; unreadableBy?: number }[]; tone?: string; appointedBy: string; revision: number; expiresAt?: number }
 interface Delegation { id: string; place: { type: string; id: string }; role: string; agent: Agent; appointedBy: string; free: string[]; never: string[]; startsAt: number; expiresAt?: number; ended?: string; endedBy?: string }
 interface Message { id: string; text: string; thread?: string; sender: { kind: string; id: string; name: string; personalAgent?: true; of?: string }; notice?: { kind: string; change?: string; by?: string; reason?: string; agent?: Agent & { of?: string } } }
-interface Conversation { id: string; agent?: { kind: string; id: string; name: string; of?: { id: string; name: string }; mode: string }; may: { appointAgent: { allowed: boolean; why?: string; reason?: string } } }
+interface Conversation { id: string; agent?: { face?: { shape: string; color: string; eyes: string }; kind: string; id: string; name: string; of?: { id: string; name: string }; mode: string }; may: { appointAgent: { allowed: boolean; why?: string; reason?: string } } }
 
 const OLIVES_AGENT = "agent-olive";
 
@@ -87,7 +87,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       // HAT-71. Ada, a manager, appoints her own agent.
       assert.deepEqual((await view(ada)).may.appointAgent, { allowed: true });
-      assert.deepEqual((await read(ada)).offers, { space: { id: spaceAgentId("default", conversation), name: "Space agent" }, own: { id: mochi, name: `Mochi${channel}` }, organization: [] });
+      assert.deepEqual((await read(ada)).offers, { space: { id: spaceAgentId("default", conversation), name: "Group Assistant" }, own: { id: mochi, name: `Mochi${channel}` }, organization: [] });
       const file = await ok<{ id: string }>("drive.folder.create", { name: `Price lists ${channel}` }, ada);
       const appointed = await ok<{ agent: View; delegation: Delegation }>("chat.agent.appoint", { conversation, duties: ["answering"], sources: [{ type: "drive.folder", id: file.id }], tone: "Plain" }, ada);
       assert.deepEqual([appointed.agent.agent, appointed.agent.mode, appointed.agent.duties, appointed.agent.tone, appointed.agent.appointedBy],
@@ -219,9 +219,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.notEqual(local, foreign);
       assert.equal((await refused("chat.agent.appoint", { conversation, agent: foreign }, grace)).code, "not_found");
       const dedicated = await ok<{ agent: View }>("chat.agent.appoint", { conversation, agent: local }, grace);
-      assert.deepEqual(dedicated.agent.agent, { kind: "space", id: local, name: "Space agent" });
+      assert.deepEqual(dedicated.agent.agent, { kind: "space", id: local, name: "Group Assistant" });
       assert.equal(dedicated.agent.mode, "mentioned");
       assert.equal((await view(grace)).agent?.kind, "space");
+      const face = { shape: "rocket", color: "#14b3a5", eyes: "#202124" };
+      await ok("chat.agent.update", { conversation, revision: dedicated.agent.revision, displayName: "Studio Guide", face }, grace);
+      assert.deepEqual((await read(grace)).agent?.agent, { kind: "space", id: local, name: "Studio Guide", face });
+      assert.deepEqual((await view(grace)).agent?.face, face);
       await ok("chat.agent.stop", { conversation }, grace);
       // The outbox lists the newest first.
       assert.deepEqual((await stopped()).map((data) => [data.reason, data.by]).reverse(), [["appointer_left", undefined], ["stopped", id("lee")], ["stopped", id("grace")]]);

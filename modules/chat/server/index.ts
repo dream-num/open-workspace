@@ -308,9 +308,9 @@ export const chat: ServerModule = {
       spaceAgents: {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
         availability: async (context) => await agents?.availability(context) ?? false,
-        named: async (workspace, conversation) => agents?.named(workspace, conversation),
+        named: async (context, conversation) => agents?.named(context, conversation),
         currentReader: async (workspace, conversation, delegation) => await agents?.currentReader(workspace, conversation, delegation) ?? false,
-        mentionNames: async (workspace, conversation, ids) => await agents?.mentionNames(workspace, conversation, ids) ?? new Map(),
+        mentionNames: async (context, conversation, ids) => await agents?.mentionNames(context, conversation, ids) ?? new Map(),
       },
       todoReminders: async (context, messages) => await todosCardReader?.(context, messages) ?? new Map(),
       pollCards: async (context, polls) => await pollCardReader?.(context, polls) ?? new Map(),

@@ -103,9 +103,9 @@ export interface ChatDeps {
     shown(context: ExecutionContext, conversations: StoredConversation[]): Promise<Map<string, ConversationAgent>>;
     currentReader(workspace: string, conversation: string, delegation: string): Promise<boolean>;
     availability(context: ExecutionContext): Promise<false | Availability>;
-    named(workspace: string, conversation: string): Promise<{ id: string; name: string } | undefined>;
+    named(context: ExecutionContext, conversation: string): Promise<{ id: string; name: string } | undefined>;
     /** The names of the agents among these ids that the space has had, its agent now and the organization's after it stopped, for mentions already written. */
-    mentionNames(workspace: string, conversation: string, ids: string[]): Promise<Map<string, string>>;
+    mentionNames(context: ExecutionContext, conversation: string, ids: string[]): Promise<Map<string, string>>;
   };
   /** Live reminder cards attached to space agent to-do reminder messages (CA4, AGH-234). */
   todoReminders?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, TodoReminderCard>>;
@@ -417,7 +417,7 @@ export function createChat(deps: ChatDeps) {
       id: message.sender,
       name: message.app.name,
       ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace, ...(ofName ? { of: ofName } : {}) }),
-      ...(message.app.spaceAgent && { spaceAgent: true as const, face: firstFace(message.sender) }),
+      ...(message.app.spaceAgent && { spaceAgent: true as const, face: message.app.spaceFace ?? firstFace(message.sender) }),
       ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }),
       ...(owner ? { owner } : {}),
       ...(message.app.platform && { platform: message.app.platform }),
@@ -431,7 +431,7 @@ export function createChat(deps: ChatDeps) {
   async function referenceNames(context: ExecutionContext, mentions: Mention[], registry: CapabilityRegistry | undefined, connectors: Mentionable | undefined, conversation: StoredConversation) {
     const agents = [...new Set(mentions.flatMap(({ ref }) => ref.kind === "agent" ? [ref.id] : []))];
     const known = new Map<string, string>();
-    if (agents.length && deps.spaceAgents) for (const [id, name] of await deps.spaceAgents.mentionNames(context.workspace, conversation.id, agents)) known.set(`agent:${id}`, name);
+    if (agents.length && deps.spaceAgents) for (const [id, name] of await deps.spaceAgents.mentionNames(context, conversation.id, agents)) known.set(`agent:${id}`, name);
     return directoryNames(context, mentions, registry, connectors, false, known);
   }
 
@@ -1558,7 +1558,7 @@ export function createChat(deps: ChatDeps) {
     if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
     if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
     const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors, () => deps.organizationGoals?.(context.workspace, conversation.id) ?? Promise.resolve([]),
-      () => deps.spaceAgents?.named(context.workspace, conversation.id) ?? Promise.resolve(undefined));
+      () => deps.spaceAgents?.named(context, conversation.id) ?? Promise.resolve(undefined));
     for (const mention of mentions) {
       if (mention.ref.kind === "connector") await checkThirdPartyApp(context.workspace, mention.ref.id);
     }
@@ -3276,7 +3276,7 @@ export function createChat(deps: ChatDeps) {
       const agentLinks = normalizeMessageLinks(deps.resourceLinks, context.workspace, text, undefined, await settings.linkCardsWorkspace(context.workspace));
       const message: ProviderMessage = {
         id, text, mentions, everyone: false, files, ...(agentLinks.length ? { links: agentLinks } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(input.meeting ? { meeting: input.meeting } : {}), ...(root ? { root: root.eventId } : {}),
-        app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.space ? { spaceAgent: true as const } : agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
+        app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.space ? { spaceAgent: true as const, ...(agent.face && { spaceFace: agent.face }) } : agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
       };
       // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10
       // and 12): checked as the run's own context (or the organizer's when sharing minutes), granted only after

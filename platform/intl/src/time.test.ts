@@ -320,6 +320,9 @@ test("activity ranges use the reader's calendar and exclusive next midnight (GLB
   assert.equal(spring.end("2026-03-08"), spring.daysAgo(0));
   assert.equal(spring.end("2026-11-01") - spring.start("2026-11-01"), 25 * 3600000);
   const tokyo = calendarDays("Asia/Tokyo", Date.parse("2026-12-31T16:00Z"));
+  assert.equal(tokyo.bounds("invalid"), undefined);
+  assert.equal(tokyo.bounds("9999-12-31"), undefined);
+  assert.equal(tokyo.bounds("0001-01-01"), undefined);
   assert.equal(tokyo.year, 2027);
   assert.equal(tokyo.yearStart(0), Date.parse("2026-12-31T15:00Z"));
 });

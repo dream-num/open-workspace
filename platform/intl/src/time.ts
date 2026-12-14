@@ -526,6 +526,17 @@ export function calendarDays(zone: TimeZoneId, now = Date.now()) {
   const start = (date: string) => epochMilliseconds(timeService.dayBounds(date, zone).start);
   return {
     day, today, year, start,
+    /** Search input can come from a URL, including dates whose boundaries fall outside the instant range. */
+    bounds(date: string) {
+      if (!isPlainDate(date)) return undefined;
+      try {
+        const range = timeService.dayBounds(date, zone);
+        return { start: epochMilliseconds(range.start), end: epochMilliseconds(range.end) };
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "invalid_input") return undefined;
+        throw error;
+      }
+    },
     end: (date: PlainDate) => epochMilliseconds(timeService.dayBounds(date, zone).end),
     daysAgo: (count: number) => start(addDays(today, -count)),
     yearStart: (offset: number) => start(`${year + offset}-01-01`),

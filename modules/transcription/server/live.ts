@@ -100,9 +100,9 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
       await session.hearIn(how.streams || live ? "pcm16" : "opus");
       const speaking = new Map<string, Utterance>();
       const pending = new Set<Promise<void>>();
-      const show = async (caption: Caption, track: string, pcm?: Uint8Array) => {
+      const show = async (caption: Caption, track: string, pcm?: Uint8Array, lease?: AbortSignal) => {
         try {
-          await session.caption(caption, pcm, { questions: !!questions, interpret: !!interpret });
+          await session.caption(caption, pcm, { questions: !!questions, interpret: !!interpret, lease });
         } catch (error) {
           log(error, "Showing a caption failed");
           return;
@@ -131,7 +131,7 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
           audio: { bytes, mediaType: pcm ? "audio/L16" : "audio/ogg", live: true, durationMs, async authorize() { if (signal.aborted) throw new WorkspaceError("forbidden", "The call is no longer heard."); } },
         }, context);
         const text = result.text.trim();
-        if (text) await show({ id: utterance.id, participant: utterance.participant, text, final: true, startAt: utterance.startAt, endAt: now(), ...(result.language ? { language: result.language } : {}) }, utterance.track, utterance.lease && !utterance.lease.aborted ? pcm : undefined);
+        if (text) await show({ id: utterance.id, participant: utterance.participant, text, final: true, startAt: utterance.startAt, endAt: now(), ...(result.language ? { language: result.language } : {}) }, utterance.track, utterance.lease && !utterance.lease.aborted ? pcm : undefined, utterance.lease);
       }
       /** Recognizes an utterance as it streams: partial captions of each segment, then final ones. */
       async function streamed(utterance: Utterance, stream: TranscriptStream) {
@@ -156,7 +156,7 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
           }
         }
         await stream.done;
-        if (final) await show(final, utterance.track, utterance.pcm && !utterance.lease?.aborted ? Buffer.concat(utterance.pcm) : undefined);
+        if (final) await show(final, utterance.track, utterance.pcm && !utterance.lease?.aborted ? Buffer.concat(utterance.pcm) : undefined, utterance.lease);
       }
       function begin(heard: Extract<Heard, { type: "audio" }>): Utterance {
         const utterance: Utterance = { id: randomUUID(), participant: heard.participant, track: heard.track, startAt: now(), packets: [] };

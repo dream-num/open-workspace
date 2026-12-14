@@ -1,4 +1,6 @@
 import type { IncomingMessage } from "node:http";
+import { lectureFileTitle } from "@open-workspace/core/call-presentation";
+import { addressedTask } from "@open-workspace/core/wake-name";
 import type { CallLiveMessage, Caption, SignalingLive } from "@open-workspace/core/call-agent";
 import type { CallCaptionTranslator } from "@open-workspace/server-core/call-agents";
 import type { Duplex } from "node:stream";
@@ -55,6 +57,7 @@ interface Watch {
   workspace: string; call: string; sessions: Map<string, Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;
   /** The participants who read captions, as the last look read them (MA2): only their sessions are sent captions. */
   readers?: Set<string>;
+  listening?: CallMediaState["listening"];
   /** Admitted participants' live translation and spoken interpretation preferences (MA11). */
   preferences?: Map<string, CaptionPreferenceRecord>;
 }
@@ -108,6 +111,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         watch.preferences = await options.captions.preferences(watch.workspace, watch.call);
       } catch (error) { app.log.error(error, "Reading who reads a call's captions failed"); }
     }
+    watch.listening = state.listening;
     const listeningKey = JSON.stringify(state.listening);
     const oldest = sessions.reduce((version, session) =>
       session.mediaEpoch === state.mediaEpoch ? Math.min(version, session.mediaVersion) : version, state.mediaVersion);
@@ -218,6 +222,16 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
 
     for (const session of watch.sessions.values()) {
       if (!session.websocket.open) continue;
+      // File lookup is private to the original speaker even when the caption itself is translated or off.
+      if (!caption.byAgent && session.participant === caption.participant) {
+        for (const agent of watch.listening ?? []) {
+          if (!agent.name || agent.by !== session.context.actor.id) continue;
+          // Listening names are participant labels (agentLabel), including the owner's attribution.
+          const wakeName = agent.name.split(" · ", 1)[0];
+          const title = lectureFileTitle(addressedTask(wakeName, caption.text) ?? "");
+          if (title) sendLive(session, [{ type: "lecture.pick", request: caption.id, agent: agent.participant, title }]);
+        }
+      }
       const isReader = Boolean(watch.readers?.has(session.participant));
       const pref = watch.preferences?.get(session.participant);
       const targetLang = pref?.language;

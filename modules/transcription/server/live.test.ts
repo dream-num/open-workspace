@@ -34,7 +34,10 @@ test("only a single complete microphone turn under the same listening lease can 
         yield { ...track, type: "audio", format: "pcm16", payload: Buffer.alloc(640), timestamp: 0, voice: true };
         yield { ...track, type: "voice", speaking: false, at: 20 };
       },
-      async caption(caption, audio) { seen.push([caption.text, audio?.length ?? 0]); },
+      async caption(caption, audio, uses) {
+        if (audio) assert.equal(uses?.lease, lease.signal);
+        seen.push([caption.text, audio?.length ?? 0]);
+      },
       kept: () => undefined, timed() {},
     };
     const errors: unknown[] = [];

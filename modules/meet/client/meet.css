@@ -547,6 +547,7 @@ audio.mr-player { background: transparent; }
 .mc-present-file-item:hover:not(:disabled) { background: var(--ow-color-surface-tonal); }
 .mc-present-file-icon { flex: none; color: var(--ow-color-primary); display: grid; place-items: center; }
 .mc-present-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mc-present-file-name small { display: block; font-weight: 400; color: var(--ow-color-on-surface-variant); }
 .mc-present-file-kind { flex: none; color: var(--ow-color-on-surface-variant); font-size: 12px; }
 @media (max-width: 720px) {
   .mc-presenting { flex-direction: column; }

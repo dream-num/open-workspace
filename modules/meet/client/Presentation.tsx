@@ -4,6 +4,7 @@ import { editorFor, kindById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { EditorSession, PresentationBridge, PresentationDeckState } from "@open-workspace/client-core/editor/session";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ChevronLeft, ChevronRight, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
@@ -64,6 +65,8 @@ const iconForKind = (kind: PresentableKind) =>
 /** Modal picker that lets an admitted participant choose a workspace file to present in the call. */
 export function PresentFileDialog({ initialTitle, call, presenting, host, agent, me, listening, onError, onStarted, onClose }: PresentDialogProps) {
   const t = useT();
+  const locale = useLocale(), zone = useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
+  const modified = new Intl.DateTimeFormat(locale, { timeZone: zone, dateStyle: "short", timeStyle: "short" });
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [problem, setProblem] = useState<string>();
   const [starting, setStarting] = useState<string>();
@@ -71,6 +74,11 @@ export function PresentFileDialog({ initialTitle, call, presenting, host, agent,
   const [lecture, setLecture] = useState(!!initialTitle);
   const [resume, setResume] = useState(true);
   const matches = files && matchingFiles(files, query);
+  const names = new Set<string>(), duplicates = new Set<string>();
+  for (const file of matches ?? []) {
+    if (names.has(file.name)) duplicates.add(file.name);
+    names.add(file.name);
+  }
   const [hear, setHear] = useState(false);
   const [unavailable, setUnavailable] = useState<string>();
   const canLecture = host && (agent?.delegation ? agent.delegation.appointedBy === me : agent?.appoint?.allowed);
@@ -196,7 +204,9 @@ export function PresentFileDialog({ initialTitle, call, presenting, host, agent,
       {matches.map((file) => <li key={file.id}>
         <button type="button" className="mc-present-file-item" disabled={!!starting || (lecture && (!canLecture || !!unavailable || agent?.state === "held"))} data-file-id={file.id} onClick={() => void choose(file)}>
           <span className="mc-present-file-icon">{iconForKind(file.kind as PresentableKind)}</span>
-          <span className="mc-present-file-name">{file.name}</span>
+          <span className="mc-present-file-name" title={file.name}>{file.name}
+            {duplicates.has(file.name) && <small>{modified.format(file.modifiedAt)} · {file.id.slice(-8)}</small>}
+          </span>
           <span className="mc-present-file-kind">{t(`meet.present.kind.${file.kind}`)}</span>
         </button>
       </li>)}

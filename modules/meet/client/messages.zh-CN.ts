@@ -442,7 +442,7 @@ export default {
   "meet.present.lectureNotice": "智能体将向全体参会者朗读演讲者备注或逐页讲解内容。",
   "meet.present.lectureAppoint": "您的智能体将以联合主持人身份加入，向全体参会者朗读演讲者备注或逐页讲解内容。",
   "meet.present.voiceChoice": "允许智能体聆听会议，使用语音控制演讲",
-  "meet.present.voiceHint": "会议音频会被转写。呼叫智能体名字后说“暂停演讲”或“继续演讲”。演讲结束后仍会聆听，可在主持人控件中关闭。",
+  "meet.present.voiceHint": "会议音频会被转写。呼叫智能体名字后说“打开季度规划并开始演讲”来选文件，也可以说“暂停演讲”或“继续演讲”。演讲结束后仍会聆听，可在主持人控件中关闭。",
   "meet.present.preparingLecture": "正在准备演讲…",
   "meet.present.startLecture": "开始 AI 演讲",
   "meet.present.pauseLecture": "暂停演讲",

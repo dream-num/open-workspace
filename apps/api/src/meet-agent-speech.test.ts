@@ -159,7 +159,7 @@ async function workspace(
     const live = () => (client.received as unknown as SignalingLive[]).filter((m) => m.event === "live").flatMap((m) => m.messages);
     const captions = () => live().filter((m): m is { type: "caption"; caption: Caption } => m.type === "caption").map((m) => m.caption);
     const listeningUpdates = () => live().filter((m): m is { type: "listening"; listening: ListeningState[] } => m.type === "listening").map((m) => m.listening);
-    return { call: joined.call.id, participant: joined.participant, client, microphone: microphone as string, captions, listeningUpdates };
+    return { call: joined.call.id, participant: joined.participant, client, microphone: microphone as string, captions, listeningUpdates, live };
   }
 
   async function eventually<T>(read: () => Promise<T> | T, holds: (value: T) => boolean, what: string, ms = 15_000): Promise<T> {
@@ -218,6 +218,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.as("bob")("meet.captions.set", { call, on: true })).status, 200);
     await ws.eventually(() => ws.voice.hears(bob.participant), Boolean, "Bob's microphone is heard");
     await ws.eventually(() => bob.listeningUpdates().some((list) => list.length === 1), Boolean, "Bob receives listening live update");
+
+    // The appointer need not subscribe to captions. The request is only a private picker hint.
+    await ws.eventually(() => ws.voice.hears(ada.participant), Boolean, "Ada is heard");
+    await setSpeechSay("Mochi, present Q4 Brief");
+    ws.voice.speak(ada.participant, 600);
+    await ws.eventually(() => ada.live().some(m => m.type === "lecture.pick" && m.title === "Q4 Brief"), Boolean, "private file picker");
+    assert.equal(ada.captions().length, 0);
+    assert.equal(bob.live().some(m => m.type === "lecture.pick"), false);
 
     // Full call-loop turn FIRST: Bob addresses Mochi -> transcription -> Copilot call-loop -> meet.agent.say with introduction!
     await ws.as("ada")("admin.setting.change", { key: "copilot.callTurnPauseMs", value: 150, expectedVersion: 0 });
@@ -475,6 +483,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(answers[0], /reviewing Q3 targets/);
     assert.equal(liveTurns, 0, "no microphone released for a mention or before AI disclosure");
 
+    const reportTurn = (label: string) => {
+      const turns = ws.stages.filter(event => event.stage === "turn");
+      const last = turns.at(-1);
+      assert.ok(last && last.ms >= 0, "voice end to first frame recorded");
+      t.diagnostic(`${label} on loopback, voice end to first frame ${Math.round(last.ms)} ms`);
+      return turns.length;
+    };
+    const initialTurns = reportTurn("first disclosure");
     said = "Mochi, what is the capital of Italy?";
     ws.voice.speak(bob.participant, 600);
     await ws.eventually(() => bob.captions().some(c => c.final && c.text === "Native audio reply."), Boolean, "native answer caption");
@@ -482,12 +498,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(liveTurns, 1);
     assert.equal(answers.length, 1, "native audio bypasses ordinary TTS");
     await ws.eventually(() => ws.voice.spoken()[1]?.done, Boolean, "native audio played");
+    assert.equal(reportTurn("native"), initialTurns + 1);
     await scriptChat("gpt-4.1", [{ text: "Fallback answer." }]);
     said = "Mochi, what is the capital of France?";
     ws.voice.speak(bob.participant, 600);
     await ws.eventually(() => ws.voice.spoken()[2]?.done, Boolean, "ordinary speech after live failure");
     assert.equal(liveTurns, 2);
     assert.match(answers[1], /Fallback answer/);
+    assert.equal(reportTurn("fallback"), initialTurns + 2);
   });
 
   test(`${engine}: HAT-34: barge-in stops speech within AGH-301 (300 ms); 100 ms short noise does not stop it`, async (t) => {
@@ -568,6 +586,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const recovered = await ws.as("ada")("meet.agent.say", { call, text: "The next reply can play." });
     assert.equal(recovered.status, 200);
     assert.equal(ws.voice.spoken()[2].done, true);
+
+    async function* partial() {
+      yield Buffer.alloc(960);
+      await stopped;
+    }
+    let resolve!: () => void;
+    const stopped = new Promise<void>(done => { resolve = done; });
+    const interrupted = ws.agents.say("default", call, delegation, {
+      id: randomUUID(), format: "pcm16", sampleRate: 24000, audio: partial(), cancelAudio: resolve,
+    });
+    await ws.eventually(() => ws.voice.spoken()[3]?.playedMs, Boolean, "part of a sentence played");
+    ws.voice.drop();
+    assert.equal((await interrupted).interrupted, "stopped");
   });
 
   test(`${engine}: HAT-35 & AGH-302: waits for Carol's pause; hold and stop cut speech at once and refuse further speech`, async (t) => {

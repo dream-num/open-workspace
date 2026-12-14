@@ -437,7 +437,7 @@ export default {
   "meet.present.lectureNotice": "The agent will read speaker notes or explain each page aloud to everyone.",
   "meet.present.lectureAppoint": "Your agent will join as co-host and read speaker notes or explain each page aloud to everyone.",
   "meet.present.voiceChoice": "Let the agent listen to the meeting for voice controls",
-  "meet.present.voiceHint": "Meeting audio is transcribed. Say the agent’s name, then “pause lecture” or “resume lecture”. Listening stays on until you turn it off in Host controls.",
+  "meet.present.voiceHint": "Meeting audio is transcribed. Say the agent’s name, then “present Q4 Brief” to find a file, “pause lecture” or “resume lecture”. Listening stays on until you turn it off in Host controls.",
   "meet.present.preparingLecture": "Preparing your lecture…",
   "meet.present.startLecture": "Start AI lecture",
   "meet.present.pauseLecture": "Pause lecture",

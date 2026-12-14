@@ -201,6 +201,7 @@ interface ActiveSpeech {
   role: CallAgentRecord["role"];
   abort: AbortController;
   interrupted?: Spoken["interrupted"];
+  playbackComplete?: boolean;
   bargeDelay?: number;
   bargeDetectedAt?: number;
   playedMs: number;
@@ -606,7 +607,11 @@ export function createCallVoice(options: CallVoiceOptions) {
       conn.listeningTask = (async () => {
         for await (const item of stream.items()) {
           if (item.type === "closed") {
-            if (activeSpeech) activeSpeech.resolveDone(activeSpeech.playedMs);
+            if (connection === conn && activeSpeech && !activeSpeech.playbackComplete) {
+              activeSpeech.interrupted ??= "stopped";
+              activeSpeech.abort.abort("disconnected");
+              activeSpeech.resolveDone(activeSpeech.playedMs);
+            }
             return item.reason;
           }
           if (item.type === "frame") {
@@ -640,6 +645,7 @@ export function createCallVoice(options: CallVoiceOptions) {
           } else if (message.type === "played") {
             if (activeSpeech && activeSpeech.num === message.utterance) {
               activeSpeech.playedMs = message.playedMs;
+              if (message.done) activeSpeech.playbackComplete = true;
               if (message.done || activeSpeech.abort.signal.aborted) {
                 if (activeSpeech.bargeDetectedAt !== undefined) {
                   emitStage({ call, utterance: activeSpeech.id, stage: "barge", ms: Math.max(0, performance.now() - activeSpeech.bargeDetectedAt) });
@@ -812,7 +818,8 @@ export function createCallVoice(options: CallVoiceOptions) {
           currentKept = await hearing.keptSource(repository, workspace, call).catch(() => undefined);
           if (pcm?.length && pcm.length <= 960000 && caption.final && !caption.byAgent && !hSignal.aborted) {
             for (const handle of loops.values()) {
-              if (!handle.voiceLease || !handle.listening || handle.held) continue;
+              // A revoke and re-enable during keptSource must not move an old turn to a new listener.
+              if (!uses?.lease || uses.lease.aborted || handle.voiceLease?.signal !== uses.lease || !handle.listening || handle.held) continue;
               const item = { id: caption.id, participant: caption.participant, pcm, signal: AbortSignal.any([hSignal, handle.voiceLease.signal]) };
               if (uses?.questions) {
                 handle.question = item;
@@ -1061,6 +1068,7 @@ export function createCallVoice(options: CallVoiceOptions) {
         playedMs = await Promise.race([speech.done, waitAbort]);
       }
 
+      if (!speech.playbackComplete) speech.interrupted ??= "stopped";
       speech.resolveDone(playedMs);
       if (activeSpeech === speech) {
         clearBargeTimer();

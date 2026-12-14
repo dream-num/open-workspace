@@ -314,6 +314,10 @@ test("presenting with an appointed hosting agent shows spoken narration controls
     const listen = page.getByLabel("Let the agent listen to the meeting for voice controls");
     await listen.check();
     await expect(page.getByLabel("Resume the lecture after answering a question")).toBeChecked();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(page);
+    await expect(search).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await listen.uncheck();
     await expect(page.getByLabel("Resume the lecture after answering a question")).toBeHidden();
     await page.locator(`[data-file-id="${deckId}"]`).click();

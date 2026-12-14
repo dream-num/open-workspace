@@ -860,6 +860,15 @@ export function memoryChat(): ChatRepository {
           row.incoming?.installation === address.installation && row.incoming.conversation === address.conversation);
         return found && copy(found);
       },
+      async forwardingSources(workspace, conversations) {
+        const wanted = new Set(conversations);
+        const found = new Set<string>();
+        for (const row of t().rules.values()) {
+          const source = row.rule.source.conversation;
+          if (row.workspace === workspace && !row.removed && wanted.has(source)) found.add(source);
+        }
+        return [...found];
+      },
       async forwardingRules(workspace, source, after, limit) {
         return copy([...t().rules.values()].filter(row => row.workspace === workspace && !row.removed && row.rule.id > after &&
           (source === undefined || source === row.rule.source.conversation)).sort((a, b) => a.rule.id < b.rule.id ? -1 : 1).slice(0, limit));

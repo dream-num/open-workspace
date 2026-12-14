@@ -83,7 +83,7 @@ The built-in provider can submit retryable messages together. For a plain top-le
 
 The authorization resolver reads active room memberships with their rooms. An existing room still has a hidden boundary for a non-member. A candidate list never grants access. Each delivery checks the current resource permissions. Chat obtains names, pictures and active roles from one organization snapshot, without loading the department tree. Departure and erasure rules still come from Organization.
 
-During dispatch the space agent subscribers share one appointment lookup for the event. An ordinary post with no forwarding rule needs no forwarding task. Rule edits and progress still wake the delivery handler.
+Embedded workers share each event’s appointment lookup on demand to protect the API pool. Only a dedicated worker prefetches candidates across the current dispatch page, with one appointment query per workspace and event type. Its separate query selects forwarding sources without loading whole rules. A later dispatch takes a fresh snapshot. The handlers still check current appointments and permissions. An ordinary post with no forwarding rule needs no forwarding task. Rule edits and progress still wake the delivery handler.
 
 A single server keeps the CHAT-015 rolling limit in memory. On a shared bus, every API uses the same workspace and sender key for ordinary and voice posts. Redis counts attempts atomically and discards excess entries. A refused request never enters the message transaction. The shared limit needs a healthy bus.
 

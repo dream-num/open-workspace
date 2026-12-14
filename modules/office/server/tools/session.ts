@@ -7,7 +7,7 @@ import { CHANGED_ELSEWHERE, contentRevision, type WorkspaceFile } from "@open-wo
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Collaboration } from "../collaboration.ts";
 import { savedResult, submitToolChange } from "./recovery.ts";
-import { keepResources, withUnitTurn, withUniver } from "./headless.ts";
+import { keepResources, withUnitTurn } from "./headless.ts";
 
 /*
  * How a tool works on one file of an editor: the file is opened in a Univer without a page (headless.ts), the tool
@@ -144,15 +144,20 @@ export function unitSessions(options: {
       await onDirectEdit?.({ context, file, capability, beforeRevision: revision, afterRevision, beforeSnapshot });
       return { result, revision: afterRevision };
     });
-    return onLatest(() => withUniver(license, unit, async (api) => {
+    return onLatest(() => withUnitTurn(file.id, async open => {
       // Read here, once it is this call's turn, so that it sees what the call before it saved.
       const { snapshot: before, revision } = await documents.read(owner, file.id);
       checkRevision(revision);
       const beforeSnapshot = onDirectEdit ? structuredClone(before) : before;
-      const unit = await kind.open(api, file, before);
-      const { result, mutations } = await recorded(api, () => work(api, unit));
-      if (!capability || !ofUnit(mutations, file.id).length) return { result };
-      const saved = await documents.save(owner, file.id, { snapshot: keepResources(kind.save(unit), before), preview: kind.preview(unit) }, revision, async (entry) => {
+      const { result, content } = await open(license, unit, async api => {
+        const document = await kind.open(api, file, before);
+        const { result, mutations } = await recorded(api, () => work(api, document));
+        if (!capability || !ofUnit(mutations, file.id).length) return { result, content: undefined };
+        return { result, content: { snapshot: keepResources(kind.save(document), before), preview: kind.preview(document) } };
+      });
+      // Keep this file ordered through commit, but release the editor before waiting for storage.
+      if (!content || !capability) return { result };
+      const saved = await documents.save(owner, file.id, content, revision, async (entry) => {
         await savedResult(entry.id, result);
         await onSaved?.(entry);
       });

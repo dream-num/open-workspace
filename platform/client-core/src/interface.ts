@@ -1,5 +1,5 @@
 import type { InstalledInterfaceMeta, InterfacePackLayout, InterfacePaletteMeta, InterfaceThemeMode } from "@open-workspace/core/interface";
-import { useSyncExternalStore, type ComponentType } from "react";
+import { createContext, useContext, useSyncExternalStore, type ComponentType } from "react";
 import type { CommandCatalog, EditorArrangement } from "./ui/arrange";
 import type { AppShellProps, EditorFrameProps, HomeFrameProps, PageSurfaceProps, ShellBarFrameProps } from "./frames/places";
 import type { NavigationArrangement, NavigationEntry, NavigationPlace } from "./navigation";
@@ -400,6 +400,14 @@ export function followSystemTheme(root = document.documentElement) {
 
 /** The pack installed on this page, if any. */
 export const currentPack = (): InterfacePack | undefined => installed;
+
+// The shell and its pages must agree when a sidebar header gives way to the app's own compact navigation.
+export const CompactNavigation = createContext(false);
+
+export function useSidebarHeaderAction(): boolean {
+  const compact = useContext(CompactNavigation);
+  return !compact && currentPack()?.capabilities?.sidebarActionStyle === "header";
+}
 
 /** Optional icon override provided by the installed interface pack for a semantic symbol name. */
 export const packIcon = (name: string): IconComponent | undefined => installed?.icons?.resolve?.(name);

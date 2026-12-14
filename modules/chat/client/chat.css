@@ -38,10 +38,10 @@
 .ch-search-box input::-webkit-search-cancel-button { display: none; }
 
 /* Menus opened from buttons */
-.ch .popover-items { min-width: 220px; padding: 8px 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
-.ch .popover-items > button, .ch .popover-items > a { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 8px 16px; border: 0; background: transparent; text-align: start; }
-.ch .popover-items > button:hover:not(:disabled), .ch .popover-items > a:hover { background: var(--ow-color-state-hover); }
-.ch .popover-items small { display: block; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch :where(.ch-content, .ch-drawer) .popover-items { min-width: 220px; padding: 8px 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ch :where(.ch-content, .ch-drawer) .popover-items > button, .ch :where(.ch-content, .ch-drawer) .popover-items > a { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 8px 16px; border: 0; background: transparent; text-align: start; }
+.ch :where(.ch-content, .ch-drawer) .popover-items > button:hover:not(:disabled), .ch :where(.ch-content, .ch-drawer) .popover-items > a:hover { background: var(--ow-color-state-hover); }
+.ch :where(.ch-content, .ch-drawer) .popover-items small { display: block; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-spacer { display: inline-block; width: 18px; }
 .ch-menu .popover-trigger, .ch-plus .popover-trigger { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ch-bar .ch-menu .popover-trigger { width: 40px; height: var(--ow-control-height-40); }
@@ -219,7 +219,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-conversation-menu summary, .ch-conversation-menu details > button { display: flex; align-items: center; width: 100%; min-height: 40px; padding: 8px 16px; gap: 12px; border: 0; background: transparent; color: inherit; text-align: start; cursor: pointer; }
 .ch-bar .account > .popover-trigger { position: relative; }
 .ch-account-moon { position: absolute; inset-inline-end: -1px; inset-block-end: -2px; display: grid; place-items: center; width: 17px; height: 17px; border: 2px solid var(--ow-color-surface); border-radius: var(--ow-radius-circle); background: var(--ow-color-primary); color: var(--ow-color-on-primary); pointer-events: none; }
-.ch-quiet-menu { margin-top: 8px; }
+.ch-quiet-menu { margin-top: 2px; }
 .ch-quiet-menu > summary { display: flex; align-items: center; list-style: none; cursor: pointer; }
 .ch-quiet-menu > summary::-webkit-details-marker { display: none; }
 .ch-quiet-menu[open] .account-chevron { transform: rotate(90deg); }

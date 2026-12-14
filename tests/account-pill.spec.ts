@@ -63,6 +63,7 @@ test("first-time setup counts remaining steps and gives the other shortcuts its 
     const settings = await actions.getByRole("link", { name: "Settings" }).boundingBox();
     expect(edit!.y).toBe(settings!.y);
     expect(Math.abs(edit!.width - settings!.width)).toBeLessThan(1);
+    expect(edit!.height).toBeLessThanOrEqual(44);
   } finally {
     await closeAccounts(accounts);
   }
@@ -137,6 +138,9 @@ test("signed-in account pill, hover tooltip and account panel show organization,
     expect(panelBox!.y).toBeGreaterThanOrEqual(pillBox!.y + pillBox!.height);
     expect(Math.abs((panelBox!.x + panelBox!.width) - (pillBox!.x + pillBox!.width))).toBeLessThanOrEqual(16);
 
+    expect(panelBox!.width).toBeLessThanOrEqual(360);
+    await expect(adaPage.locator(".account-card").first()).toHaveCSS("border-top-width", "0px");
+
     // Close panel and check Hedy (Owner role).
     await adaPage.keyboard.press("Escape");
     await visit(hedyPage, "#/files");
@@ -182,4 +186,13 @@ test("signed-in account pill, hover tooltip and account panel show organization,
     await workIn(adaPage, "default").catch(() => undefined);
     await closeAccounts(accounts);
   }
+});
+
+test("the Meet date strip leaves the first launcher row clickable", async ({ page }) => {
+  await page.setViewportSize({ width: 1256, height: 800 });
+  await page.goto("/?pack=google#/meet");
+  await expect(page.locator(".mh-day-head")).toBeVisible();
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const first = page.locator(".apps-card a").first();
+  await first.click({ trial: true, position: { x: 8, y: 8 } });
 });

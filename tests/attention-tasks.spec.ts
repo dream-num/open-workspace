@@ -77,6 +77,11 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
       expect.objectContaining({ title: p0Title }),
     ]);
 
+    // A persistent card must not intercept the launcher controls above it.
+    await hedy.getByRole("button", { name: "Apps", exact: true }).click();
+    await hedy.locator('button[data-panel-pin="calendar"]').click({ trial: true });
+    await hedy.keyboard.press("Escape");
+
     // Open Bell popover: P0 comes before P2, and To do / Done / Kind filters exist.
     await hedy.locator(".nt-bell > .popover-trigger").click();
     const list = hedy.getByRole("list", { name: "Notifications" });

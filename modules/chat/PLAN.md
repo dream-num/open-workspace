@@ -130,6 +130,7 @@ Needs: M1, WA1, WA5 and AX1's port. Built against stand-ins of the keeper of app
 Proves: HAT-71 to HAT-74 in `server/space-agent.test.ts`, over HTTP and MCP on both databases in `apps/api/src/chat-space-agent.test.ts`, and in the browser in `tests/chat-space-agent.spec.ts`. HAT-72's last observation, the third question answered after the wait, is the managed wake of CA2.
 
 - [x] CA9. A service identity for one space survives manager turnover, obeys the organization switch and uses shared evidence through the model queue. See [the API scenario](../../apps/api/src/chat-space-owned.test.ts).
+- [x] CA10. Show ownership and mention mode before appointment, group optional settings and keep actions reachable across Google and Slack.
 
 ## CA2: Public answers
 

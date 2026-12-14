@@ -241,6 +241,8 @@ An employee enters a question for the space's named organization agent and can c
 
 CA9 adds “Dedicated to this space” to the existing agent radio group. It is selected initially. The dialog, header, mode and notice use the same measurements below. Google Chat has no direct equivalent of this ownership choice.
 
+CA10 follows the existing Chat dialog and form controls. At 1440 × 900 the 680 px dialog has 24 px inline padding. At 390 × 844 the dialog has 16 px outside and 16 px inside each side. The title and actions stay in view while the body scrolls. Radio choices show ownership and access, and stack when there is less than 500 px for the pair. The section controls are at least 44 px high. The active skin supplies the primary container, contrasting text, border, focus ring, typography and corner radii. The Chrome test in `tests/chat-space-agent.spec.ts` captures the Google and Slack layouts and checks changing choices and expanding options by keyboard.
+
 CA1 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-200 to AGH-204). Google Chat has no agent that a space's manager appoints to the space, so nothing of this was measured in Google Chat; what is drawn is made of what this page already measured, and the reviewer compares it with those measures.
 
 | Part | Built from | Not measured |

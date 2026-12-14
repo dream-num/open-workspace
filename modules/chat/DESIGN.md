@@ -515,3 +515,5 @@ Decision stage served: `discuss` (instant conversation recognition across group 
 - **Authenticated serving.** `GET /workspace-api/chat/avatars/:conversation/:key` verifies active conversation membership (or non-guest workspace membership for discoverable spaces) and exact `avatar_key` match, serving with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`, and `Cache-Control: private, max-age=31536000, immutable`.
 
 [CA9](../../docs/decisions/0115-space-owned-agents.md) A dedicated reader uses only shared history and follows the current appointment when reading, calling a model and posting.
+
+CA10 keeps one dialog for selection and management. Native radio buttons and disclosure controls provide keyboard navigation. Only the body scrolls. Collapsing a section keeps the controls mounted and preserves unfinished edits. The active interface pack supplies colors, type, focus and shape.

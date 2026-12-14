@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
@@ -464,7 +465,7 @@ export default function Approvals({ app, route }: AppPageProps) {
                         {item.currentStepLabel && <span>{item.currentStepLabel}</span>}
                         {item.amount !== undefined && (
                           <strong>
-                            {item.currency ?? "USD"} {item.amount.toLocaleString()}
+                            {displayMoney(item.amount, item.currency ?? "USD")}
                           </strong>
                         )}
                         <span>{formatTime(item.updatedAt, locale)}</span>

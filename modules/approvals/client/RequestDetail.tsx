@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -261,7 +262,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
     if (val && typeof val === "object" && !Array.isArray(val)) {
       if ("amount" in val && "currency" in val) {
         const c = val as { amount: number; currency: string };
-        return `${c.currency} ${Number(c.amount).toLocaleString()}`;
+        return displayMoney(Number(c.amount), c.currency);
       }
       const entries = Object.entries(val as Record<string, unknown>);
       if (entries.length) {

@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
@@ -310,7 +311,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
   }
 
   const formatUsd = (amount: number) =>
-    new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount);
+    displayMoney(amount, "USD", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
   const formatDuration = (ms: number) => ms >= 3_600_000
     ? `${(ms / 3_600_000).toFixed(1)} h`
     : ms >= 60_000

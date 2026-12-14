@@ -1402,7 +1402,7 @@ export default {
   "copilot.work.cadenceInterval": "每隔（分钟）检查一次",
   "copilot.work.cadenceReset": "恢复默认",
   "copilot.work.cadenceSaved": "个人检查频率已保存。",
-  "copilot.work.cadencePreview": "预计每月唤醒 {wakes} 次（约 ${spend}/月；无新变化时空闲唤醒发起 0 次模型调用）。",
+  "copilot.work.cadencePreview": "预计每月唤醒 {wakes} 次（约 {spend}/月；无新变化时空闲唤醒发起 0 次模型调用）。",
   "copilot.sight.adminPage": "正在查看管理页面：{page}",
   "copilot.sight.adminSetting": "管理设置：{key}（来源：{source}）",
   "copilot.sight.adminSettingLocked": "管理设置：{key}（来源：{source}，已锁定）",

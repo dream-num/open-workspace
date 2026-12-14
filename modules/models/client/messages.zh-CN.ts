@@ -89,7 +89,7 @@ export default {
   "models.models.price": "每百万 token 价格",
   "models.models.priceIn": "输入，美元/百万 token",
   "models.models.priceOut": "输出，美元/百万 token",
-  "models.models.priceValue": "输入 ${input} · 输出 ${output}",
+  "models.models.priceValue": "输入 {input} · 输出 {output}",
   "models.models.resting": "限流至 {time}",
   "models.models.turn": "使用 {name}",
   "models.name": "名称",

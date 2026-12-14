@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -210,8 +211,7 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
                 {preview.amount !== undefined && (
                   <p className="ap-muted">
                     {t("approvals.preview.total", {
-                      currency: preview.currency ?? "USD",
-                      amount: preview.amount.toLocaleString(),
+                      amount: displayMoney(preview.amount, preview.currency ?? "USD"),
                     })}
                   </p>
                 )}
@@ -259,7 +259,7 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
                               <PersonChip id={person.userId} name={person.name} size={20} />
                               {person.roleName ? ` (${person.roleName})` : ""}
                               {person.approvalLimit
-                                ? ` · ${person.approvalLimit.currency} ${person.approvalLimit.amount.toLocaleString()}`
+                                ? ` · ${displayMoney(person.approvalLimit.amount, person.approvalLimit.currency)}`
                                 : ""}
                               {person.delegatedFromName ? (
                                 <>{" · "}<OnBehalfOf userId={person.delegatedFromUserId} name={person.delegatedFromName} template={onBehalfTemplate} /></>

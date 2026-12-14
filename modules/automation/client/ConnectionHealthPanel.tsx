@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useState } from "react";
 import type {
   OutsideAgentTelemetrySummary,
@@ -319,7 +320,7 @@ export function ConnectionHealthPanel({ onMutated }: { onMutated?: () => void })
                           })}
                         </span>
                         {agent.totalCostUsd > 0 && (
-                          <span className="fl-conn-sub">${agent.totalCostUsd.toFixed(4)}</span>
+                          <span className="fl-conn-sub">{displayMoney(agent.totalCostUsd, "USD", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}</span>
                         )}
                       </div>
                     ) : (

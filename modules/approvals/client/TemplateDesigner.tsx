@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -972,7 +973,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
                           <option key={r.id} value={r.id}>
                             {r.name}
                             {r.attributes?.approvalLimit
-                              ? ` (${r.attributes.approvalLimit.currency} ${r.attributes.approvalLimit.amount.toLocaleString()})`
+                              ? ` (${displayMoney(r.attributes.approvalLimit.amount, r.attributes.approvalLimit.currency)})`
                               : ""}
                           </option>
                         ))}

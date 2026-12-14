@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDateTime } from "@open-workspace/client-core/model";
 import { lazy, useCallback, useEffect, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
@@ -182,7 +183,7 @@ function PersonalWakeCadence({ onSaved }: { onSaved: () => void }) {
     {preview && <p className="ag-detail" data-testid="personal-wake-preview">
       {t("copilot.work.cadencePreview", {
         wakes: preview.totalWakesPerMonth,
-        spend: preview.estimatedMonthlySpendUsd.toFixed(2),
+        spend: displayMoney(preview.estimatedMonthlySpendUsd, "USD"),
       })}
     </p>}
     {notice && <p className="cp-bp-ok" role="status">{notice}</p>}

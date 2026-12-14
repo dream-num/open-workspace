@@ -81,7 +81,7 @@ test("Approvals Hub E2E: publish Discover starter template, live pre-submit rout
     await lineRow.getByLabel("Amount").fill("4200");
 
     // Pre-submit route preview MUST resolve server-computed total & approver name BEFORE submit!
-    await expect(modal).toContainText("Server-computed total: USD 4,200");
+    await expect(modal).toContainText("Server-computed total: $4,200.00");
     await expect(modal).toContainText("Linus Torvalds");
     await modal.getByRole("button", { name: "Submit request" }).click();
 

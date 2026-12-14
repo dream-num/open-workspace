@@ -1,4 +1,4 @@
-import { displayTimeZone } from "@open-workspace/client-core/localization";
+import { displayMoney, displayTimeZone } from "@open-workspace/client-core/localization";
 import { activityCalendar } from "@open-workspace/client-core/model";
 import { addDays, createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { useEffect, useId, useState } from "react";
@@ -277,8 +277,7 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
                     {del.maxAmount !== null && (
                       <span>
                         {t("approvals.delegation.limitLabel", {
-                          currency: del.currency ?? "USD",
-                          amount: del.maxAmount.toLocaleString(),
+                          amount: displayMoney(del.maxAmount, del.currency ?? "USD"),
                         })}
                       </span>
                     )}

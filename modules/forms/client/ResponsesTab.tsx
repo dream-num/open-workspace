@@ -1,3 +1,4 @@
+import { displayMoney, displayNumber } from "@open-workspace/client-core/localization";
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
@@ -40,12 +41,7 @@ function formatBytes(bytes?: number): string {
 }
 
 function formatCurrency(val: CurrencyAnswer): string {
-  const code = (val.currency || "USD").toUpperCase();
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(val.amount);
-  } catch {
-    return `${val.amount} ${code}`;
-  }
+  return displayMoney(val.amount, val.currency || "USD");
 }
 
 function parseFileItems(raw: unknown): FileUploadAnswerItem[] {
@@ -211,7 +207,7 @@ function FormattedAnswer({
           </tbody>
         </table>
         <div style={{ textAlign: "end", fontSize: 13 }}>
-          <strong>{lineTotalFormat(`${data.total ?? 0}${data.currency ? ` ${data.currency}` : ""}`)}</strong>
+          <strong>{lineTotalFormat(data.currency ? displayMoney(data.total ?? 0, data.currency) : displayNumber(data.total ?? 0))}</strong>
         </div>
       </div>
     );

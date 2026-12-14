@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -80,7 +81,7 @@ export default function OrgRoles({ roleAssignments }: AdminPageProps) {
     conflicts.reload();
   };
 
-  const formatLimit = (limit?: ApprovalLimit) => limit ? `${limit.amount.toLocaleString()} ${limit.currency}` : "—";
+  const formatLimit = (limit?: ApprovalLimit) => limit ? displayMoney(limit.amount, limit.currency) : "—";
 
   const runResolve = async () => {
     const targetRoleId = resolveRoleId || roleList[0]?.id;

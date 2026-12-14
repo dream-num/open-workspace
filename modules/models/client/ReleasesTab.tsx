@@ -1,7 +1,8 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { capability, useFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type {
   AiReleaseRecord, ConfigDiffEntry, ReleaseReplayRecord, ReleaseRolloutMode, ReleaseRolloutRecord, TrainedAssetSummary,
@@ -12,7 +13,6 @@ interface ModelEntry { connection: string; connectionName: string; model: string
 
 export default function ReleasesTab({ canManageLearning = true }: { canManageLearning?: boolean } = {}) {
   const t = useT();
-  const locale = useLocale();
   const [releases, setReleases] = useState<AiReleaseRecord[]>([]);
   const [replays, setReplays] = useState<ReleaseReplayRecord[]>([]);
   const [rollouts, setRollouts] = useState<ReleaseRolloutRecord[]>([]);
@@ -104,7 +104,7 @@ export default function ReleasesTab({ canManageLearning = true }: { canManageLea
   }, [loadAll]);
 
   const formatUsd = (amount: number) =>
-    new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount);
+    displayMoney(amount, "USD", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
   async function proposeRelease(event: FormEvent) {
     event.preventDefault();

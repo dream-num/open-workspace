@@ -1,3 +1,4 @@
+import { displayMoney, displayNumber } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { refreshSession, useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
@@ -111,9 +112,9 @@ const modelLabel = (models: Model[] | undefined, ref: Ref) => {
   const model = models?.find((each) => same(each, ref));
   return model ? `${model.name} · ${model.connectionName}` : ref.model;
 };
-const formatUsd = (locale: string, micros: number) =>
-  new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(micros / 1_000_000);
-const formatDeltaUsd = (locale: string, micros: number) => `${micros > 0 ? "+" : ""}${formatUsd(locale, micros)}`;
+const formatUsd = (micros: number) =>
+  displayMoney(micros / 1_000_000, "USD", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const formatDeltaUsd = (micros: number) => `${micros > 0 ? "+" : ""}${formatUsd(micros)}`;
 
 /** What the reader may do, gated on BP57 admin privileges rather than raw org role checks. */
 function useReader() {
@@ -267,7 +268,6 @@ export default function AiModels({ route }: AdminPageProps) {
  */
 function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSetUp: (open: boolean) => void; canEdit: boolean; canReplay: boolean }) {
   const t = useT();
-  const locale = useLocale();
   const roles = useAnswer<{ roles: RoleView[] }>("models.role.list");
   const models = useAnswer<Model[]>("models.model.list");
   const connections = useAnswer<Connection[]>("models.connection.list");
@@ -333,7 +333,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
               </div>
             </td>
             <td className="md-spend-cell">
-              {formatUsd(locale, entry.spend30dMicros)}
+              {formatUsd(entry.spend30dMicros)}
               <span className="md-sub">{t("models.features.callsValue", { count: entry.calls30d })}</span>
             </td>
             <td className="md-row-actions">
@@ -369,7 +369,6 @@ function EditRoleDialog({ role, models, connections, enabledConnections, label, 
   role: RoleView; models: Model[]; connections: Connection[]; enabledConnections?: ReadonlySet<string>; label: (ref: Ref) => string; canEdit: boolean; canReplay: boolean; onClose: () => void; onDone: () => void;
 }) {
   const t = useT();
-  const locale = useLocale();
   const refusal = useRefusal();
   const roleName = t(`models.roles.${role.role}`);
   const [modelKey, setModelKey] = useState(role.model ? keyOf(role.model) : "");
@@ -522,11 +521,11 @@ function EditRoleDialog({ role, models, connections, enabledConnections, label, 
           {(preview.affectedUseCount > 0 || preview.currentCost30dMicros > 0) && (
             preview.priceAvailable && preview.projectedCost30dMicros !== undefined && preview.estimatedDeltaMicros !== undefined
               ? <p>{t("models.roles.impactCost", {
-                current: formatUsd(locale, preview.currentCost30dMicros),
-                projected: formatUsd(locale, preview.projectedCost30dMicros),
-                delta: formatDeltaUsd(locale, preview.estimatedDeltaMicros),
+                current: formatUsd(preview.currentCost30dMicros),
+                projected: formatUsd(preview.projectedCost30dMicros),
+                delta: formatDeltaUsd(preview.estimatedDeltaMicros),
               })}</p>
-              : <p>{t("models.roles.impactNoPrice", { current: formatUsd(locale, preview.currentCost30dMicros) })}</p>
+              : <p>{t("models.roles.impactNoPrice", { current: formatUsd(preview.currentCost30dMicros) })}</p>
           )}
         </>}
       </div>
@@ -804,7 +803,7 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
           <td>{model.connectionName}</td>
           <td><span className="md-chips">{model.capabilities.map((each) => <span key={each} className="md-chip">{t(`models.capability.${each}`)}</span>)}</span>
             {model.corrected && <span className="md-sub">{t("models.models.corrected")}</span>}</td>
-          <td>{model.price ? t("models.models.priceValue", { input: model.price.input, output: model.price.output }) : "—"}</td>
+          <td>{model.price ? t("models.models.priceValue", { input: displayMoney(model.price.input, "USD", { maximumFractionDigits: 10 }), output: displayMoney(model.price.output, "USD", { maximumFractionDigits: 10 }) }) : "—"}</td>
           <td>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
           <td><label className="ad-switch"><input type="checkbox" role="switch" checked={turning[keyOf(model)] ?? model.enabled} disabled={!deployment}
             aria-label={t("models.models.turn", { name: model.name })} onChange={(event) => turn(model, event.target.checked)}/>
@@ -1376,8 +1375,8 @@ function UsageTab() {
   }, [outcome, meter]);
   useEffect(() => { void load(); return () => { pass.current++; }; }, [load]);
   const when = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "medium" });
-  const number = (value: number | undefined) => value === undefined ? "—" : new Intl.NumberFormat(locale).format(value);
-  const cost = (micros: number | undefined) => micros === undefined ? "—" : new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 6 }).format(micros / 1e6);
+  const number = (value: number | undefined) => value === undefined ? "—" : displayNumber(value);
+  const cost = (micros: number | undefined) => micros === undefined ? "—" : displayMoney(micros / 1e6, "USD", { maximumFractionDigits: 6 });
   return <section>
     <div className="ad-filters">
       <select className="ad-input" aria-label={t("models.usage.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
@@ -1479,7 +1478,7 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
     setBusy(false);
     read.reload();
   }
-  const money = (micros: number) => new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(micros / 1e6);
+  const money = (micros: number) => displayMoney(micros / 1e6, "USD");
   const month = (at: number) => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(at);
   const locked = (key: string) => setting(key)?.locked;
   const Lock = ({ name }: { name: string }) => { const lock = locked(name); return lock ? <p className="md-hint">{t("models.policies.locked", { reason: lock.reason })}</p> : null; };

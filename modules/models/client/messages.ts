@@ -88,7 +88,7 @@ export default {
   "models.models.price": "Price per 1M tokens",
   "models.models.priceIn": "Input, USD per 1M tokens",
   "models.models.priceOut": "Output, USD per 1M tokens",
-  "models.models.priceValue": "${input} in · ${output} out",
+  "models.models.priceValue": "{input} in · {output} out",
   "models.models.resting": "Rate-limited until {time}",
   "models.models.turn": "Use {name}",
   "models.name": "Name",

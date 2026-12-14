@@ -1395,7 +1395,7 @@ export default {
   "copilot.work.cadenceInterval": "Check every (minutes)",
   "copilot.work.cadenceReset": "Use default",
   "copilot.work.cadenceSaved": "Check cadence saved.",
-  "copilot.work.cadencePreview": "Estimate: {wakes} wakes/month (~${spend}/month; idle wakes make 0 model calls).",
+  "copilot.work.cadencePreview": "Estimate: {wakes} wakes/month (~{spend}/month; idle wakes make 0 model calls).",
   "copilot.sight.adminPage": "Viewing Admin page: {page}",
   "copilot.sight.adminSetting": "Admin setting: {key} (source: {source})",
   "copilot.sight.adminSettingLocked": "Admin setting: {key} (source: {source}, locked)",

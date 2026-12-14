@@ -1,6 +1,7 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   LEARNING_DATASET_KINDS, LEARNING_EXPORT_FORMATS, LEARNING_EXPORT_TARGETS,
@@ -44,7 +45,6 @@ interface LearningStatsResponse {
 
 export default function LearningDataTab({ canManageLearning = true }: { canManageLearning?: boolean } = {}) {
   const t = useT();
-  const locale = useLocale();
   const [policies, setPolicies] = useState<LearningCapturePolicy[]>([]);
   const [defaultNotice, setDefaultNotice] = useState("");
   const [datasets, setDatasets] = useState<LearningDatasetDefinition[]>([]);
@@ -375,7 +375,7 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
   const deptLabel = (id?: string) => !id ? t("models.learning.allDepartments") : (departments.find((d) => d.id === id)?.displayPath ?? id);
 
   const formatUsd = (amount: number) =>
-    new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
+    displayMoney(amount, "USD", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const formatPct = (rate?: number) => `${Math.round((rate ?? 0) * 100)}%`;
 
   return <div className="md-learning" role="region" aria-label={t("models.tab.learning")}>

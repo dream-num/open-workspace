@@ -148,7 +148,7 @@ test("ROL-BP-AT-01 to ROL-BP-AT-04: prebuilt & custom admin roles, scoped assign
 
     const defsTable = hedy.getByRole("table", { name: "Role definitions" });
     await expect(defsTable).toContainText("Finance partner");
-    await expect(defsTable).toContainText("50,000 USD");
+    await expect(defsTable).toContainText("$50,000.00");
     await expect(defsTable).toContainText("Budget owner");
 
     // Assign Alice as Finance partner at /Sales (Department and below)
@@ -170,7 +170,7 @@ test("ROL-BP-AT-01 to ROL-BP-AT-04: prebuilt & custom admin roles, scoped assign
     await resolveSection.getByRole("button", { name: "Resolve" }).click();
     await expect(resolveSection).toContainText("Inherited from ancestor");
     await expect(resolveSection).toContainText("Alice Finance");
-    await expect(resolveSection).toContainText("50,000 USD");
+    await expect(resolveSection).toContainText("$50,000.00");
 
     // Add SoD conflict rule between Finance partner and Budget owner
     const sodSection = hedy.getByRole("region", { name: "Separation of duties (SoD)" });

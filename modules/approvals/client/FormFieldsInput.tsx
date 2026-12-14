@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -112,6 +113,8 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
     const options = normalizeFieldOptions(field.options) ?? [];
 
     if (field.type === "line_items") {
+      const selected = schema.currencyFieldId && values[schema.currencyFieldId];
+      const selectedCurrency = typeof selected === "string" && selected ? selected : undefined;
       const columns = field.lineItemColumns ?? field.columns ?? [
         { id: "description", label: t("approvals.form.lineDescription"), type: "text" as const, required: true },
         { id: "quantity", label: t("approvals.form.lineQty"), type: "number" as const, required: true },
@@ -197,8 +200,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
           {typeof lineTotal === "number" && (
             <small className="ap-muted">
               {t("approvals.preview.total", {
-                currency: field.lineItemCurrency ?? schema.defaultCurrency ?? "USD",
-                amount: lineTotal.toLocaleString(),
+                amount: displayMoney(lineTotal, field.lineItemCurrency ?? selectedCurrency ?? schema.defaultCurrency ?? "USD"),
               })}
             </small>
           )}

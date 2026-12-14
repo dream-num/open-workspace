@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import { MAIL_AI_QUESTION_LIMIT, type MailAiAskResult, type MailAiCrmContextResult } from "@open-workspace/mail-contracts";
@@ -200,7 +201,7 @@ export function MailAiPanel({
                 {entry.opportunities.map((opp) => <li key={opp.id}>
                   <strong>{opp.name}</strong>
                   <span className="ml-ai-meta">{opp.stage}</span>
-                  {opp.amount !== undefined && <span className="ml-muted">{`${opp.currency ?? "USD"} ${opp.amount.toLocaleString()}`}</span>}
+                  {opp.amount !== undefined && <span className="ml-muted">{displayMoney(opp.amount, opp.currency ?? "USD")}</span>}
                   {opp.closeDate && <span className="ml-muted">{opp.closeDate}</span>}
                 </li>)}
               </ul>

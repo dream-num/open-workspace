@@ -1,3 +1,4 @@
+import { displayMoney, displayNumber } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -1044,7 +1045,7 @@ function LineItemsEditor({
           <Plus size={14} /> {t("forms.lineItems.addRow")}
         </button>
         <strong>
-          {t("forms.lineItems.total", { total: `${value?.total ?? 0}${q.lineItemCurrency ? ` ${q.lineItemCurrency}` : ""}` })}
+          {t("forms.lineItems.total", { total: q.lineItemCurrency ? displayMoney(value?.total ?? 0, q.lineItemCurrency) : displayNumber(value?.total ?? 0) })}
         </strong>
       </div>
     </div>

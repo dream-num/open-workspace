@@ -1,3 +1,4 @@
+import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -638,7 +639,7 @@ function WakeCadencePanel() {
         <tbody>
           <tr><th>{t("copilot.adminControls.cadence.affectedPeople")}</th><td>{preview.affectedPeople}</td></tr>
           <tr><th>{t("copilot.adminControls.cadence.wakesPerMonth")}</th><td>{preview.totalWakesPerMonth}</td></tr>
-          <tr><th>{t("copilot.adminControls.cadence.estimatedSpend")}</th><td>${preview.estimatedMonthlySpendUsd.toFixed(2)}</td></tr>
+          <tr><th>{t("copilot.adminControls.cadence.estimatedSpend")}</th><td>{displayMoney(preview.estimatedMonthlySpendUsd, "USD")}</td></tr>
           <tr><th>{t("copilot.adminControls.cadence.peakRate")}</th><td>{preview.peakWakesPerMinute} / min</td></tr>
           <tr><th>{t("copilot.adminControls.cadence.recommendedConcurrency")}</th><td>{preview.recommendedConcurrency}</td></tr>
           <tr><th>{t("copilot.adminControls.cadence.queueWait")}</th><td>{preview.estimatedQueueWaitSeconds}s</td></tr>

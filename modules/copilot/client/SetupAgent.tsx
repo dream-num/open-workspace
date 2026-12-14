@@ -1,24 +1,20 @@
 import { useId, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useT } from "@open-workspace/client-core/i18n";
 import type { SetupStepProps } from "@open-workspace/client-core/setup";
-import { MessageSquare, RefreshCw } from "@open-workspace/client-core/ui/icons";
+import { MessageSquare } from "@open-workspace/client-core/ui/icons";
 import { setupCapabilities } from "@open-workspace/core/setup";
 import {
-  AGENT_NAME_MAX,
   agentPersonaIds,
-  namesFor,
-  randomFace,
   type AgentFace,
   type AgentPersona,
   type AgentView,
 } from "@open-workspace/copilot-contracts";
 import { FirstIdentityConversation } from "./FirstIdentityConversation";
 import { SetupModelConsent } from "./SetupModelConsent";
-import { FaceControls, FaceShuffleButton } from "./FaceControls";
+import AgentIdentityFields from "./AgentIdentityFields";
 import { changeAgent, loadAgent, useAgent } from "./agent-store";
-import { AgentFaceView } from "./face";
 import { SetupPreferences } from "./SetupPreferences";
 import "./copilot.css";
 
@@ -60,8 +56,6 @@ function AgentIdentityEditor({
   onSkipIntro(): Promise<void>;
 }) {
   const t = useT();
-  const locale = useLocale();
-  const nameId = useId();
   const personaId = useId();
 
   const name = draft?.name ?? agent.name;
@@ -78,14 +72,6 @@ function AgentIdentityEditor({
     }));
   }
 
-  function shuffleName() {
-    const pool = namesFor(locale);
-    const trimmed = name.trim();
-    const candidates = pool.filter((candidate) => candidate !== trimmed);
-    const next = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
-    if (next) patch({ name: next });
-  }
-
   function handleIntroSaved(previous: number, version: number, updated?: { name: string; persona: AgentPersona }) {
     setDraft((current) => {
       if (!current) return undefined;
@@ -99,69 +85,22 @@ function AgentIdentityEditor({
   }
 
   return <>
-    <div className="cp-identity-card">
-      <div className="cp-identity-avatar">
-        <AgentFaceView
-          face={face}
-          seed={agent.id}
-          size={112}
-          state={thinking ? "thinking" : "idle"}
-          mood="happy"
-          label={agent.label}
-          still={agent.state === "suspended"}
-        />
-        <FaceShuffleButton disabled={disabled} onShuffle={() => patch({ face: randomFace() })}/>
-      </div>
-
-      <div className="cp-identity-fields">
-        <div className="cp-field">
-          <label htmlFor={nameId}>{t("copilot.agent.name")}</label>
-          <div className="cp-name-row">
-            <input
-              id={nameId}
-              type="text"
-              value={name}
-              maxLength={AGENT_NAME_MAX}
-              required
-              disabled={disabled}
-              onChange={(event) => patch({ name: event.target.value })}
-            />
-            <button
-              type="button"
-              className="cp-name-shuffle"
-              disabled={disabled}
-              aria-label={t("copilot.setup.agent.shuffleName")}
-              title={t("copilot.setup.agent.shuffleName")}
-              onClick={shuffleName}
-            >
-              <RefreshCw size={16} aria-hidden="true"/>
-            </button>
-          </div>
-        </div>
-
-        <div className="cp-field">
-          <label htmlFor={personaId}>{t("copilot.agent.persona")}</label>
-          <select
-            id={personaId}
-            value={persona}
-            disabled={disabled}
-            onChange={(event) => patch({ persona: event.target.value as AgentPersona })}
-          >
-            {agentPersonaIds.map((id) => <option key={id} value={id}>{t(`copilot.persona.${id}`)}</option>)}
-          </select>
-          <p className="cp-persona-hint">{t(`copilot.personaHint.${persona}`)}</p>
-        </div>
-
-        <FaceControls
-          compact
-          face={face}
-          first={agent.firstFace}
-          showShuffle={false}
+    <AgentIdentityFields seed={agent.id} label={agent.label} name={name} face={face} first={agent.firstFace}
+      disabled={disabled} thinking={thinking} still={agent.state === "suspended"}
+      onName={name => patch({ name })} onFace={face => patch({ face })}>
+      <div className="cp-field">
+        <label htmlFor={personaId}>{t("copilot.agent.persona")}</label>
+        <select
+          id={personaId}
+          value={persona}
           disabled={disabled}
-          onChange={(nextFace) => patch({ face: nextFace })}
-        />
+          onChange={(event) => patch({ persona: event.target.value as AgentPersona })}
+        >
+          {agentPersonaIds.map((id) => <option key={id} value={id}>{t(`copilot.persona.${id}`)}</option>)}
+        </select>
+        <p className="cp-persona-hint">{t(`copilot.personaHint.${persona}`)}</p>
       </div>
-    </div>
+    </AgentIdentityFields>
 
     {agent.state === "suspended" && <p className="setup-error" role="alert">{t("copilot.agent.suspended")}</p>}
 

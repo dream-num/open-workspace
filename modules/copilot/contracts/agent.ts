@@ -23,8 +23,6 @@ export const agentNames: Record<"en" | "zh", readonly string[]> = {
 export const namesFor = (language: string | undefined) => language?.toLowerCase().startsWith("zh") ? agentNames.zh : agentNames.en;
 /** The first name offered to an agent, picked from its id within the list. */
 export const firstName = (seed: string, names: readonly string[]) => names[agentSeedHash(`name:${seed}`) % names.length];
-/** The longest name an agent may have, in characters. */
-export const AGENT_NAME_MAX = 40;
 
 /** What an agent's person and its administrators see of it. */
 export interface AgentView {

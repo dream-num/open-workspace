@@ -252,6 +252,8 @@ export interface ModelFeatureDeclaration {
    * proposed ticked. Nothing is on because of it: the administrator confirms.
    */
   proposed?: boolean;
+  /** Other AI features the administrator must include (or already have enabled) for this shortcut. */
+  setupRequires?: string[];
   /** The inside agent's line its calls are metered in, for a feature of an inside agent; any other feature leaves it out. */
   meter?: AgentMeter;
 }
@@ -564,6 +566,8 @@ export interface TranslateInput {
  * it may use failed, `unsupported` for what the models module cannot do yet, each with the reason.
  */
 export interface ModelService {
+  /** A module can check its own non-model prerequisites before quick set-up, without starting work. */
+  registerSetupCheck?(feature: string, check: (context: ExecutionContext) => Promise<Availability>): void;
   generate(input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   embed(input: EmbedInput, context: ExecutionContext): Promise<Embeddings>;
   /** Transcribe a recording through its declared use. Implementations without speech support answer unsupported. */

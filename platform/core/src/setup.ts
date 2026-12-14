@@ -261,13 +261,16 @@ export const setupCapabilities = {
   main: {
     ...administration, module: "models", id: "models.setup.main", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "set_policy", resource: "models.use" }],
-    description: "Confirms the main model of the set-up: the deployment's default for chat uses, and for fast and image-reading uses where given. Defaults are what is proposed when an AI feature is turned on; confirming them turns nothing on. For the deployment's administrators.",
+    description: "Confirms the main model of the set-up: the deployment's default for chat uses, and optional fast, vision, embedding, image and translation defaults. Defaults are what is proposed when an AI feature is turned on; confirming them turns nothing on. For the deployment's administrators.",
     input: {
       type: "object", required: ["main"], additionalProperties: false,
       properties: {
         main: modelRef,
         fast: modelRef,
         vision: modelRef,
+        embedding: modelRef,
+        image: modelRef,
+        translation: modelRef,
         reasoningEffort: { enum: ["off", "low", "medium", "high"], description: "Optional reasoning effort level for the main chat model when supported." },
       },
     },
@@ -277,6 +280,9 @@ export const setupCapabilities = {
         main: modelRef,
         fast: modelRef,
         vision: modelRef,
+        embedding: modelRef,
+        image: modelRef,
+        translation: modelRef,
         reasoningEffort: { enum: ["off", "low", "medium", "high"] },
       },
     },

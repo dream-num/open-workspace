@@ -18,13 +18,16 @@ export interface TextTranslationResult {
 }
 
 export interface TextTranslator {
-  /** Whether the organization's translator is available now (CHAT-016, AGH-195, HAT-70). */
-  available(context: ExecutionContext): Promise<Availability>;
+  /**
+   * A server module may pass its own declared model use to both methods. Never take it from request data.
+   * Omitting it selects the message translator used for comments.
+   */
+  available(context: ExecutionContext, use?: string): Promise<Availability>;
   /**
    * Translates a single text segment into `to` (canonical BCP 47 tag) using the organization's translator.
    * Calls `authorize` right before releasing text to the model provider.
    */
-  translate(input: { text: string; from?: string; to: string; authorize?: () => Promise<void>; signal?: AbortSignal }, context: ExecutionContext): Promise<TextTranslationResult>;
+  translate(input: { text: string; from?: string; to: string; authorize?: () => Promise<void>; signal?: AbortSignal }, context: ExecutionContext, use?: string): Promise<TextTranslationResult>;
 }
 
 /** `modules/translation` provides it; `modules/meet` names it under `optional` and disables live translation without it. */

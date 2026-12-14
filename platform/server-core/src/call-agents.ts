@@ -79,9 +79,9 @@ export interface CallAgents {
    * Says audio into the call as the agent of this delegation, from whichever process asked: the holder plays it, and
    * another process hands it over. Refused while the agent is held, its audio is stopped by a host, its role may not
    * speak now, or another agent speaks (AGH-025). When `text` is given, RTC publishes the agent's caption with
-   * `byAgent: true` (AGH-120).
+   * `byAgent: true` (AGH-120). Local playback calls `cancelAudio` on interruption so a pending synthesis read can stop.
    */
-  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean; text?: string; language?: string; synthMs?: number }): Promise<Spoken>;
+  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; cancelAudio?(): void; interrupt?: boolean; text?: string; language?: string; synthMs?: number }): Promise<Spoken>;
   /**
    * Drops what the agent is saying and has queued, at once, from the calling process, the holder or not: it asks the
    * call voice service itself (`voice.clear`), so a hold or a stop made on an API machine waits for no worker.
@@ -212,6 +212,20 @@ export interface CallAgentSession extends SessionBase {
   floor?(): Promise<CallAgentFloor | undefined>;
   state(state: AgentState, detail?: { utterance?: string; reason?: string }): void;
 }
+// A listener's public reply may synthesize the next phrase before playback
+// finishes. Its predecessor and exact prefix must never come from a client.
+export interface SpokenPrefix {
+  text: string;
+  completed: Promise<boolean>;
+}
+const spokenPrefix = Symbol("preceding public speech in this turn");
+export function withSpokenPrefix(context: ExecutionContext, prefix?: SpokenPrefix): ExecutionContext {
+  return prefix ? Object.assign({ ...context }, { [spokenPrefix]: prefix }) : context;
+}
+export function spokenPrefixOf(context: ExecutionContext): SpokenPrefix | undefined {
+  return (context as ExecutionContext & { [spokenPrefix]?: SpokenPrefix })[spokenPrefix];
+}
+
 export interface CallAgentLoop {
   /** Runs for as long as the session is held; returning or throwing gives the session back to be taken again. */
   run(session: CallAgentSession): Promise<void>;

@@ -158,7 +158,12 @@ export interface SidePanelProps {
 export interface AppIdentity { id: string; name: string; active: boolean }
 export interface IdentityProps { children(identity: AppIdentity | undefined): ReactNode }
 export const StaticIdentity = ({ children }: IdentityProps) => children(undefined);
-export interface AppMarkProps { size: number; state?: "idle" | "thinking" | "working" | "waiting" | "blocked" | "done" }
+export interface AppMarkProps {
+  size: number;
+  state?: "idle" | "thinking" | "working" | "waiting" | "blocked" | "done";
+  /** The mark is in a scrollable menu, where resting artwork can stay still until hover. */
+  menu?: boolean;
+}
 
 /**
  * A panel an app opens on the right of every page, from a button in each app's header, as Gemini's side panel opens

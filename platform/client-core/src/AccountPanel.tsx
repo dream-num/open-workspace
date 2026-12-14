@@ -79,7 +79,7 @@ const lockBadgeStyle: CSSProperties = {
 
 function AccountAppIcon({ app, size = 20 }: { app: AppManifest; size?: number }) {
   if (app.Mark) {
-    return <span className="account-app-mark" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
+    return <span className="account-app-mark" style={{ width: size, height: size }} aria-hidden><app.Mark size={size} menu/></span>;
   }
   return <ProductIcon kind={app.id} size={size}/>;
 }

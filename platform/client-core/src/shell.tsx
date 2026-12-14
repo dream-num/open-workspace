@@ -58,9 +58,9 @@ export function AppDisplayName({ app }: { app: AppManifest }) {
  * An app's mark, named by the app or by a kind of file it makes: the app's own drawing when it has one,
  * otherwise a soft tile in a tint of the app color with the icon in a deeper shade of it.
  */
-export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }) {
+export function ProductIcon({ kind, size = 24, menu }: { kind: string; size?: number; menu?: boolean }) {
   const app = appFor(kind);
-  if (app?.Mark) return <span className="product-icon bare" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
+  if (app?.Mark) return <span className="product-icon bare" style={{ width: size, height: size }} aria-hidden><app.Mark size={size} menu={menu}/></span>;
   const marks = currentPack()?.icons?.products;
   const color = marks && app && Object.hasOwn(marks.colors, app.id) ? marks.colors[app.id] : undefined;
   const Icon = app?.icon ?? File;
@@ -477,7 +477,7 @@ function LauncherApps({ current }: { current: string }) {
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} {...launch} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 40}/><span><AppDisplayName app={entry.app}/></span>
+      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 40} menu/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? launch : newTab)}>
@@ -558,7 +558,7 @@ function LauncherApps({ current }: { current: string }) {
                 const name = appName(app);
                 const unpinTitle = t("workspace.interface.unpinNamed", { name });
                 return <div key={entry.id} className="apps-pinned-row">
-                  <ProductIcon kind={app.id} size={20}/>
+                  <ProductIcon kind={app.id} size={20} menu/>
                   <span className="apps-pinned-label"><AppDisplayName app={app}/></span>
                   <button
                     type="button"

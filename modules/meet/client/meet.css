@@ -465,7 +465,8 @@
   .mc-bar-start button { flex: none; }
 }
 @media (max-width: 1339px) {
-  .mc-bar { grid-template-columns: 1fr 1fr; gap: 6px; }
+  /* Keep the panel hints (24px plus their 6px offset) clear of the media controls. */
+  .mc-bar { grid-template-columns: 1fr 1fr; gap: 32px 6px; padding-block: 4px; }
   .mc-controls { grid-area: 1 / 1 / 2 / -1; }
 }
 @media (max-width: 1080px) {

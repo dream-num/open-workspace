@@ -188,6 +188,16 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
       expect(result.coverage).toBeGreaterThan(0.94);
       expect(result.offset).toBeLessThan(1);
       expect(result.overflow).toBeLessThanOrEqual(1);
+      if (width === 1280 || width === 1024) {
+        const controls = await host.locator(".mc-controls").boundingBox();
+        for (const label of ["Sources", "Activities"]) {
+          await bar.getByRole("button", { name: label, exact: true }).hover();
+          await expect(tip).toBeVisible();
+          expect((await tip.boundingBox())!.y).toBeGreaterThanOrEqual(controls!.y + controls!.height);
+          await host.mouse.move(10, 10);
+          await expect(tip).toBeHidden();
+        }
+      }
     }
     await hangUp.click();
     await expect(choice).toBeVisible();

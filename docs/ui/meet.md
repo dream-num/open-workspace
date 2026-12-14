@@ -113,7 +113,7 @@ Nothing here was measured anew. R3 takes the values recorded above, and was not 
 
 With two people the self-view sits 16px from the lower trailing corner if at least 720×400 is available. With three, a stage at least 3:2 wide has three equal tiles across. A stage at most 3:4 stacks the tiles. In between, the last tile fills the second row. The stage measures the space left after panels and captions. Rows share the width with 8px gaps. Crowded rooms scroll within the grid. Presenting retains the separate strip and fits the shared screen without cropping.
 
-The media controls are centered between workspace tools and call panels. Panel buttons have distinct symbols, translated titles and accessible names. Secondary actions move to a separate row below 1340px. On a phone they use 44px targets. Recording and listening status have space above the stage.
+The media controls are centered between workspace tools and call panels. Panel buttons have distinct symbols, translated titles and accessible names. Below 1340px the desktop layout reserves a 32px gap between rows for the 24px panel hints and their 6px offset. On a phone they use 44px targets. Recording and listening status have space above the stage.
 
 ### Hang-up and panel hints (RTC-012)
 

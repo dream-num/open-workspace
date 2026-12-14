@@ -215,6 +215,8 @@ export interface KnowledgeRepository {
   resourcesInPlace(workspace: string, place: ResourceRef): Promise<ResourceRef[]>;
   searchEntities(workspace: string, resources: readonly ResourceRef[]): Promise<SearchEntities[]>;
   searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;
+  /** Complete small originals together. An oversized page falls back to per-original cursors. */
+  searchExportPage?(workspace: string, keys: readonly string[]): Promise<Map<string, SearchExport[]> | undefined>;
   saveSearchCheckpoint(workspace: string, target: string, previous: SearchCheckpoint, next: SearchCheckpoint): Promise<void>;
   searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about" | "entityType" | "field" | "person" | "from" | "to" | "resources" | "includePlace" | "entities">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
   hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;

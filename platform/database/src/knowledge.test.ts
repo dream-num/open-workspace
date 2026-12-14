@@ -130,6 +130,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
       module: "drive", type: file.type, persons: ["ada", "ada@example.com"], entityIds: ["document-" + file.id, "person-ada"], entityTypes: ["Document", "Person"],
     });
     assert.deepEqual(await repository.searchExport("other", first.key, "", 5), []);
+    const page = await repository.searchExportPage!("default", [first.key, first.key, "absent"]);
+    assert.deepEqual(page, new Map([[first.key, [published]]]));
+    assert.deepEqual(await repository.searchExportPage!("other", [first.key]), new Map());
+    assert.equal(await repository.searchExportPage!("default", Array(129).fill(first.key)), undefined);
     assert.deepEqual((await repository.search({ workspace: "default", words: [], vector: vector([1, 0]), limit: 1 })).map(hit => hit.passage.id), ["ledger"]);
     await repository.resetSearchCheckpoint("default", local);
     await repository.saveSearchCheckpoint("default", local, first, acl);
@@ -140,8 +144,36 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.searchLag("default", backfill), 1);
     const [remaining] = await repository.searchExport("default", first.key, "", 5);
     assert.deepEqual(remaining.persons, []);
+    assert.deepEqual((await repository.searchExportPage!("default", [first.key]))?.get(first.key), [remaining]);
     assert.deepEqual(remaining.entityIds, []);
     assert.equal((await repository.passage("default", "ledger"))?.people, undefined);
+  });
+
+  test(kind + ": small exports preserve per-source metadata and large exports retain their cursor", async context => {
+    const repository = await store(context, kind);
+    const other = { ...file, id: "other-file" };
+    const first = index(file, "a", "first");
+    first.passages[0].passage.people = ["ada"];
+    await publish(repository, first);
+    await publish(repository, index(other, "b", "second", [0, 1], []));
+    const start = { version: 0, key: "" };
+    const changes = await repository.searchChanges("default", start, 10);
+    assert.equal(changes.length, 2);
+    const keys = changes.map(change => change.key);
+    const page = await repository.searchExportPage!("default", keys);
+    assert.equal(page?.size, 2);
+    const hits = await repository.search({ workspace: "default", words: [], vector: vector([1, 0]), limit: 1 });
+    assert.deepEqual(hits.map(hit => hit.passage.id), ["a"]);
+    for (const key of keys) {
+      assert.deepEqual(page?.get(key), await repository.searchExport("default", key, "", 256));
+    }
+    const large = index(other, "many", "entry");
+    large.passages = Array.from({ length: 257 }, (_, i) => index(other, "part-" + i, "entry").passages[0]);
+    await publish(repository, large);
+    assert.equal(await repository.searchExportPage!("default", keys), undefined);
+    const head = await repository.searchExport("default", keys[1], "", 256);
+    assert.equal(head.length, 256);
+    assert.equal((await repository.searchExport("default", keys[1], head.at(-1)!.id, 256)).length, 1);
   });
 
   test(kind + ": every search host purges erased attributions, even after a retry or a later publication", async context => {

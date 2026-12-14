@@ -1,6 +1,6 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { KnowledgeRepository, SearchEntities } from "@open-workspace/knowledge-server/repository";
-import { currentPassage, resourceJoin, resourceKey, resourceRevision, tick, type IndexSql } from "./knowledge.ts";
+import type { KnowledgeRepository, SearchEntities, SearchExport } from "@open-workspace/knowledge-server/repository";
+import { currentPassage, resourceJoin, resourceKey, resourceRevision, tick, type IndexSql, type Row } from "./knowledge.ts";
 
 // Search, erasure and ACL publications share the workspace clock.
 // Keep a pending full projection at its original position. Moving it to the ACL clock could put the content
@@ -19,7 +19,7 @@ const pending = `
     FROM knowledge_resources WHERE workspace_id=$1 AND acl_version>search_version AND (search_version,resource_key)<=($2,$3) AND (acl_version,resource_key)>($2,$3)`;
 
 type SearchStore = Pick<KnowledgeRepository, "searchCheckpoint" | "saveSearchCheckpoint" | "resetSearchCheckpoint" |
-  "searchChanges" | "searchLag" | "refreshSearchAcl" | "resourcesInPlace" | "searchExport" | "searchEntities">;
+  "searchChanges" | "searchLag" | "refreshSearchAcl" | "resourcesInPlace" | "searchExport" | "searchExportPage" | "searchEntities">;
 
 export function searchStore(sql: IndexSql): SearchStore {
   async function searchEntities(workspace: string, resources: readonly ResourceRef[]) {
@@ -45,6 +45,44 @@ export function searchStore(sql: IndexSql): SearchStore {
       if (!entry.entityTypes.includes(String(row.type))) entry.entityTypes.push(String(row.type));
     }
     return [...indexed.values()];
+  }
+  const exportColumns = "p.resource_key,p.id,p.module,p.resource_type,p.passage,p.field,p.words,m.passage_revision,m.passage_updated_at";
+  const placeholders = (values: readonly unknown[]) => values.map((_, n) => "$" + (n + 2)).join(",");
+  async function exportsByKey(workspace: string, rows: Row[]) {
+    const result = new Map<string, SearchExport[]>();
+    if (!rows.length) return result;
+    const keys = [...new Set(rows.map(row => String(row.resource_key)))];
+    const refs = keys.map(resource_key => resourceRevision(workspace, { resource_key }).resource);
+    const metadata = new Map((await searchEntities(workspace, refs)).map(entry => [resourceKey(entry.resource), entry]));
+    const entities = new Map(keys.map((key, i) => [key, metadata.get(resourceKey(refs[i]))!]));
+    const places = new Map<string, ResourceRef[]>();
+    const locations = await sql.rows(`SELECT resource_key,place FROM knowledge_places
+      WHERE workspace_id=$1 AND resource_key IN (${placeholders(keys)}) ORDER BY place`, [workspace, ...keys]);
+    for (const row of locations) {
+      const key = String(row.resource_key);
+      if (!places.has(key)) places.set(key, []);
+      places.get(key)!.push(resourceRevision(workspace, { resource_key: row.place }).resource);
+    }
+    // Erasure can remove participants independently of the original.
+    const people = await sql.rows(`SELECT passage_id,person FROM knowledge_passage_people
+      WHERE workspace_id=$1 AND passage_id IN (${placeholders(rows)}) ORDER BY person`, [workspace, ...rows.map(row => String(row.id))]);
+    const persons = new Map<string, string[]>();
+    for (const row of people) {
+      const id = String(row.passage_id);
+      if (!persons.has(id)) persons.set(id, []);
+      persons.get(id)!.push(String(row.person));
+    }
+    for (const row of rows) {
+      const key = String(row.resource_key);
+      const passage = currentPassage(row);
+      if (!result.has(key)) result.set(key, []);
+      result.get(key)!.push({
+        ...entities.get(key)!, places: places.get(key) ?? [], id: passage.id, module: String(row.module),
+        type: String(row.resource_type), words: String(row.words), revision: passage.revision, field: String(row.field),
+        persons: persons.get(passage.id) ?? [], updatedAt: passage.updatedAt,
+      });
+    }
+    return result;
   }
   return {
     searchEntities,
@@ -91,30 +129,17 @@ export function searchStore(sql: IndexSql): SearchStore {
       return rows.map(row => resourceRevision(workspace, row).resource);
     },
     async searchExport(workspace, key, after, limit) {
-      const rows = await sql.rows(`SELECT p.id,p.module,p.resource_type,p.passage,p.field,p.words,m.passage_revision,m.passage_updated_at
-        FROM knowledge_passages p ${resourceJoin} WHERE p.workspace_id=$1 AND p.resource_key=$2 AND p.id>$3 ORDER BY p.id LIMIT $4`,
-      [workspace, key, after, limit]);
-      if (!rows.length) return [];
-      const [entities] = await searchEntities(workspace, [resourceRevision(workspace, { resource_key: key }).resource]);
-      const places = (await sql.rows("SELECT place AS resource_key FROM knowledge_places WHERE workspace_id=$1 AND resource_key=$2 ORDER BY place",
-        [workspace, key])).map(row => resourceRevision(workspace, row).resource);
-      // Erasure can remove a participant from the searchable projection independently of the source document.
-      const marks = rows.map((_, n) => "$" + (n + 2)).join(",");
-      const people = await sql.rows(`SELECT passage_id,person FROM knowledge_passage_people
-        WHERE workspace_id=$1 AND passage_id IN (${marks}) ORDER BY person`, [workspace, ...rows.map(row => String(row.id))]);
-      const persons = new Map<string, string[]>();
-      for (const row of people) {
-        const id = String(row.passage_id);
-        if (!persons.has(id)) persons.set(id, []);
-        persons.get(id)!.push(String(row.person));
-      }
-      return rows.map(row => {
-        const passage = currentPassage(row);
-        return {
-          ...entities, places, id: passage.id, module: String(row.module), type: String(row.resource_type), words: String(row.words),
-          revision: passage.revision, field: String(row.field), persons: persons.get(passage.id) ?? [], updatedAt: passage.updatedAt,
-        };
-      });
+      const rows = await sql.rows(`SELECT ${exportColumns} FROM knowledge_passages p ${resourceJoin}
+        WHERE p.workspace_id=$1 AND p.resource_key=$2 AND p.id>$3 ORDER BY p.id LIMIT $4`, [workspace, key, after, limit]);
+      return (await exportsByKey(workspace, rows)).get(key) ?? [];
+    },
+    async searchExportPage(workspace, keys) {
+      if (!keys.length) return new Map();
+      if (keys.length > 128) return;
+      const rows = await sql.rows(`SELECT ${exportColumns} FROM knowledge_passages p ${resourceJoin}
+        WHERE p.workspace_id=$1 AND p.resource_key IN (${placeholders(keys)}) ORDER BY p.resource_key,p.id LIMIT 257`, [workspace, ...keys]);
+      if (rows.length > 256) return;
+      return exportsByKey(workspace, rows);
     },
   };
 }

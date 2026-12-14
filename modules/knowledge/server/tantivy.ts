@@ -123,7 +123,7 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
         else enqueue(workspace);
         return;
       }
-      const changes = await store.searchChanges(workspace, saved, 32);
+      const changes = await store.searchChanges(workspace, saved, store.searchExportPage ? 128 : 32);
       if (!changes.length) {
         if (observed.get(workspace)?.state !== "active") await status(workspace);
         return;
@@ -133,8 +133,24 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
       const documents: SearchDocument[] = [];
       const resources: string[] = [];
       const acls: Array<NonNullable<SearchBatch["acls"]>[number]> = [];
+      const keys = changes.filter(change => !change.aclOnly).map(change => change.key);
+      const page = keys.length > 1 ? await store.searchExportPage?.(workspace, keys) : undefined;
+      const grants = new Map<string, Awaited<ReturnType<typeof projection>>>();
+      if (page) {
+        // Bound the concurrent lookups even during a rebuild. Each original retains
+        // its own projection, including source-qualified IDs and dynamic rules.
+        const originals = [...page];
+        for (let i = 0; i < originals.length; i += 4) {
+          signal.throwIfAborted();
+          await Promise.all(originals.slice(i, i + 4).map(async ([key, entries]) => {
+            if (entries.length) grants.set(key, await projection(authorization, entries[0].resource));
+          }));
+        }
+      }
       let checkpoint = saved, purge = false;
-      for (const change of changes) {
+      // Retain the previous cursor budget for pages with large originals.
+      const pendingChanges = !page && keys.length > 1 ? changes.slice(0, 32) : changes;
+      for (const change of pendingChanges) {
         signal.throwIfAborted();
         checkpoint = { version: change.version, key: change.key };
         if (change.aclOnly && change.resource) {
@@ -148,16 +164,16 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
         resources.push(change.key);
         let after = "";
         for (;;) {
-          const entries = await store.searchExport(workspace, change.key, after, 256);
+          const entries = page ? page.get(change.key) ?? [] : await store.searchExport(workspace, change.key, after, 256);
           if (!entries.length) { if (!after && disk) purge = true; break; }
-          const { allow, labels } = await projection(authorization, entries[0].resource);
+          const { allow, labels } = grants.get(change.key) ?? await projection(authorization, entries[0].resource);
           for (const entry of entries) {
             documents.push({ pid: entry.id, revision: entry.revision, resource: change.key, version: change.version,
               type: entry.type, module: entry.module, places: entry.places.map(placeKey), field: entry.field,
               updatedAt: entry.updatedAt, persons: entry.persons, words: entry.words, aclTokens: allow, labels,
               entityIds: entry.entityIds, entityTypes: entry.entityTypes });
           }
-          if (entries.length < 256) break;
+          if (page || entries.length < 256) break;
           after = entries.at(-1)!.id;
           signal.throwIfAborted();
         }

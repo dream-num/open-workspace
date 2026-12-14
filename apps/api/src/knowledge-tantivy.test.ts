@@ -75,7 +75,7 @@ for (const database of ["sqlite", "postgres"] as const) {
       const { api, owner, member, sql, ok, search, status, health } = await fixture(t, database);
       const ids: string[] = [];
       // Two batches must be scheduled even when the previous rebuild already processed the same versions.
-      for (let i = 0; i < 34; i++) {
+      for (let i = 0; i < 130; i++) {
         ids.push((await ok("drive.folder.create", { name: "Jasperite 契約更新 合同条款 " + i })).id);
       }
       async function caughtUp(phase: string) {

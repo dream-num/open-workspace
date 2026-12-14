@@ -1212,6 +1212,7 @@ async function seeded() {
     createdAt: now + 14,
   });
   const chat = sqliteChat(database);
+  await chat.setReceiptPreference("default", "u-ada", false);
   await chat.addEmoji("default", { id: "wave", name: "wave", creator: "u-ada", status: "approved", blob: "wave.gif" });
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1705,6 +1706,7 @@ function expectedTables() {
     { table: "chat_emojis", rows: 1 }, { table: "chat_mention_holds", rows: 0 }, { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
+    { table: "chat_receipt_preferences", rows: 1 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 }, { table: "chat_space_agents", rows: 0 }, { table: "chat_agent_unprompted", rows: 0 }, { table: "chat_thread_resolutions", rows: 0 }, { table: "chat_agent_faq", rows: 0 }, { table: "chat_agent_feedback", rows: 0 },
     { table: "chat_digest_subscribers", rows: 0 }, { table: "chat_agent_digests", rows: 0 }, { table: "chat_agent_decisions", rows: 0 },
@@ -1978,6 +1980,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.findFileWorkspace("sheet"), await before.findFileWorkspace("sheet"));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
+  assert.equal((await chatBefore.receiptPreference("default", "u-ada")).enabled, false);
+  assert.deepEqual(await chatMoved.receiptPreference("default", "u-ada"), await chatBefore.receiptPreference("default", "u-ada"));
   assert.deepEqual(await chatMoved.emoji("default", "wave"), await chatBefore.emoji("default", "wave"));
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
   assert.equal((await chatMoved.conversation("default", "studio"))?.historyEnabled, false);

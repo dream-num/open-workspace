@@ -90,10 +90,21 @@ export function PopoverMenu({
           collisionPadding={8}
           collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
         >
-          <Base.Popup className="popover-items" aria-label={open ? label : undefined} onClick={(event) => {
-            // Choosing something closes the menu, whatever the entry does.
-            if ((event.target as HTMLElement).closest("button, a")) handleOpenChange(false);
-          }}>{retainContents ? <Activity mode={open ? "visible" : "hidden"}>{children}</Activity> : children}</Base.Popup>
+          <Base.Popup
+            className="popover-items"
+            aria-label={open ? label : undefined}
+            inert={!open}
+            onClick={(event) => {
+              // Choosing something closes the menu, whatever the entry does.
+              if ((event.target as HTMLElement).closest("button, a")) handleOpenChange(false);
+            }}
+            render={retainContents ? ({ children: content, ...props }, state) => (
+              // Keep the artwork in place until the panel finishes fading, then suspend its subscriptions.
+              <div {...props}>
+                <Activity mode={state.open || state.transitionStatus === "ending" ? "visible" : "hidden"}>{content}</Activity>
+              </div>
+            ) : undefined}
+          >{children}</Base.Popup>
         </Base.Positioner>
       </Base.Portal>}
     </span>

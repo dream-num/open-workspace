@@ -58,6 +58,13 @@
   }
   .ow-app-notices:not(:empty) { flex: none; box-sizing: border-box; max-height: 35dvh; overflow: auto; padding: 8px 16px 0; }
 
+  /* Base UI keeps the popup mounted through its exit. Fade the panel once, even when the pointer crosses many rows. */
+  @media (prefers-reduced-motion: no-preference) {
+    .popover-items { transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing); }
+    .popover-items[data-starting-style] { opacity: 0; }
+    .popover-items[data-ending-style] { opacity: 0; transition-duration: calc(var(--ow-motion-duration-short) / 2); }
+  }
+
   /* What the shell keeps across pages (kept.tsx): the elements take no room; what they hold places itself. */
   .ow-kept, .ow-kept-place, .ow-kept-dock { display: contents; }
 

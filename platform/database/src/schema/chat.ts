@@ -1033,6 +1033,17 @@ export const lastPreview = (time: string) => `SELECT recent.id FROM (
 export const unreadTables = `FROM chat_members cm LEFT JOIN chat_reads main_read ON main_read.workspace_id = cm.workspace_id AND main_read.conversation_id = cm.conversation_id
         AND main_read.user_id = cm.user_id AND main_read.thread_id = ''`;
 
+// Start with the timeline's nonempty thread range. CROSS JOIN keeps SQLite on replies first
+// and unary + keeps its position-only index from scanning a long reply-free timeline.
+export function hasVisibleThreads(time: string) {
+  return `EXISTS (SELECT 1 FROM chat_messages r CROSS JOIN chat_messages root
+    WHERE root.workspace_id = r.workspace_id AND root.conversation_id = r.conversation_id AND root.id = r.thread_id
+      AND r.workspace_id = cm.workspace_id AND r.conversation_id = cm.conversation_id AND r.thread_id > ''
+      AND +r.position >= (${memberFloor}) AND root.position >= (${memberFloor}) AND root.thread_id = ''
+      AND (root.removed_by IS NULL OR root.removed_by <> 'expiry') AND root.notice IS NULL AND r.removed_at IS NULL AND r.notice IS NULL
+      AND (r.expires_at IS NULL OR r.expires_at > ${time}) AND (root.expires_at IS NULL OR root.expires_at > ${time}))`;
+}
+
 export function unreadColumns(time?: string) {
   // A joined read marker gives the timeline index one starting position, even for a long, mostly read room.
   const after = (read: string) => `CASE WHEN (${memberFloor}) > COALESCE(${read}.position, 0) THEN (${memberFloor}) - 1 ELSE COALESCE(${read}.position, 0) END`;
@@ -1919,6 +1930,30 @@ export const chatStatements: ChatStatements = {
     if (now !== undefined) { where.push("(expires_at IS NULL OR expires_at > ?)"); values.push(now); }
     return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`, ...values, limit)).map(messageRow);
   },
+  *threadRoots(workspace, user, conversation, from, now, options, limit) {
+    // Page after grouping. Applying the boundary to individual replies would repeat a busy thread on every page.
+    const followed = options.followedFirst || options.followedOnly;
+    const rows = yield q(`WITH latest AS (
+      SELECT m.thread_id, MAX(m.position) AS last_position FROM chat_messages m
+      ${options.unreadOnly ? "LEFT JOIN chat_reads r ON r.workspace_id = m.workspace_id AND r.conversation_id = m.conversation_id AND r.thread_id = m.thread_id AND r.user_id = ?" : ""}
+      WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.thread_id > '' AND +m.position >= ?
+        AND m.removed_at IS NULL AND m.notice IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)
+      GROUP BY m.thread_id
+      ${options.unreadOnly ? "HAVING MAX(CASE WHEN m.position > COALESCE(r.position, 0) AND (COALESCE(r.marked_unread, 0) = 1 OR m.app IS NOT NULL OR m.sender <> ?) THEN 1 ELSE 0 END) = 1" : ""}
+    )
+    SELECT root.* FROM latest l CROSS JOIN chat_messages root
+    ${followed ? "LEFT JOIN chat_follows f ON f.workspace_id = root.workspace_id AND f.conversation_id = root.conversation_id AND f.thread_id = root.id AND f.user_id = ?" : ""}
+    ${options.resolution ? "LEFT JOIN chat_thread_resolutions s ON s.workspace_id = root.workspace_id AND s.conversation_id = root.conversation_id AND s.thread_id = root.id" : ""}
+    WHERE root.id = l.thread_id AND root.workspace_id = ? AND root.conversation_id = ? AND root.thread_id = '' AND root.position >= ?
+      AND (root.removed_by IS NULL OR root.removed_by <> 'expiry') AND root.notice IS NULL AND (root.expires_at IS NULL OR root.expires_at > ?)
+      ${options.resolution ? options.resolution === "open" ? "AND s.thread_id IS NULL" : "AND s.thread_id IS NOT NULL" : ""}
+      ${options.followedOnly ? "AND f.following = 1" : ""}
+      ${options.before !== undefined ? "AND l.last_position < ?" : ""}
+    ORDER BY ${options.followedFirst ? "COALESCE(f.following, 0) DESC," : ""} l.last_position DESC LIMIT ?`,
+    ...(options.unreadOnly ? [user] : []), workspace, conversation, from, now, ...(options.unreadOnly ? [user] : []),
+    ...(followed ? [user] : []), workspace, conversation, from, now, ...(options.before !== undefined ? [options.before] : []), limit);
+    return rows.map(messageRow);
+  },
   *threads(workspace, conversation, roots, from, now) {
     if (!roots.length) return [];
     const scope = `workspace_id = ? AND conversation_id = ? AND thread_id IN (${list(roots)}) AND removed_at IS NULL AND position >= ?${now !== undefined ? " AND (expires_at IS NULL OR expires_at > ?)" : ""}`;
@@ -1991,6 +2026,10 @@ export const chatStatements: ChatStatements = {
         const detail = details.get(String(row.conversation_id));
         if (detail) detail.read = readRow(row);
       }
+      const threaded = yield q(`SELECT cm.conversation_id FROM chat_members cm
+        WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' AND cm.conversation_id IN (${selection})
+          AND ${hasVisibleThreads("?")}`, workspace, user, ...batch, now, now);
+      for (const row of threaded) details.get(String(row.conversation_id))!.hasThreads = true;
       // Seek into each timeline once. Ranking the entire history makes the cost grow with room age.
       const previews = yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND id IN (
         SELECT (${lastPreview("?")})

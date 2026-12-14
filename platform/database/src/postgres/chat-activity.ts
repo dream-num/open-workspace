@@ -1,5 +1,5 @@
 import type { ChatRepository, ConversationDetails, UnreadCounts } from "@open-workspace/chat-server/repository";
-import { lastPreview, messageRow, providerEventRow, readRow, unreadColumns, unreadTables } from "../schema/chat.ts";
+import { hasVisibleThreads, lastPreview, messageRow, providerEventRow, readRow, unreadColumns, unreadTables } from "../schema/chat.ts";
 import { primaryBatch } from "./credential-reads.ts";
 import type { Queryable } from "./database.ts";
 
@@ -23,7 +23,7 @@ export function activityReader(primary: Queryable) {
     }
     if (!rooms.length) return results;
     const { rows } = await on.query(`SELECT asked.ordinal, cm.conversation_id, to_json(main_read) AS marker,
-        to_json(preview) AS preview, ${unreadColumns("asked.at")}
+        to_json(preview) AS preview, ${hasVisibleThreads("asked.at")} AS has_threads, ${unreadColumns("asked.at")}
       ${unreadTables}
       JOIN unnest($2::text[], $3::text[], $4::bigint[], $5::integer[]) AS asked(person, room, at, ordinal)
         ON cm.user_id = asked.person AND cm.conversation_id = asked.room
@@ -33,6 +33,7 @@ export function activityReader(primary: Queryable) {
       const result = results.get(requests[row.ordinal])!;
       const conversation = String(row.conversation_id);
       const detail: ConversationDetails = { members: [] };
+      if (row.has_threads) detail.hasThreads = true;
       if (row.marker) detail.read = readRow(row.marker);
       if (row.preview) detail.last = messageRow(row.preview);
       result.details.set(conversation, detail);

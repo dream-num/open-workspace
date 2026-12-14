@@ -395,7 +395,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     for (const convId of sec.conversations) sectionByConversation.set(convId, sec.id);
   }
   const allConversations = conversations ?? [];
-  const browse = threadRoom && allConversations.find(view => view.id === threadRoom && view.hasThreads);
+  const browse = threadRoom && allConversations.find(view => view.id === threadRoom);
   const closeNarrowDrawer = () => { if (narrow) setDrawer(false); };
   const self = allConversations.find((view) => view.kind === "self");
   const unassignedSelf = self && !sectionByConversation.has(self.id) ? self : undefined;
@@ -668,7 +668,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
           quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
-          onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
+          onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load} onBrowseThreads={setThreadRoom}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>

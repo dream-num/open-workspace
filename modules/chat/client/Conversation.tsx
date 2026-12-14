@@ -34,7 +34,7 @@ import { Composer } from "./Composer";
 import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, NotificationsDialog, SpaceSettingsDialog } from "./Dialogs";
-import { FollowedStar, ThreadBrowser } from "./ThreadNavigation";
+import { FollowedStar } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
@@ -205,11 +205,11 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged }: {
+export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   pauseDurations?: readonly number[]; ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
   quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; onQuickReactionUnavailable?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
-  onLeft(): void; onChanged(): void;
+  onLeft(): void; onChanged(): void; onBrowseThreads(conversation: string): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -1353,7 +1353,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       </aside>}
       {side === "tasks" && !openThread && <SpaceTasksPanel conversation={view} me={me} onClose={() => setSide(undefined)}/>}
       {side === "summary" && !openThread && <ConversationSummaryPanel conversationId={view.id} onClose={() => setSide(undefined)}/>}
-      {side && side !== "tasks" && side !== "summary" && !openThread && <SidePanel kind={side} conversation={view} me={me} onClose={() => setSide(undefined)}/>}
+      {side && side !== "tasks" && side !== "summary" && !openThread && <SidePanel kind={side} conversation={view} me={me} onBrowse={() => onBrowseThreads(id)} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {proposing?.conversation === id && (
@@ -1448,12 +1448,11 @@ const replyEvents = ["message.created", "message.edited", "message.removed", "me
 
 const pinEvents = ["message.pinned", "message.unpinned", "message.removed"].map(type => "chat." + type);
 
-function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "files" | "pins"; conversation: ConversationView; me: string; onClose(): void }) {
+function SidePanel({ kind, conversation, me, onClose, onBrowse }: { onBrowse(): void; kind: "threads" | "files" | "pins"; conversation: ConversationView; me: string; onClose(): void }) {
   const t = useT();
   const locale = useLocale();
   const [filter, setFilter] = useState<"all" | "following" | "mentions" | "awaitingReply">("all");
   const [threads, setThreads] = useState<ChatMessage[]>();
-  const [browse, setBrowse] = useState(false);
   const [files, setFiles] = useState<Awaited<ReturnType<typeof chatApi.files>>>();
   const [pins, setPins] = useState<PinView[]>();
   const [revision, setRevision] = useState(0);
@@ -1476,9 +1475,8 @@ function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "fil
   const title = kind === "threads" ? t("chat.threads") : kind === "pins" ? t("chat.pins") : t("chat.sharedFiles");
   return <aside className="ch-side" aria-label={title}>
     <header><h2>{title}</h2>
-      {kind === "threads" && <IconButton size="sm" className="ch-icon-button" icon={Search} label={t("chat.thread.search")} onClick={() => setBrowse(true)}/>}
+      {kind === "threads" && <IconButton size="sm" className="ch-icon-button" icon={Search} label={t("chat.thread.search")} onClick={onBrowse}/>}
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>
-    {kind === "threads" && browse && <ThreadBrowser conversation={conversation.id} name={nameOf(conversation, me, t)} onClose={() => setBrowse(false)}/>}
     {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>
       {(["all", "following", "mentions", "awaitingReply"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
     </div>}

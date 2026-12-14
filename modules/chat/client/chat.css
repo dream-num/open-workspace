@@ -72,13 +72,18 @@
 /* The disclosure uses the drawer gutter so every avatar keeps the same leading edge. */
 .ch-thread-branch { position: relative; min-width: 0; }
 .ch-thread-branch > .ch-thread-toggle { position: absolute; z-index: 1; inset-inline-start: -12px; top: 0; display: grid; place-items: center; width: 24px; height: var(--ow-control-height-32); border: 0; padding: 0; color: var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-12); background: transparent; }
+.ch-thread-branch > .ch-nav-row { margin-inline-start: -12px; }
+.ch-thread-branch > .ch-nav-row .ch-nav-item { padding-inline-start: 24px; }
+.ch-thread-branch > .ch-thread-toggle:is(:hover, :focus-visible) + .ch-nav-row .ch-nav-item:not([aria-current]) { background: var(--ow-color-state-hover); }
+.ch-thread-branch > .ch-thread-toggle:hover { background: transparent; color: var(--ow-color-primary); }
 .ch-thread-toggle:dir(rtl)[aria-expanded="false"] svg { transform: scaleX(-1); }
 .ch-thread-tree { margin-block: 2px 4px; margin-inline-start: 24px; padding-inline-start: 8px; border-inline-start: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
 .ch-thread-tree > * { display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-28); width: 100%; padding: 2px 8px; border-radius: var(--ow-radius-16); color: inherit; }
 .ch-thread-tree > button.ow-ui-btn { justify-content: flex-start; min-height: var(--ow-control-height-28); padding-inline: 8px; background: transparent; border: 0; color: var(--ow-color-primary); font: inherit; }
 .ch-thread-tree svg, .ch-thread-tree .ch-badge { flex: none; }
+:is(.ch-nav-item, .ch-thread-tree, .ch-thread-activity, .ch-thread-summary) .ch-badge:not(.mention) { min-width: 15px; height: 15px; padding: 0 4px; font-size: var(--ow-font-size-10, 10px); line-height: 15px; font-weight: var(--ow-font-weight-medium); background: color-mix(in srgb, var(--ow-color-primary) 12%, var(--ow-color-surface)); color: var(--ow-color-primary); }
 .ch-thread-tree > a:has(.ch-badge) { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
-.ch-thread-toggle:hover, .ch-thread-tree > :is(a, button):hover, .ch-thread-results > a:hover { background: var(--ow-color-state-hover); }
+.ch-thread-tree > :is(a, button):hover, .ch-thread-results > a:hover { background: var(--ow-color-state-hover); }
 .ch-thread-tree > a[aria-current], .ch-thread-options .ch-filters button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-weight: var(--ow-font-weight-medium); }
 .ch-thread-star { display: inline-flex; flex: none; color: var(--ow-color-primary); vertical-align: middle; }
 .ch-thread-browser > h2 { padding-inline-end: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }

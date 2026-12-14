@@ -126,6 +126,42 @@ test("postgres: outbox batches reserve every subscriber once and roll back toget
   assert.deepEqual(tasks.map(t => t.idempotencyKey).sort(), ["a:one", "a:two", "b:one", "b:two"]);
 });
 
+test("postgres: competing dispatchers project current state once and preserve immutable facts and overflow (W7, W14)", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const outbox = postgresOutbox(database);
+  const queue = postgresTasks(database);
+  function worker(on: PostgresDatabase) {
+    const tasks = createTasks({ repository: postgresTasks(on) });
+    tasks.defineQueue({ name: "index", concurrency: 2, organizationShare: 2, maxWaiting: 4, maxWaitingPerOrganization: 3, timeoutMs: 5000 });
+    tasks.define({ kind: "index.item", queue: "index", description: "Index one original", async run() {} });
+    const events = createEvents({ outbox: postgresOutbox(on), tasks });
+    events.subscribe({ name: "index.files", types: ["drive.*"], async handle() {},
+      project(e) {
+        return { kind: "index.item", key: e.id, input: { id: e.id }, ...(e.id.startsWith("edit") && { replace: "file" }) };
+      } });
+    events.subscribe({ name: "audit.files", types: ["drive.*"], async handle() {} });
+    return events;
+  }
+  const first = worker(database), second = worker(other);
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  await outbox.add({ ...event("edit3"), workspace: "other", source: "/workspaces/other/modules/drive", requestid: "edit3" }, 1);
+  for (const id of ["edit1", "fact1", "edit2", "fact2"]) await outbox.add({ ...event(id), requestid: id }, 1);
+  const counts = await Promise.all([first.dispatch(), second.dispatch()]);
+  assert.equal(counts[0] + counts[1], 5);
+  const projected = await queue.list({ queue: "index", limit: 20 });
+  assert.deepEqual(projected.map(row => row.idempotencyKey).sort(), ["edit2", "edit3", "fact1", "fact2"]);
+  assert.equal(projected.find(row => row.idempotencyKey === "edit3")?.workspace, "other");
+  assert.ok(projected.every(row => row.priority === "interactive" && row.requestId === row.idempotencyKey));
+  assert.equal(await queue.waiting("events"), 5);
+  for (const id of ["fact3", "fact4"]) await outbox.add(event(id), 2);
+  assert.equal(await second.dispatch(), 2);
+  assert.equal(await queue.waiting("index"), 4);
+  assert.equal(await queue.waiting("events"), 9);
+  assert.deepEqual(await outbox.undispatched(10), []);
+});
+
 test("postgres: index pages keep each key, enforce quota and identify failed replays (W14, KAT-01)", { timeout: LIMIT }, async () => {
   const { database, url } = await fresh();
   const other = await openPostgres(url, workspaceMigrations);

@@ -256,6 +256,7 @@ const publishing = `SELECT min(((classid::bigint - ${PUBLISHING}) << 31) + objid
   AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND pid <> pg_backend_pid()`;
 
 interface BatchOutbox extends OutboxRepository {
+  claim: NonNullable<OutboxRepository["claim"]>;
   addBatch: NonNullable<OutboxRepository["addBatch"]>;
   confirmed(ids: readonly string[]): Promise<Set<string>>;
 }
@@ -336,6 +337,11 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       )).rows[0];
       const oldest = row?.oldest !== null && row?.oldest !== undefined ? Number(row.oldest) : undefined;
       return { undispatched: row?.undispatched ?? 0, ...(oldest !== undefined && Number.isFinite(oldest) ? { oldestUndispatchedAt: oldest } : {}) };
+    },
+    async claim(on, ids, at) {
+      const { rows } = await on.query<{ id: string }>(
+        "UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2::text[]) AND dispatched_at IS NULL RETURNING id", [at, ids]);
+      return new Set(rows.map(row => row.id));
     },
     async dispatched(on, ids, at) {
       if (ids.length) await on.query("UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2)", [at, ids]);

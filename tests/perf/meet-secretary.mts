@@ -30,14 +30,35 @@ function stats(values: number[]) {
 
 test("HAT-29/30/32/36: a 25-person release review keeps private notes through overlapping turns and interruptions", async t => {
   const seconds = Number(process.env.MEET_SECRETARY_SECONDS ?? 1800);
-  assert.ok(Number.isInteger(seconds) && seconds >= 30 && seconds <= 3000 && seconds % 10 === 0);
-  const { as, revision, voice, speech, modelStub, members, call, stagesByName, eventually } = await callAgentRoom(t, 25, true);
+  assert.ok(Number.isInteger(seconds) && seconds >= 30 && seconds <= 7200 && seconds % 10 === 0);
+  const { as, chat, revision, voice, speech, modelStub, members, call, stagesByName, eventually } = await callAgentRoom(t, 25, true);
   const host = async (name: string, input: object) => {
     const result = await as("ada")(name, input);
     assert.equal(result.status, 200, name);
     return result.body;
   };
   const respond = (text: string) => script(modelStub.port, "script", { model: "gpt-4.1", responses: [{ text, delayMs: 120 }] });
+  const failover = process.env.MEET_SECRETARY_FAILOVER === "1";
+  let primary: { port: number } | undefined;
+  let delayed = false;
+  if (failover) {
+    assert.equal(seconds, 120, "The fault sequence needs four short sections");
+    assert.notEqual(process.env.MEET_SECRETARY_CONTINUOUS, "1");
+    const { startModelStub } = await import(new URL("../support/model-stub.mjs", import.meta.url).href);
+    const stub = await startModelStub({ onChat: async () => { if (delayed) await wait(2500); } });
+    t.after(() => stub.close());
+    primary = stub;
+    const connection = await host("models.connection.create", { preset: "openai", name: "Minutes primary",
+      address: stub.url, key: stub.key, limits: { concurrency: 2, timeoutMs: 1000 } });
+    assert.equal((await host("models.connection.test", { id: connection.id })).ok, true);
+    const { uses } = await host("models.use.list", {});
+    const use = "minutes.summary";
+    const expectedVersion = uses.find((entry: { id: string }) => entry.id === use).version;
+    const settings = { use, expectedVersion, model: { connection: connection.id, model: "gpt-4.1" },
+      fallbacks: [{ connection: chat, model: "gpt-4.1" }] };
+    assert.equal((await as("bob")("models.use.update", settings)).status, 403);
+    await host("models.use.update", settings);
+  }
   const expected: string[] = [];
   const replies: string[] = [];
   const discussion: string[] = [];
@@ -60,28 +81,60 @@ test("HAT-29/30/32/36: a 25-person release review keeps private notes through ov
   const summaryMs: number[] = [];
   const summaryIds = new Set<string>();
   const firstFrameMs: number[] = [];
+  const cumulative: [string, string, string[]][] = [];
+  let covered = 0;
   let currentRevision = revision;
   async function summarize(ready: Transcript) {
     const items = ["topic", "decision", "disagreement", "action", "action"].map((kind, i) => {
-      const text = discussion[[0, 1, 2, 0, discussion.length - 1][i]];
-      const segment = ready.segments.find(s => s.text === text)!;
+      const fresh = ready.segments.slice(covered).filter(s => !s.text.startsWith("Mochi,"));
+      const segment = fresh[Math.floor(i * (fresh.length - 1) / 4)];
       return { kind, text: i < 3 ? segment.text : "Review the release checklist", due: null, segments: [segment.segmentId] };
     });
-    await respond(JSON.stringify({ items: [...items, items[3]] }));
+    const text = JSON.stringify({ items: [...items, items[3]] });
+    const recovered = primary && summaryIds.size === 2;
+    if (primary) {
+      delayed = summaryIds.size === 1;
+      const fault = [{ status: 503 }, { text }, { text }, { status: 429, retryAfter: 600 }][summaryIds.size];
+      await script(primary.port, "script", { model: "gpt-4.1", responses: [fault] });
+    }
+    if (!recovered) await respond(text);
     const generating = performance.now();
     const { summary } = await host("minutes.summary.generate", { transcript });
-    const minutes = await until<MeetingSummary>(() => host("minutes.summary.get", { summary }), m => m.state === "ready", "minutes");
+    const minutes = await until<MeetingSummary>(() => host("minutes.summary.get", { summary }), m => m.state === "ready" || m.state === "failed", "minutes");
+    if (minutes.state !== "ready") {
+      const usage = await host("models.usage.list", { use: "minutes.summary" });
+      assert.fail(JSON.stringify(usage.map(({ connectionName, outcome }: { connectionName: string; outcome: string }) => ({ connectionName, outcome }))));
+    }
     summaryMs.push(performance.now() - generating);
     assert.equal(minutes.sourceRevision, ready.revision);
     assert.ok(ready.segments.at(-1)!.startMs >= (discussion.length - 1) * 10_000 - 1000, "timeline reset on resume");
     assert.ok(!summaryIds.has(summary));
     const denied = await as("bob")("minutes.summary.get", { summary });
     assert.ok([403, 404].includes(denied.status));
+    const prior = Array.from(summaryIds).at(-1);
+    if (prior) {
+      const pinned = await host("minutes.summary.get", { summary: prior });
+      assert.equal(pinned.structuredResult.length, cumulative.length);
+      assert.ok(pinned.sourceRevision < ready.revision);
+    }
     summaryIds.add(summary);
-    assert.deepEqual(minutes.structuredResult.map(p => [p.kind, p.text, p.evidence.map(e => e.segmentId)]),
-      items.map(p => [p.kind, p.text, p.segments]));
+    for (const item of items) cumulative.push([item.kind, item.text, item.segments]);
+    assert.deepEqual(minutes.structuredResult.map(p => [p.kind, p.text, p.evidence.map(e => e.segmentId)]), cumulative);
+    assert.ok(minutes.structuredResult.every(p => p.evidence.every(e => e.transcriptRevision === ready.revision)));
+    const calls = await (await fetch(`http://127.0.0.1:${recovered ? primary!.port : modelStub.port}/stub/requests`)).json() as { messages?: { content: string }[] }[];
+    if (primary) {
+      const usage = await host("models.usage.list", { use: "minutes.summary" });
+      assert.equal(usage.filter((row: { outcome: string }) => row.outcome === "done").length, summaryIds.size);
+      const primaryOutcomes = usage.filter((row: { connectionName: string }) => row.connectionName === "Minutes primary")
+        .map((row: { outcome: string }) => row.outcome);
+      assert.deepEqual(primaryOutcomes.sort(), ["failed", "timeout", "done", "rate_limited"].slice(0, summaryIds.size).sort());
+    }
+    const input = calls.findLast(r => r.messages?.some(m => m.content.includes("Summarize only the supplied meeting transcript")));
+    const sent = JSON.parse(input!.messages!.at(-1)!.content) as { id: string }[];
+    assert.deepEqual(sent.map(s => s.id), ready.segments.slice(covered).map(s => s.segmentId));
+    covered = ready.segments.length;
     assert.equal((await host("minutes.summary.generate", { transcript })).summary, summary);
-    console.log("SECRETARY_MINUTES", JSON.stringify({ passages: ready.segments.length, points: items.length, summaryMs: summaryMs.at(-1) }));
+    console.log("SECRETARY_MINUTES", JSON.stringify({ passages: ready.segments.length, sent: sent.length, points: cumulative.length, summaryMs: summaryMs.at(-1) }));
   }
   async function notes(on: boolean) {
     const result = await host("meet.agent.update", { call, notes: on, revision: currentRevision });

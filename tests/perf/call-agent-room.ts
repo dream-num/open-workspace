@@ -19,7 +19,7 @@ export function percentile(values: number[], p: number): number {
   return Math.round(sorted[Math.max(0, idx)] * 100) / 100;
 }
 
-export async function callAgentRoom(t: TestContext, people: number, notes = false) {
+export async function scriptedProviders(t: TestContext) {
   const { startSpeechStub } = await import(new URL("../support/speech-stub.mjs", import.meta.url).href);
   const { startModelStub } = await import(new URL("../support/model-stub.mjs", import.meta.url).href);
   const speech = await startSpeechStub();
@@ -29,6 +29,29 @@ export async function callAgentRoom(t: TestContext, people: number, notes = fals
     await modelStub.close();
   });
 
+  async function configure(admin: Parameters<typeof turnOnWithDefaults>[0], people: number, notes: boolean, translation = false) {
+    // Streaming recognition reserves half the connection for one organization. Leave room for synthesis too.
+    const speechConcurrency = Math.max(16, 2 * (people + 1));
+    const speechConn = await admin("models.connection.create", { preset: "openai", name: "Speech", address: speech.url, key: "stub-speech-key-for-tests", limits: { concurrency: speechConcurrency, timeoutMs: 30_000 } });
+    assert.equal((await admin("models.connection.test", { id: speechConn.body.id })).body.ok, true);
+    assert.equal((await admin("models.default.set", { kind: "transcription", model: { connection: speechConn.body.id, model: "gpt-realtime-whisper" } })).status, 200);
+    assert.equal((await admin("models.default.set", { kind: "speech", model: { connection: speechConn.body.id, model: "tts-1" } })).status, 200);
+
+    const chatConn = await admin("models.connection.create", { preset: "openai", name: "Chat", address: modelStub.url, key: "stub-key-for-tests", limits: { concurrency: 16, timeoutMs: 30_000 } });
+    assert.equal((await admin("models.connection.test", { id: chatConn.body.id })).body.ok, true);
+    assert.equal((await admin("models.default.set", { kind: "chat", model: { connection: chatConn.body.id, model: "gpt-4.1" } })).status, 200);
+    assert.equal((await admin("models.default.set", { kind: "fast", model: { connection: chatConn.body.id, model: "gpt-4.1-mini" } })).status, 200);
+    if (translation) {
+      assert.equal((await admin("models.default.set", { kind: "translation", model: { connection: chatConn.body.id, model: "gpt-4.1-mini" } })).status, 200);
+    }
+    await turnOnWithDefaults(admin, ["transcription.live", "meet.agentSpeech", "copilot.callHosting", ...(translation ? ["meet.captionTranslation", "meet.interpretation"] : []), ...(notes ? ["minutes.meetings"] : [])]);
+    return chatConn.body.id as string;
+  }
+  return { speech, modelStub, configure };
+}
+
+export async function callAgentRoom(t: TestContext, people: number, notes = false) {
+  const { speech, modelStub, configure } = await scriptedProviders(t);
   const TURN_PAUSE_MS = 200;
   const BARGE_IN_MS = 150;
 
@@ -68,8 +91,8 @@ export async function callAgentRoom(t: TestContext, people: number, notes = fals
   const { port } = app.server.app.server.address() as AddressInfo;
 
   const who: Record<string, Headers> = {
-    ada: await app.person("ada", "owner", "default", 3600_000),
-    bob: await app.person("bob", "member", "default", 3600_000),
+    ada: await app.person("ada", "owner", "default", 10_800_000),
+    bob: await app.person("bob", "member", "default", 10_800_000),
   };
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -79,24 +102,13 @@ export async function callAgentRoom(t: TestContext, people: number, notes = fals
   assert.equal(agent.status, 200);
   assert.equal((await as("ada")("copilot.agent.update", { name: "Mochi", expectedVersion: agent.body.version })).status, 200);
 
-  // Streaming recognition reserves half the connection for one organization. Leave room for synthesis too.
-  const speechConcurrency = Math.max(16, 2 * (people + 1));
-  const speechConn = await as("ada")("models.connection.create", { preset: "openai", name: "Speech", address: speech.url, key: "stub-speech-key-for-tests", limits: { concurrency: speechConcurrency, timeoutMs: 30_000 } });
-  assert.equal((await as("ada")("models.connection.test", { id: speechConn.body.id })).body.ok, true);
-  assert.equal((await as("ada")("models.default.set", { kind: "transcription", model: { connection: speechConn.body.id, model: "gpt-realtime-whisper" } })).status, 200);
-  assert.equal((await as("ada")("models.default.set", { kind: "speech", model: { connection: speechConn.body.id, model: "tts-1" } })).status, 200);
-
-  const chatConn = await as("ada")("models.connection.create", { preset: "openai", name: "Chat", address: modelStub.url, key: "stub-key-for-tests", limits: { concurrency: 16, timeoutMs: 30_000 } });
-  assert.equal((await as("ada")("models.connection.test", { id: chatConn.body.id })).body.ok, true);
-  assert.equal((await as("ada")("models.default.set", { kind: "chat", model: { connection: chatConn.body.id, model: "gpt-4.1" } })).status, 200);
-  assert.equal((await as("ada")("models.default.set", { kind: "fast", model: { connection: chatConn.body.id, model: "gpt-4.1-mini" } })).status, 200);
-  await turnOnWithDefaults(as("ada"), ["transcription.live", "meet.agentSpeech", "copilot.callHosting", ...(notes ? ["minutes.meetings"] : [])]);
+  const chat = await configure(as("ada"), people, notes);
 
   await as("ada")("admin.setting.change", { key: "copilot.callTurnPauseMs", value: TURN_PAUSE_MS, expectedVersion: 0 });
   await as("ada")("admin.setting.change", { key: "copilot.callBargeInMs", value: BARGE_IN_MS, expectedVersion: 0 });
 
   const others = Array.from({ length: people - 2 }, (_, i) => `listener${i}`);
-  for (const id of others) who[id] = await app.person(id, "member", "default", 3600_000);
+  for (const id of others) who[id] = await app.person(id, "member", "default", 10_800_000);
   const made = await as("ada")("meet.meeting.create", { title: "Latency Bench", invitees: ["bob", ...others] });
   const { code } = (made.body as { meeting: { code: string } }).meeting;
   const join = async (id: string) => {
@@ -133,5 +145,5 @@ export async function callAgentRoom(t: TestContext, people: number, notes = fals
   }
   await eventually(() => members.every(m => voice.hears(m.participant)), "all microphone tracks heard", 25_000);
 
-  return { as, voice, speech, modelStub, call, revision, members, stagesByName, eventually, TURN_PAUSE_MS, BARGE_IN_MS };
+  return { as, chat, voice, speech, modelStub, call, revision, members, stagesByName, eventually, TURN_PAUSE_MS, BARGE_IN_MS };
 }

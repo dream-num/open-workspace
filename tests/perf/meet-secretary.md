@@ -7,9 +7,11 @@ WORKSPACE_FEATURES=all pnpm modules
 node --test tests/perf/meet-secretary.mts
 MEET_SECRETARY_CONTINUOUS=1 node --test tests/perf/meet-secretary.mts
 MEET_SECRETARY_SECONDS=60 node --test tests/perf/meet-secretary.mts
+MEET_SECRETARY_FAILOVER=1 MEET_SECRETARY_SECONDS=120 node --test tests/perf/meet-secretary.mts
+MEET_SECRETARY_SECONDS=7200 node --test tests/perf/meet-secretary.mts
 ```
 
-The first two commands after registration each take 30 minutes plus setup and teardown. The last runs two short sections. The optional duration accepts multiples of ten seconds from 30 through 3,000. Test account sessions last an hour. For predictable timings run these commands one at a time.
+The first two commands after registration each take 30 minutes plus setup and teardown. The 60-second smoke test runs two short sections. The fault run injects a server error, a request exceeding its one-second timeout, a healthy primary and a ten-minute rate limit. It checks primary usage outcomes, successful fallback, and refusal of model configuration by a member. The two-hour run expects 3,408 passages, 720 answers, 240 interruptions and 24 drafts. The optional duration accepts multiples of ten seconds from 30 through 7,200. Test account sessions last three hours. For predictable timings run these commands one at a time.
 
 ## Workload and checks
 
@@ -22,7 +24,7 @@ A full run expects 852 retained passages, 180 complete answers, 60 cleared annou
 ## Reading the output
 
 - `SECRETARY_SAMPLE` shows the last six rounds, cumulative process CPU, heap and RSS in bytes and event-loop p99. This process includes test doubles and their request logs.
-- `SECRETARY_MINUTES` measures submission through observed readiness, including polling. Each model response uses a fixed 120 ms delay.
+- `SECRETARY_MINUTES` measures submission through observed readiness, including polling. It includes the number of passages actually sent to the model. Each five-minute section should send exactly 142 new passages. The regular scripted model uses a 120 ms delay.
 - `SECRETARY_REPORT` reports the real timed interval, latency distributions and totals. The turn stage comes from the voice session. First frame starts just before setting the question in the speech fixture and ends when the local voice sink reports audio, polled every 25 ms. Burst persistence includes a transcript read polled every 100 ms. Ordinary synthesis uses an 80 ms delay and 240 ms of audio.
 
 The speech fixture injects synthetic microphone frames in bursts. The benchmark checks orchestration and delivery with known inputs. Real ASR accuracy, summary quality, physical playout, provider delays, WAN reliability and video capacity need separate qualification.

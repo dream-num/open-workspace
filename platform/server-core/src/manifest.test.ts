@@ -57,6 +57,8 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     module({ id: "minutes", models: [use("minutes.summary", { needs: ["structured-output"], priority: "batch", sends: ["recordings"] }), use("minutes.titleLine", { kind: "fast", sends: ["recordings", "typed"], personal: true })],
       aiFeatures: [feature("minutes.notes", ["minutes.summary", "minutes.titleLine"], { runs: "itself" })] }),
     module({ id: "knowledge", models: [use("knowledge.embedding", { kind: "embedding", sends: ["files"] })], aiFeatures: [feature("knowledge.index", ["knowledge.embedding"], { runs: "itself" })] }),
+    module({ id: "meet", models: [use("meet.answer", { kind: "speech", needs: ["live-voice"], sends: ["recordings"] }), use("meet.interpret", { kind: "speech", needs: ["live-interpretation"], sends: ["recordings"] })],
+      aiFeatures: [feature("meet.answer", ["meet.answer"]), feature("meet.interpret", ["meet.interpret"])] }),
     module({ id: "translation", models: [use("translation.document", { kind: "translation", priority: "batch", sends: ["documents"] })], aiFeatures: [feature("translation.documents", ["translation.document"], { proposed: true })] }),
   ]), []);
   assert.deepEqual(manifestProblems([
@@ -71,7 +73,7 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes declares the use of a model chat.summary, which does not start with its id.",
     "minutes declares the use of a model minutes, which is not <module>.<name>.",
     "minutes: the use minutes.film is of the kind video, which is not one of chat, fast, vision, embedding, speech, transcription, translation, image.",
-    "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in.",
+    "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in, live-voice, live-interpretation.",
     "minutes: the use minutes.blank says what it is for in its label and its description.",
     "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding or chat use.",
     "minutes: the use minutes.leak sends secrets, which is not one of messages, documents, recordings, typed, files.",

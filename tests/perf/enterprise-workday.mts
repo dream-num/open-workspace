@@ -63,6 +63,16 @@ function distribution() {
   };
 }
 
+// Keep cardinality bounded and never copy an arbitrary peer reason into the evidence.
+export function resetCategory(reason: string) {
+  if (reason.startsWith("Access could not be confirmed")) return "authorizationTimeout";
+  if (reason.startsWith("This connection fell too far behind")) return "backpressure";
+  if (reason.startsWith("This session") || reason.startsWith("The session changed")) return "sessionChanged";
+  if (reason.startsWith("Too much happened") || reason.startsWith("The workspace no longer keeps")
+    || reason.startsWith("What this client missed")) return "replay";
+  return "other";
+}
+
 export function workdayRoom(index: number, rate: number, online: number, profile: Profile = "office") {
   const { kind, number } = traffic(profile, rate, index);
   if (kind === "company") return { id: "company", first: 0, size: online };
@@ -110,7 +120,21 @@ async function search(work: Work, sessions: Reader[], i: number, positive: boole
   checkResults(page, person, word, positive);
 }
 
+// A closed socket can never drain another broadcast. It still counts in the
+// offered and expected audience and its loss still fails the stage.
+export function reachableAudience(room: { first: number; size: number }, offline: ReadonlySet<number>) {
+  if (!offline.size) return room.size;
+  let count = room.size;
+  if (offline.size < room.size) {
+    for (const i of offline) if (i >= room.first && i < room.first + room.size) count--;
+  } else {
+    for (let i = room.first; i < room.first + room.size; i++) if (offline.has(i)) count--;
+  }
+  return count;
+}
+
 interface Broadcast {
+  reachable: number;
   room: ReturnType<typeof workdayRoom>;
   received: Set<number>;
   accept(i: number): void;
@@ -143,16 +167,32 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
   const pending = new Map<string, Broadcast>();
   let latest: { id: string; text: string; reader: number; due: number } | undefined;
   let closed = 0, wrong = 0, resets = 0, duplicate = 0, failures = 0;
+  const offline = new Set<number>();
+  const resetReasons: Record<string, number> = {};
+  const closeCodes: Record<number, number> = {};
   const connect = async (i: number) => {
     const node = nodes[i % nodes.length];
     const ws = new WebSocket(node.address.replace("http:", "ws:") + LIVE_ROUTE, {
       protocols: [LIVE_PROTOCOL], headers: { cookie: sessions[i].cookie, origin: "http://127.0.0.1:4999" },
     });
     sockets.push(ws);
-    ws.onclose = () => { closed++; };
+    ws.onclose = ({ code }) => {
+      closed++;
+      offline.add(i);
+      for (const [id, item] of pending) {
+        if (i < item.room.first || i >= item.room.first + item.room.size || item.received.has(i)) continue;
+        item.reachable--;
+        if (item.received.size === item.reachable) pending.delete(id);
+      }
+      closeCodes[code] = (closeCodes[code] ?? 0) + 1;
+    };
     ws.onmessage = ({ data }) => {
       const frame: LiveServerMessage = JSON.parse(String(data));
-      if (frame.type === "reset") resets++;
+      if (frame.type === "reset") {
+        resets++;
+        const reason = resetCategory(frame.reason);
+        resetReasons[reason] = (resetReasons[reason] ?? 0) + 1;
+      }
       if (frame.type === "error") failures++;
       if (frame.type !== "event") return;
       const { event } = frame;
@@ -166,7 +206,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
       if (item.received.has(i)) { duplicate++; return; }
       item.received.add(i);
       item.accept(i);
-      if (item.received.size === item.room.size) pending.delete(id);
+      if (item.received.size === item.reachable) pending.delete(id);
     };
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(Error("Live handshake timeout")), 30_000);
@@ -221,7 +261,8 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
       expected += room.size;
       sent++;
       sending++;
-      pending.set(id, { room, received: new Set(), accept(i) {
+      const reachable = reachableAudience(room, offline);
+      if (reachable) pending.set(id, { room, reachable, received: new Set(), accept(i) {
         received++;
         push.add(performance.now() - due);
         if (i !== reader) return;
@@ -248,7 +289,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const interval = duration > 60 ? setInterval(() => {
       const elapsed = Math.round((performance.now() - start) / 1000);
       if (elapsed >= duration) return;
-      const progress = { elapsed, sent, ack, read, expected, received, closed, wrong, failures, resets, duplicate,
+      const progress = { elapsed, sent, ack, read, expected, received, closed, closeCodes, wrong, failures, resets, resetReasons, duplicate,
         pending: pending.size, missed: [...stats.values()].reduce((n, op) => n + op.missed, 0), push: push.summary() };
       sample = sample.then(async () => {
         const current = await resources();
@@ -327,7 +368,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const queues = await work.queues();
     const after = await work.wal?.();
     const report = { name, profile, searchMode, suiteRate, agentEvery, splitForms: !!options.splitForms, apis: nodes.length, workerPool: options.workerPool ?? 0, primaryWriter: !!options.primaryWriter, httpGateway: !!options.httpGateway, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
-      wrong, duplicate, resets, failures, closed, drainMs, health, queues,
+      wrong, duplicate, resets, resetReasons, failures, closed, closeCodes, drainMs, health, queues,
       ...(requests.size && { suiteRequests: Object.fromEntries([...requests].map(([key, times]) => [key, times.summary()])) }),
       ...(before && after && { wal: walDifference(before, after) }),
       calls: drained.reduce((total, node, i) => total + node.calls - first[i].calls, 0),

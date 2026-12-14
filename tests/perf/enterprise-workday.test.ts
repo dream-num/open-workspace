@@ -3,7 +3,28 @@ import { test } from "node:test";
 import type { KnowledgePassage } from "../../platform/core/src/knowledge.ts";
 import { activities, requireAgentResult, requireFlowResult, suiteOwner } from "./enterprise-suite.mts";
 import { checkAgent } from "./enterprise-agent.mts";
-import { checkResults, suiteSchedule, walDifference, workdayApi, workdayRoom } from "./enterprise-workday.mts";
+import { checkResults, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayRoom } from "./enterprise-workday.mts";
+
+test("disconnected sockets release wait slots without shrinking the expected audience", () => {
+  const room = { first: 4, size: 2 };
+  const offline = new Set<number>();
+  assert.equal(reachableAudience(room, offline), 2);
+  offline.add(4);
+  assert.equal(reachableAudience(room, offline), 1);
+  offline.add(6);
+  assert.equal(reachableAudience(room, offline), 1);
+  offline.add(5);
+  assert.equal(reachableAudience(room, offline), 0);
+  assert.equal(room.size, 2);
+});
+
+test("Live reset metrics distinguish failed checks and backpressure without retaining peer text", () => {
+  assert.equal(resetCategory("Access could not be confirmed in time. Reconnect and reload."), "authorizationTimeout");
+  assert.equal(resetCategory("This connection fell too far behind. Reload what it shows."), "backpressure");
+  assert.equal(resetCategory("The session changed. Reconnect and reload."), "sessionChanged");
+  assert.equal(resetCategory("Too much happened since the last event."), "replay");
+  assert.equal(resetCategory("Details supplied by another server"), "other");
+});
 
 test("the suite makes no agent requests by default and requires an explicit loopback test relay", () => {
   assert.deepEqual(suiteSchedule({}), { suiteRate: 0, agentEvery: 0 });

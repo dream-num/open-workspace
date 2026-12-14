@@ -13,6 +13,7 @@ import { RotateCcw, Upload, Users } from "@open-workspace/client-core/ui/icons";
 import { memberPicture } from "@open-workspace/core/member-portraits";
 import { useRef, useState, type ChangeEvent } from "react";
 import { chatApi } from "./api";
+import "./group-avatar.css";
 
 /*
  * Group conversation & space avatar (Option A, docs/ui/chat.md):

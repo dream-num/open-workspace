@@ -121,6 +121,7 @@ export const chat: AppManifest = {
   description: "Direct messages, group conversations and spaces.",
   startPage: true,
   Page: lazy(() => import("./Chat")),
+  recentShortcuts: lazy(() => import("./RecentConversations")),
   voiceRecorder: lazy(() => import("./VoiceRecorder")),
   companyHome: lazy(() => import("./CompanyAgents")),
   prepareChatDraft: async input => (await import("./local")).prepareChatDraft(input),

@@ -6,6 +6,7 @@ import { attentionDefaultText, attentionSource, notifyAttentionChanged, openAtte
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { getAppShellElement } from "@open-workspace/client-core/frames/shell-store";
 import { useT } from "@open-workspace/client-core/i18n";
 import { composing, UserText } from "@open-workspace/client-core/text";
 import { Bell, BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
@@ -288,7 +289,8 @@ export default function AttentionCard() {
       <Button variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</Button>
     </div>}
   </section>;
-  return host ? createPortal(content, host) : content;
+  // Floating cards belong to the page surface. The bell inherits the top bar's contrasting text colors.
+  return createPortal(content, host ?? getAppShellElement() ?? document.body);
 }
 
 function formatFacts(item: AttentionItemView, t: ReturnType<typeof useT>): string {

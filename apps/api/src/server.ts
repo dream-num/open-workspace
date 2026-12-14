@@ -385,6 +385,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // A task whose step waits for a request asks where the request stands, as it starts waiting and before it runs again (AP3).
   let requests: Requests | undefined;
   const tasks = createTasks({
+    databasePool: config.worker === "embedded" ? () => database.pool() : undefined,
     repository: database.work.tasks, now: machine.taskClock, modulesOff, localize, asked: async (id) => requests?.standing(id),
     // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
     ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),

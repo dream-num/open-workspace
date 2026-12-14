@@ -67,7 +67,14 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
   const [threadRoom, setThreadRoom] = useState<string>();
-  const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 899px)").matches);
+  const [drawer, setDrawer] = useState(!narrow);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 899px)");
+    const changed = () => setNarrow(media.matches);
+    media.addEventListener("change", changed);
+    return () => media.removeEventListener("change", changed);
+  }, []);
   const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
@@ -389,7 +396,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }
   const allConversations = conversations ?? [];
   const browse = threadRoom && allConversations.find(view => view.id === threadRoom && view.hasThreads);
-  const closeNarrowDrawer = () => { if (window.matchMedia("(max-width: 899px)").matches) setDrawer(false); };
+  const closeNarrowDrawer = () => { if (narrow) setDrawer(false); };
   const self = allConversations.find((view) => view.kind === "self");
   const unassignedSelf = self && !sectionByConversation.has(self.id) ? self : undefined;
   const direct = allConversations.filter((view) => view.kind !== "space" && view.kind !== "self" && !sectionByConversation.has(view.id));
@@ -515,18 +522,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </>
   );
 
-  return <PageSurface
-    {...surfaceBase}
-    className={`ch ${drawer ? "drawer-open" : ""}`}
-    chrome={{ ...chatChrome, bodyClassName: "ch-layout" }}
-    sidebarAction={headerAction ? (
-      <Popover label={t("chat.newChat")} align="start" icon={<MessageSquarePlus size={18}/>}>
-        {newChatMenuItems}
-      </Popover>
-    ) : undefined}
-    sidebar={(
+  // Packs with a sidebar header hide that slot on phones. Keep the Chat drawer in the overlay layer there.
+  const floating = headerAction && narrow;
+  const navigation = (
       <nav className="ch-drawer" aria-label={t("chat.navigation")}>
-        {!headerAction && (
+        {(!headerAction || floating) && (
           <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
             {newChatMenuItems}
           </Popover>
@@ -637,8 +637,20 @@ export default function Chat({ app, route, files }: AppPageProps) {
           <Plus size={16}/><span>{t("chat.sections.create")}</span>
         </button>
       </nav>
-    )}
+  );
+
+  return <PageSurface
+    {...surfaceBase}
+    className={`ch ${drawer ? "drawer-open" : ""}`}
+    chrome={{ ...chatChrome, bodyClassName: "ch-layout" }}
+    sidebarAction={headerAction ? (
+      <Popover label={t("chat.newChat")} align="start" icon={<MessageSquarePlus size={18}/>}>
+        {newChatMenuItems}
+      </Popover>
+    ) : undefined}
+    sidebar={floating ? undefined : navigation}
     overlays={<>
+      {floating && navigation}
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       {browse && <ThreadBrowser key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadRoom(undefined)} onNavigate={closeNarrowDrawer}/>}
       {settingsOpen && ready && <ChatSettings automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}

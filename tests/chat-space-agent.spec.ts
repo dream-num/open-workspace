@@ -292,6 +292,10 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       if (index === 0 || index === 7) await call(page, "chat.thread.follow", { conversation, thread: root.id, following: true });
     }
     await call(page, "chat.thread.resolve", { conversation, thread: topics[7].id });
+    // The matching root is outside the latest page. A jump must leave the live tail reachable.
+    for (let i = 0; i < 54; i++) {
+      await call(i % 2 ? page : grace, "chat.message.send", { conversation, text: "Later note " + i });
+    }
     for (const pack of ["google", "slack"]) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(origin + "/?pack=" + pack + "#/chat/c/" + empty.id);
@@ -333,6 +337,8 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       await expect(dialog).toHaveCount(0);
       await expect(page.locator(".ch-timeline:not(.thread) .highlighted")).toContainText("Proposal 0");
       await expect(page.locator(".ch-thread .highlighted")).toContainText("Cobalt palette");
+      await expect(page.locator(".ch-timeline:not(.thread) .highlighted")).toBeInViewport();
+      await expect(page.locator(".ch-timeline:not(.thread)")).toContainText("Later note 53");
       await test.info().attach(pack + "-reply", { body: await page.screenshot(), contentType: "image/png" });
       await preview.nth(1).click();
       await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 6");
@@ -345,6 +351,19 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBeTruthy();
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
+      await expect(toggle).toBeVisible();
+      if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+      await preview.first().click();
+      await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 0");
+      await page.locator(".ch-thread > header a").click();
+      const timeline = page.locator(".ch-timeline:not(.thread)");
+      const inline = timeline.locator(".ch-message").filter({ hasText: "Proposal 6" }).locator(".ch-thread-summary");
+      await inline.scrollIntoViewIfNeeded();
+      const before = await timeline.evaluate(element => element.scrollTop);
+      await inline.click();
+      await page.locator(".ch-thread > header a").click();
+      await expect(page.locator(".ch-thread")).toHaveCount(0);
+      expect(Math.abs(await timeline.evaluate(element => element.scrollTop) - before)).toBeLessThan(5);
     }
   } finally {
     await grace.close();

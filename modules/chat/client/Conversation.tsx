@@ -578,8 +578,16 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     firstScroll.current = false;
     const anchor = openThread ?? message;
     const target = anchor ? document.getElementById(`message-${anchor}`) : undefined;
-    if (target) { pinnedBottom.current = false; target.scrollIntoView({ block: "center" }); }
-    else { pinnedBottom.current = true; element.scrollTop = element.scrollHeight; }
+    if (!target) {
+      pinnedBottom.current = true;
+      element.scrollTop = element.scrollHeight;
+      return;
+    }
+    pinnedBottom.current = false;
+    // Opening the reply link under a visible message must preserve the reader's place (CAT-21).
+    const box = element.getBoundingClientRect();
+    const row = target.getBoundingClientRect();
+    if (row.bottom <= box.top || row.top >= box.bottom || !openThread) target.scrollIntoView({ block: "center" });
   }, [messages, message, openThread]);
   const firstThreadScroll = useRef(true);
   useEffect(() => {

@@ -21,7 +21,7 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
 import type { AutomaticTranslation, TranslatedMessage, TranslatedMessages, TranslationStatus } from "@open-workspace/core/translation";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { AgentFace } from "@open-workspace/core/agent-face";
 
 /*
@@ -100,7 +100,18 @@ export const chatApi = {
   setAutomatic: (value: boolean | null, expectedVersion: number) =>
     callCapability<AutomaticTranslation>("translation.automatic.set", { value, expectedVersion }),
   status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; notificationPauseMinutes?: number[]; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
-  conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
+  async conversationIds() {
+    try {
+      const ids = await callCapability<string[]>("chat.conversation.list", { idsOnly: true });
+      return ids.every(id => typeof id === "string") ? ids : undefined;
+    } catch (failure) {
+      // A cluster can still route to an API from before idsOnly during an upgrade.
+      if (failure instanceof CapabilityRefusal && failure.code === "invalid_input") return;
+      throw failure;
+    }
+  },
+  activity: (ids: string[]) => callCapability<import("./conversation-refresh").Activity[]>("chat.conversation.list", { ids, activityOnly: true }),
+  conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean; ids?: string[]; limit?: number } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
   findDirect: (user: string) => callCapability<{ conversation?: string }>("chat.direct.find", { user }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
@@ -158,6 +169,7 @@ export const chatApi = {
     messageDeleteWindowMinutes: number;
     ephemeral: Partial<EphemeralPolicy>;
     linkCardsWorkspace: boolean;
+    readReceipts: ChatPolicyView["readReceipts"];
     outsideLinkPreviews: boolean;
     outsideLinkPreviewsWithGuests: boolean;
     linkPreviewBlockedDomains: string[];
@@ -196,8 +208,11 @@ export const chatApi = {
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
-  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
-    callCapability<{ pausedUntil: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
+  receipts: (conversation: string, messages: string[], options: { after?: string; summary?: boolean } = {}) =>
+    callCapability<{ readers: Pick<ChatPerson, "id" | "name" | "picture">[]; next?: string; seen: string[]; disabled: boolean; counts?: { message: string; count: number }[] }>(
+      "chat.receipt.list", { conversation, messages, ...options }),
+  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
+    callCapability<{ pausedUntil: number | null; readReceipts: boolean; receiptPolicy: ChatPolicyView["readReceipts"]; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
   previewLink: (url: string, conversation?: string) =>
     callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),

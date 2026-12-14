@@ -211,6 +211,7 @@ export interface DecisionsRepository {
 
   putDecision(decision: StoredDecision): Promise<void>;
   getDecision(workspaceId: string, id: string): Promise<StoredDecision | undefined>;
+  listDecisionIdsForIndex(workspaceId: string, after: string, limit: number): Promise<string[]>;
   listDecisions(workspaceId: string, filter?: StoredDecisionFilter): Promise<StoredDecision[]>;
 
   putOption(option: StoredDecisionOption): Promise<void>;
@@ -343,6 +344,10 @@ export function memoryDecisionsRepository(): DecisionsRepository {
     async getDecision(workspaceId, id) {
       const row = decisions.get(key(workspaceId, id));
       return row ? structuredClone(row) : undefined;
+    },
+    async listDecisionIdsForIndex(workspaceId, after, limit) {
+      return [...decisions.values()].filter(row => row.workspaceId === workspaceId && row.id > after)
+        .map(row => row.id).sort().slice(0, limit);
     },
     async listDecisions(workspaceId, filter = {}) {
       let rows = [...decisions.values()].filter((d) => d.workspaceId === workspaceId);

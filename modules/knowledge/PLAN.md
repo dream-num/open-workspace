@@ -1,5 +1,7 @@
 # Content index acceptance
 
+Run `apps/api/src/knowledge-workday.test.ts` on both databases for mixed private candidates, sharing and immediate revocation. In the [enterprise workload](../../tests/perf/enterprise-load.md), check ordinary request latency, indexing backlog, a new message after recovery and an unauthorized reader separately. Recheck old failed deliveries explicitly after deployment. The queue change only affects future attempts.
+
 KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages. SRC-002a adds local Calendar events, Tasks, personal Contacts, published Sites and meeting transcripts. Mail and external calendars use live providers. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
 
 | Scenario | Held by |

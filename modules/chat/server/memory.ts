@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type {
-  ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredEmoji,
+  ChatRepository, ConversationDetails, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, ReceiptShare, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredEmoji,
   StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
@@ -27,6 +27,8 @@ interface Tables {
   reactions: Map<string, StoredReaction>;
   edits: Map<string, EditState>;
   reads: Map<string, ReadPosition>;
+  receipts: Map<string, ReceiptShare & { through: number }>;
+  receiptPreferences: Map<string, { enabled: boolean; revision: number }>;
   follows: Map<string, Follow>;
   notifications: Map<string, StoredNotification>;
   /** Organization, message and person: what marks the message as a mention for them is held back (MN1). */
@@ -85,7 +87,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 export function memoryChat(): ChatRepository {
   let tables: Tables = {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
-    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), emojis: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
+    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), emojis: new Map(), reactions: new Map(), reads: new Map(), receipts: new Map(), receiptPreferences: new Map(), follows: new Map(),
     notifications: new Map(), mentionHolds: new Set(), pauses: new Map(), streams: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
     todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(), spaceMeetings: new Map(),
@@ -180,6 +182,7 @@ export function memoryChat(): ChatRepository {
           for (const [k, entry] of t().inactive) if (entry.workspace === workspace && entry.conversation === conversation) t().inactive.delete(k);
         }
       },
+      resolutions: async (workspace, threads) => copy(threads.flatMap(thread => t().resolutions.get(key(workspace, thread)) ?? [])),
       resolution: async (workspace, thread) => copy(t().resolutions.get(key(workspace, thread))),
       async putResolution(entry) { t().resolutions.set(key(entry.workspace, entry.thread), copy(entry)); },
       faqs: async (workspace, conversation) => copy([...t().faqs.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
@@ -471,10 +474,10 @@ export function memoryChat(): ChatRepository {
       },
       members: async (workspace, conversation) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
         .sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1))),
-      activeMemberIds: async (workspace, conversation, inJoinOrder) => {
+      activeMemberIds: async (workspace, conversation, inJoinOrder, limit) => {
         const active = [...t().members.values()].filter(entry => entry.workspace === workspace && entry.conversation === conversation && entry.state === "active");
         if (inJoinOrder) active.sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1));
-        return active.map(entry => entry.user);
+        return active.slice(0, limit).map(entry => entry.user);
       },
       readerRoles: async (workspace, conversation, users) => {
         const roles = new Map<string, StoredMember["role"]>();
@@ -520,6 +523,16 @@ export function memoryChat(): ChatRepository {
       },
       async putEditState(workspace, id, state) {
         if (t().messages.has(key(workspace, id))) t().edits.set(key(workspace, id), copy(state));
+      },
+      async appendPlainMessage(entry, at) {
+        const { workspace, conversation, sender: user, thread } = entry;
+        const position = await repository.nextPosition(workspace);
+        await repository.putMessage({ ...entry, position });
+        const current = await repository.conversation(workspace, conversation);
+        if (current) await repository.putConversation({ ...current, lastPosition: position, lastActivityAt: Math.max(current.lastActivityAt, entry.sentAt), changedAt: at });
+        await repository.putRead({ workspace, conversation, position, user, thread, at });
+        await repository.readNotifications(workspace, user, conversation, thread, position, at);
+        return position;
       },
       async putMessage(entry) {
         const clash = messagesOf(entry.workspace).find((other) => other.eventId === entry.eventId && other.id !== entry.id);
@@ -580,8 +593,25 @@ export function memoryChat(): ChatRepository {
         }
         return { threads, unread, follows, resolutions };
       },
-      async unread(workspace, user, now) {
-        const active = [...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.state === "active");
+      async conversationDetails(workspace, user, ids, now, includeMembers = true) {
+        const result = new Map<string, ConversationDetails>();
+        for (const id of ids) {
+          const member = await repository.member(workspace, id, user);
+          if (member?.state !== "active") continue;
+          const page = await repository.timeline(workspace, id, { thread: "", from: readableFloor(member), order: "desc", limit: 3, now });
+          const detail: ConversationDetails = { members: includeMembers ? await repository.activeMemberIds(workspace, id, true) : [] };
+          const read = readEntryOf(workspace, user, id, "");
+          if (read) detail.read = copy(read);
+          const last = page.find(message => !message.notice);
+          if (last) detail.last = last;
+          result.set(id, detail);
+        }
+        return result;
+      },
+      async unread(workspace, user, now, ids) {
+        const wanted = ids && new Set(ids);
+        const active = [...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.state === "active"
+          && (!wanted || wanted.has(entry.conversation)));
         return active.map((member) => {
           const floor = readableFloor(member);
           const messages = messagesOf(workspace).filter((entry) => entry.conversation === member.conversation && entry.position >= floor
@@ -614,12 +644,45 @@ export function memoryChat(): ChatRepository {
         });
       },
       reads: async (workspace, user, conversation) => copy([...t().reads.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === conversation)),
-      async putRead(entry) {
+      async receiptPreference(workspace, user) {
+        return copy(t().receiptPreferences.get(key(workspace, user)) ?? { enabled: true, revision: 0 });
+      },
+      async setReceiptPreference(workspace, user, enabled) {
+        const before = await repository.receiptPreference(workspace, user);
+        if (before.enabled !== enabled) t().receiptPreferences.set(key(workspace, user), { enabled, revision: before.revision + 1 });
+      },
+      async sharedReads(workspace, conversation, thread, policy, from, through, after, limit) {
+        const result = [];
+        for (const [name, receipt] of t().receipts) {
+          const read = t().reads.get(name);
+          if (!read || read.workspace !== workspace || read.conversation !== conversation || read.thread !== thread || read.user <= after) continue;
+          const member = t().members.get(key(workspace, conversation, read.user));
+          if (!member || member.state !== "active" || member.addedAt !== receipt.joined || receipt.policy !== policy) continue;
+          const pref = await repository.receiptPreference(workspace, read.user);
+          if (receipt.revision !== -1 && (!pref.enabled || pref.revision !== receipt.revision)) continue;
+          const floor = Math.max(receipt.floor, readableFloor(member));
+          if (floor <= through && receipt.through >= from) result.push({ user: read.user, from: floor, through: receipt.through });
+        }
+        return result.sort((a, b) => a.user < b.user ? -1 : 1).slice(0, limit);
+      },
+      async putRead(entry, share) {
         const name = key(entry.workspace, entry.conversation, entry.user, entry.thread);
         const before = t().reads.get(name);
         if (before && before.position >= entry.position && !(before.markedUnread && entry.position >= before.position)) return false;
         const clean: ReadPosition = { workspace: entry.workspace, conversation: entry.conversation, user: entry.user, thread: entry.thread, position: entry.position, at: entry.at };
+        if (share) {
+          const previous = t().receipts.get(name);
+          const same = previous && previous.policy === share.policy && previous.revision === share.revision && previous.joined === share.joined;
+          const floor = same ? previous.floor : Math.max(share.floor, (before?.position ?? 0) + 1);
+          const through = same ? Math.max(previous.through, entry.position) : entry.position;
+          t().receipts.set(name, { ...share, floor, through });
+        }
         t().reads.set(name, copy(clean));
+        return true;
+      },
+      async acknowledgeRead(entry, share) {
+        if (!await repository.putRead(entry, share)) return false;
+        await repository.readNotifications(entry.workspace, entry.user, entry.conversation, entry.thread, entry.position, entry.at);
         return true;
       },
       async setRead(entry) {
@@ -739,6 +802,16 @@ export function memoryChat(): ChatRepository {
       async holdMentionMarks(workspace, _conversation, message, users) { for (const user of users) t().mentionHolds.add(key(workspace, message, user)); },
       async liftMentionMark(workspace, message, user) { return t().mentionHolds.delete(key(workspace, message, user)); },
       async mentionMarkHeld(workspace, message, user) { return t().mentionHolds.has(key(workspace, message, user)); },
+      async addNotifications(workspace, entries) {
+        const added = [];
+        for (const entry of entries) {
+          if (entry.workspace !== workspace) throw new Error("Notification workspace mismatch.");
+          if ((t().pauses.get(key(workspace, entry.user)) ?? 0) > entry.at) continue;
+          await repository.putNotification(entry);
+          added.push(entry);
+        }
+        return added;
+      },
       async putNotification(entry) { t().notifications.set(key(entry.workspace, entry.id), copy(entry)); },
       notification: async (workspace, id) => copy(t().notifications.get(key(workspace, id))),
       notifications: async (workspace, user, { before, limit }) => copy([...t().notifications.values()]
@@ -853,6 +926,8 @@ export function memoryChat(): ChatRepository {
         delete existing.searchText;
         existing.redactedAt = at;
       },
+      providerPreviews: async (workspace, events) => copy([...t().providerEvents.values()].filter(entry =>
+        entry.workspace === workspace && entry.redactedAt === undefined && events.get(entry.eventId) === entry.room)),
       providerEventsByIds: async (workspace, room, eventIds) => {
         if (!eventIds.length) return [];
         const rooms = new Set(typeof room === "string" ? [room] : room);

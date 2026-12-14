@@ -526,7 +526,8 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   const catalog = services.find(CAPABILITIES);
   // My agents lists a person's appointments and revokes one (AGH-005, AGP-041).
   const capabilities = catalog ? delegationCapabilities({ port, repository: store!, registry: catalog, placeName: keeper.placeName }) : [];
-  const stopListening = events?.listen((event) => void keeper.onEvent(event).catch(() => undefined));
+  const stopListening = events?.listen((event) => void keeper.onEvent(event).catch(() => undefined),
+    ["identity.*", "organization.member.departed", "organization.member.changed", delegationEvents.ended.type]);
   events?.subscribe({
     name: "identity.delegations", types: ["organization.member.changed", "organization.member.departed", "identity.agent.paused", "identity.serviceaccount.*", "identity.delegation.ended"],
     async handle(event) {
@@ -733,7 +734,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
     // before it, once it works there (ADP-003). Where that cannot be read, nobody is let in on the session.
     let signedOutAt: number | undefined;
     try {
-      signedOutAt = workspace ? await repository.signedOutAt(workspace, holder.user.id) : undefined;
+      if (workspace && workspace === holder.webAccess?.workspace) signedOutAt = holder.webAccess.signedOutAt;
+      else if (workspace) signedOutAt = await repository.signedOutAt(workspace, holder.user.id);
     } catch {
       return "unknown" as const;
     }
@@ -775,7 +777,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
     if (!request || foreign(request)) return undefined;
     const token = readCookie(request.headers.cookie, sessionCookie);
     const now = Date.now();
-    let holder = token ? await repository.session(sessionId(token), now) : undefined;
+    let holder = token ? await repository.session(sessionId(token), now, !installation) : undefined;
     // Select the same organization for expiry, sign-in requirements and this request's principal.
     // Installation admission below can change membership, so it always reads again after admission.
     const active = holder && !installation ? await memberships.of(holder.user.id) : undefined;
@@ -791,14 +793,16 @@ export function accounts(config: Config, repository: AccountsRepository, members
     if (installation && holder && !(await memberships.of(holder.user.id)).length) {
       await memberships.admit({ user: holder.user, emailVerified: false, administrator: await repository.isAdministrator(holder.user.id) }, Date.now());
     }
-    return holder && token ? { holder: { ...holder, token }, active } : undefined;
+    if (!holder || !token) return undefined;
+    const { webAccess, ...session } = holder;
+    return { holder: { ...session, token }, active, administrator: webAccess?.administrator };
   }
-  async function principalOf(holder: SessionHolder, active?: WorkspaceSummary[]) {
+  async function principalOf(holder: SessionHolder, active?: WorkspaceSummary[], administrator?: boolean) {
     const { user } = holder;
     const workspaces = active ?? await memberships.of(user.id);
     // The deployment's administrators administer it as well (ENV-05).
     const principal: Principal = {
-      user, kind: "person", scopes: await repository.isAdministrator(user.id) ? ["read", "write", "admin"] : ["read", "write"],
+      user, kind: "person", scopes: (administrator ?? await repository.isAdministrator(user.id)) ? ["read", "write", "admin"] : ["read", "write"],
     };
     const workspace = chosen(workspaces, holder.workspace);
     return { principal: workspace ? { ...principal, workspace } : principal, workspaces };
@@ -922,7 +926,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const found = await sessionOf(request);
       if (!found || found.owed) return undefined;
       const { holder } = found;
-      const { principal } = await principalOf(holder, found.active);
+      const { principal } = await principalOf(holder, found.active, found.administrator);
       // A set-up session makes the administrator and nothing else: the pipeline and every route hold it to that (FR1).
       if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE, sessionId: sessionId(holder.token) }, [principalTransport]: observed });
       if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
@@ -936,14 +940,14 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const found = await sessionOf(request);
       // Signed in, and the organization requires more: enforce encrypted transport before leaking owed-step state.
       if (found?.owed) {
-        const { principal } = await principalOf(found.holder, found.active);
+        const { principal } = await principalOf(found.holder, found.active, found.administrator);
         if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
         const owed = found.owed === "unknown" ? undefined : await selfKept?.owedView(found.holder, found.owed);
         return { principal: null, methods: methods(), ...(owed ? { owed } : {}) };
       }
       const holder = found?.holder;
       if (!holder) return { principal: null, methods: methods() };
-      const { principal, workspaces } = await principalOf(holder, found.active);
+      const { principal, workspaces } = await principalOf(holder, found.active, found.administrator);
       if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },

@@ -2,6 +2,10 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
+## RT1 Web session inputs
+
+Exercise admin removal and sign-out across fresh [session batches](../../platform/database/src/postgres/postgres.test.ts). Check session expiry, organization switching and forced sign-out through the [HTTP and MCP entry points](../../apps/api/src/session-control.test.ts) on both storage engines.
+
 ## BP18: Account and data protection policies
 
 Needs: K7, K8, EN1. Requirements and scenarios: [requirements-business-plus.md](../../docs/requirements-business-plus.md#account-and-data-protection-policies).

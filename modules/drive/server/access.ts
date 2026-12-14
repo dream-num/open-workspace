@@ -483,9 +483,17 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       try { await (whole ? guard : approved)(caller, id, use); return true; } catch (error) { if (isWorkspaceError(error) && error.code === "forbidden") return false; throw error; }
     },
     /** The catalog as the caller may see it. */
-    async visible(caller: Caller) {
-      const catalog = await repository.catalog(caller.workspace);
-      const situated = await placements(caller, catalog, repository, true);
+    async visible(caller: Caller, purpose?: "listing") {
+      const context = caller.context;
+      // A grant only selects candidates. Resolve placements, current grants,
+      // ancestor restrictions and personal marks again on the resulting set.
+      const shared = purpose === "listing" && repository.catalogForReader && authorization && context
+        && context.actor.kind === "person" && !context.actor.agent && context.actor.id === caller.user
+        ? await authorization.sharedWith(context, FILE) : undefined;
+      const catalog = shared && repository.catalogForReader
+        ? await repository.catalogForReader(caller.workspace, caller.user, shared)
+        : await repository.catalog(caller.workspace);
+      const situated = await placements(caller, catalog, repository, !shared);
       const reached = await reach(caller, catalog, situated);
       const marks = await personalMarks(caller, catalog);
       const byId = new Map(catalog.map((file) => [file.id, file]));

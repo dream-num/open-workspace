@@ -57,6 +57,10 @@ test("memberDisplay resolves active, suspended, departed, and erased members hon
 
   const shown = await departed.memberDisplay("default", ["ada", "sam", "grace", "eve", "missing"]);
   assert.equal(shown.size, 4);
+  const labels = await departed.memberLabels("default", ["ada", "sam", "grace", "eve", "missing", "ada"]);
+  assert.deepEqual([...labels.roles.keys()], ["ada"]);
+  assert.equal(labels.displays.get("ada")?.departmentPath, undefined);
+  for (const id of ["sam", "grace", "eve"]) assert.deepEqual(labels.displays.get(id), shown.get(id));
   assert.deepEqual(shown.get("ada"), {
     userId: "ada",
     name: "Ada Lovelace",
@@ -95,6 +99,10 @@ test("memberDisplay resolves active, suspended, departed, and erased members hon
   assert.equal(hidden.get("ada")?.picture, "https://cdn.example/ada.png");
   assert.equal(hidden.get("grace")?.picture, undefined);
   assert.equal(hidden.get("eve")?.picture, undefined);
+  const masked = await departed.memberLabels("default", ["ada", "grace", "eve"]);
+  assert.equal(masked.displays.get("ada")?.picture, "https://cdn.example/ada.png");
+  assert.equal(masked.displays.get("grace")?.picture, undefined);
+  assert.equal(masked.displays.get("eve")?.picture, undefined);
 
   // Directory agent entries include face, ofPicture, and ofState for active, departed, and erased owners.
   const directory = peopleDirectory(repository, {

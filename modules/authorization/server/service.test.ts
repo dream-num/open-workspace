@@ -36,6 +36,31 @@ function setup(policy: Partial<AccessPolicy> = {}, placement = (id: string, _con
   });
   return authorization;
 }
+test("file checks and lists read the same current inputs including parents and re-evaluate membership", async () => {
+  const store = memoryAccess();
+  let member = true;
+  const pages: string[][] = [];
+  const authorization = setup({}, undefined, {
+    repository: {
+      ...store,
+      async readerRules(workspace, type, ids) {
+        pages.push(ids);
+        return { grants: await store.grants(workspace, type, ids), settings: await store.settings(workspace, type, ids) };
+      },
+    },
+    groupsOf: async (_workspace, id) => member && id === "bob" ? ["finance"] : [],
+  });
+  const subject = { kind: "group" as const, id: "finance" };
+  await store.putGrant("acme", { type: "drive.file", resource: "plans", subject, role: "viewer", grantedAt: 1, grantedBy: "ada" });
+  const list = await authorization.readableAmong!(as("bob"), "drive.file", ["budget", "notes", "budget"]);
+  assert.deepEqual([...list!.readable], ["budget"]);
+  assert.deepEqual(pages, [["budget", "notes", "plans"]]);
+  assert.equal((await authorization.check(as("bob"), file("budget"), "read")).role, "viewer");
+  assert.equal((await refused(authorization.check(as("grace"), file("budget"), "read"))).code, "not_found");
+  member = false;
+  assert.equal((await refused(authorization.check(as("bob"), file("budget"), "read"))).code, "not_found");
+});
+
 test("live checks share grants and settings, with an independent current decision for each principal", async () => {
   const repository = memoryAccess();
   let grants = 0;
@@ -61,7 +86,19 @@ test("live checks share grants and settings, with an independent current decisio
   visible.delete("bob");
   assert.deepEqual(await Promise.all(authorization.readChecks!(room, readers)!), [true, false, false, false]);
   assert.deepEqual([grants, settings], [2, 2]);
+  assert.deepEqual(await authorization.readBatch!(room, readers), [true, false, false, false]);
+  assert.deepEqual([grants, settings], [3, 3]);
   assert.equal(authorization.readChecks!(file("notes"), readers), undefined);
+  const agent = { ...as("ada"), actor: { ...as("ada").actor, agent: { id: "bot", name: "Helper" } } };
+  await assert.rejects(authorization.readChecks!(room, [agent])![0]);
+  authorization.register({
+    type: "test.restricted",
+    async resolve() { return new Map(); },
+    async resolveReaders(_workspace, _id, contexts) {
+      return new Map(contexts.map(context => [context, { ...placement(context), restrictions: { denyAll: true } }]));
+    },
+  });
+  assert.deepEqual(await Promise.all(authorization.readChecks!({ ...room, type: "test.restricted" }, [as("ada")])!), [false]);
 });
 
 const refused = async (work: Promise<unknown>) => {
@@ -171,6 +208,31 @@ test("ordinary reads resolve the current memberships referenced by the file and 
   joined = false;
   assert.equal((await refused(authorization.check(as("bob"), resource, "read"))).code, "not_found");
   assert.deepEqual(consulted, ["chat", "chat"]);
+});
+
+test("a scoped check keeps grant, setting and subject queries on one sequential path", async () => {
+  const store = memoryAccess();
+  const calls: string[] = [];
+  let busy = false;
+  async function query<T>(name: string, read: () => Promise<T>) {
+    assert.equal(busy, false, name);
+    busy = true;
+    calls.push(name);
+    try { return await read(); }
+    finally { busy = false; }
+  }
+  const authorization = setup({}, undefined, {
+    repository: {
+      ...store,
+      withTransactionReads: work => work(),
+      readerRules: async () => assert.fail("A joined check cannot use the shared batch."),
+      grants: (...args) => query("grants", () => store.grants(...args)),
+      settings: (...args) => query("settings", () => store.settings(...args)),
+    },
+    groupsOf: () => query("groups", async () => []),
+  });
+  await authorization.withTransactionReads!(() => authorization.check(as("ada"), file("budget"), "read"));
+  assert.deepEqual(calls, ["grants", "settings", "groups"]);
 });
 
 test("a scoped authorization check requires the group lookup to succeed", async () => {

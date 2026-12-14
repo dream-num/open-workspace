@@ -6,6 +6,10 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 `contracts/` (models, service interface, capability and event definitions), `server/`, `client/`. The server side holds the sign-in providers and the token service.
 
+## Web session inputs (RT1)
+
+On a web lookup PostgreSQL can return deployment administrator status and an organization sign-out time alongside the current session. Bind the time to the session's named organization, or to the default organization when none was selected. Use it only when the membership service selects exactly that organization. Otherwise read the actual organization's sign-out time. Keep lifetime, outstanding sign-in requirements, installation admission and token checks in the service. Discard the inputs after this lookup. See [0112](../../docs/decisions/0112-authorization-revisions.md) for ADP-001 and ADP-003.
+
 ## Contracts
 
 A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.

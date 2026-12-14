@@ -252,21 +252,39 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       }
       return map;
     };
-    const grants = repository.grants(workspace, type, ids);
-    const facts = Promise.all([
-      grants, repository.settings(workspace, type, ids), options.policy(workspace),
-      defaultIds.length ? repository.grants(workspace, removedDefaults(type), defaultIds) : [],
-    ]).then(([rows, settings, policy, removed]) => ({
-      grants: byResource(rows), settings: byResource(settings), policy, removed: byResource(removed), type,
+    // Ordinary checks, lists and live deliveries all need the same resource
+    // inputs. A transaction must still see its own writes through the joined store.
+    const joined = transactionReads.getStore();
+    const rules = ids.length > 0 && !joined ? repository.readerRules?.(workspace, type, ids) : undefined;
+    const grants = rules ? rules.then(value => value.grants) : repository.grants(workspace, type, ids);
+    const removed = () => defaultIds.length ? repository.grants(workspace, removedDefaults(type), defaultIds) : [];
+    async function inputs() {
+      // Only one query can run at a time on the transaction's client.
+      if (joined) {
+        const rows = await grants;
+        const settings = await repository.settings(workspace, type, ids);
+        const policy = await options.policy(workspace);
+        return [rows, settings, policy, await removed()] as const;
+      }
+      const settings = rules ? rules.then(value => value.settings) : repository.settings(workspace, type, ids);
+      return Promise.all([grants, settings, options.policy(workspace), removed()]);
+    }
+    const facts = inputs().then(([rows, settings, policy, removed]) => ({
+      grants: byResource(rows),
+      settings: byResource(settings), policy, removed: byResource(removed), type,
     }));
-    return { grants, facts, type };
+    let kinds: Promise<Set<Subject["kind"]>> | undefined;
+    const subjectKinds = () => kinds ??= grants.then(rows => new Set(rows.map(row => row.subject.kind)));
+    return { facts, subjectKinds, type };
   }
 
   async function forReader(context: ExecutionContext, lookup: ReturnType<typeof resourceFacts>, matchGrantedSubjects: boolean) {
-    const memberships = matchGrantedSubjects
-      ? lookup.grants.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
+    const memberships = () => matchGrantedSubjects
+      ? lookup.subjectKinds().then(kinds => subjectsWithCeilings(context, kinds))
       : subjectsWithCeilings(context);
-    const [facts, { subjects, ceilings }, agent] = await Promise.all([lookup.facts, memberships, agentLine(context, lookup.type)]);
+    const [facts, { subjects, ceilings }, agent] = transactionReads.getStore()
+      ? [await lookup.facts, await memberships(), await agentLine(context, lookup.type)] as const
+      : await Promise.all([lookup.facts, memberships(), agentLine(context, lookup.type)]);
     return { ...facts, subjects, subjectKeys: new Set(subjects.map(subjectKey)), ceilings, agent };
   }
 
@@ -354,10 +372,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     };
   }
 
-  function decide(context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
+  function decideActions<A extends Action>(requested: readonly A[], context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
     const { role, owner, sources } = resolved ?? roleOf(context, id, placement, data);
-    const answers = {} as AccessExplanation["actions"];
-    for (const action of actions) {
+    const answers = {} as Pick<AccessExplanation["actions"], A>;
+    for (const action of requested) {
       if (!role) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "viewer" } }; continue; }
       // Policy restrictions (such as BP30 sensitivity label noExternalSharing / noDownload) are hard ceilings evaluated
       // BEFORE any positive container/boundary action override so a shared drive can never defeat a label rule.
@@ -383,12 +401,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     // An agent has its person's answers, cut to what its rules leave it (decision 0042): never more.
     const { agent } = data;
     if (role && agent && agent.access !== "change") {
-      for (const action of actions) {
+      for (const action of requested) {
         if (!answers[action].allowed || (agent.access === "read" && readingActions.has(action))) continue;
         answers[action] = { allowed: false, limitedBy: { kind: "agent", ...(agent.rule ? { rule: agent.rule } : {}), ...(agent.level ? { level: agent.level } : {}) } };
       }
     }
     return { role, owner, sources, answers };
+  }
+
+  function decide(context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
+    return decideActions(actions, context, id, placement, data, resolved);
   }
 
   /** The setting in effect, once the value asked for was found to be one it may take there. */
@@ -791,6 +813,40 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     },
   };
 
+  function readBatch(resource: ResourceRef, readers: ExecutionContext[]) {
+    const found = resolvers.get(resource.type);
+    if (!found?.resolveReaders || transactionReads.getStore() || !readers.length) return undefined;
+    const { workspace, type, id } = resource;
+    const local = readers.filter(context => context.workspace === workspace);
+    return found.resolveReaders(workspace, id, local).then(async placements => {
+      const lookup = resourceFacts(workspace, type, [id], [...new Set(placements.values())]);
+      // Without grants or creator defaults, no subject can contribute to roleOf. Avoid constructing
+      // promises, maps and subject keys per socket. The placement and decision remain per reader.
+      const facts = await lookup.facts;
+      const ungranted: Loaded | undefined = facts.grants.size ? undefined : {
+        ...facts, subjects: [], subjectKeys: new Set(), ceilings: new Map(), agent: undefined,
+      };
+      // Synchronous decisions need no per-socket promise chain. A slow agent
+      // or subject lookup still settles independently of all the others.
+      return readers.map(context => {
+        const placement = placements.get(context);
+        if (context.workspace !== workspace || !placement || placement.boundary?.hidden) return false;
+        const decide = (data: Loaded) => {
+          const resolved = data === ungranted && placement.boundary
+            ? { role: placement.boundary.role, owner: false, sources: [] }
+            : undefined;
+          const decision = decideActions(["read"], context, id, placement, data, resolved);
+          return Boolean(decision.role && decision.answers.read.allowed);
+        };
+        if (!ungranted || context.actor.agent || placement.boundary?.creatorsManage) {
+          return forReader(context, lookup, true).then(decide);
+        }
+        try { return decide(ungranted); }
+        catch (error) { return Promise.reject<boolean>(error); }
+      });
+    });
+  }
+
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
     withGrantChanges: readInTransaction && (work => repository.atomically(store =>
@@ -877,25 +933,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       for (const [id, placement] of placements) if (decide(context, id, placement, data).answers.read.allowed) readable.add(id);
       return { placements, readable };
     },
+    readBatch,
     readChecks(resource, readers) {
-      const found = resolvers.get(resource.type);
-      if (!found?.resolveReaders || transactionReads.getStore() || !readers.length) return undefined;
-      const { workspace, type, id } = resource;
-      const local = readers.filter(context => context.workspace === workspace);
-      const shared = found.resolveReaders(workspace, id, local).then(async placements => {
-        const lookup = resourceFacts(workspace, type, [id], [...placements.values()]);
-        // Settle shared reads even when every placement is hidden.
-        await lookup.facts;
-        return { placements, lookup };
-      });
-      return readers.map(async context => {
-        const { placements, lookup } = await shared;
-        const placement = placements.get(context);
-        if (context.workspace !== workspace || !placement || placement.boundary?.hidden) return false;
-        const data = await forReader(context, lookup, true);
-        const decision = decide(context, id, placement, data);
-        return Boolean(decision.role && decision.answers.read.allowed);
-      });
+      const batch = readBatch(resource, readers);
+      if (batch) return readers.map((_, index) => batch.then(results => results[index]));
     },
     async check(context, resource, action) {
       const { decision, data, placement } = await one(context, resource, action === "read" && !transactionReads.getStore());

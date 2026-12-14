@@ -53,6 +53,7 @@ export interface HistoryGrant { mode: HistoryMode; count?: number }
 export const CONVERSATION = "chat.conversation";
 /** A message as a source of the content index, found by its id (KG1); what may read it is its conversation's matter. */
 export const MESSAGE = "chat.message";
+export const MESSAGE_CREATED = "chat.message.created";
 /** A person's own part of Chat: their read positions, notifications and preferences, which only they read (CHAT-081). */
 export const INBOX = "chat.inbox";
 /** The subject kind of a grant to a conversation, so that access follows its membership (decision 0026). */
@@ -949,6 +950,8 @@ export interface ConversationView {
   historyEnabled: boolean;
   /** Whether the organization locked conversation history so individual conversations cannot toggle it (CHT-BP-001). */
   historyLocked: boolean;
+  /** Whether the organization allows sharing receipts here (CHAT-174). */
+  receiptsAvailable?: boolean;
   /** Effective organization policy for taking back messages (CHAT-112 to CHAT-114). */
   takeBack?: TakeBackPolicy;
   /** Independent edit and delete windows governing authors' own ordinary messages (CHAT-156). */
@@ -1117,6 +1120,7 @@ export function validateEphemeralTimers(
 
 /** Organization Chat policy state returned by `chat.policy.get` and `chat.policy.update`. */
 export interface ChatPolicyView {
+  readReceipts: "personal" | "on" | "off";
   historyDefault: HistoryDefault;
   historyDefaultLocked: boolean;
   /** Who may change per-conversation history when not locked (CHAT-157). */
@@ -1278,7 +1282,7 @@ export function chatPlace(route: string): ChatPlace {
 const conversationEvent = (type: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): EventDefinition =>
   ({ type, version: 1, description, resource: CONVERSATION, data: { type: "object", required, properties, additionalProperties: false } });
 const inboxEvent = (type: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): EventDefinition =>
-  ({ type, version: 1, description, resource: INBOX, data: { type: "object", required, properties, additionalProperties: false } });
+  ({ type, version: 1, description, resource: INBOX, liveRecipient: "subject", data: { type: "object", required, properties, additionalProperties: false } });
 const id = (description: string) => ({ type: "string", description });
 const conversation = id("The conversation, as chat.conversation.list gives it.");
 const message = id("The message, as chat.message.list gives it.");
@@ -1307,7 +1311,7 @@ export const chatEvents: EventDefinition[] = [
   conversationEvent("chat.member.removed", "Someone left a conversation, was removed from it, or lost it with their membership of the organization.",
     { conversation, user: id("Who is no longer a member."), reason: { type: "string", enum: ["left", "removed", "membership", "guests_off"] } }),
   conversationEvent("chat.member.changed", "A member's role in a space changed.", { conversation, user: id("Whose role changed."), role: { type: "string", enum: ["member", "manager"] } }),
-  conversationEvent("chat.message.created", "A message was posted, in the main timeline or as a reply in a thread. Read its text with chat.message.get.",
+  conversationEvent(MESSAGE_CREATED, "A message was posted, in the main timeline or as a reply in a thread. Read its text with chat.message.get.",
     { conversation, message, thread, sender: id("Who wrote it.") }),
   conversationEvent("chat.message.edited", "A message's text was changed by its author.", { conversation, message, thread }),
   conversationEvent("chat.message.removed", "A message was removed, recalled or expired by its author, a manager, an administrator, the retention policy or its expiry timer.",

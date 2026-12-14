@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { isAgentFace } from "@open-workspace/core/agent-face";
-import { CONVERSATION, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, hasLinks, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
+import { CONVERSATION, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, hasLinks, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
 import { classifyMessageContent, type FileClassificationMeta } from "./classification.ts";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
-import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import type { ChatRepository, PostSnapshot, PreparedPost, StoredConversation, StoredMember, StoredMessage, StoredNotification } from "./repository.ts";
 import { admitsGuests, notificationReason } from "./rules.ts";
+
+export const MAX_LIVE_MEMBERS = 500;
+
+export async function liveMembers(store: Pick<ChatRepository, "activeMemberIds">, workspace: string, conversation: string) {
+  const ids = await store.activeMemberIds(workspace, conversation, false, MAX_LIVE_MEMBERS + 1);
+  return ids.length <= MAX_LIVE_MEMBERS ? ids : undefined;
+}
 
 /*
  * What the provider tells of a room becomes the workspace's: the index of messages, reactions and removals, who
@@ -19,6 +26,8 @@ import { admitsGuests, notificationReason } from "./rules.ts";
  */
 
 export interface ProjectionDeps {
+  /** Plain posts only. All inputs come from a locked snapshot. No publication before the position is allocated. */
+  stage?: { snapshot: PostSnapshot; accept(post: PreparedPost): void };
   events?: Events;
   /** Whether a person of the organization is still in it, with their role: someone who left is told nothing. Read before the transaction (rolesBefore). */
   roles(workspace: string, users: string[]): Promise<Map<string, string>>;
@@ -68,7 +77,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     if (event.message.id.startsWith("daily-report-") && !isAgentFace(event.message.app?.personalFace)) return;
     if (event.message.id.startsWith("announcement-") && event.message.app?.organizationAgent !== true) return;
     if (event.message.id.startsWith("bridge-") && !(event.message.app?.platform && /^rule:[a-f0-9]{64}$/.test(event.message.app.connector))) return;
-    if (await store.hasMessage(workspace, event.message.id, event.eventId)) return undefined;
+    if (!deps.stage && await store.hasMessage(workspace, event.message.id, event.eventId)) return undefined;
     const root = event.message.root ? await store.messageByEvent(workspace, event.message.root) : undefined;
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
     const app = event.message.app;
@@ -93,10 +102,20 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     // A message confirmed for some members is told to those alone: anyone added while it was on its way was not
     // approved, and is given the conversation from after it (below).
     const audience = event.message.audience ? new Set(event.message.audience) : undefined;
-    const members = (await store.projectionMembers(workspace, conversation.id, selected)).filter((member) => !audience || audience.has(member.user));
+    const projected = deps.stage?.snapshot.members ?? await store.projectionMembers(workspace, conversation.id, selected);
+    const members = audience ? projected.filter(member => audience.has(member.user)) : projected;
     // Resolve before any write or event. A concurrently expanded audience can require a fresh organization role snapshot.
     const roles = await deps.roles(workspace, members.map(member => member.user));
-    const position = await store.nextPosition(workspace);
+    // Probe one extra member before locking the counter. A partial list must never
+    // exclude a reader, even when the notification projection selected only a few.
+    let liveCandidates: string[] | undefined;
+    if (deps.events) {
+      if (selected) {
+        liveCandidates = deps.stage ? deps.stage.snapshot.candidates : await liveMembers(store, workspace, conversation.id);
+      } else if (projected.length <= MAX_LIVE_MEMBERS) {
+        liveCandidates = projected.map(member => member.user);
+      }
+    }
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
     const mentions = mentioned.filter((user) => memberIds.has(user));
@@ -109,8 +128,8 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ? event.at + conversation.ephemeralConfig.unreadSeconds * 1000
       : undefined;
     const expiresAt = ephemeralUnreadExpiresAt ?? (historyOff ? event.at + expiryHours * 3_600_000 : undefined);
-    const message: StoredMessage = {
-      workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
+    const draft: Omit<StoredMessage, "position"> = {
+      workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, thread, sender, sentAt: event.at,
       historyEnabled: isEphemeral ? false : !historyOff,
       ...(ephemeralUnreadExpiresAt !== undefined ? { unreadExpiresAt: ephemeralUnreadExpiresAt } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -130,10 +149,75 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ...(event.message.clip ? { clip: event.message.clip } : {}),
       ...(!isEphemeral && event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
-    await store.putMessage(message);
-    await store.putConversation({
-      ...conversation, ...(thread ? {} : { lastPosition: position }), lastActivityAt: Math.max(conversation.lastActivityAt, event.at), changedAt: deps.now(),
+    const plain = ["space", "group", "direct"].includes(conversation.kind) && sender && !app && !thread && !audience
+      && !mentions.length && !draft.everyone && !draft.files.length;
+    // Where the organization holds mentions, what marks the message as a mention for a member it names waits for the
+    // delay (MN1; the owner, 2026-12-10): for every such member it reaches, whatever they chose to be told of.
+    const reaches = (user: string) => (Boolean(app) || user !== sender) && roles.has(user) && (roles.get(user) !== "guest" || admitsGuests(conversation));
+    const marksHeld = new Set((deps.mentionDelaySeconds ?? 0) > 0
+      ? members.map((member) => member.user).filter((user) => (mentions.includes(user) || draft.everyone) && reaches(user)) : []);
+    async function alertCandidates() {
+      // Who is told (CHAT-032), checked against who belongs now (CHAT-034).
+      const notifications: Omit<StoredNotification, "position">[] = [];
+      for (const member of members) {
+        if ((!app && member.user === sender) || !roles.has(member.user)) continue;
+        if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;
+        const told = { kind: conversation.kind, notify: member.notify, muted: member.muted, reply: Boolean(thread), following: follows.some((follow) => follow.user === member.user && follow.following) };
+        const named = mentions.includes(member.user) || draft.everyone;
+        const held = marksHeld.has(member.user);
+        // The message is delivered at once; only the mention's own alert waits for the organization's delay (MN1; the
+        // owner, 2026-12-10). The message is told of now by the conversation's own rules as if nobody were named, with the
+        // follows as they were before it, so whoever hears of mentions only hears nothing until the delay ends.
+        const reason = notificationReason({ ...told, mentioned: named && !held });
+        if (held) {
+          // What marks it as a mention for this person is held back, and its alert asked of the notifications module, for
+          // every member it names whatever they chose. The event reaches every member of the conversation and their
+          // programs, so it says nothing of what this one chose: whether the alert tells them anything is asked of Chat
+          // on the server when the delay ends (`alertTells`, MENTION_ALERTS). One who muted the conversation, chose to be
+          // told of nothing there or paused notifications then gets the marks alone, and an Undo drops it like any other.
+          await store.holdMentionMarks(workspace, conversation.id, draft.id, [member.user], deps.now());
+          await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: draft.id, person: member.user }, conversation.id);
+        }
+        if (!reason) continue;
+        const at = deps.now();
+        if ((member.conversationPausedUntil ?? 0) > at) continue;
+        notifications.push({ workspace, id: randomUUID(), user: member.user, conversation: conversation.id, thread, message: draft.id, reason, at });
+      }
+      return notifications;
+    }
+    const created = {
+      type: MESSAGE_CREATED, subject: conversation.id, liveCandidates,
+      data: { conversation: conversation.id, message: draft.id, thread: thread || null, sender },
+    };
+    const notification = ({ id, reason, user }: Omit<StoredNotification, "position">) => ({
+      subject: user, data: { notification: id, conversation: conversation.id, thread: thread || null, message: draft.id, reason },
     });
+    if (deps.stage) {
+      if (!plain || event.message.mentions.length || event.message.root || draft.thread) throw new Error("Expected a plain post.");
+      const alerts = await alertCandidates();
+      if (alerts.length > 100) return;
+      deps.stage.accept({
+        entry: draft, at: deps.now(), alerts,
+        publications: added => [
+          { context, ...created },
+          ...added.map(alert => ({ context, type: "chat.notification.created", ...notification(alert) })),
+        ],
+      });
+      return;
+    }
+    // Plain posts have no held marks. Prepare alerts before touching the shared
+    // counter, then apply the same pause filter inside the message statement.
+    const combined = plain && store.appendWithNotifications && members.length > 0 && members.length <= 100
+      ? await store.appendWithNotifications(draft, deps.now(), await alertCandidates())
+      : undefined;
+    const position = combined?.position ?? (plain ? await store.appendPlainMessage(draft, deps.now()) : await store.nextPosition(workspace));
+    const message = { ...draft, position };
+    if (!plain) {
+      await store.putMessage(message);
+      await store.putConversation({
+        ...conversation, ...(thread ? {} : { lastPosition: position }), lastActivityAt: Math.max(conversation.lastActivityAt, event.at), changedAt: deps.now(),
+      });
+    }
     if (audience) {
       // Someone added between the approval and this message, given none of the earlier history, would read it: they
       // are given what follows it instead, as if added just after it (AGP-031, issue #479). Whoever was added with
@@ -144,15 +228,10 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       }
     }
     // Whoever writes has read up to what they wrote (Google Chat marks a conversation read when you send).
-    if (sender && !app) {
+    if (!plain && sender && !app) {
       await store.putRead({ workspace, conversation: conversation.id, user: sender, thread, position, at: deps.now() });
       await store.readNotifications(workspace, sender, conversation.id, thread, position, deps.now());
     }
-    // Where the organization holds mentions, what marks the message as a mention for a member it names waits for the
-    // delay (MN1; the owner, 2026-12-10): for every such member it reaches, whatever they chose to be told of.
-    const reaches = (user: string) => (Boolean(app) || user !== sender) && roles.has(user) && (roles.get(user) !== "guest" || admitsGuests(conversation));
-    const marksHeld = new Set((deps.mentionDelaySeconds ?? 0) > 0
-      ? members.map((member) => member.user).filter((user) => (mentions.includes(user) || message.everyone) && reaches(user)) : []);
     // Following (CHAT-022): the root's author, whoever replies and whoever is mentioned in a thread follow it, unless
     // they chose not to. Following because one was mentioned is part of the mention: where its marks are held, the
     // follow waits with them (`raiseMentionAlert`), and an Undo leaves it unmade.
@@ -168,31 +247,18 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         }
       }
     }
-    await publish("chat.message.created", { conversation: conversation.id, message: message.id, thread: thread || null, sender }, conversation.id);
-    // Who is told (CHAT-032), checked against who belongs now (CHAT-034).
-    for (const member of members) {
-      if ((!app && member.user === sender) || !roles.has(member.user)) continue;
-      if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;
-      const told = { kind: conversation.kind, notify: member.notify, muted: member.muted, reply: Boolean(thread), following: follows.some((follow) => follow.user === member.user && follow.following) };
-      const named = mentions.includes(member.user) || message.everyone;
-      const held = marksHeld.has(member.user);
-      // The message is delivered at once; only the mention's own alert waits for the organization's delay (MN1; the
-      // owner, 2026-12-10). The message is told of now by the conversation's own rules as if nobody were named, with the
-      // follows as they were before it, so whoever hears of mentions only hears nothing until the delay ends.
-      const reason = notificationReason({ ...told, mentioned: named && !held });
-      if (held) {
-        // What marks it as a mention for this person is held back, and its alert asked of the notifications module, for
-        // every member it names whatever they chose. The event reaches every member of the conversation and their
-        // programs, so it says nothing of what this one chose: whether the alert tells them anything is asked of Chat
-        // on the server when the delay ends (`alertTells`, MENTION_ALERTS). One who muted the conversation, chose to be
-        // told of nothing there or paused notifications then gets the marks alone, and an Undo drops it like any other.
-        await store.holdMentionMarks(workspace, conversation.id, message.id, [member.user], deps.now());
-        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user }, conversation.id);
-      }
-      if (!reason || (member.conversationPausedUntil ?? 0) > deps.now() || ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
-      const id = randomUUID();
-      await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
-      await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
+    // Plain posts cannot produce a held mention between the message and its notifications.
+    // Insert them together to shorten the time other nodes wait for the counter row.
+    const together = plain && deps.events?.publishTogether;
+    if (deps.events && !together) {
+      await deps.events.publish(context, created.type, created.data, { subject: created.subject, liveCandidates });
+    }
+    const added = combined?.added ?? await store.addNotifications(workspace, (await alertCandidates()).map(alert => ({ ...alert, position })));
+    if (deps.events && (added.length || together)) {
+      const entries = added.map(notification);
+      if (together) await together(context, [created, ...entries.map(entry => ({ ...entry, type: "chat.notification.created" }))]);
+      else if (deps.events.publishBatch && added.length > 1) await deps.events.publishBatch(context, "chat.notification.created", entries);
+      else for (const entry of entries) await publish("chat.notification.created", entry.data, entry.subject);
     }
     if (!app && !namesAgent(context) && sender && event.message.picked && conversation.kind !== "ephemeral") {
       const seen = new Set<string>();

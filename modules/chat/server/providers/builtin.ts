@@ -4,7 +4,7 @@ import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { SearchReplicas } from "@open-workspace/server-core/search-replicas";
 import { replicaCandidates } from "../search-replica.ts";
 import type { ChatProvider, ProviderEvent, ProviderMessage, ProviderState } from "../provider.ts";
-import type { ChatRepository, StoredProviderEvent } from "../repository.ts";
+import { scopedWrite, type ChatRepository, type StoredProviderEvent } from "../repository.ts";
 
 /*
  * Built-in stateless Chat provider: keeps message bodies, edits, reactions, redactions and voice transcripts in the
@@ -163,10 +163,12 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
       const searchText = stored.voice || room.startsWith(`${BUILTIN_ROOM_PREFIX}eph:`)
         ? undefined : searchTextOf(stored.text, stored.linkPreview?.title);
       const eventId = `$ow_${randomUUID()}`;
-      const row = await repository.atomically(workspace, store => store.appendProviderMessage({
+      const entry = {
         workspace, room, eventId, txKey, sender: stored.app ? stored.app.connector : sender,
         at: now(), payload: { message: stored }, ...(searchText ? { searchText } : {}),
-      }));
+      };
+      const row = repository.orderedProviderMessage ? await repository.orderedProviderMessage(entry)
+        : await scopedWrite(repository, workspace, { kind: "stream", transaction: txKey }, store => store.appendProviderMessage(entry));
       const written = toProviderEvent(row);
       if (written?.type !== "message" || written.room !== room) {
         throw new WorkspaceError("conflict", "The sent message is no longer available.");
@@ -354,6 +356,14 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
       });
       if (changed) notify(workspace);
     },
+    async readPreviews(workspace, events) {
+      const found = new Map<string, ProviderEvent>();
+      for (const row of await repository.providerPreviews(workspace, events)) {
+        const event = toProviderEvent(row);
+        if (event) found.set(row.eventId, event);
+      }
+      return found;
+    },
     async read(workspace, room, eventIds) {
       const found = new Map<string, ProviderEvent>();
       const unique = [...new Set(eventIds)];
@@ -418,7 +428,7 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
         const event = toProviderEvent(row);
         if (event) events.push(event);
       }
-      return { events, next: `${BUILTIN_SYNC_PREFIX}${rows[rows.length - 1].seq}` };
+      return { events, next: `${BUILTIN_SYNC_PREFIX}${rows[rows.length - 1].seq}`, localEcho: true };
     },
     async close() {
       for (const pending of waiters.values()) for (const wake of pending) wake();

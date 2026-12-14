@@ -192,7 +192,7 @@ export const todos: ServerModule = {
         },
       } : {}),
     });
-    if (registry) services.find(PASSAGE_SOURCES)?.register(TODO, todoKnowledge(registry, services.get(TODO_REPOSITORY), service.readableTodo,
+    if (registry) services.find(PASSAGE_SOURCES)?.register(TODO, todoKnowledge(registry, services.get(TODO_REPOSITORY), service,
       workspace => server.isOn(workspace, { fresh: true }), services.find(AUTHORIZATION)));
     if (tasks) {
       tasks.defineQueue({ name: "todos.reminders", concurrency: 4, timeoutMs: 30_000, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2 });

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import { project, systemContext } from "./projection.ts";
 import type { ProviderMessage } from "./provider.ts";
+import { scopedWrite } from "./repository.ts";
 import type { ChatRepository, StoredConversation, StoredFaq, StoredMember, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 
 /*
@@ -42,6 +43,46 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.addEmoji("other", item), true);
     assert.equal((await store.reviewEmoji("other", item.id, "reject"))?.blob, item.blob);
     assert.equal(await store.addEmoji("other", { ...item, id: "new" }), true);
+  });
+
+  test(`${name}: a plain post advances activity and read state and a preview respects the reader's floor`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putConversation(conversation("c2"));
+    await store.putMember(member("c1", "ada"));
+    await store.putMember(member("c1", "grace", { addedAt: 2 }));
+    await store.putMember(member("c2", "grace"));
+    assert.equal((await store.activeMemberIds("default", "c1", false, 1)).length, 1);
+    assert.deepEqual(await store.activeMemberIds("default", "c1", true, 3), ["ada", "grace"]);
+    const batch = ["ada", ...Array.from({ length: 1024 }, (_, i) => "missing-" + i), "grace", "ada"];
+    assert.deepEqual([...(await store.readerRoles("default", "c1", batch))].sort(), [["ada", "member"], ["grace", "member"]]);
+    assert.deepEqual([...(await store.readerRoles("default", "c2", []))], []);
+    const [first, second, other] = await Promise.all([
+      store.readerRoles("default", "c1", ["ada", "ada"]),
+      store.readerRoles("default", "c2", ["ada", "grace"]),
+      store.readerRoles("default", "c1", ["grace"]),
+    ]);
+    assert.deepEqual([...first], [["ada", "member"]]);
+    assert.deepEqual([...second], [["grace", "member"]]);
+    assert.deepEqual([...other], [["grace", "member"]]);
+    await store.atomically("default", async writer => {
+      for (let i = 1; i <= 3; i++) assert.equal(await writer.nextPosition("default"), i);
+      const { position, ...draft } = message("post", 4);
+      assert.equal(await writer.appendPlainMessage(draft, 41), position);
+    });
+    assert.equal((await store.conversation("default", "c1"))?.lastPosition, 4);
+    assert.equal((await store.conversation("default", "c1"))?.lastActivityAt, 40);
+    assert.equal((await store.reads("default", "ada", "c1"))[0]?.position, 4);
+    const visible = await store.conversationDetails("default", "grace", ["c1"], 50);
+    assert.deepEqual(visible.get("c1")?.members, ["ada", "grace"]);
+    assert.equal(visible.get("c1")?.last?.id, "post");
+    assert.deepEqual(await store.unread("default", "grace", 50, ["c1"]), [{ conversation: "c1", unread: 1, threadUnread: 0, mentions: 0 }]);
+    await store.putMember(member("c1", "grace", { clearedBeforePosition: 4 }));
+    await store.putMessage(message("expired", 5, { expiresAt: 50 }));
+    const hidden = await store.conversationDetails("default", "grace", ["c1"], 50, false);
+    assert.equal(hidden.get("c1")?.last, undefined);
+    assert.deepEqual(hidden.get("c1")?.members, []);
+    assert.deepEqual(await store.unread("default", "grace", 50, []), []);
   });
 
   test(`${name}: a space keeps its agent, found by its appointment and its appointer, and what it is given stays when the appointment ends`, async () => {
@@ -345,7 +386,13 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMember(member("deleted", "grace"));
     assert.deepEqual(await store.activeConversationMemberships("default", "grace"), [{ conversation: room, member: grace }]);
     assert.deepEqual(await store.activeConversationMemberships("default", "grace", ["deleted", "c1", "c1"]), [{ conversation: room, member: grace }]);
-    assert.deepEqual(await store.activeConversationMemberships("default", "grace", ["deleted"]), []);
+    assert.deepEqual(await Promise.all([
+      store.activeConversationMemberships("default", "grace", ["deleted"]),
+      store.activeConversationMemberships("default", "grace", ["c1"]),
+      store.activeConversationMemberships("default", "ada", ["c1"]),
+      store.activeConversationMemberships("other", "grace", ["c1"]),
+      store.activeConversationMemberships("default", "lin", ["c1"]),
+    ]), [[], [{ conversation: room, member: grace }], [], [], []]);
     assert.deepEqual(await store.activeConversationMemberships("default", "grace", []), []);
     assert.deepEqual(await store.activeConversationMemberships("default", "ada"), []);
     assert.deepEqual(await store.activeConversationMemberships("other", "grace"), []);
@@ -379,6 +426,13 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMessage(message("r2", 7, { thread: "m2", removedAt: 8, removedBy: "author" }));
     await store.putMessage(message("n1", 8, { eventId: "notice:n1", notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
     assert.deepEqual(await store.message("default", "r1"), message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
+    const [original, copies, missing, elsewhere] = await Promise.all([
+      store.message("default", "m2"), store.messagesById("default", ["m2"]),
+      store.message("default", "missing"), store.messagesById("other", ["m2"]),
+    ]);
+    assert.deepEqual(copies, [original]);
+    assert.equal(missing, undefined);
+    assert.deepEqual(elsewhere, []);
     // A voice message keeps its recording's facts and where its transcript stands; the transcript's event is found like an edit's.
     const clip = { media: "mxc://chat.test/abc", mediaType: "audio/wav", size: 64_044, seconds: 2, waveform: [0, 512, 1024], transcript: "pending" as const, language: "en-US" };
     await store.putMessage(message("v1", 20, { voice: clip }));
@@ -454,6 +508,39 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m1"], 0), [{ root: "m1", unread: 1, mentions: 0 }]);
   });
 
+  test(`${name}: RT1: plain post alerts respect pause expiry, rollback and duplicate projection`, async () => {
+    const store = await make();
+    const room = conversation("c1", { room: "!room", kind: "group" });
+    const { workspace } = room;
+    await store.putConversation(room);
+    const users = ["ada", "grace", "lee", "mei", "eve", "jo"];
+    for (const user of users) await store.putMember(member(room.id, user));
+    await store.putMember(member(room.id, "eve", { conversationPausedUntil: 501 }));
+    await store.putMember(member(room.id, "jo", { conversationPausedUntil: 500 }));
+    await store.putPause(workspace, "grace", 501);
+    await store.putPause(workspace, "lee", 500);
+    const deps = { roles: async () => new Map(users.map(user => [user, "member"])), now: () => 500 };
+    const scope = { kind: "post" as const, conversation: room.id, message: "post", event: "$post" };
+    const send = (rollback = false) => scopedWrite(store, workspace, scope, async writer => {
+      const posted = await project(writer, deps, room, {
+        type: "message", room: "!room", eventId: scope.event, at: 500, sender: "ada",
+        message: { id: scope.message, text: "hello", mentions: [], everyone: false, files: [] },
+      }, systemContext(workspace));
+      if (rollback) throw new Error("abort plain post");
+      return posted?.position;
+    });
+    const alerts = async (user: string) => (await store.notifications(workspace, user, { limit: 5 }))
+      .map(alert => [alert.message, alert.position, alert.reason]);
+    await assert.rejects(send(true), /abort plain post/);
+    assert.deepEqual(await alerts("lee"), []);
+    assert.equal(await send(), 1);
+    assert.equal(await send(), undefined);
+    assert.deepEqual(await alerts("ada"), []);
+    assert.deepEqual(await alerts("grace"), []);
+    assert.deepEqual(await alerts("eve"), []);
+    for (const user of ["lee", "mei", "jo"]) assert.deepEqual(await alerts(user), [["post", 1, "direct"]]);
+  });
+
   test(`${name}: delayed task edits and retries keep the highest sequence across projections`, async () => {
     const store = await make();
     const room = conversation("c1", { room: "!room" });
@@ -477,6 +564,32 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
       assert.equal((await store.message(room.workspace, draft.id))?.app?.state, expected);
     }
     assert.equal((await store.message(room.workspace, draft.id))?.stateSequence, 4);
+  });
+
+  test(`${name}: shared read ranges exclude private history and stop at a consent or membership change`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "grace"));
+    const marker = { workspace: "default", conversation: "c1", user: "grace", thread: "", at: 5 };
+    const share = { policy: "personal:0", revision: 0, joined: 1, floor: 0 };
+    const readers = (position: number) => store.sharedReads("default", "c1", "", share.policy, position, position, "", 50);
+    await store.putRead({ ...marker, position: 4 });
+    // A newer private cursor, including an outgoing post, makes a delayed mark a no-op.
+    assert.equal(await store.acknowledgeRead({ ...marker, position: 3 }, share), false);
+    assert.deepEqual(await readers(3), []);
+    await store.putRead({ ...marker, position: 7 }, share);
+    assert.deepEqual(await readers(4), []);
+    assert.deepEqual(await readers(5), [{ user: "grace", from: 5, through: 7 }]);
+    await store.putRead({ ...marker, position: 9 });
+    assert.deepEqual(await readers(9), []);
+    await store.setReceiptPreference("default", "grace", false);
+    assert.deepEqual(await readers(5), []);
+    await store.setReceiptPreference("default", "grace", true);
+    assert.deepEqual(await readers(5), []);
+    await store.putRead({ ...marker, position: 10 }, { ...share, revision: 2 });
+    assert.deepEqual(await readers(10), [{ user: "grace", from: 10, through: 10 }]);
+    await store.putMember(member("c1", "grace", { addedAt: 20 }));
+    assert.deepEqual(await readers(10), []);
   });
 
   test(`${name}: simultaneous acknowledgements advance a read position once`, async () => {
@@ -632,12 +745,187 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.liftMentionMark("default", "m4", "grace"), false);
   });
 
+  test(`${name}: RT1 grouped read marks retain consent, reject stale positions and roll back together`, async t => {
+    const store = await make();
+    const mark = store.orderedRead;
+    if (!mark) return t.skip("This store acknowledges one reader at a time.");
+    const workspace = "default", room = "c1";
+    await store.putConversation(conversation(room));
+    for (const id of ["ada", "grace"]) await store.putMember(member(room, id));
+    await store.setReceiptPreference(workspace, "grace", false);
+    const batches: string[][] = [];
+    let fail = true;
+    const publish: Parameters<typeof mark>[1] = async entries => {
+      if (fail) throw new Error("publication failed");
+      batches.push(entries.map(e => e.subject));
+    };
+    const read = (user: string, position: number, personal = true, thread = "") => mark({
+      entry: { workspace, user, position, conversation: room, at: position, thread },
+      receipt: { personal, policy: "test", joined: 1, floor: 1 },
+      publication: {
+        context: { ...systemContext(workspace), actor: { id: user, kind: "person", name: user } },
+        subject: user, type: "chat.read.changed", data: { conversation: room, thread: thread || null },
+      },
+    }, publish);
+    const visible = async (position: number) => (await store.sharedReads(workspace, room, "", "test", position, position, "", 10)).map(r => r.user);
+    const rejected = await Promise.allSettled([read("ada", 3), read("grace", 3)]);
+    assert.ok(rejected.every(result => result.status === "rejected"));
+    assert.deepEqual(await store.reads(workspace, "ada", room), []);
+    fail = false;
+    assert.deepEqual(await Promise.all([read("ada", 3), read("grace", 3)]), [true, true]);
+    assert.deepEqual(await visible(3), ["ada"]);
+    assert.deepEqual(await Promise.all([read("ada", 2), read("grace", 4, false)]), [false, true]);
+    assert.deepEqual(await visible(4), ["grace"]);
+    assert.deepEqual(await visible(3), ["ada"]);
+    assert.deepEqual(batches, [["ada", "grace"], ["grace"]]);
+    // Only the greatest concurrent mark publishes, and all waiters see a
+    // failed commit. Moving the watermark cannot reopen a private interval.
+    fail = true;
+    const failed = await Promise.allSettled([read("ada", 5), read("ada", 6)]);
+    assert.ok(failed.every(result => result.status === "rejected"));
+    assert.deepEqual(await visible(6), []);
+    fail = false;
+    assert.deepEqual(await Promise.all([read("ada", 5), read("ada", 7), read("ada", 6)]), [false, true, false]);
+    assert.deepEqual(await visible(7), ["ada"]);
+    assert.deepEqual(batches, [["ada", "grace"], ["grace"], ["ada"]]);
+    assert.deepEqual(await Promise.all([read("ada", 8), read("ada", 8)]), [true, false]);
+    assert.deepEqual(await Promise.all([read("ada", 9), read("ada", 10, true, "reply")]), [true, true]);
+    assert.deepEqual((await store.reads(workspace, "ada", room)).map(row => [row.thread, row.position]).sort(),
+      [["", 9], ["reply", 10]]);
+    assert.equal(batches.length, 6);
+  });
+
+  test(`${name}: RT1 provider batches keep retry keys and allocate only for new events`, async t => {
+    const store = await make();
+    const append = store.orderedProviderMessage;
+    if (!append) return t.skip("This store uses individual stream transactions.");
+    const send = (id: string, txKey = id, workspace = "default") =>
+      append({ workspace, room: "room", eventId: id, at: 1, txKey, payload: { id } });
+    const [a, retry, b] = await Promise.all([send("a"), send("retry", "a"), send("b")]);
+    assert.deepEqual(retry, a);
+    assert.equal(b.seq, a.seq + 1);
+    const [again, c, d] = await Promise.all([send("retry", "b"), send("c"), send("d")]);
+    assert.deepEqual(again, b);
+    assert.equal(c.seq, b.seq + 1);
+    assert.equal(d.seq, c.seq + 1);
+    assert.equal((await send("e", "a", "other")).eventId, "e");
+    assert.deepEqual(await store.providerEvent("default", "c"), c);
+    const failed = await Promise.allSettled([send("c", "duplicate-id"), send("rollback")]);
+    assert.ok(failed.every(row => row.status === "rejected"));
+    assert.equal(await store.providerEvent("default", "rollback"), undefined);
+    assert.equal((await send("next")).seq, d.seq + 1);
+  });
+
+  test(`${name}: RT1 ordered posts share a commit, roll back the range and isolate retries`, async t => {
+    const store = await make();
+    const post = store.orderedPost;
+    if (!post) return t.skip("This store commits one projection at a time.");
+    const workspace = "default";
+    for (const id of ["a", "b", "c"]) {
+      await store.putConversation(conversation(id));
+      await store.putMember(member(id, "ada", { notify: "all" }));
+    }
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let ready!: () => void;
+    const staged = new Promise<void>(resolve => { ready = resolve; });
+    await store.putPause(workspace, "paused", 3);
+    let publications = 0;
+    const publish = async () => {
+      publications++;
+      ready();
+      await hold;
+    };
+    const send = (room: string, id: string, notify = publish) => post(workspace,
+      { kind: "post", message: id, event: "$" + id, conversation: room }, 500, async snapshot => {
+        assert.equal(snapshot.conversation.id, room);
+        assert.deepEqual(snapshot.candidates, ["ada"]);
+        assert.deepEqual(snapshot.members.map(m => m.user), ["ada"]);
+        const alerts = ["paused", "reader"].map(user => ({
+          workspace, id: id + "-" + user, conversation: room, thread: "", message: id, user, reason: "direct" as const, at: 2,
+        }));
+        return {
+          entry: message(id, 1, { conversation: room }), at: 2, alerts,
+          publications(kept) {
+            assert.deepEqual(kept.map(alert => alert.id), [id + "-reader"]);
+            return [];
+          },
+        };
+      }, notify);
+    const abort = async () => { throw new Error("reject before commit"); };
+    const failed = await Promise.allSettled([send("a", "m1", abort), send("b", "m2", abort)]);
+    assert.ok(failed.every(row => row.status === "rejected"));
+    assert.equal(await store.message(workspace, "m1"), undefined);
+    assert.equal(await store.message(workspace, "m2"), undefined);
+    assert.deepEqual(await store.notifications(workspace, "reader", { limit: 5 }), []);
+    const pair = Promise.all([send("a", "m1"), send("b", "m2")]);
+    await Promise.race([staged, pair.then(() => { throw new Error("Posts finished without publishing."); })]);
+    const third = send("c", "m3");
+    try {
+      assert.equal(await store.message(workspace, "m1"), undefined);
+      assert.equal(await store.message(workspace, "m2"), undefined);
+      assert.equal(await store.message(workspace, "m3"), undefined);
+    } finally { release(); }
+    const [a, b] = await pair;
+    const c = await third;
+    assert.equal(publications, 2);
+    assert.deepEqual([a, b, c].map(row => row?.message?.position), [1, 2, 3]);
+    const alerts = await store.notifications(workspace, "reader", { limit: 5 });
+    assert.deepEqual(alerts.map(row => [row.message, row.position]).sort(), [["m1", 1], ["m2", 2], ["m3", 3]]);
+    assert.deepEqual(await store.notifications(workspace, "paused", { limit: 5 }), []);
+    assert.deepEqual(await send("a", "m1"), {});
+    assert.equal(publications, 2);
+
+    // Short hints must never drop one member. A stale preparation must not
+    // invalidate another room's write or leave a hole for polling clients.
+    await store.putMember(member("b", "grace", { notify: "default" }));
+    const stale = post(workspace, { kind: "post", conversation: "b", message: "m4", event: "$m4" }, 500,
+      async () => { throw new Error("stale snapshot"); }, publish);
+    const kept = send("a", "m5");
+    await assert.rejects(stale, /stale snapshot/);
+    assert.equal((await kept)?.message?.position, 4);
+    assert.equal(await store.message(workspace, "m4"), undefined);
+    let inspected = false;
+    const fallback = await post(workspace, { kind: "post", conversation: "b", message: "m4", event: "$m4" }, 1,
+      async snapshot => {
+        inspected = true;
+        assert.equal(snapshot.candidates, undefined);
+        assert.deepEqual(snapshot.members.map(m => m.user), ["ada"]);
+        return undefined;
+      }, publish);
+    assert.ok(inspected);
+    assert.equal(fallback, undefined);
+    assert.equal(publications, 3);
+  });
+
+  test(`${name}: RT1 page features distinguish per-reader stars from shared forwards`, async t => {
+    const store = await make();
+    if (!store.pageFeatures) return t.skip("This store reads message details directly.");
+    await store.putConversation(conversation("c1"));
+    await store.putMessage(message("m1", 1));
+    const page = (user: string, ids: string[]) => store.pageFeatures!("default", "c1", user, ids);
+    const empty = { replies: false, resolutions: false, follows: false, reactions: false, stars: false, meetings: false, forwards: false, polls: false, surveys: false };
+    assert.deepEqual(await page("grace", ["m1"]), empty);
+    await store.putMessage(message("reply", 2, { thread: "m1" }));
+    await store.putResolution({ workspace: "default", conversation: "c1", thread: "m1", by: "ada", at: 3 });
+    await store.putFollow({ workspace: "default", conversation: "c1", thread: "m1", user: "grace", following: true, at: 4 });
+    await store.starMessage({ workspace: "default", conversationId: "c1", messageId: "m1", personId: "grace", starredAt: 5 });
+    await store.bindForward("default", "ada", "op", "hash");
+    await store.recordForward("default", "ada", "op", { address: "c1", message: "m1",
+      origin: { conversation: "c2", message: "src", conversationName: "Two", authorName: "Ada", sentAt: 1 } });
+    const common = { ...empty, replies: true, resolutions: true, forwards: true };
+    assert.deepEqual(await page("ada", ["m1"]), common);
+    assert.deepEqual(await page("grace", ["other", "m1"]), { ...common, stars: true, follows: true });
+    assert.deepEqual(await page("grace", ["reply"]), empty);
+  });
+
   test(`${name}: reactions, notifications, pauses, the provider's place and upload folders are kept`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));
     await store.putMessage(message("m1", 1));
     const reaction = { workspace: "default", conversation: "c1", message: "m1", user: "grace", emoji: "\u{1F44D}", eventId: "$e1", at: 5 };
     await store.putReaction(reaction);
+    if (store.pageFeatures) assert.ok((await store.pageFeatures("default", "c1", "ada", ["m1"])).reactions);
     await store.putReaction({ ...reaction, eventId: "$e2", at: 6 });
     await store.putReaction({ ...reaction, user: "ada", eventId: "$e3", at: 7 });
     assert.deepEqual((await store.reactions("default", ["m1"])).map((entry) => entry.eventId), ["$e2", "$e3"]);
@@ -660,12 +948,20 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putNotification(notification);
     await store.putNotification({ ...notification, id: "n2", thread: "m1", position: 3, at: 11 });
     assert.deepEqual((await store.notifications("default", "grace", { limit: 5 })).map((entry) => entry.id), ["n2", "n1"]);
-    await store.readNotifications("default", "grace", "c1", "", 2, 20);
+    const mark = { workspace: "default", user: "grace", conversation: "c1", thread: "", position: 2, at: 20 };
+    assert.equal(await store.acknowledgeRead(mark), true);
+    await store.putNotification({ ...notification, id: "late", at: 21 });
+    assert.equal(await store.acknowledgeRead({ ...mark, at: 22 }), false);
+    assert.equal((await store.notification("default", "late"))?.readAt, undefined);
     assert.deepEqual(await store.notification("default", "n1"), { ...notification, readAt: 20 });
     assert.equal((await store.notification("default", "n2"))?.readAt, undefined);
     assert.equal(await store.pausedUntil("default", "grace"), undefined);
     await store.putPause("default", "grace", 500);
     assert.equal(await store.pausedUntil("default", "grace"), 500);
+    const alerts = Array.from({ length: 103 }, (_, i) => ({ ...notification, id: "alert-" + i, at: i === 100 ? 499 : 500 }));
+    assert.deepEqual(await store.addNotifications("default", alerts), alerts.filter(entry => entry.at === 500));
+    assert.equal(await store.notification("default", "alert-100"), undefined);
+    assert.deepEqual(await store.notification("default", "alert-101"), alerts[101]);
     await store.putPause("default", "grace", undefined);
     assert.equal(await store.pausedUntil("default", "grace"), undefined);
     await store.putStream("default", "s10", 1);
@@ -698,6 +994,7 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
       votes: { "0": ["ada"] }, pollMessageId: "poll-1", createdAt: 100, updatedAt: 100, version: 1,
     };
     await store.putSpaceMeeting(first);
+    if (store.pageFeatures) assert.ok((await store.pageFeatures("default", "c1", "ada", ["poll-1"])).meetings);
     assert.deepEqual(await store.spaceMeeting("default", "mtg-1"), first);
     assert.deepEqual(await store.spaceMeetingsByMessages("default", ["poll-1", "other"]), [first]);
     assert.deepEqual((await store.messageDetails("default", "ada", ["poll-1"])).proposals, [first]);
@@ -749,6 +1046,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
       createdBy: "ada", createdAt: 300, version: 1,
     };
     await store.putSurvey(survey);
+    if (store.pageFeatures) {
+      const features = await store.pageFeatures("default", "c1", "ada", [namedPoll.messageId, survey.messageId]);
+      assert.ok(features.polls && features.surveys);
+    }
     assert.deepEqual(await store.surveysByMessages("default", ["m-srv-1"]), [survey]);
     const cards = await store.messageDetails("default", "ada", ["m-srv-1", "m-poll-2"]);
     assert.deepEqual(cards.surveys, [survey]);

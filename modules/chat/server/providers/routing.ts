@@ -81,6 +81,11 @@ export function routingChatProvider(options: {
     async redact(workspace, room, target, reason, authorize) {
       return (await forRoom(workspace, room)).redact(workspace, room, target, reason, authorize);
     },
+    async readPreviews(workspace, events) {
+      if (![...events.values()].every(isBuiltinRoom)) return undefined;
+      if (await backend(workspace) === "none") notConfigured();
+      return builtin.readPreviews?.(workspace, events);
+    },
     async read(workspace, room, eventIds) {
       return (await forRoom(workspace, room)).read(workspace, room, eventIds);
     },

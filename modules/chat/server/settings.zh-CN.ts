@@ -138,6 +138,10 @@ export default {
     label: "工作区链接卡片",
     description: "是否在聊天中将识别到的工作区文件和资源链接展示为按权限解析的富卡片。",
   },
+  "chat.readReceipts": {
+    label: "已读回执",
+    description: "由个人选择是否发送已读回执，或在整个组织强制开启或关闭。",
+  },
   "chat.linkPreviews.outside": {
     label: "外部链接预览",
     description: "是否为外部 https 链接由服务端为发送者抓取预览卡片，并将图片转存至工作区对象存储，使阅读者绝不直接访问外部站点。",

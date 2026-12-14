@@ -1,3 +1,4 @@
+import type { Bus } from "@open-workspace/server-core/bus";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
@@ -166,19 +167,22 @@ export function fakeDrive() {
 
 export function fakeEvents() {
   const published: EventEnvelope[] = [];
+  const candidates = new Map<string, readonly string[] | undefined>();
   const events = {
-    async publish(context: ExecutionContext, type: string, data: unknown, options?: { subject?: string }) {
+    async publish(context: ExecutionContext, type: string, data: unknown, options?: { subject?: string; liveCandidates?: readonly string[] }) {
       const event = { id: `e${published.length + 1}`, type, data, subject: options?.subject, workspace: context.workspace, actorid: context.actor.id } as unknown as EventEnvelope;
       published.push(event);
+      candidates.set(event.id, options?.liveCandidates);
       return event;
     },
     declare() {}, definitions: () => [], subscribe() {}, listen: () => () => {}, dispatch: async () => 0, get: async () => undefined, list: async () => [],
   } as unknown as Events;
-  return { events, published, of: (type: string) => published.filter((event) => event.type === type) };
+  return { events, published, candidates, of: (type: string) => published.filter((event) => event.type === type) };
 }
 
 /** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
 export function chatFor(url: string, values: Record<string, unknown> = {}, options: {
+  bus?: Bus;
   now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets;
   /** People's Workspace Agents, by person (CA1): with them a space can be given an agent, against stand-ins of the keeper and the runner. */
   agents?: Record<string, { id: string; name: string; paused?: boolean }>;
@@ -219,7 +223,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     people: outsideOnly(async (_workspace: string, ids: string[]) => people.filter((person) => ids.includes(person.id) && roles.has(person.id)).map(({ id, name, email }) => ({ id, name, email }))),
   } as unknown as Memberships;
   const drive = fakeDrive();
-  const { events, published, of } = fakeEvents();
+  const { events, published, of, candidates } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
   const requests = createRequests({
     repository: memoryRequests(), events,
@@ -237,7 +241,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   let agents: ReturnType<typeof spaceAgents> | undefined;
   let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<BridgeRecallWarning[]>) | undefined;
   const chat = createChat({
-    registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
+    registry, repository, provider, settings, memberships, bus: options.bus, documents: drive.documents, authorization: drive.authorization, events,
     ...(options.mentionDelaySeconds ? { mentionDelay: async () => options.mentionDelaySeconds! } : {}),
     ...(options.approvalCards ? { approvalCards: options.approvalCards } : {}),
     ...(options.avatars ? { avatars: options.avatars } : {}),
@@ -396,7 +400,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   }
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, events, drive, settings, settingsValues, roles, memberships, consumer, registry, requests,
+  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, candidates, events, drive, settings, settingsValues, roles, memberships, consumer, registry, requests,
     agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, management, audienceReads, queued, summaries,
     /** Runs the batched welcome tasks due by a time (CA3). */
     async welcomesDue(at: number) {

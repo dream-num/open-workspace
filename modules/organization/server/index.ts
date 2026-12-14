@@ -1380,6 +1380,7 @@ export const organization: ServerModule = {
     services.provide(MEMBERSHIPS, {
       ...memberships,
       memberDisplay: departed.memberDisplay,
+      memberLabels: departed.memberLabels,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
       managerOf: async (workspace, userId) => {
         const member = await repository.member(workspace, userId);
@@ -1664,7 +1665,7 @@ export const organization: ServerModule = {
       if (event.type !== "organization.member.changed") return;
       const data = event.data as { userId?: string; removed?: boolean; state?: string };
       if (data.userId && (data.removed === true || data.state === "suspended" || data.state === "departed")) void cancelWaiting(tasks, event.workspace, data.userId).catch(() => undefined);
-    });
+    }, ["organization.member.departed", "organization.member.changed"]);
     // The places guests share and the members' agents are other modules'; they register here while they start.
     const places = new Map<string, SharedPlaces>();
     const agents = new Map<string, AgentSource>();

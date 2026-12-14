@@ -1,5 +1,7 @@
 # Decisions: technical design
 
+Both Knowledge sources enumerate existing decisions with the repository's workspace and exclusive ID cursor. Ask for the page plus one ID. Discovery at API startup requests one item. The display list's limit and ordering do not constrain backfill. Bodies and option versions are read only when indexing the selected decision.
+
 How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
 
 ## Shape

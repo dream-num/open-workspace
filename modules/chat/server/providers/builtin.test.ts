@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
+import { startConsumer } from "../consumer.ts";
 import { memoryChat } from "../memory.ts";
 import { readProviderRooms, type ChatProvider, type ProviderMessage } from "../provider.ts";
 import type { ActiveChatBackend } from "../settings.ts";
@@ -10,6 +11,37 @@ import { routingChatProvider } from "./routing.ts";
 
 const draft = (id: string, text: string, extra: Partial<ProviderMessage> = {}): ProviderMessage => ({
   id, text, mentions: [], everyone: false, files: [], ...extra,
+});
+
+test("RT1: a local echo waits for the sender and a stale checkpoint cannot move backwards", async t => {
+  const repository = memoryChat();
+  const provider = builtinChatProvider({ repository, blobs: memoryBlobStores().area("chat-voice") });
+  const room = await provider.createRoom("acme", { id: "c1", kind: "space", name: "General" }, []);
+  const initial = await provider.sync("acme", undefined, 0);
+  await repository.putStream("acme", initial.next, 1);
+  const post = await provider.send("acme", room, "ada", draft("one", "A message"), "tx-one");
+  t.mock.method(repository, "workspaces", async () => ["acme"]);
+  const reads = t.mock.method(repository, "messagesById");
+  const errors: unknown[] = [];
+  const polls = t.mock.method(provider, "sync");
+  const consumer = startConsumer({
+    repository, provider, roles: async () => new Map(), log: error => errors.push(error), run: true,
+  });
+  try {
+    await t.waitFor(() => assert.equal(polls.mock.callCount(), 1));
+    assert.equal(reads.mock.callCount(), 0);
+    await repository.putMessage({
+      workspace: "acme", conversation: "c1", id: "one", eventId: post.eventId, thread: "", sender: "ada",
+      sentAt: post.at, position: 1, mentions: [], everyone: false, files: [],
+    });
+    await repository.putStream("acme", "builtin:2", 2);
+    await t.waitFor(() => assert.equal(polls.mock.callCount(), 2));
+    assert.equal(reads.mock.callCount(), 1);
+    assert.equal(await repository.stream("acme"), "builtin:2");
+    assert.deepEqual(errors, []);
+  } finally {
+    await consumer.stop();
+  }
 });
 
 test("builtinChatProvider handles rooms, idempotent send/edit/settleEdit/react/transcript, media, search, redaction and sync", async () => {
@@ -39,6 +71,9 @@ test("builtinChatProvider handles rooms, idempotent send/edit/settleEdit/react/t
   const retry = await provider.send("acme", room, "ada", draft("m1", "Different text"), "tx-m1");
   assert.equal(retry.eventId, first.eventId);
   assert.equal(retry.message.text, "Launch checklist alpha");
+  const previews = (expectedRoom: string) => provider.readPreviews!("acme", new Map([[first.eventId, expectedRoom]]));
+  assert.equal((await previews(room))?.get(first.eventId)?.room, room);
+  assert.equal((await previews("wrong-room"))?.size, 0);
 
   // App message keeps app.connector as sender and supports edit + settleEdit idempotency.
   const appMsg = await provider.send("acme", room, "ada", draft("m-app", "Task started", {
@@ -92,6 +127,7 @@ test("builtinChatProvider handles rooms, idempotent send/edit/settleEdit/react/t
 
   // Redaction scrubs payload and search index, omits from read(), and emits redaction in sync().
   await provider.redact("acme", room, edit1.eventId, "cleanup");
+  assert.equal((await provider.readPreviews!("acme", new Map([[edit1.eventId, room]])))?.size, 0);
   const afterRead = await provider.read("acme", room, [first.eventId, edit1.eventId, edit2.eventId]);
   assert.equal(afterRead.has(first.eventId), true);
   assert.equal(afterRead.has(edit1.eventId), false);
@@ -100,6 +136,7 @@ test("builtinChatProvider handles rooms, idempotent send/edit/settleEdit/react/t
 
   // Sync replays events in order since initial token.
   const synced = await provider.sync("acme", initial.next, 0);
+  assert.equal(synced.localEcho, true);
   assert.ok(synced.events.some((ev) => ev.type === "message" && ev.eventId === first.eventId));
   assert.ok(synced.events.some((ev) => ev.type === "transcript" && ev.eventId === tr.eventId));
   assert.ok(synced.events.some((ev) => ev.type === "reaction" && ev.eventId === react1.eventId));

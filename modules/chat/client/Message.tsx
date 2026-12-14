@@ -1,4 +1,5 @@
 import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { MessageReceipt, Readers } from "./Receipts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -652,6 +653,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const emojiTrigger = useRef<HTMLButtonElement>(null);
   const [reacting, setReacting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [readersOpen, setReadersOpen] = useState(false);
+  const removed = Boolean(message.removed);
+  const group = conversation.kind === "group" || conversation.kind === "space";
+  const receipts = conversation.receiptsAvailable !== false && !message.unavailable && !message.notice && !removed;
+  const marker = receipts && mine && (group || conversation.kind === "direct")
+    ? <MessageReceipt message={message} direct={!group} open={() => setReadersOpen(true)}/> : null;
+  const hasBubble = Boolean(message.text || message.quote || message.voice);
   const [sheetOpen, setSheetOpen] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -727,7 +735,6 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     return <div className="ch-notice" role="note" id={`message-${message.id}`} data-notice={message.notice.kind}>{noticeText(message.notice, names, t, (id) => people.get(id)?.name)}</div>;
   }
   const manager = conversation.kind === "space" && conversation.role === "manager";
-  const removed = Boolean(message.removed);
   const isRecallNotice = message.removed?.kind === "recall" || (message.removed?.mode === "recall" && (message.removed.by === "manager" || message.removed.by === "administrator"));
   const isOwnRecall = message.removed?.kind === "recall" && isOwnMessageSender(message.sender, me);
   const recallExpired = recallDeadline !== undefined && now > recallDeadline;
@@ -769,6 +776,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
 
   const group2: MoreItem[] = [];
+  if (group && receipts && !mine) {
+    group2.push({ key: "readers", label: t("chat.receipts.show"), icon: <Users size={18}/>, onSelect: () => setReadersOpen(true) });
+  }
   if (actions.markUnread) {
     group2.push({ key: "markUnread", label: t("chat.markAsUnread"), icon: <Mail size={18}/>, onSelect: () => actions.markUnread!(message) });
   }
@@ -886,6 +896,45 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     : message.sender.name;
   const senderCard = senderCardOf(message.sender);
   const clickableSender = Boolean(senderCard);
+  const files = message.files.filter(card => !app || message.agentAnswer || card.shared);
+  const attachments = !removed && (files.length > 0 || (message.links?.length ?? 0) > 0) && (
+    <div className="ch-cards">
+      {files.map(card => (
+        <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
+      ))}
+      {(message.links ?? []).map((card, index) => (
+        <MessageResourceCard
+          key={`link:${card.ref.type}:${card.ref.id}:${index}`}
+          card={card}
+          message={message}
+          conversation={conversation}
+          me={me}
+        />
+      ))}
+    </div>
+  );
+  const bubble = !removed && (
+    <div className={(() => {
+      const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent);
+      if (!app && !message.quote && !message.forwarded && isSingleEmoji(translation && !original ? translation.text : message.text)) return "ch-emoji-only";
+      if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
+        return agentSender ? "ch-bubble ch-bubble-agent" : "ch-bubble";
+      }
+      return undefined;
+    })()}>
+      {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
+      {message.forwarded && <p className="ch-forward-origin">
+        {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
+          time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
+        {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
+      </p>}
+      {message.voice && !app ? <VoiceMessage message={message}/>
+        : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+        : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
+        : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
+        : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+    </div>
+  );
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
     tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: senderDisplayName, time })}
     onMouseEnter={refreshClock} onFocus={refreshClock}
@@ -922,28 +971,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <span>{removedNoticeText(message, me, t)}</span>
         {isOwnRecall && canReedit && onReedit && <button type="button" className="ch-reedit" onClick={() => onReedit(message)}>{t("chat.reedit")}</button>}
       </p> : <p className="ch-removed">{t("chat.messageRemoved")}</p>) : <>
-        <div className={(() => {
-          const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent);
-          if (!app && !message.quote && !message.forwarded && isSingleEmoji(translation && !original ? translation.text : message.text)) {
-            return "ch-emoji-only";
-          }
-          if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
-            return agentSender ? "ch-bubble ch-bubble-agent" : "ch-bubble";
-          }
-          return undefined;
-        })()}>
-          {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
-          {message.forwarded && <p className="ch-forward-origin">
-            {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
-              time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
-            {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
-          </p>}
-          {message.voice && !app ? <VoiceMessage message={message}/>
-            : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
-            : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
-            : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
-            : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
-        </div>
+        {marker && hasBubble ? <div className="ch-receipt-line">{marker}{bubble}</div> : bubble}
         {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
         {asking && !translation && <div className="ch-translation">
           {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}
@@ -951,22 +979,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
         {/* File attachments and recognized workspace link cards hang underneath the bubble (CHAT-040, CHAT-130, CHAT-134). */}
-        {(message.files.filter((card) => !app || message.agentAnswer || card.shared).length > 0 || (message.links?.length ?? 0) > 0) && (
-          <div className="ch-cards">
-            {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => (
-              <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
-            ))}
-            {(message.links ?? []).map((card, index) => (
-              <MessageResourceCard
-                key={`link:${card.ref.type}:${card.ref.id}:${index}`}
-                card={card}
-                message={message}
-                conversation={conversation}
-                me={me}
-              />
-            ))}
-          </div>
-        )}
+        {marker && !hasBubble && attachments ? <div className="ch-receipt-line">{marker}{attachments}</div> : attachments}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
         {pendingTodoReminder && <PendingTodoReminder key={message.id} conversation={conversation.id} message={message.id}/>}
@@ -976,6 +989,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
         {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.linkPreview && <OutsideLinkPreviewCard preview={message.linkPreview}/>}
+        {!hasBubble && !attachments && marker}
+        {readersOpen && group && receipts && <Readers conversation={conversation.id} message={message.id} close={() => setReadersOpen(false)}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}

@@ -29,6 +29,8 @@ export interface SettingRow {
 }
 
 export interface AccessRepository {
+  /** The current grants and settings of a placement and its ancestors, grouped by resource by the caller. */
+  readerRules?(workspace: string, type: string, ids: string[]): Promise<{ grants: GrantRow[]; settings: SettingRow[] }>;
   /** The grants on these resources of a type. */
   grants(workspace: string, type: string, resources: string[]): Promise<GrantRow[]>;
   /** Which candidate kinds have any grants on this type in this workspace. */

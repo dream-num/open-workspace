@@ -1,5 +1,7 @@
 # Todos: technical design
 
+For a person's indexed search, PostgreSQL can load tasks and their lists together. The service batches ordinary list placements through Authorization and applies the same item rules as a direct read. Space boards, subtasks, agent and grant-bound requests retain the dedicated reader. Results live only for one revision check. Final checks read again after ranking.
+
 How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
 
 ## Shape

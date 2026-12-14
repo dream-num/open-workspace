@@ -4,7 +4,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { resolveFileMeta } from "./classification.ts";
 import type { ChatProvider } from "./provider.ts";
 import { project, rolesBefore, systemContext } from "./projection.ts";
-import type { ChatRepository } from "./repository.ts";
+import { scopedWrite, type ChatRepository } from "./repository.ts";
 
 /*
  * The provider's events, read for the workspace (DESIGN, "the event stream"; CAT-05). For each organization with
@@ -18,6 +18,8 @@ export interface Consumer {
   round(workspace: string, timeoutMs?: number): Promise<number>;
   stop(): Promise<void>;
 }
+
+const POLL_INTERVAL_MS = 200;
 
 export function startConsumer(options: {
   repository: ChatRepository; provider: ChatProvider; events?: Events; documents?: Documents; roles(workspace: string, users: string[]): Promise<Map<string, string>>;
@@ -33,15 +35,25 @@ export function startConsumer(options: {
   const loops = new Map<string, Promise<void>>();
   const stopping = new AbortController();
 
-  async function round(workspace: string, timeoutMs = 0) {
+  async function round(workspace: string, timeoutMs = 0, background = false) {
     const since = await repository.stream(workspace);
-    const { events: incoming, next } = await provider.sync(workspace, since, since ? timeoutMs : 0, stopping.signal);
+    const { events: incoming, next, localEcho } = await provider.sync(workspace, since, since ? timeoutMs : 0, stopping.signal);
+    // Another consumer may have advanced this opaque token while our poll was pending.
+    const checkpoint = () => scopedWrite(repository, workspace, { kind: "checkpoint" }, async store => {
+      if (await store.stream(workspace) === since) await store.putStream(workspace, next, now());
+      return 0;
+    });
     if (!since) {
       // The first round only finds where the stream is: what was sent until now was recorded as it was sent.
-      await repository.putStream(workspace, next, now());
-      return 0;
+      return checkpoint();
     }
     if (!incoming.length && since === next) return 0;
+    // A built-in append wakes the poll before the sender can finish projection.
+    // Spend this round's existing batching interval before checking those ids.
+    // Direct calls, external events and changes other than posts stay immediate.
+    if (background && localEcho && incoming.length && incoming.every(event => event.type === "message")) {
+      await sleep(POLL_INTERVAL_MS, undefined, { signal: stopping.signal, ref: false });
+    }
     // Most provider echoes were committed by the synchronous send. One bulk read outside
     // the writer avoids fetching the whole room and rechecking each echo under the lock.
     // A concurrent send can still win after this read, so project() keeps its duplicate guard.
@@ -51,6 +63,7 @@ export function startConsumer(options: {
       for (const row of await repository.messagesById(workspace, ids.slice(i, i + 200))) projected.set(row.id, row.eventId);
     }
     const events = incoming.filter(event => event.type !== "message" || projected.get(event.message.id) !== event.eventId);
+    if (!events.length) return checkpoint();
     // Who is told of a message depends on the organization's roles, read before the transaction.
     const rooms = [...new Set(events.filter((event) => event.type === "message").map((event) => event.room))];
     const resolvedConversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found] : []);
@@ -63,6 +76,7 @@ export function startConsumer(options: {
     const eventFileIds = events.flatMap((event) => (event.type === "message" || event.type === "edit") ? event.message.files : []);
     const fileMeta = eventFileIds.length && options.documents ? await resolveFileMeta(options.documents, workspace, eventFileIds) : undefined;
     return repository.atomically(workspace, async (store) => {
+      if (await store.stream(workspace) !== since) return 0;
       let handled = 0;
       for (const event of events) {
         const conversation = await store.conversationByRoom(workspace, event.room);
@@ -80,11 +94,11 @@ export function startConsumer(options: {
     while (!stopping.signal.aborted) {
       try {
         const started = performance.now();
-        await round(workspace, options.timeoutMs ?? 25_000);
+        await round(workspace, options.timeoutMs ?? 25_000, true);
         failures = 0;
         // A busy room wakes the long poll for every send. Let the next sync collect a short batch
         // while the regular send path delivers immediately. Slow polls already exceed the window.
-        const remaining = 200 - (performance.now() - started);
+        const remaining = POLL_INTERVAL_MS - (performance.now() - started);
         if (remaining > 0) await sleep(remaining, undefined, { signal: stopping.signal, ref: false });
       } catch (error) {
         if (stopping.signal.aborted) return;

@@ -1,5 +1,7 @@
 # Calendar: technical design
 
+For indexed search, the PostgreSQL repository can read a page of series and their calendars together in one workspace. The Calendar service retains its original checks for virtual calendars, sync state, invitations, occurrence visibility and grants. No decision is shared between candidate selection and release.
+
 How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
 
 ## Shape

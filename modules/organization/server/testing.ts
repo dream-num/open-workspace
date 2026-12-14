@@ -122,6 +122,14 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.deepEqual(new Map(active.map(({ userId, role }) => [userId, role])),
       new Map([["u-ada", "owner"], ["u-grace", "member"]]));
     assert.deepEqual(await store.activeRoles("w-2", roster), []);
+    const [ownerRoles, otherRoles, suspended] = await Promise.all([
+      store.activeRoles("default", ["u-ada", "u-ada"]),
+      store.activeRoles("default", ["missing", "u-grace"]),
+      store.activeRoles("w-2", ["u-ada"]),
+    ]);
+    assert.deepEqual(ownerRoles, [{ userId: "u-ada", role: "owner" }]);
+    assert.deepEqual(otherRoles, [{ userId: "u-grace", role: "member" }]);
+    assert.deepEqual(suspended, []);
     assert.deepEqual(await store.activeRoles("default", []), []);
     assert.deepEqual((await store.members("default")).map((member) => member.name), ["Ada", "Grace"]);
     assert.deepEqual((await store.members("default", ["u-grace", "absent", "u-grace"])).map(({ name }) => name), ["Grace"]);

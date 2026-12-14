@@ -77,6 +77,7 @@ const listLevelOf = (role: Role | undefined): ListAccess | undefined =>
 export interface TodoService {
   capabilities: Capability[];
   readableTodo(context: ExecutionContext, id: string): Promise<TodoRecord>;
+  indexRevisions(context: ExecutionContext, ids: string[]): Promise<Map<string, string | undefined>>;
   meetingTodos: ReturnType<typeof meetingTodos>;
   /** A Chat space's shared task board and commitment proposals (CA4, AGH-230 to AGH-234). */
   spaceTodos: SpaceTodos;
@@ -245,7 +246,7 @@ export function todoService(options: {
 
   /* ---- To-dos and who reaches them. ---- */
   /** What someone may do with a to-do by its own rules, a step by its parent's: owner, list, related member, assignee. */
-  async function levelOf(context: ExecutionContext, record: TodoRecord): Promise<TodoAccess | undefined> {
+  async function levelOf(context: ExecutionContext, record: TodoRecord, checked?: { list: TodoListRecord; level?: ListAccess }): Promise<TodoAccess | undefined> {
     if (context.actor.kind === "system") return undefined;
     const holder = record.parent ? await repository.todo(record.workspace, record.parent) ?? record : record;
     const me = context.actor.id;
@@ -253,8 +254,8 @@ export function todoService(options: {
     let level: TodoAccess | undefined;
     if (holder.related.includes(me)) level = holder.membersCanEdit ? "edit" : "read";
     if (holder.assignedTo === me && holder.state === "pending") level = higher(level, "read");
-    const list = await listRecord(record.workspace, holder.list);
-    const onList = list && await listLevel(context, list);
+    const list = checked ? checked.list : await listRecord(record.workspace, holder.list);
+    const onList = checked ? checked.level : list && await listLevel(context, list);
     // On a space's shared task board, pending proposals stay private to their owner (or assignee/assigner) until
     // confirmed (AGH-230, HAT-84), while every member sees open and done items and only the owner changes them (AGH-231, AGH-234).
     if (list && spaceIdOfTodoList(list.id)) {
@@ -1254,6 +1255,25 @@ export function todoService(options: {
   return {
     capabilities,
     async readableTodo(context: ExecutionContext, id: string) { return (await reach(context, id)).record; },
+    async indexRevisions(context, ids) {
+      const checked = new Map<string, string | undefined>();
+      if (!repository.itemsForIndex || !authorization || ids.length < 2 || context.actor.kind !== "person" || context.actor.agent) return checked;
+      const rows = await repository.itemsForIndex(context.workspace, ids);
+      // Only ordinary lists have this placement. Steps inherit their parent's
+      // rules and space boards have a conversation boundary. Use reach for both.
+      const ordinary = rows.filter((entry): entry is { item: TodoRecord; list: TodoListRecord } =>
+        !!entry.list && !entry.item.parent && !spaceIdOfTodoList(entry.list.id));
+      if (!ordinary.length) return checked;
+      const placements = new Map(ordinary.map(({ list }) => [list.id, { owner: list.owner, parents: [] }]));
+      const access = await authorization.reach(context, LIST, placements);
+      for (const { item, list } of ordinary) {
+        const grant = access.get(list.id);
+        const level = list.owner === context.actor.id ? "manage" : grant?.capabilities.canRead ? listLevelOf(grant.role) : undefined;
+        const visible = item.state !== "dismissed" && await levelOf(context, item, { list, level });
+        checked.set(item.id, visible ? String(item.version) : undefined);
+      }
+      return checked;
+    },
     spaceTodos: spaceTodosPort,
     meetingTodos: meetingTodos({ repository, memberships, events, notifications, now, dueAt, creatorOf, keptList, positionIn,
       canRead: async (context, id) => {

@@ -45,6 +45,10 @@ Needs: PE1, W16.
 
 Proves: PAT-11 (`apps/api/src/group-card.test.ts` over HTTP and MCP on SQLite and PostgreSQL; `tests/people.spec.ts` in the browser).
 
+## RT1 Chat member labels
+
+Check names, pictures and active roles in one snapshot for Chat. Compare suspended, departed and erased records with the full display result. Only the full result needs to resolve current department paths.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

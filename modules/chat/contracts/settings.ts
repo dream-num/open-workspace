@@ -3,6 +3,7 @@
  * Kept in a standalone leaf file so the admin entry bundle imports only these string constants.
  */
 export const chatPolicySettingKeys = {
+  readReceipts: "chat.readReceipts",
   historyDefault: "chat.historyDefault",
   historyDefaultLocked: "chat.historyDefaultLocked",
   messageExpiryDays: "chat.messageExpiryDays",

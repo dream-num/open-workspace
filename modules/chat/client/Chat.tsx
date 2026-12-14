@@ -18,6 +18,7 @@ import "./chat.css";
 import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
+import { conversationRefresh, type Activity } from "./conversation-refresh";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
 import { ConversationAvatar } from "./GroupAvatar";
@@ -110,14 +111,33 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [ready, storage]);
   const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
   const scope = storage?.scope;
-  const load = useCallback(() => {
-    // The organization agents the person may ask, read with the lists so that a new appointment or a lost membership
-    // shows at once; the answer belongs to the account it was read for.
-    if (scope) void chatApi.agentHome().then(({ spaces }) => setAgentHome({ scope, spaces }), () => setAgentHome(undefined));
-    void chatApi.conversations().then(setConversations, () => setConversations((prev) => prev ?? []));
-    void chatApi.sections().then(setSections, () => undefined);
-    void chatApi.invitations().then(setInvitations, () => setInvitations((prev) => prev));
-  }, [scope]);
+  const feed = useRef<ReturnType<typeof conversationRefresh<ConversationView>>>(undefined);
+  const load = useCallback(() => feed.current?.reload(), []);
+  useEffect(() => {
+    setConversations(undefined);
+    if (!ready) return;
+    let live = true;
+    const current = conversationRefresh<ConversationView>({
+      list: chatApi.conversations,
+      index: chatApi.conversationIds,
+      activity: chatApi.activity,
+      show: setConversations,
+      reloadExtras() {
+        if (scope) void chatApi.agentHome().then(({ spaces }) => {
+          if (live) setAgentHome({ scope, spaces });
+        }, () => { if (live) setAgentHome(undefined); });
+        void chatApi.sections().then(rows => { if (live) setSections(rows); }, () => undefined);
+        void chatApi.invitations().then(rows => { if (live) setInvitations(rows); }, () => undefined);
+      },
+    });
+    feed.current = current;
+    current.reload();
+    return () => {
+      live = false;
+      current.stop();
+      feed.current = undefined;
+    };
+  }, [ready, scope]);
   useEffect(() => {
     if (!storage) return;
     try {
@@ -172,24 +192,21 @@ export default function Chat({ app, route, files }: AppPageProps) {
   };
   useEffect(() => {
     if (ready) {
-      load();
       void chatApi.preference({}).then((answer) => {
         setPausedUntil(answer.pausedUntil);
         setQuickReactions(normalizeQuickReactions(answer.quickReactions));
       }, () => {});
     }
-  }, [ready, load]);
+  }, [ready, scope]);
 
-  // Many events come together: the lists are read again once for them.
-  const soon = useRef<number>(undefined);
-  const reloadSoon = () => {
-    if (soon.current !== undefined) return;
-    soon.current = window.setTimeout(() => { soon.current = undefined; load(); }, 150);
-  };
-  useEffect(() => () => window.clearTimeout(soon.current), []);
-  useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope) => {
-    reloadSoon();
+  useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope, detail) => {
     const type = event.type.slice(event.module.length + 1);
+    const targeted = type.startsWith("message.") || type === "read.changed" || type === "notification.created"
+      || type === "reaction.changed" || type === "conversation.cleared";
+    const activity = (detail as { activity?: Activity } | undefined)?.activity;
+    if (type !== "message.created" || !activity || activity.id !== event.subject || !feed.current?.apply(activity)) {
+      feed.current?.changed(targeted ? (event.data as { conversation?: string }).conversation : undefined);
+    }
     if (type === "policy.changed") refreshStatus();
     if (type === "membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
       // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
@@ -203,7 +220,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
     setMembershipVersion((version) => version + 1);
     refreshStatus();
-    reloadSoon();
+    feed.current?.changed();
   });
 
   /**
@@ -283,7 +300,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
       {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={24}/></button>}
     </form> : undefined,
-    barActions: offered && <button type="button" className="ch-icon-button" aria-label={t("chat.settings.title")} title={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}><Settings size={24}/></button>,
+    barActions: ready && <button type="button" className="ch-icon-button" aria-label={t("chat.settings.title")} title={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}><Settings size={24}/></button>,
     accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined,
     accountItems: quietMenu,
   };
@@ -613,7 +630,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     )}
     overlays={<>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
-      {settingsOpen && offered && <ChatSettings automatic={offered.automatic} onClose={() => setSettingsOpen(false)}
+      {settingsOpen && ready && <ChatSettings automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {dialog === "ephemeral" && ephemeralPolicy && <NewEphemeralDialog me={me} policy={ephemeralPolicy} initialPerson={ephemeralTarget} onClose={() => { setDialog(undefined); setEphemeralTarget(undefined); }} onMade={(view) => { setDialog(undefined); setEphemeralTarget(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}

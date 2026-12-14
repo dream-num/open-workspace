@@ -2,6 +2,10 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
+## Discovery for search (BP89)
+
+Check startup with one million decisions. Test the first probe, a 500-item boundary, another organization and an exact final page in `server/knowledge-decision-anchor.test.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

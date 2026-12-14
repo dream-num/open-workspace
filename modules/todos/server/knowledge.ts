@@ -6,6 +6,7 @@ import type { IndexedSource, NativeKnowledgeSource } from "@open-workspace/serve
 import { needsProductGrant, productPage, productPassages, productRead, productResources, productRevisions, productSnapshot } from "@open-workspace/server-core/knowledge-query";
 import { LIST, TODO, todoEvents, type TodoView } from "./definitions.ts";
 import type { TodoRecord, TodoRepository } from "./repository.ts";
+import type { TodoService } from "./service.ts";
 
 export type TaskAnchor = Extract<PassageAnchor, { kind: "task" }>;
 
@@ -22,7 +23,7 @@ export function buildTaskAnchor(todo: Pick<TodoView, "id" | "list">): TaskAnchor
 }
 
 export function todoKnowledge(registry: CapabilityRegistry, repository: TodoRepository,
-  readable: (context: ExecutionContext, id: string) => Promise<TodoRecord>, enabled: (workspace: string) => Promise<boolean>, authorization?: Authorization): IndexedSource {
+  service: Pick<TodoService, "readableTodo" | "indexRevisions">, enabled: (workspace: string) => Promise<boolean>, authorization?: Authorization): IndexedSource {
   function passages(context: Pick<ExecutionContext, "workspace" | "localization">, todo: TodoView | TodoRecord) {
     if (todo.state === "dismissed") return [];
     const anchor = buildTaskAnchor(todo);
@@ -83,11 +84,22 @@ export function todoKnowledge(registry: CapabilityRegistry, repository: TodoRepo
       if (snapshot && row.parent) snapshot.places.push({ ...resource, id: row.parent });
       return snapshot;
     },
-    readableRevisions: productRevisions(TODO, enabled, async (context, resource, mode) => {
-      if (resource.source) return;
-      const row = await readable(context, resource.id);
-      if (row.state === "dismissed" || needsProductGrant(context) && !await registry.admitRead("todos.item.get", { item: resource.id }, context, mode)) return;
-      return String(row.version);
-    }),
+    async readableRevisions(context, resources, mode) {
+      // Candidate and final checks must never share data or consume a grant twice.
+      let batch: Promise<Map<string, string | undefined>> | undefined;
+      const check = productRevisions(TODO, enabled, async (reader, resource, phase) => {
+        if (resource.source) return;
+        if (!needsProductGrant(reader)) {
+          batch ??= service.indexRevisions(reader, resources.filter(ref => ref.type === TODO &&
+            ref.workspace === reader.workspace && !ref.source).map(ref => ref.id));
+          const checked = await batch;
+          if (checked.has(resource.id)) return checked.get(resource.id);
+        }
+        const row = await service.readableTodo(reader, resource.id);
+        if (row.state === "dismissed" || needsProductGrant(reader) && !await registry.admitRead("todos.item.get", { item: resource.id }, reader, phase)) return;
+        return String(row.version);
+      });
+      return check(context, resources, mode);
+    },
   };
 }

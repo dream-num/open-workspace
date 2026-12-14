@@ -30,7 +30,7 @@ import { DECISION_RIGHTS_PORT } from "@open-workspace/server-core/decisions";
 import { PART_CHANGED, partChanges } from "@open-workspace/core/parts";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { withinAudience } from "./audience.ts";
-import { AUDIENCE_REUSE_SECONDS, createAudiences } from "./audiences.ts";
+import { AUDIENCE_REUSE_SECONDS, audienceChanges, createAudiences } from "./audiences.ts";
 import {
   DECISION_RIGHTS_ADMIN_CAPABILITY_IDS,
   decisionRightsCapabilities,
@@ -330,7 +330,7 @@ export const authorization: ServerModule = {
       // machine that shares WORKSPACE_SECRET_KEY, no confirmation of a guess at who is present, and no use of the
       // sealing key itself.
       key: () => audienceKey ??= Buffer.from(hkdfSync("sha256", secretKey(context.config.secretKey, join(context.config.data, "secret.key")), Buffer.alloc(0), "workspace.audience", 32)),
-      ...(events ? { listen: (listener: Parameters<typeof events.listen>[0]) => events.listen(listener) } : {}),
+      ...(events ? { listen: (listener: Parameters<typeof events.listen>[0]) => events.listen(listener, audienceChanges) } : {}),
       ...(events?.missed ? { missed: (listener: (since: number) => void) => events.missed!(listener) } : {}),
       ...(memberships?.roles ? { roles: (workspace: string, users: string[]) => memberships.roles!(workspace, users) } : {}),
       limits: async (workspace) => ({

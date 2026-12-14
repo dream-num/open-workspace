@@ -306,6 +306,27 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 }
 .ch-reedit { padding: 0 4px; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-primary); font-style: normal; font-weight: var(--ow-font-weight-medium); }
 .ch-reedit:hover { background: var(--ow-color-primary-hover); text-decoration: underline; }
+.ch-receipt-line { display: flex; align-items: flex-end; justify-content: flex-end; gap: 2px; min-width: 0; }
+.ch-message.own .ch-receipt-line > :last-child { min-width: 0; margin-inline-start: 0; }
+.ch-receipt, .ch-receipt button, .ch-receipt-ring { display: inline-flex; align-items: center; justify-content: center; }
+.ch-receipt { flex: none; color: var(--ow-color-on-surface-variant); min-width: 28px; min-height: 28px; }
+.ch-body > .ch-receipt { display: flex; width: fit-content; }
+.ch-receipt[data-read="true"] { color: var(--ow-color-success); }
+.ch-receipt button, .ch-readers-more { color: inherit; font: inherit; cursor: pointer; border: 0; background: transparent; }
+.ch-receipt button { min-width: 32px; min-height: 32px; border-radius: 50%; padding: 3px; }
+.ch-receipt button:is(:hover, :focus-visible), .ch-reader > .pc-trigger:is(:hover, :focus-visible) { background: var(--ow-color-state-hover); }
+.ch-receipt-ring { box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; width: 16px; height: 16px; }
+.ch-receipt button .ch-receipt-ring { width: auto; height: auto; aspect-ratio: 1; min-width: 20px; padding: 2px; font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: 1; font-variant-numeric: tabular-nums; }
+.app-dialog.ch-readers { display: flex; overflow: visible; flex-direction: column; width: min(360px, calc(100vw - 32px)); max-height: min(520px, 80dvh); padding: 0 0 12px; }
+.ch-readers .ch-settings-head h2 { margin: 0; font-size: 20px; line-height: 28px; }
+.ch-readers ul { list-style: none; margin: 0; padding: 4px 12px; overflow-y: auto; }
+.ch-readers .ch-reader { display: block; }
+.ch-reader .pc-popup.placed { max-height: calc(100dvh - 16px); overflow-y: auto; border-radius: var(--ow-radius-12); }
+.ch-readers .ch-reader > .pc-trigger { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--ow-radius-12); text-decoration: none; }
+.ch-reader-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ch-readers > p, .ch-readers-more { padding: 8px 24px; overflow-wrap: anywhere; }
+.ch-readers footer { display: flex; justify-content: center; }
+.ch-readers-more { color: var(--ow-color-primary); }
 .ch-edited { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-task { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 4px; }
 .ch-task a, .ch-task-grant a { color: var(--ow-color-primary); text-decoration: underline; }

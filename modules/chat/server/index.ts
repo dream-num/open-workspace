@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { translateFeatures } from "@open-workspace/server-core/models";
+import { BUS } from "@open-workspace/server-core/bus";
 import { SEARCH_REPLICAS } from "@open-workspace/server-core/search-replicas";
 import settingsZhCN from "./settings.zh-CN.ts";
 import featuresZhCN from "./features.zh-CN.ts";
@@ -35,7 +36,7 @@ import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
-import { CHAT_CATCH_UP_USE, CHAT_SPACE_ASYNC_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_CATCH_UP_USE, CHAT_SPACE_ASYNC_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE, MESSAGE_CREATED } from "@open-workspace/chat-contracts";
 import { POLL_CLOSE_TASK, pollEvents, spacePolls, type PollCloseTask } from "./polls.ts";
 import { SURVEY_CLOSE_TASK, surveyEvents, spaceSurveys, type SurveyCloseTask } from "./surveys.ts";
 import {
@@ -61,7 +62,7 @@ import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time"
 import { mentionCreatedEvent, mentionHoldEventTypes, mentionRemovedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { EMOJI_CATALOG } from "@open-workspace/server-core/emoji";
 import { MENTION_ALERTS, MENTION_DELAY } from "@open-workspace/server-core/notifications";
-import { alertTells, MENTION_ALERT_REQUESTED, raiseMentionAlert } from "./projection.ts";
+import { alertTells, liveMembers, MENTION_ALERT_REQUESTED, raiseMentionAlert } from "./projection.ts";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -147,7 +148,7 @@ const mentionAlertRequested: EventDefinition = {
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS, MENTION_ALERTS, EMOJI_CATALOG], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY, RESOURCE_LINKS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS, MENTION_ALERTS, EMOJI_CATALOG], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [BUS, ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY, RESOURCE_LINKS,
       SEARCH_REPLICAS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, { ...MENTION_DELAY, lookup: "on-use" }, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...INBOX_FORWARD, lookup: "on-use" }, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, RESOURCE_LINKS, { ...LINK_PREVIEW_FETCHER, lookup: "on-use" }],
@@ -278,6 +279,7 @@ export const chat: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const settings = chatSettingsOf(configuration);
     const events = services.find(EVENTS);
+    events?.registerReplayAudience?.(MESSAGE_CREATED, (workspace, conversation) => liveMembers(repository, workspace, conversation));
     const time = services.find(TIME) ?? createTimeService();
     const replicas = services.find(SEARCH_REPLICAS);
     const builtin = builtinChatProvider({
@@ -299,6 +301,7 @@ export const chat: ServerModule = {
     let linkPreviewService: LinkPreviewService | undefined;
     const conversationAvatars = createConversationAvatarStore(services.find(BLOB_STORAGE)?.area(CHAT_AVATARS_AREA));
     const service = createChat({
+      bus: services.find(BUS),
       emojiBlobs: services.find(BLOB_STORAGE)?.area("chat-emoji"),
       // The notifications module keeps the delay before a mention is told; without it Chat's mentions alert at once.
       mentionDelay: async (workspace) => await services.find(MENTION_DELAY)?.seconds(workspace) ?? 0,
@@ -341,12 +344,18 @@ export const chat: ServerModule = {
       models: services.find(MODELS), log: (error) => app.log.error(error),
       linkPreviews: () => linkPreviewService,
       avatars: () => conversationAvatars,
+      batchReads: config.chatBatchReads,
       configuration,
       publicUrl: config.url,
       inboxForward: () => services.find(INBOX_FORWARD),
       spaceTodos: () => services.find(SPACE_TODOS),
       origin: () => config.url ? new URL(config.url).origin : `http://localhost:${config.port}`,
       now: () => Date.parse(time.now()),
+    });
+    events?.registerLiveView?.(MESSAGE_CREATED, (context, event, after) => {
+      const data = event.data as { message?: string; conversation?: string; thread?: string | null };
+      if (!event.subject || data?.conversation !== event.subject || data.thread || !data.message) return Promise.resolve(undefined);
+      return service.liveArrival(context, event.subject, data.message, after);
     });
     services.find(RESOURCE_LINKS)?.register(chatResourceLinkResolver({ repository, chat: service }));
     linkPreviewService = createLinkPreviewService({
@@ -578,11 +587,22 @@ export const chat: ServerModule = {
       } });
     // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
     // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
+    // Several subscribers inspect the same event while dispatching it. Share
+    // only that event's lookup. A later dispatch reads the current appointment.
+    const appointments = new WeakMap<object, ReturnType<typeof repository.spaceAgent>>();
+    const appointment = (event: { workspace: string }, conversation: string) => {
+      let found = appointments.get(event);
+      if (!found) {
+        found = repository.spaceAgent(event.workspace, conversation);
+        appointments.set(event, found);
+      }
+      return found;
+    };
     const managedDuty = async (event: { workspace: string; type?: string; actorkind?: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
       if (event.type === "chat.message.created" && event.actorkind !== undefined && event.actorkind !== "person") return false;
       const conversation = (event.data as { conversation?: string } | undefined)?.conversation;
       if (!conversation) return false;
-      const record = await repository.spaceAgent(event.workspace, conversation);
+      const record = await appointment(event, conversation);
       return Boolean(record?.delegation && record.agent && record.mode === "managed" && duties.some((duty) => record.duties.includes(duty)));
     };
     events?.subscribe({
@@ -765,7 +785,7 @@ export const chat: ServerModule = {
         if (event.actorkind !== undefined && event.actorkind !== "person") return false;
         const { conversation, thread } = event.data as { conversation?: string; thread?: string };
         if (!conversation) return false;
-        const record = await repository.spaceAgent(event.workspace, conversation);
+        const record = await appointment(event, conversation);
         if (record?.delegation && record.agent && record.duties.includes("todos")) return true;
         if (!thread) return false;
         return (await repository.todoRemindersInThread(event.workspace, conversation, thread)).length > 0
@@ -851,6 +871,13 @@ export const chat: ServerModule = {
       finished: deliveries.finished,
     });
     events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.message", "chat.forwardrule.changed", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
+      async wants(event) {
+        // Rule edits have their own events. An ordinary post with no rule
+        // needs no durable forwarding task or subsequent lease.
+        if (event.type !== "chat.message.created") return true;
+        const { conversation } = event.data as { conversation: string };
+        return (await repository.forwardingRules(event.workspace, conversation, "", 1)).length > 0;
+      },
       async handle(event) {
         if (!await isOn(event.workspace)) return;
         const { conversation, rule } = event.data as { conversation: string; rule?: string };

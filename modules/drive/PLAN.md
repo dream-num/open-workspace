@@ -69,6 +69,8 @@ Proves: GAT-25 and GAT-26, in `server/search.test.ts` and, through HTTP and MCP 
 
 ## DS1: Search as the reference product's
 
+Check personal listings on PostgreSQL against the SQLite catalog path. Cover grants, hidden entries, paging and the large private-root workload in `tests/perf/enterprise-load.mts`.
+
 Needs: G5; `knowledge.search`.
 
 1. The query: one line of words and operators, read and written by `platform/core/src/file-query.ts`, with the type of an upload counted as the kind of the editor that opens it. Done

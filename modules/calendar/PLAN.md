@@ -35,6 +35,10 @@ Needs: L1, K2, and the `todos` module's place made in the same package.
 
 Proves: LAT-01 with a to-do made by hand, LAT-03 to LAT-06, LAT-12 to LAT-16, over HTTP and MCP on both databases (`apps/api/src/todos.test.ts`) and in the page (`tests/todos.spec.ts`, written for CI).
 
+## Knowledge candidates (KAT-01)
+
+Check mixed private candidates, recurrence overrides and unrelated events in the API's `knowledge-workday.test.ts` and `knowledge-calendar-candidates.test.ts` on both databases.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

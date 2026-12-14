@@ -7,6 +7,7 @@ import type { ChatMessage, ConversationView } from "@open-workspace/chat-contrac
 import { peopleCapabilities } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceResolver, SearchTokenResolver } from "@open-workspace/server-core/authorization";
+import { createBusNetwork } from "@open-workspace/server-core/bus";
 import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 import { alertTells, raiseMentionAlert, systemContext } from "./projection.ts";
@@ -31,6 +32,290 @@ const personRef = (id: string, conversation: string) => ({ kind: "person" as con
 async function space(setup: ReturnType<typeof chatFor>, people: string[], extra: Record<string, unknown> = {}) {
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
+
+test("CHAT-015: switching API processes cannot bypass the sender's rolling limit", async () => {
+  let now = 0;
+  const network = createBusNetwork({ now: () => now });
+  const api = () => chatFor(homeserver.url, { "chat.messages.perMinute": 1 }, { bus: network.connect() });
+  const first = api();
+  const second = api();
+  const one = await space(first, ["grace"]);
+  const two = await space(second, ["grace"]);
+  await first.call("chat.message.send", { conversation: one.id, text: "One" }, as("ada"));
+  const send = () => second.call("chat.message.send", { conversation: two.id, text: "Two" }, as("ada"));
+  assert.equal(await refusal(send()), "rate_limited");
+  assert.equal(second.of("chat.message.created").length, 0);
+  now += 60_000;
+  await send();
+  assert.equal(second.of("chat.message.created").length, 1);
+});
+
+test("CHAT-015: a throttled post creates no event and does not consume another writer's allowance", async () => {
+  const setup = chatFor(homeserver.url, { "chat.messages.perMinute": 1 });
+  const one = await space(setup, ["grace"]);
+  const two = await space(setup, ["grace"]);
+  const send = (conversation: string, user: string) =>
+    setup.call("chat.message.send", { conversation, text: "Check the sender's allowance" }, as(user));
+  await send(one.id, "ada");
+  const before = setup.of("chat.message.created").length;
+  assert.equal(await refusal(send(two.id, "ada")), "rate_limited");
+  assert.equal(setup.of("chat.message.created").length, before);
+  await send(two.id, "grace");
+  assert.equal(setup.of("chat.message.created").length, before + 1);
+});
+
+test("RT1: route to ordinary space members up to the bound and discard an incomplete audience", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const member = (await setup.repository.member("acme", room.id, "grace"))!;
+  const send = async (text: string) => {
+    await setup.call("chat.message.send", { conversation: room.id, text }, as("ada"));
+    const event = setup.of("chat.message.created").at(-1)!;
+    assert.ok(setup.candidates.has(event.id));
+    return setup.candidates.get(event.id);
+  };
+  assert.deepEqual([...(await send("Small"))!].sort(), ["ada", "grace"]);
+  await setup.repository.atomically("acme", async store => {
+    for (let i = 0; i < 498; i++) await store.putMember({ ...member, user: "viewer-" + i });
+  });
+  assert.equal((await send("At the bound"))?.length, 500);
+  await setup.repository.putMember({ ...member, user: "extra" });
+  assert.equal(await send("Beyond the bound"), undefined);
+});
+
+test("CHAT-174: group readers are visible to another member, with private opt-out and enforced policies", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace", "bob"]);
+  const send = (text: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text }, as("ada"));
+  const mark = (message: string) => setup.call("chat.read.mark", { conversation, message }, as("grace"));
+  const list = (message: string, user = "bob") => setup.call<{ readers: { id: string }[]; disabled: boolean }>("chat.receipt.list", { conversation, messages: [message] }, as(user));
+  const toggle = (readReceipts: boolean) => setup.call("chat.preference.update", { readReceipts }, as("grace"));
+  const first = await send("Shared");
+  await mark(first.id);
+  assert.deepEqual((await list(first.id)).readers.map(reader => reader.id), ["grace"]);
+  assert.ok(["not_found", "forbidden"].includes(await refusal(list(first.id, "hedy"))));
+  await toggle(false);
+  assert.deepEqual((await list(first.id)).readers, []);
+  const second = await send("Private");
+  await mark(second.id);
+  assert.deepEqual((await list(second.id)).readers, []);
+  setup.settingsValues["chat.readReceipts"] = "on";
+  assert.equal(await refusal(toggle(false)), "forbidden");
+  const third = await send("Required");
+  await mark(third.id);
+  assert.deepEqual((await list(third.id)).readers.map(reader => reader.id), ["grace"]);
+  assert.deepEqual((await list(second.id)).readers, []);
+  setup.settingsValues["chat.readReceipts"] = "off";
+  assert.equal((await list(third.id)).disabled, true);
+  assert.equal(await refusal(toggle(true)), "forbidden");
+  setup.settingsValues["chat.readReceipts"] = "personal";
+  assert.deepEqual((await list(third.id)).readers, []);
+  await toggle(true);
+  const fourth = await send("Shared again");
+  await mark(fourth.id);
+  assert.deepEqual((await list(second.id)).readers, []);
+  assert.deepEqual((await list(fourth.id)).readers.map(reader => reader.id), ["grace"]);
+  setup.roles.delete("grace");
+  assert.deepEqual((await list(fourth.id)).readers, []);
+});
+
+test("CHAT-174: the list rechecks membership after resolving names and honors history and thread boundaries", async t => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"]);
+  const send = (text: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text, thread }, as("ada"));
+  const list = (message: string, user: string) => setup.call<{ readers: { id: string }[] }>("chat.receipt.list", { conversation, messages: [message] }, as(user));
+  const old = await send("Before entry");
+  await setup.call("chat.member.add", { conversation, people: ["bob"], history: { mode: "none" } }, as("ada"));
+  const root = await send("After entry");
+  const reply = await send("A reply", root.id);
+  await setup.call("chat.read.mark", { conversation, message: root.id }, as("grace"));
+  assert.equal(await refusal(list(old.id, "bob")), "not_found");
+  assert.deepEqual((await list(reply.id, "bob")).readers, []);
+  await setup.call("chat.read.mark", { conversation, message: reply.id, thread: root.id }, as("grace"));
+  assert.deepEqual((await list(reply.id, "bob")).readers.map(person => person.id), ["grace"]);
+  const people = setup.memberships.people.bind(setup.memberships);
+  t.mock.method(setup.memberships, "people", async (workspace: string, users: string[]) => {
+    const result = await people(workspace, users);
+    setup.roles.delete("bob");
+    return result;
+  });
+  assert.equal(await refusal(list(root.id, "bob")), "not_found");
+});
+
+test("CHAT-174: a 10,000-member room resolves only a page of readers and skips opt-outs", async t => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"]);
+  const message = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "All hands" }, as("ada"));
+  const member = (await setup.repository.member("acme", conversation, "grace"))!;
+  const share = { policy: "personal:0", revision: 0, joined: member.addedAt, floor: member.firstPosition };
+  await setup.repository.atomically("acme", async store => {
+    for (let i = 0; i < 9998; i++) {
+      const user = "viewer-" + String(i).padStart(4, "0");
+      setup.roles.set(user, "member");
+      await store.putMember({ ...member, user });
+      await store.putRead({ workspace: "acme", conversation, user, thread: "", position: message.position, at: message.sentAt }, share);
+    }
+    await store.setReceiptPreference("acme", "viewer-0050", false);
+  });
+  const people = setup.memberships.people.bind(setup.memberships);
+  const batches: number[] = [];
+  t.mock.method(setup.memberships, "people", (workspace: string, users: string[]) => {
+    batches.push(users.length);
+    return people(workspace, users);
+  });
+  const page = (after?: string) => setup.call<{ readers: { id: string }[]; next?: string }>("chat.receipt.list",
+    { conversation, messages: [message.id], after }, as("grace"));
+  const first = await page();
+  assert.equal(first.readers.length, 50);
+  assert.equal(first.next, "viewer-0049");
+  const second = await page(first.next);
+  assert.equal(second.readers[0].id, "viewer-0051");
+  assert.equal(second.readers.length, 50);
+  const last = await page("viewer-9995");
+  assert.deepEqual(last.readers.map(reader => reader.id), ["viewer-9996", "viewer-9997"]);
+  assert.equal(last.next, undefined);
+  const summary = await setup.call<{ readers: unknown[]; counts: { message: string; count: number }[] }>("chat.receipt.list",
+    { conversation, messages: [message.id], summary: true }, as("ada"));
+  assert.deepEqual(summary.counts, [{ message: message.id, count: 9997 }]);
+  assert.deepEqual(summary.readers, []);
+  assert.deepEqual(batches, [52, 52, 2]);
+});
+
+test("CHAT-174: a batch counts only shared outgoing messages in a single visible timeline", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace", "bob"]);
+  const send = (user: string, text: string, thread?: string) =>
+    setup.call<ChatMessage>("chat.message.send", { conversation, text, thread }, as(user));
+  const count = async (messages: string[], after?: string) => (await setup.call<{ counts: { message: string; count: number }[] }>(
+    "chat.receipt.list", { conversation, messages, summary: true, after }, as("ada"))).counts;
+  const first = await send("ada", "First");
+  await setup.call("chat.read.mark", { conversation, message: first.id }, as("bob"));
+  const second = await send("ada", "Second");
+  await setup.call("chat.read.mark", { conversation, message: second.id }, as("grace"));
+  const third = await send("ada", "Third");
+  const ids = [third.id, first.id, second.id, first.id];
+  assert.deepEqual(await count(ids), [{ message: first.id, count: 2 }, { message: second.id, count: 1 }, { message: third.id, count: 0 }]);
+  await setup.call("chat.preference.update", { readReceipts: false }, as("grace"));
+  assert.deepEqual((await count(ids)).map(row => row.count), [1, 0, 0]);
+  setup.roles.delete("bob");
+  assert.deepEqual((await count(ids)).map(row => row.count), [0, 0, 0]);
+  const reply = await send("ada", "Reply", first.id);
+  const received = await send("grace", "Incoming");
+  assert.equal(await refusal(count([first.id, reply.id])), "not_found");
+  assert.equal(await refusal(count([received.id])), "not_found");
+  assert.equal(await refusal(count(ids, "grace")), "invalid_input");
+});
+
+test("RT1: an older device receipt cannot restore unread messages after a newer one", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const send = (text: string) => setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text }, as("ada"));
+  const totals = (user: string) => setup.call<{ messages: number }>("chat.unread.get", { includeMessages: true }, as(user));
+  const mark = (message: string) => setup.call<{ moved: boolean }>("chat.read.mark", { conversation: room.id, message }, as("grace"));
+  const first = await send("One");
+  const last = await send("Two");
+  assert.equal((await totals("ada")).messages, 0);
+  assert.equal((await totals("grace")).messages, 2);
+  assert.equal((await mark(last.id)).moved, true);
+  const receipts = setup.of("chat.read.changed").length;
+  assert.equal((await mark(first.id)).moved, false);
+  assert.equal((await mark(last.id)).moved, false);
+  assert.equal(setup.of("chat.read.changed").length, receipts);
+  assert.equal((await totals("grace")).messages, 0);
+});
+
+test("RT1: concurrent marks in one space preserve the other space's unread anchor", async () => {
+  const setup = chatFor(homeserver.url);
+  const one = await space(setup, ["grace"]);
+  const two = await space(setup, ["grace"]);
+  const send = (conversation: string, text: string) =>
+    setup.call<ChatMessage>("chat.message.send", { conversation, text }, as("ada"));
+  const first = await send(one.id, "Earlier");
+  const unread = await send(two.id, "Still unread");
+  const last = await send(one.id, "Later");
+  await Promise.all([last.id, first.id].map(message =>
+    setup.call("chat.read.mark", { conversation: one.id, message }, as("grace"))));
+  const views = await setup.call<ConversationView[]>("chat.conversation.list", { unread: true }, as("grace"));
+  assert.deepEqual(views.map(view => [view.id, view.unread, view.last?.id]), [[two.id, 1, unread.id]]);
+  const totals = await setup.call("chat.unread.get", { includeMessages: true }, as("grace"));
+  assert.deepEqual(totals, { conversations: 1, messages: 1, threads: 0, mentions: 0 });
+});
+
+test("RT1: an active page gets bounded visible catch-up and matching activity", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"]);
+  const send = (text: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text }, as("ada"));
+  const opened = await setup.call<Page>("chat.message.list", { conversation }, as("grace"));
+  const cursor = opened.messages.at(-1)?.position ?? 0;
+  const first = await send("Visible");
+  const page = { ...as("grace"), channel: "page" as const };
+  const arrival = (id: string, after: number) => setup.chat.liveArrival(page, conversation, id, after);
+  const delta = await arrival(first.id, cursor);
+  assert.equal(delta?.message.text, first.text);
+  const rows = await setup.call<ConversationView[]>("chat.conversation.list", { ids: [conversation], activityOnly: true }, as("grace"));
+  assert.deepEqual(delta?.activity, rows[0]);
+  assert.equal(await setup.chat.liveArrival(as("grace"), conversation, first.id, 0), undefined);
+  assert.equal(await arrival(first.id, first.position), undefined);
+  const next = await send("Later");
+  assert.equal(await arrival(next.id, 0), undefined);
+  assert.equal((await arrival(next.id, first.position))?.message.id, next.id);
+  const third = await send("Last");
+  const batch = await arrival(third.id, first.position);
+  assert.equal(batch?.after, next.position);
+  assert.equal(batch?.message.id, third.id);
+  assert.equal(batch?.catchUp?.after, first.position);
+  assert.deepEqual(batch?.catchUp?.messages.map(message => message.id), [next.id]);
+  await setup.call("chat.message.edit", { conversation, message: next.id, text: "Revised" }, as("ada"));
+  assert.equal(await arrival(third.id, first.position), undefined);
+  await setup.call("chat.member.remove", { conversation, user: "grace" }, as("ada"));
+  await assert.rejects(arrival(next.id, first.position));
+});
+
+test("RT1: removing a reader while a preview loads withholds its activity", async t => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  await setup.call("chat.message.send", { conversation: room.id, text: "Private" }, as("ada"));
+  const people = setup.memberships.people.bind(setup.memberships);
+  t.mock.method(setup.memberships, "people", async (workspace: string, users: string[]) => {
+    const result = await people(workspace, users);
+    setup.roles.delete("grace");
+    return result;
+  });
+  assert.deepEqual(await setup.chat.activity(as("grace"), [room.id]), []);
+});
+
+test("RT1: activity and unread counts agree with the list and stop disclosing a room after removal", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const other = await space(setup, ["bob"]);
+  const ids = [room.id, other.id];
+  const list = (input: object) => setup.call<ConversationView[]>("chat.conversation.list", input, as("grace"));
+  const badge = () => setup.call<{ conversations: number }>("chat.unread.get", {}, as("grace"));
+  await setup.call("chat.message.send", { conversation: room.id, text: "Visible preview" }, as("ada"));
+  const full = await list({});
+  const index = () => setup.call<string[]>("chat.conversation.list", { idsOnly: true }, as("grace"));
+  assert.deepEqual(await index(), full.map(row => row.id));
+  assert.equal(await refusal(list({ idsOnly: true, ids })), "invalid_input");
+  assert.deepEqual(await list({ ids }), full);
+  assert.deepEqual(await list({ limit: 1 }), full.slice(0, 1));
+  assert.deepEqual(await list({ ids: [] }), []);
+  const update = await list({ ids, activityOnly: true });
+  assert.equal(update.length, 1);
+  assert.deepEqual(update[0].last, full[0].last);
+  assert.equal(update[0].unread, 1);
+  assert.equal("people" in update[0], false);
+  assert.equal((await badge()).conversations, 1);
+  await setup.call("chat.message.send", { conversation: room.id, text: "Another message" }, as("ada"));
+  const totals = () => setup.call("chat.unread.get", { includeMessages: true }, as("grace"));
+  assert.deepEqual(await totals(), { conversations: 1, messages: 2, threads: 0, mentions: 0 });
+  await setup.call("chat.preference.update", { conversation: room.id, muted: true }, as("grace"));
+  assert.equal((await badge()).conversations, 0);
+  assert.deepEqual(await totals(), { conversations: 0, messages: 0, threads: 0, mentions: 0 });
+  await setup.call("chat.member.remove", { conversation: room.id, user: "grace" }, as("ada"));
+  assert.deepEqual(await index(), []);
+  assert.deepEqual(await list({ ids, activityOnly: true }), []);
+  assert.deepEqual(await list({ ids }), []);
+});
 
 test("CHAT-014: quoted replies keep their timeline and read the current source under each reader's history", async () => {
   const setup = chatFor(homeserver.url), { call } = setup;
@@ -123,6 +408,28 @@ test("the member can still owe a follow-up after reading and clears it by answer
   assert.deepEqual((await pending()).map(m => m.id), [root.id]);
   await post("Use the second version.", "grace", root.id);
   assert.deepEqual(await pending(), []);
+});
+
+test("a single local reader keeps current conversation access and private inbox boundaries", async context => {
+  const setup = chatFor(homeserver.url);
+  const resolvers = new Map<string, ResourceResolver>();
+  registerChatAccess({ ...setup.drive.authorization, register(resolver) {
+    resolvers.set(resolver.type, resolver);
+  } }, setup.repository, setup.settings, (workspace, users) => setup.chat.rolesOf(workspace, users));
+  const rooms = resolvers.get("chat.conversation"), inbox = resolvers.get("chat.inbox");
+  assert.ok(rooms?.resolveReaders && inbox?.resolveReaders);
+  const room = await space(setup, ["grace"]);
+  const devices = [as("grace"), as("grace")];
+  const lookup = context.mock.method(setup.repository, "conversationMembership");
+  const entries = await rooms.resolveReaders("acme", room.id, devices);
+  assert.equal(lookup.mock.callCount(), 1);
+  for (const device of devices) assert.equal(entries.get(device)?.boundary?.role, "editor");
+  const other = as("ada");
+  const privateReaders = await inbox.resolveReaders("acme", "grace", [...devices, other]);
+  assert.equal(privateReaders.get(other)?.boundary?.hidden, true);
+  for (const device of devices) assert.deepEqual(privateReaders.get(device), (await inbox.resolve("acme", ["grace"], device)).get("grace"));
+  await setup.call("chat.member.remove", { conversation: room.id, user: "grace" }, other);
+  assert.equal((await rooms.resolveReaders("acme", room.id, devices)).size, 0);
 });
 
 test("live reader placements match single checks and forget a removed member on the next event", async () => {
@@ -288,9 +595,9 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   const atomically = setup.repository.atomically.bind(setup.repository);
   setup.repository.atomically = (organization, change) => atomically(organization, (store) => change({
     ...store,
-    async pausedUntil(workspace, user) {
-      lookups.push(user);
-      return store.pausedUntil(workspace, user);
+    async addNotifications(workspace, entries) {
+      lookups.push(...entries.map(entry => entry.user));
+      return store.addNotifications(workspace, entries);
     },
   }));
   const mention = { ref: personRef("grace", room.id), start: 0, length: 6 };
@@ -551,6 +858,17 @@ test("CAT-04: a message sent twice with the same id, as after going offline, arr
   assert.deepEqual(page.messages.map((message) => message.text), ["sent while offline"]);
   // The same direct message is found again rather than made twice.
   assert.equal((await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, as("grace"))).id, room.id);
+});
+
+test("CAT-05: a stale consumer cannot overwrite another node's newer stream token", async t => {
+  const setup = chatFor(homeserver.url);
+  await setup.repository.putStream("acme", "starting", 1);
+  t.mock.method(setup.provider, "sync", async () => {
+    await setup.repository.putStream("acme", "newer", 2);
+    return { events: [], next: "stale" };
+  });
+  assert.equal(await setup.consumer.round("acme"), 0);
+  assert.equal(await setup.repository.stream("acme"), "newer");
 });
 
 test("CAT-05: what the provider tells is handled once, across a restart of the reading", async () => {

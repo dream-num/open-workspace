@@ -51,7 +51,7 @@ import type {
 } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
-import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
+import { needsProductGrant, productResources } from "@open-workspace/server-core/knowledge-query";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import {
@@ -3261,16 +3261,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       const id = event.subject ?? (event.data as { id?: string; decisionId?: string })?.id ?? (event.data as { decisionId?: string })?.decisionId;
       return id ? [{ workspace: event.workspace, type: DECISION_RESOURCE, id }] : [];
     },
-    async existing(workspace, after, limit) {
-      const rows = await repository.listDecisions(workspace, { limit: 500 });
-      const ordered = rows.sort((a, b) => a.id.localeCompare(b.id));
-      const start = after ? ordered.findIndex((r) => r.id > after) : 0;
-      const slice = start < 0 ? [] : ordered.slice(start, start + limit + 1);
-      return {
-        resources: slice.slice(0, limit).map((r) => ({ workspace, type: DECISION_RESOURCE, id: r.id })),
-        ...(slice.length > limit ? { nextCursor: slice[limit - 1].id } : {}),
-      };
-    },
+    existing: productResources(DECISION_RESOURCE, repository.listDecisionIdsForIndex),
     async read(resource) {
       if (resource.type !== DECISION_RESOURCE || resource.source) return undefined;
       const stored = await repository.getDecision(resource.workspace, resource.id);

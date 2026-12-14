@@ -1,4 +1,4 @@
-import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
+import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -12,7 +12,8 @@ import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { useLiveEvents } from "@open-workspace/client-core/live";
+import { VisibleReceipts } from "./Receipts";
+import { liveChannel, useLiveEvents } from "@open-workspace/client-core/live";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/localization";
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
@@ -385,8 +386,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     }
   }
 
-  function arrivals(which?: string) {
+  function arrivals(which?: string, advanced?: (cursor: number) => void) {
     return timelineArrivals<ChatMessage>({
+      advanced,
       list: (after) => which ? chatApi.messages({ conversation: id, thread: which, after, limit: 100 })
         : mainPage({ conversation: id, after, limit: 100 }),
       append: (newMessages) => {
@@ -405,7 +407,21 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   // Opening the conversation, or a link into it.
   useEffect(() => {
     let live = true;
-    const stream = arrivals();
+    let cursor: number | undefined;
+    let release: (() => void) | undefined;
+    let channel: Awaited<ReturnType<typeof liveChannel>> | undefined;
+    function focus() {
+      if (!channel || !live || cursor === undefined || document.hidden || !document.hasFocus()) {
+        release?.();
+        release = undefined;
+        return;
+      }
+      release = channel.focus({ type: MESSAGE_CREATED, subject: id, after: cursor });
+    }
+    const stream = arrivals(undefined, position => { cursor = position; focus(); });
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", focus);
+    document.addEventListener("visibilitychange", focus);
     mainArrivals.current = stream;
     const roots = threadSummaries((root) => refreshMessage(root, null));
     summaries.current = roots;
@@ -449,13 +465,24 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         setMessages(page.messages);
         setOlder(page.older);
         stream.start(page.messages, found.readPosition);
+        if (found.kind !== "ephemeral" && !found.encrypted) {
+          void liveChannel().then(current => { if (live) { channel = current; focus(); } }).catch(() => {});
+        }
       } catch (failure) {
         if (live) refuse(failure);
       } finally {
         if (live) setLoading(false);
       }
     })();
-    return () => { live = false; stream.stop(); roots.stop(); };
+    return () => {
+      live = false;
+      release?.();
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", focus);
+      document.removeEventListener("visibilitychange", focus);
+      stream.stop();
+      roots.stop();
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   // A link to another thread or message of the same conversation.
@@ -637,7 +664,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   }, [recalledDrafts]);
 
   // What others do arrives over the live channel (K2), for this conversation and the reader's own inbox.
-  useLiveEvents(["chat.*"], (event: EventEnvelope) => {
+  useLiveEvents(["chat.*"], (event: EventEnvelope, detail) => {
     // The types are named without the module's prefix, which the page's message ids share.
     const kind = event.type.slice(event.module.length + 1);
     if (kind === "policy.changed") { void refreshView(); return; }
@@ -657,8 +684,12 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         break;
       }
       case "message.created":
-        if (!data.thread) mainArrivals.current?.changed();
-        else {
+        if (!data.thread) {
+          const delta = detail as { after: number; message: ChatMessage; catchUp?: { after: number; messages: ChatMessage[] } } | undefined;
+          if (!delta || delta.message?.id !== data.message || delta.message.conversation !== id ||
+              delta.catchUp?.messages.some(item => item.conversation !== id || item.thread) ||
+              !mainArrivals.current?.accept(delta.after, delta.message, delta.catchUp)) mainArrivals.current?.changed();
+        } else {
           updateSummary(data.thread);
           if (data.thread === openThread) threadArrivals.current?.changed();
         }
@@ -709,7 +740,11 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         if (data.message) void refreshMessage(data.message, data.thread ?? null);
         if (data.thread) updateSummary(data.thread);
         break;
-      case "read.changed": case "preference.changed":
+      case "read.changed":
+        // The navigation list owns unread counts. A receipt does not change the open header.
+        if (data.thread) updateSummary(data.thread);
+        break;
+      case "preference.changed":
         if (data.thread) updateSummary(data.thread);
         void refreshView();
         break;
@@ -941,15 +976,20 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       await refreshMessage(entry.id, entry.thread ?? null);
     },
     forward: setForwarding,
-    markUnread: (entry) => void chatApi.markUnread(id, entry.id, entry.thread).then((res) => {
-      if (!entry.thread) {
-        readFrom.current = res.position;
-        setUnreadFromState(res.position);
-        setUnreadExplicit(true);
-      }
-      onChanged();
-      showToast(t("chat.markedAsUnread"));
-    }, (failure) => setError(errorText(failure))),
+    markUnread: (entry) => {
+      const stream = (entry.thread ? threadArrivals : mainArrivals).current;
+      const write = async () => {
+        const res = await chatApi.markUnread(id, entry.id, entry.thread);
+        if (!entry.thread) {
+          readFrom.current = res.position;
+          setUnreadFromState(res.position);
+          setUnreadExplicit(true);
+        }
+        onChanged();
+        showToast(t("chat.markedAsUnread"));
+      };
+      void (stream ? stream.markUnread(write) : write()).catch(failure => setError(errorText(failure)));
+    },
     toggleStar: (entry) => {
       const next = !entry.starred;
       const updateStar = (list: ChatMessage[]) => list.map((item) => item.id === entry.id ? { ...item, ...(next ? { starred: true } : { starred: undefined }) } : item);
@@ -1065,7 +1105,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   }
   const notificationStatus = notificationsOff ? t("chat.notificationsOff")
     : resumeTime ? t("chat.notificationsPaused", { time: resumeTime }) : undefined;
-  return <section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
+  return <VisibleReceipts conversation={view}><section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
     <header className="ch-conversation-head" data-kind={view.kind}>
       <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>
       <span className="ch-conversation-avatar">
@@ -1336,7 +1376,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       onSaved={(updated) => { setView(updated); mainArrivals.current?.changed(); onChanged(); }}/>}
     {dialog === "endEphemeral" && <ConfirmDialog title={t("chat.ephemeral.endTitle")} text={t("chat.ephemeral.endText", { name })} action={t("chat.ephemeral.endAction")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.endEphemeral(id); setMessages([]); await refreshView(); onChanged(); }}/>}
-  </section>;
+  </section></VisibleReceipts>;
 }
 
 /** The threads of the conversation, filtered as Google Chat's, or the files sent in it (CHAT-022, CHAT-045). */

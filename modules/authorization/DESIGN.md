@@ -101,7 +101,19 @@ This is the review of AP1's step 4, made on 2026-11-27 against the table of AGP-
 
 Whom a call reaches is checked against an item's audience in `server/audience.ts`, for the capabilities whose input names its recipients: Calendar's `attendees` on creating an event, by member id, and Mail's `to`, `cc` and `bcc`, by address. Where the recipients cannot be told from the input, an item limited to an audience does not cover the call.
 
+## Shared resource inputs (RT1)
+
+Ordinary action checks, lists and live deliveries collect the resource ids and every ancestor once. An adapter can return current grants and settings together. The service groups them by resource before evaluating each caller's placement. Removed creator defaults, policy, applicable subjects and delegation limits remain separate inputs. Transactional checks and adapters without this operation retain the original lookups. See [0111](../../docs/decisions/0111-shared-authorization-inputs.md) for AUTH-02, AUTH-03, AUTH-06 and AUTH-09.
+
 ## Live readers (RT1)
+
+Read current permissions for every delivery, including after a missed broker message. A primary revision match only permits reuse of the corresponding inputs. Active organization and conversation roles require independent validation. See [0112](../../docs/decisions/0112-authorization-revisions.md).
+
+The live hub can await one batch of read decisions. Return a boolean for each immediately decidable placement and an independent promise for each unresolved reader. A slow lookup cannot hold up another reader after the shared facts arrive. No decision survives the batch. Keep the per-reader promise interface for existing callers.
+
+When the batch has no grants, a placement without creator defaults cannot gain a role from a subject. Non-agent readers of those placements share empty subject inputs for this one batch. Inside a visible boundary only its current role can apply. Outside it the ordinary owner rule still runs. Every reader keeps the usual action checks and restrictions. Agents, creator defaults and grants retain the full subject path.
+
+Each batch determines the subject kinds present in the current grants once. Each recipient runs the ordinary decision rules for the requested read action, including placement restrictions, organization policy and agent limits.
 
 A resolver can supply placements for one resource and many contexts. The service shares only resource facts within that call. It applies subjects, policy, ceilings and agent limits with the ordinary decision function for each reader. A missing or hidden placement denies the event. Transactional reads stay on the original path. See [decision 0101](../../docs/decisions/0101-chat-live-delivery.md).
 

@@ -182,10 +182,14 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     async readableSeries(context, ids) {
       const rows: EventRecord[] = [];
       const calendars = new Map<string, CalendarRecord | undefined>();
-      for (const id of new Set(ids)) {
-        const row = await repository.event(context.workspace, id);
+      const unique = [...new Set(ids)];
+      const batch = repository.eventsForIndex && unique.length > 1
+        ? new Map((await repository.eventsForIndex(context.workspace, unique)).map(entry => [entry.event.id, entry]))
+        : undefined;
+      for (const id of unique) {
+        const row = batch ? batch.get(id)?.event : await repository.event(context.workspace, id);
         if (!row) continue;
-        if (!calendars.has(row.calendar)) calendars.set(row.calendar, await calendar(context.workspace, row.calendar));
+        if (!calendars.has(row.calendar)) calendars.set(row.calendar, batch?.get(id)?.calendar ?? await calendar(context.workspace, row.calendar));
         const found = calendars.get(row.calendar);
         if (found && !found.googleSync) rows.push(row);
       }

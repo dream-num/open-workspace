@@ -2,6 +2,7 @@
 export function timelineArrivals<Message extends { id: string; position: number }>(options: {
   list(after: number): Promise<{ messages: Message[]; newer: boolean }>;
   append(messages: Message[]): void;
+  advanced?(cursor: number): void;
   mark(message: string): Promise<unknown>;
   canRead(): boolean;
   retry(error: unknown): boolean;
@@ -16,12 +17,16 @@ export function timelineArrivals<Message extends { id: string; position: number 
   let receiptTimer: ReturnType<typeof setTimeout> | undefined;
   let receipt: Message | undefined;
   let acknowledged = 0;
-  let marking = false;
+  let marking: Promise<void> | undefined;
+  let manual: Promise<void> | undefined;
   let receiptRetry = 0;
+  let lastArrival = -Infinity;
+  let busyUntil = -Infinity;
 
   function schedulePage() {
     if (!closed && dirty && cursor !== undefined && !fetching && !pageTimer) {
-      pageTimer = setTimeout(fetchPages, retryDelay || 80);
+      // Keep the first arrival fast. Under sustained traffic let one page absorb several sends.
+      pageTimer = setTimeout(fetchPages, retryDelay || (performance.now() < busyUntil ? 180 : 80));
     }
   }
   async function fetchPages() {
@@ -36,6 +41,10 @@ export function timelineArrivals<Message extends { id: string; position: number 
         const last = page.messages.at(-1);
         if (!last || last.position <= cursor) break;
         cursor = last.position;
+        options.advanced?.(cursor);
+        const at = performance.now();
+        if (at - lastArrival < 500 || page.messages.length > 1) busyUntil = at + 500;
+        lastArrival = at;
         options.append(page.messages);
         if (!page.newer) break;
       } while (!closed);
@@ -55,37 +64,86 @@ export function timelineArrivals<Message extends { id: string; position: number 
   }
 
   function scheduleReceipt() {
-    if (!closed && !marking && !receiptTimer && receipt && receipt.position > acknowledged && options.canRead()) {
-      receiptTimer = setTimeout(markLatest, receiptRetry || 200);
+    if (!closed && !marking && !manual && !receiptTimer && receipt && receipt.position > acknowledged && options.canRead()) {
+      receiptTimer = setTimeout(() => {
+        marking = markLatest().finally(() => {
+          marking = undefined;
+          scheduleReceipt();
+        });
+      }, receiptRetry || (performance.now() < busyUntil ? 650 : 200));
     }
   }
   async function markLatest() {
     receiptTimer = undefined;
     const target = receipt;
     if (closed || !target || !options.canRead()) return;
-    marking = true;
     try {
       await options.mark(target.id);
       acknowledged = target.position;
       receiptRetry = 0;
     } catch (error) {
-      if (!options.retry(error)) return;
+      if (!options.retry(error)) {
+        if (receipt === target) receipt = undefined;
+        return;
+      }
       receiptRetry = Math.min((receiptRetry || 500) * 2, 10_000);
-    } finally {
-      marking = false;
     }
-    scheduleReceipt();
   }
 
   return {
     start(messages: Message[], readPosition = 0) {
       cursor = messages.at(-1)?.position ?? 0;
+      options.advanced?.(cursor);
       acknowledged = readPosition;
       schedulePage();
+    },
+    accept(after: number, message: Message, catchUp?: { after: number; messages: Message[] }) {
+      // A gap, an older HTTP page or an outstanding invalidation wins.
+      if (closed || fetching || dirty || cursor === undefined || message.position <= after) return false;
+      if (cursor === after) {
+        options.append([message]);
+      } else {
+        if (!catchUp || cursor !== catchUp.after || catchUp.messages.at(-1)?.position !== after) return false;
+        let prior = cursor;
+        for (const entry of catchUp.messages) {
+          if (entry.position <= prior) return false;
+          prior = entry.position;
+        }
+        options.append([...catchUp.messages, message]);
+      }
+      cursor = message.position;
+      options.advanced?.(cursor);
+      return true;
     },
     changed() {
       dirty = true;
       schedulePage();
+    },
+    // An explicit rewind must run after the previous automatic mark. The
+    // same rendered rows must not immediately advance the marker again.
+    async markUnread(write: () => Promise<void>) {
+      if (closed) return;
+      clearTimeout(receiptTimer);
+      receiptTimer = undefined;
+      receiptRetry = 0;
+      receipt = undefined;
+      const through = cursor ?? 0;
+      const previous = manual ?? marking;
+      const task = Promise.resolve(previous).then(async () => {
+        if (closed) return;
+        await write();
+        acknowledged = through;
+      });
+      manual = task.catch(() => {});
+      const pending = manual;
+      try {
+        await task;
+      } finally {
+        if (manual === pending) {
+          manual = undefined;
+          scheduleReceipt();
+        }
+      }
     },
     rendered(last?: Message) {
       // A local send response can arrive ahead of the fetched page. Do not acknowledge that gap.

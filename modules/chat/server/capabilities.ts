@@ -76,11 +76,12 @@ const history: JsonSchema = {
   type: "object", required: ["mode"], description: "How much of what was written before someone added may read: none, the last `count` messages, or all.",
   properties: { mode: { type: "string", enum: [...historyModes] }, count: { type: "integer", minimum: 1 } },
 };
+const receiptPolicy: JsonSchema = { type: "string", enum: ["personal", "on", "off"], description: "Follow personal choices or force read receipts on or off for the organization." };
 const policy: JsonSchema = {
   type: "object", required: ["offers", "mode", "count", "maxCount", "locked"],
   properties: { offers: { type: "array", items: { type: "string" } }, mode: { type: "string" }, count: { type: "integer" }, maxCount: { type: "integer" }, locked: { type: "boolean" } },
 };
-const conversation: JsonSchema = {
+const conversation = {
   type: "object", required: ["id", "kind", "name", "people", "mentionableConnectors", "memberCount", "role", "external", "unread", "threadUnread", "mentions", "may"],
   properties: {
     id: { type: "string" }, kind: { type: "string", enum: [...conversationKinds] }, name: { type: "string", description: "A space's name; empty for direct and group conversations." },
@@ -133,6 +134,7 @@ const conversation: JsonSchema = {
     historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
     historyLocked: { type: "boolean", description: "Whether the organization locked conversation history so individual conversations cannot toggle it." },
     historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168, description: "Hours after sending before new ordinary messages sent with history off expire." },
+    receiptsAvailable: { type: "boolean" },
     takeBack: {
       type: "object",
       required: ["mode", "windowMinutes", "reedit", "reeditMinutes"],
@@ -187,7 +189,7 @@ const ephemeralPolicySchema: JsonSchema = {
 };
 const chatPolicySchema: JsonSchema = {
   type: "object",
-  required: ["historyDefault", "historyDefaultLocked", "historyToggleAllowedBy", "historyOffExpiryHours", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes", "linkCardsWorkspace", "outsideLinkPreviews", "outsideLinkPreviewsWithGuests", "linkPreviewBlockedDomains", "linkPreviewAllowedDomains", "linkPreviewCacheMinutes"],
+  required: ["historyDefault", "historyDefaultLocked", "historyToggleAllowedBy", "historyOffExpiryHours", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes", "linkCardsWorkspace", "readReceipts", "outsideLinkPreviews", "outsideLinkPreviewsWithGuests", "linkPreviewBlockedDomains", "linkPreviewAllowedDomains", "linkPreviewCacheMinutes"],
   properties: {
     historyDefault: { type: "string", enum: [...historyDefaults] },
     historyDefaultLocked: { type: "boolean" },
@@ -215,6 +217,7 @@ const chatPolicySchema: JsonSchema = {
     messageDeleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
     ephemeral: ephemeralPolicySchema,
     linkCardsWorkspace: { type: "boolean" },
+    readReceipts: receiptPolicy,
     outsideLinkPreviews: { type: "boolean" },
     outsideLinkPreviewsWithGuests: { type: "boolean" },
     linkPreviewBlockedDomains: { type: "array", items: { type: "string" } },
@@ -452,9 +455,38 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.conversation.list",
       acts: [{ act: "read", resource: "chat.conversation" }],
       description: "Lists the caller's direct messages, group conversations and spaces, most recent first after the caller's conversation with themselves once it holds anything, each with its people, unread counts, mentions, followed threads with unread replies, and what the caller may do there.",
-      input: object({ kind: { type: "string", enum: [...conversationKinds] }, unread: { type: "boolean", description: "Only conversations with something unread." }, starred: { type: "boolean", description: "Only starred conversations." } }),
-      output: { type: "array", items: conversation },
-    }, (input, context) => chat.conversations(context, input as { kind?: ConversationKind; unread?: boolean; starred?: boolean })),
+      input: object({
+        kind: { type: "string", enum: [...conversationKinds] },
+        unread: { type: "boolean", description: "Only conversations with something unread." },
+        starred: { type: "boolean", description: "Only starred conversations." },
+        idsOnly: { type: "boolean", description: "With no filters, return just the visible ids in display order for loading a long list in batches." },
+        activityOnly: { type: "boolean", description: "With ids alone, return only current activity, preview and unread state for each visible conversation." },
+        ids: { type: "array", items: conversationId, maxItems: 100, description: "Refresh only these conversations, omitting any no longer visible." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Return the first conversations in display order. Omit for the complete list." },
+      }),
+      output: { type: "array", items: { oneOf: [conversationId, conversation, {
+        type: "object", required: ["activity", "id", "lastActivityAt", "unread", "threadUnread", "mentions", "readPosition", "markedUnread"],
+        properties: {
+          activity: { const: true }, id: conversationId, lastActivityAt: { type: "integer" }, last: conversation.properties.last,
+          unread: { type: "integer" }, threadUnread: { type: "integer" }, mentions: { type: "integer" },
+          readPosition: { type: "integer" }, markedUnread: { type: "boolean" },
+        },
+      }] } },
+    }, (input, context) => {
+      if (input.idsOnly) {
+        if (input.ids || input.activityOnly || input.kind || input.starred || input.unread || input.limit) {
+          throw new WorkspaceError("invalid_input", "Request the conversation index without filters.");
+        }
+        return chat.conversationIds(context);
+      }
+      if (input.activityOnly) {
+        if (!Array.isArray(input.ids) || input.kind || input.starred || input.unread || input.limit) {
+          throw new WorkspaceError("invalid_input", "Request activity with conversation ids alone.");
+        }
+        return chat.activity(context, input.ids as string[]);
+      }
+      return chat.conversations(context, input as { kind?: ConversationKind; unread?: boolean; starred?: boolean; ids?: string[]; limit?: number });
+    }),
     query({
       id: "chat.conversation.get", description: "Reads the conversation, its people, the connectors this caller may mention, unread state, settings and permissions. Takes an id from chat.conversation.list.",
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
@@ -771,11 +803,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
         conversationPausedUntil: { type: ["integer", "null"], minimum: 0, maximum: 8_640_000_000_000_000, description: "Pause this conversation until this Unix timestamp in milliseconds. Null resumes its chosen level." },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
+        readReceipts: { type: "boolean", description: "Share read receipts with people who can see the message. Defaults to true when the organization lets you choose." },
         outsideLinkPreviews: { type: "boolean", description: "Personal toggle for generating outside https link previews on messages you send." },
         quickReactions: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 3, description: "Up to three recent quick-reaction emoji stored per person across devices." },
       }),
-      output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" }, quickReactions: { type: "array", items: { type: "string" } } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
+      output: { type: "object", required: ["pausedUntil"], properties: { readReceipts: { type: "boolean" }, receiptPolicy, pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" }, quickReactions: { type: "array", items: { type: "string" } } } },
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
@@ -972,10 +1005,25 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "react", resource: "chat.message", target: "message", reaches: ["people"] }],
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: false })),
+    query({
+      id: "chat.receipt.list",
+      description: "Lists readers of a visible group message in pages of 50, or counts shared receipts for your outgoing group messages. In a direct chat, returns which of your messages the other person read. Never returns private read positions.",
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
+      input: object({
+        conversation: conversationId, messages: { type: "array", items: messageId, minItems: 1, maxItems: 100, description: "One group message for a reader list, or up to 100 of your messages on one timeline for counts or direct checks." },
+        summary: { type: "boolean", description: "Return counts only for your outgoing group messages. Omit after." },
+        after: string("The next cursor from a group receipt page."),
+      }, ["conversation", "messages"]),
+      output: object({
+        readers: { type: "array", items: object({ id: { type: "string" }, name: { type: "string" }, picture: { type: "string" } }, ["id", "name"]) },
+        counts: { type: "array", items: object({ message: messageId, count: { type: "integer", minimum: 0 } }, ["message", "count"]) },
+        next: { type: "string" }, seen: { type: "array", items: { type: "string" } }, disabled: { type: "boolean" },
+      }, ["readers", "seen", "disabled"]),
+    }, (input, context) => chat.receipts(context, input as { conversation: string; messages: string[]; after?: string; summary?: boolean })),
     command({
       id: "chat.read.mark", idempotent: true,
       acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
-      description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow.",
+      description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow. Naming a message also shares a receipt when allowed.",
       input: object({ conversation: conversationId, thread: threadRoot("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
       output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
     }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string })),
@@ -1153,8 +1201,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.unread.get",
       acts: [{ act: "read", resource: "chat.conversation" }],
       description: "Counts what is unread for the caller across Chat: conversations with unread messages or followed threads, each once and muted ones not; unread mentions; followed threads with unread replies.",
-      input: object({}), output: { type: "object", required: ["conversations", "mentions", "threads"], properties: { conversations: { type: "integer" }, mentions: { type: "integer" }, threads: { type: "integer" } } },
-    }, (_input, context) => chat.unread(context)),
+      input: object({ includeMessages: { type: "boolean", description: "Include unread main timeline messages across unmuted conversations." } }),
+      output: { type: "object", required: ["conversations", "mentions", "threads"], properties: {
+        conversations: { type: "integer" }, mentions: { type: "integer" }, threads: { type: "integer" }, messages: { type: "integer" },
+      } },
+    }, (input, context) => chat.unread(context, input.includeMessages === true)),
     command({
       id: "chat.thread.follow", idempotent: true,
       acts: [{ act: "follow", resource: "chat.thread", target: "thread" }],
@@ -1350,6 +1401,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
           },
         },
         linkCardsWorkspace: { type: "boolean", description: "Whether recognized workspace resource links render as permission-checked cards in Chat." },
+        readReceipts: receiptPolicy,
         outsideLinkPreviews: { type: "boolean", description: "Whether outside https links fetch server-side preview cards in Chat." },
         outsideLinkPreviewsWithGuests: { type: "boolean", description: "Whether outside link previews are permitted in conversations with guests or external members." },
         linkPreviewBlockedDomains: { type: "array", items: { type: "string" }, description: "Domains blocked from outside link preview fetching." },
@@ -1368,6 +1420,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }
       if (departmentId && ["messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes"].some((field) => input[field] !== undefined)) {
         throw new WorkspaceError("invalid_input", "Message edit and delete policies are set for the whole organization, not per department.");
+      }
+      if (departmentId && input.readReceipts !== undefined) {
+        throw new WorkspaceError("invalid_input", "Read receipts are set for the whole organization.");
       }
       if (departmentId && input.ephemeral !== undefined) {
         throw new WorkspaceError("invalid_input", "Ephemeral conversation policy is set for the whole organization, not per department.");
@@ -1399,6 +1454,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["messageDeleteEnabled", "chat.messageDeleteEnabled"],
         ["messageDeleteWindowMinutes", "chat.messageDeleteWindowMinutes"],
         ["linkCardsWorkspace", "chat.linkCards.workspace"],
+        ["readReceipts", "chat.readReceipts"],
         ["outsideLinkPreviews", "chat.linkPreviews.outside"],
         ["outsideLinkPreviewsWithGuests", "chat.linkPreviews.withGuests"],
         ["linkPreviewBlockedDomains", "chat.linkPreviews.blockedDomains"],
@@ -1411,6 +1467,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       for (const [field, key] of fieldMap) {
         if (input[field] === undefined) continue;
         const current = await deps.configuration.stored(key, scope, place);
+        if (field === "readReceipts" && (current.value ?? "personal") === input[field]) continue;
         requests.push({ key, value: input[field], expectedVersion: current.version, actor: context.actor.id });
       }
       const ephemeralPatch = input.ephemeral as Partial<EphemeralPolicy> | undefined;

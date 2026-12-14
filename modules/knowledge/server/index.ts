@@ -539,7 +539,7 @@ export const knowledge: ServerModule = {
       const key = JSON.stringify(["knowledge.backfill.v1", type, version, after]);
       return tasks.enqueue("knowledge.source.backfill", { type, version, after }, {
         workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: key,
-      }, { idempotencyKey: key });
+      }, { idempotencyKey: key, waitForCapacity: true });
     };
     tasks.define({ kind: "knowledge.source.backfill", queue: "knowledge.index", description: "Index a source's pre-existing resources.",
       async run({ type, version, after }: { type: string; version: string; after?: string }, { context, signal }) {
@@ -551,7 +551,7 @@ export const knowledge: ServerModule = {
           signal.throwIfAborted();
           if (resource.workspace !== context.workspace || resource.type !== type) throw new Error("The source listed a resource outside its workspace.");
           const idempotencyKey = JSON.stringify(["knowledge.backfill.resource", version, resource]);
-          const task = await tasks.enqueue("knowledge.resource.index", { ...resource, rebuild: true }, context, { idempotencyKey, priority: "batch" });
+          const task = await tasks.enqueue("knowledge.resource.index", { ...resource, rebuild: true }, context, { idempotencyKey, priority: "batch", waitForCapacity: true });
           if (task.state === "failed") await tasks.retry(task.id);
         }
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
@@ -668,7 +668,7 @@ export const knowledge: ServerModule = {
           return;
         }
         await tasks.enqueue("knowledge.acl.refresh", { type, id, workspace: event.workspace }, syncContext(event.workspace, event.id),
-          { priority: "interactive", idempotencyKey: event.id });
+          { priority: "interactive", idempotencyKey: event.id, waitForCapacity: true });
       },
     });
     services.get(EVENTS).subscribe({
@@ -685,7 +685,7 @@ export const knowledge: ServerModule = {
         const withFacts = new Set<string>();
         for (const { resource, facts } of stated) {
           withFacts.add(JSON.stringify(resource));
-          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]), priority: "interactive" });
+          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]), priority: "interactive", waitForCapacity: true });
         }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
@@ -697,7 +697,7 @@ export const knowledge: ServerModule = {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
             // The task that carries a resource's facts indexes it too.
             if (withFacts.has(JSON.stringify(ref))) continue;
-            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]), priority: "interactive" });
+            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]), priority: "interactive", waitForCapacity: true });
           }
         }
       },

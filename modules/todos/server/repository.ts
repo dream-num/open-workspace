@@ -159,6 +159,8 @@ export interface TodoStore {
 }
 
 export interface TodoRepository extends TodoStore {
+  /** One search page. Ordinary list access is still checked by the service. */
+  itemsForIndex?(workspace: string, ids: string[]): Promise<{ item: TodoRecord; list?: TodoListRecord }[]>;
   proposeAtomically<T>(change: (store: TodoStore) => Promise<T>): Promise<T>;
 }
 

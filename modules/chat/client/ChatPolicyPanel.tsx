@@ -58,6 +58,7 @@ export function ChatPolicyPanel() {
   const [messageDeleteWindowMinutes, setMessageDeleteWindowMinutes] = useState(0);
   const [ephemeral, setEphemeral] = useState<EphemeralPolicy>(() => ({ ...defaultEphemeralPolicy }));
   const [linkCardsWorkspace, setLinkCardsWorkspace] = useState(true);
+  const [readReceipts, setReadReceipts] = useState<ChatPolicyView["readReceipts"]>("personal");
   const [outsideLinkPreviews, setOutsideLinkPreviews] = useState(true);
   const [outsideLinkPreviewsWithGuests, setOutsideLinkPreviewsWithGuests] = useState(true);
   const [blockedDomainsText, setBlockedDomainsText] = useState("");
@@ -98,6 +99,7 @@ export function ChatPolicyPanel() {
     setMessageDeleteWindowMinutes(loaded.messageDeleteWindowMinutes ?? 0);
     setEphemeral(loaded.ephemeral ? { ...loaded.ephemeral } : { ...defaultEphemeralPolicy });
     setLinkCardsWorkspace(loaded.linkCardsWorkspace);
+    setReadReceipts(loaded.readReceipts);
     setOutsideLinkPreviews(loaded.outsideLinkPreviews);
     setOutsideLinkPreviewsWithGuests(loaded.outsideLinkPreviewsWithGuests);
     setBlockedDomainsText(loaded.linkPreviewBlockedDomains.join(", "));
@@ -156,6 +158,7 @@ export function ChatPolicyPanel() {
           defaultUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.defaultUnreadSeconds) || defaultEphemeralPolicy.defaultUnreadSeconds)),
         },
         linkCardsWorkspace,
+        readReceipts,
         outsideLinkPreviews,
         outsideLinkPreviewsWithGuests,
         linkPreviewBlockedDomains: blockedDomainsText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean),
@@ -191,6 +194,14 @@ export function ChatPolicyPanel() {
     {saved && <p className="ad-message" role="status">{saved}</p>}
     <form className="ch-policy-form" onSubmit={(event) => void save(event)}>
       <div className="ch-policy-grid">
+        <label className="ch-policy-field">
+          <span>{t("chat.receipts.title")}</span>
+          <select value={readReceipts} onChange={event => setReadReceipts(event.target.value as ChatPolicyView["readReceipts"])}>
+            <option value="personal">{t("chat.receipts.personal")}</option>
+            <option value="on">{t("chat.receipts.on")}</option>
+            <option value="off">{t("chat.receipts.off")}</option>
+          </select>
+        </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.historyDefault")}</span>
           <select value={historyDefault} onChange={(event) => setHistoryDefault(event.target.value as HistoryDefault)}>

@@ -260,6 +260,8 @@ export interface FilesRepository {
   list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
   /** Files with their owners. Supplying ids selects just those files and their ancestors in the organization. */
   catalog(workspace: string, ids?: string[]): Promise<OwnedFile[]>;
+  /** A superset for an ordinary reader's listing. Include mounts, containers, nested files and every ancestor. */
+  catalogForReader?(workspace: string, reader: string, shared: string[]): Promise<OwnedFile[]>;
   /** Keyset page of source IDs for a background scan, without materializing file metadata or their owners. */
   catalogIds(workspace: string, after: string, limit: number): Promise<string[]>;
   /**

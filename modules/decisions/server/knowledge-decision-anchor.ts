@@ -10,7 +10,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { DecisionRightsPort } from "@open-workspace/server-core/decisions";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
-import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
+import { needsProductGrant, productResources } from "@open-workspace/server-core/knowledge-query";
 import {
   materializeOptions,
   type DecisionsRepository,
@@ -146,40 +146,7 @@ export function createDecisionPassageSource(options: DecisionPassageSourceOption
       return id ? [{ workspace: event.workspace, type: DECISION_ANCHOR_RESOURCE, id }] : [];
     },
 
-    async existing(workspace, after, limit) {
-      const pageSize = 500;
-      const seen = new Map<string, StoredDecision>();
-      let beforeUpdatedAt: number | undefined;
-      let beforeId: string | undefined;
-
-      while (true) {
-        const page = await repository.listDecisions(workspace, {
-          ...(beforeUpdatedAt !== undefined && beforeId !== undefined ? { beforeUpdatedAt, beforeId } : {}),
-          limit: pageSize,
-        });
-        if (page.length === 0) break;
-        let added = 0;
-        for (const row of page) {
-          if (!seen.has(row.id)) {
-            seen.set(row.id, row);
-            added += 1;
-          }
-        }
-        if (page.length < pageSize || added === 0) break;
-        const last = page[page.length - 1];
-        beforeUpdatedAt = last.updatedAt;
-        beforeId = last.id;
-      }
-
-      const ordered = [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
-      const start = after ? ordered.findIndex((r) => r.id > after) : 0;
-      const slice = start < 0 ? [] : ordered.slice(start, start + limit + 1);
-      return {
-        resources: slice.slice(0, limit).map((r) => ({ workspace, type: DECISION_ANCHOR_RESOURCE, id: r.id })),
-        ...(slice.length > limit ? { nextCursor: slice[limit - 1].id } : {}),
-      };
-    },
-
+    existing: productResources(DECISION_ANCHOR_RESOURCE, repository.listDecisionIdsForIndex),
     async read(resource) {
       if (resource.type !== DECISION_ANCHOR_RESOURCE || resource.source) return undefined;
       const stored = await repository.getDecision(resource.workspace, resource.id);

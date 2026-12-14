@@ -4,6 +4,10 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 The first release is M1.2 and M1.3 after the provider is ready. Its acceptance path is a mention or unread reply, the original thread, the Drive workbook, and a return to the same thread. Search, meeting cards and optional integrations follow.
 
+## CHAT-174 Read receipts
+
+Implemented for the discuss stage. Check the independent private and shared ranges on both stores, HTTP and MCP access, opt-out and restoration after a forced setting. The browser scenario verifies the admin selection, personal switch, the position of the outgoing group count and direct check, a reader's avatar and hover card, another member opening the list from More options and a direct message gaining and losing its check. Exercise overlapping ranges, policy changes, a 10,000-member room, cursor boundaries and the mixed load in [the performance report](../../tests/perf/chat-live.md).
+
 ## M1.0: Verification
 
 Before any product code. Try the combination in a throwaway setup and judge it against these points. Record the evidence in the [verification report](VERIFICATION.md) and record the provider design in a decision.
@@ -187,13 +191,34 @@ The notifications module's package ([its plan](../notifications/PLAN.md#mn1-done
 
 ## RT1 Live delivery
 
+For CHAT-015, CHAT-031 and CHAT-174, check a user with two ready devices, repeat after removal and deny another user's inbox. Compare the [company profiles](../../tests/perf/chat-live.md#company-profiles-and-host-placement) with one API, two colocated APIs and two physical hosts. Retain the historical 200/s workload as a separate qualification. Require all offers, successful commits and every expected recipient before interpreting latency as a capacity result.
+
+For CHAT-015 and CHAT-174, submit overlapping marks from two devices with the same reader, plus a stale mark. Require a single published advance and failure propagation to every participant on rollback. Compare [writer placements](../../tests/perf/chat-live.md#reader-rules-and-writer-placement) with fixed foreground readers and final authorization enabled.
+
+Compare the 50-row initial view against the visible id index and subsequent 100-row pages, including removals and membership changes during a fetch. Race a manual rewind with pending rendered marks. Test short foreground gaps, edits to a preceding message and stale cursors.
+
+Exercise the optional foreground view through a real socket with two devices for one person. Verify fallback across gaps and reset, removal during preparation, personal activity parity, and no body in the shared event. Compare the original mixed probe with the page's incremental scheduler, with and without the view, for both empty and populated local cursors. Keep client admission failures visible in the [capacity report](../../tests/perf/chat-live.md). Require the short gate and then a 30-minute run before publishing a capacity.
+
+Combine stale and fresh marks in a transaction. Verify personal opt-out, mandatory sharing, membership floors and rollback. Compare mixed and dedicated live processes using the same ordered prefix of company sends.
+
+Check plain sends in different rooms with a held commit, a failed publication, a paused recipient and a retry. Verify provider retries return their initial events without consuming positions. Run focused reads and receipt paging during the [company test](../../tests/perf/chat-live.md).
+
+Check a missing member against an existing room, a departed author, an erased author and a disabled forwarding rule. Compare cold starts and simultaneous session activity updates separately. Record skipped offers, whole-request latency and recovery alongside socket deliveries in the [load report](../../tests/perf/chat-live.md).
+
+Verify CHAT-015 across API processes, including a retry at the minute boundary. Test mixed workload admission, actual delivery, recovery after overload and a live process losing Redis. Keep throughput and delivery latency separate. Run the challenge soak only after the short gate passes with every offer submitted.
+
 [RT1](https://github.com/dream-num/open-workspace/issues/1359) implements the [delivery design](DESIGN.md#live-delivery-at-scale). The load target remains a separate release gate under [0064](../../docs/decisions/0064-load-figures-wait-for-the-second-phase.md).
 
 1. Exercise local contention, rollback, unrelated organizations, mixed stores, idempotent retries and cursor order against PostgreSQL. Run the same message and reader contracts on SQLite and in memory.
 2. Compare bulk decisions to single checks through removal and a failed check. Exercise audience isolation, replay before live traffic, a slow reader, unsubscribe and session revocation with and without the Rust index.
 3. Build one dependency-free Wasm artifact, run its tests on Linux, Windows and macOS, and start the unconfigured server without it. Test a real three-primary Redis Cluster, including disconnect and resubscribe. Keep the compatible standalone service in the regular suite.
 4. Run the [built-in probe](../../tests/perf/chat-builtin.mts) on the base and candidate. Record offered and confirmed rate, send and receipt p95, missing, duplicate and wrong-room events. Vary active readers independently of membership. Compare sparse and dense [routing](../../tests/perf/chat-routing.mts) before enabling it.
-5. CAT-27 still requires the reference deployment with 100,000 historical messages, 1,000 people, two 500-member spaces and 100 sends/s. Measure visible insertion p95 within 1 s, notification p95 within 5 s, read propagation within 2 s and removal within 5 s. Repeat under a node restart and a broker interruption. Keep the release limitation until the full scenario passes.
+   For one conversation with 10,000 online members, compare one API with the memory bus and two APIs with Redis at the same total database pool size. Record API CPU, peak RSS, unique receipts and messages received by every member at a fixed cutoff. Compare the normal writer, shared JavaScript frames and a Rust writer after the same final permission check. The [sustained measurements](../../tests/perf/chat-live.md#one-conversation-with-10000-connected-members) track this separately from subscription routing.
+5. Run the mixed probe with `CHAT_LOAD_OPEN=1` and the same offered rate, pool and active readers. Compare HTTP acknowledgement, socket event and fetched body latency, unique body counts, read marks, peak process RSS and CPU. Count a reader as drained only after its last receipt succeeds. Exercise `CHAT_LOAD_ROOMS=1` for one large room. Record active readers separately from registered members.
+6. Run the [mixed company probe](../../tests/perf/chat-live.md#mixed-company-workload) with balanced and concentrated activity. Compare admission, fan-out, p95 and p99, cursor convergence, off-target deliveries and recovery independently. Confirm that a candidate hint never replaces final authorization. Run one through four API processes with 30 database slots in total, one embedded worker and an isolated Redis bus for multiple processes. Rotate the all-hands origin across nodes so a mix repeating every 100 offers cannot pin a room to one node. Count deliveries from a different API separately. Reject skipped offers, missing deliveries, resets and missing receipts even when observed latency meets the target.
+7. Hold a post open across two PostgreSQL pools. Prove independent read marks progress, same-room marks wait for a post, duplicate messages wait and rollback releases the next position without a hole. Hold one reader open and check that another member of the same room can advance while a second device of the first reader waits. Race two consumers from the same token. Check large notification batches at the pause boundary on both engines. Verify a combined plain post and its alerts roll back together, a retry adds no alerts, and a pause ending at the post timestamp allows the alert.
+8. Follow up the [rotating-sender sweep](../../tests/perf/chat-live.md#rotating-all-hands-posts-across-api-processes-rt1-chat-174) with isolated generators and hosts. Compare identical completed workloads at the latency target. Separate the read API and socket work in CPU profiles, measure outbox and commit waits, and count relay bytes before introducing directed socket routing. Exercise reconnect, membership removal and stale node ownership against the shared durable replay path. Only consider replacing the workspace position if a reader can resume without skipping a lower pending commit. Keep the native bitmap experiment outside the install while it accounts for so little elapsed time.
+9. CAT-27 still requires the reference deployment with 100,000 historical messages, 1,000 people, two 500-member spaces and 100 sends/s. Measure visible insertion p95 within 1 s, notification p95 within 5 s, read propagation within 2 s and removal within 5 s. Repeat under a node restart and a broker interruption. Keep the release limitation until the full scenario passes.
 
 ## Every step
 

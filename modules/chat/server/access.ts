@@ -27,30 +27,64 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
     if (!member || !role || (role === "guest" && !admitsGuests(room))) return hidden(room.id);
     return { owner: room.createdBy, parents: [], boundary: { id: room.id, role: member === "manager" ? "manager" : "editor" } };
   }
+  function inbox(id: string, context: ExecutionContext): Placement {
+    return id === context.actor.id && context.actor.kind !== "system"
+      ? { owner: id, parents: [], boundary: { id, role: "viewer" } } : hidden(id);
+  }
 
   authorization.register({
     type: CONVERSATION,
     async resolve(workspace, ids, context) {
       const user = context.actor.id;
-      const role = (await rolesOf(workspace, [user])).get(user);
+      const [roles, entries] = await Promise.all([
+        rolesOf(workspace, [user]), repository.activeConversationMemberships(workspace, user, ids),
+      ]);
+      const role = roles.get(user);
+      const active = new Map(entries.map(entry => [entry.conversation.id, entry]));
       const placements = new Map<string, Placement>();
       for (const id of ids) {
-        const conversation = await repository.conversation(workspace, id);
+        const entry = active.get(id);
+        // Existing rooms still need a hidden boundary for non-members.
+        const conversation = entry?.conversation ?? await repository.conversation(workspace, id);
         if (!conversation || conversation.deletedAt) continue;
-        const member = await repository.member(workspace, id, user);
-        placements.set(id, inConversation(conversation, role, member?.state === "active" ? member.role : undefined));
+        placements.set(id, inConversation(conversation, role, entry?.member.role));
       }
       return placements;
     },
     async resolveReaders(workspace, id, readers) {
       const placements = new Map<ExecutionContext, Placement>();
       const users = [...new Set(readers.map(context => context.actor.id))];
-      const [room, members] = await Promise.all([repository.conversation(workspace, id), repository.readerRoles(workspace, id, users)]);
+      // A sharded DM often has only one local reader. Fetch the room and
+      // membership together, including on the final check after hydration.
+      if (users.length === 1) {
+        const [entry, roles] = await Promise.all([
+          repository.conversationMembership(workspace, id, users[0]), rolesOf(workspace, users),
+        ]);
+        if (!entry || entry.conversation.deletedAt !== undefined || entry.member.state !== "active") return placements;
+        const placement = inConversation(entry.conversation, roles.get(users[0]), entry.member.role);
+        for (const context of readers) placements.set(context, placement);
+        return placements;
+      }
+      // Neither current membership proof depends on the other. Only their
+      // intersection can authorize a reader, even on a cached resource.
+      const [room, members, roles] = await Promise.all([
+        repository.conversation(workspace, id), repository.readerRoles(workspace, id, users), rolesOf(workspace, users),
+      ]);
       if (!room || room.deletedAt || !members.size) return placements;
-      const roles = await rolesOf(workspace, [...members.keys()]);
+      // Only a few role combinations exist even for a large room. Reuse immutable
+      // placements within this lookup, never a decision or a previous membership.
+      const variants = new Map<string, Placement>();
       for (const context of readers) {
         const user = context.actor.id;
-        placements.set(context, inConversation(room, roles.get(user), members.get(user)));
+        const role = roles.get(user);
+        const member = members.get(user);
+        const key = role + "/" + member;
+        let placement = variants.get(key);
+        if (!placement) {
+          placement = inConversation(room, role, member);
+          variants.set(key, placement);
+        }
+        placements.set(context, placement);
       }
       return placements;
     },
@@ -104,8 +138,10 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
   authorization.register({
     type: INBOX,
     async resolve(_workspace, ids, context) {
-      return new Map(ids.map((id) => [id, id === context.actor.id && context.actor.kind !== "system"
-        ? { owner: id, parents: [], boundary: { id, role: "viewer" as Role } } : hidden(id)]));
+      return new Map(ids.map(id => [id, inbox(id, context)]));
+    },
+    async resolveReaders(_workspace, id, readers) {
+      return new Map(readers.map(context => [context, inbox(id, context)]));
     },
   });
 

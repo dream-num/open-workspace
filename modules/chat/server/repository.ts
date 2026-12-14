@@ -1,3 +1,4 @@
+import type { Events } from "@open-workspace/server-core/events";
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, MessageClip, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
@@ -198,6 +199,39 @@ export interface StoredEmoji {
 }
 
 export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }
+export type ChatWriteScope =
+  | { kind: "checkpoint" }
+  | { kind: "stream"; transaction: string }
+  | { kind: "read"; conversation: string; user: string }
+  | { kind: "post"; conversation: string; message: string; event: string };
+
+export type PostScope = Extract<ChatWriteScope, { kind: "post" }>;
+export type PublishPosts = NonNullable<Events["publishOrdered"]>;
+export interface PendingRead {
+  entry: ReadPosition;
+  /** Personal preference and its revision must be read inside the writer. */
+  receipt?: Omit<ReceiptShare, "revision"> & { personal: boolean };
+  publication: Parameters<PublishPosts>[0][number];
+}
+
+export interface PostSnapshot {
+  conversation: StoredConversation;
+  members: Awaited<ReturnType<ChatRepository["projectionMembers"]>>;
+  candidates?: string[];
+}
+
+export interface PreparedPost {
+  entry: Omit<StoredMessage, "position">;
+  at: number;
+  alerts: Omit<StoredNotification, "position">[];
+  publications(added: Omit<StoredNotification, "position">[]): Parameters<PublishPosts>[0];
+}
+
+export function scopedWrite<T>(repository: ChatRepository, workspace: string, scope: ChatWriteScope, change: (store: ChatRepository) => Promise<T>) {
+  return repository.scoped ? repository.scoped(workspace, scope, change) : repository.atomically(workspace, change);
+}
+
+export interface ReceiptShare { policy: string; revision: number; joined: number; floor: number }
 export interface ReadPosition { workspace: string; conversation: string; user: string; thread: string; position: number; at: number; markedUnread?: boolean }
 export interface StoredStarredMessage { workspace: string; personId: string; messageId: string; conversationId: string; starredAt: number }
 export interface Follow { workspace: string; conversation: string; thread: string; user: string; following: boolean; at: number }
@@ -206,6 +240,7 @@ export interface StoredNotification {
   reason: NotificationReason; at: number; readAt?: number;
 }
 export interface ThreadStats { root: string; replies: number; lastAt: number; lastPosition: number; repliers: string[] }
+export interface ConversationDetails { members: string[]; last?: StoredMessage; read?: ReadPosition }
 export interface UnreadCounts { conversation: string; unread: number; mentions: number; threadUnread: number }
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
@@ -710,6 +745,7 @@ export interface ChatRepository {
   putStandupPrompt(entry: StoredStandupPrompt): Promise<void>;
   /** Atomically marks a prompt reminded once; returns false if already reminded or already submitted. */
   markStandupReminded(workspace: string, round: string, user: string, at: number): Promise<boolean>;
+  resolutions(workspace: string, threads: string[]): Promise<ThreadResolution[]>;
   resolution(workspace: string, thread: string): Promise<ThreadResolution | undefined>;
   putResolution(entry: ThreadResolution): Promise<void>;
   /** The frequent questions of a space, in the order they were proposed. */
@@ -763,6 +799,11 @@ export interface ChatRepository {
    * refused (decision 0068).
    */
   atomically<T>(organization: string | readonly string[], change: (store: ChatRepository) => Promise<T>): Promise<T>;
+  /** Commit independent plain posts in position order. Undefined requests a normal scoped write. */
+  orderedPost?(workspace: string, scope: PostScope, candidateLimit: number, prepare: (snapshot: PostSnapshot) => Promise<PreparedPost | undefined>,
+    publish: PublishPosts): Promise<{ message?: StoredMessage } | undefined>;
+  /** Optional narrower transaction. Only plain projections, read acknowledgements and stream operations qualify. */
+  scoped?<T>(workspace: string, scope: ChatWriteScope, change: (store: ChatRepository) => Promise<T>): Promise<T>;
 
   conversation(workspace: string, id: string): Promise<StoredConversation | undefined>;
   /** Active non-deleted conversations a user belongs to, in one joined read (used by authorization subjects). */
@@ -788,7 +829,7 @@ export interface ChatRepository {
   /** Everyone who was ever in the conversation, whatever their state now. */
   members(workspace: string, conversation: string): Promise<StoredMember[]>;
   /** Active member IDs. Conversation previews request join order, with ties broken by user ID. */
-  activeMemberIds(workspace: string, conversation: string, inJoinOrder?: boolean): Promise<string[]>;
+  activeMemberIds(workspace: string, conversation: string, inJoinOrder?: boolean, limit?: number): Promise<string[]>;
   /** Current roles of just the active readers in a live delivery. */
   readerRoles(workspace: string, conversation: string, users: string[]): Promise<Map<string, ConversationRole>>;
   /** Notification preferences for active members. With a selection, include those users and unmuted All subscribers. */
@@ -810,6 +851,11 @@ export interface ChatRepository {
   messageDetails(workspace: string, user: string, ids: string[]): Promise<MessageDetails>;
   editState(workspace: string, id: string): Promise<EditState | undefined>;
   putEditState(workspace: string, id: string, state: EditState): Promise<void>;
+  /** Allocate and return the position while writing a plain post, activity and the author's read mark inside the transaction. */
+  appendPlainMessage(entry: Omit<StoredMessage, "position">, at: number): Promise<number>;
+  /** Combine a plain post and its bounded set of alert candidates under the same counter lock. */
+  appendWithNotifications?(entry: Omit<StoredMessage, "position">, at: number,
+    alerts: Pick<StoredNotification, "id" | "user" | "reason" | "at">[]): Promise<{ position: number; added: StoredNotification[] }>;
   /** Adds or replaces a message, with its mentions and files. */
   putMessage(entry: StoredMessage): Promise<void>;
   /** Forgets messages for good, with their reactions, mentions, files and notifications: retention's work. */
@@ -819,6 +865,10 @@ export interface ChatRepository {
    * newest first or oldest first. When `now` is provided, messages whose `expiresAt <= now` are excluded.
    */
   timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; author?: string; limit: number; order: "asc" | "desc"; now?: number }): Promise<StoredMessage[]>;
+  /** A primary can rule out empty lookups for one visible page in a single snapshot. */
+  pageFeatures?(workspace: string, conversation: string, user: string, messages: string[]): Promise<{
+    replies: boolean; resolutions: boolean; follows: boolean; reactions: boolean; stars: boolean; meetings: boolean; forwards: boolean; polls: boolean; surveys: boolean;
+  }>;
   /** What each of these roots' threads holds from `from` on, not counting removed or expired replies. */
   threads(workspace: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadStats[]>;
   /** Search page roots are unique within the workspace. Each keeps its conversation's readable floor. */
@@ -831,13 +881,25 @@ export interface ChatRepository {
    * that mention them anywhere, and followed threads with unread replies (CHAT-031). Removed messages, expired
    * messages (when `now` is given), notices, messages at or before personal clear floor, and their own messages are not unread.
    */
-  unread(workspace: string, user: string, now?: number): Promise<UnreadCounts[]>;
+  unread(workspace: string, user: string, now?: number, ids?: readonly string[]): Promise<UnreadCounts[]>;
+  /** Read the marker, preview and exact unread counts together on a primary that supports grouped reads. */
+  activitySnapshot?(workspace: string, user: string, ids: readonly string[], at: number): Promise<{ details: Map<string, ConversationDetails>; unread: UnreadCounts[] }>;
+  /** Main read marks, ordered members and the first non-notice among the last three visible rows. */
+  conversationDetails(workspace: string, user: string, ids: readonly string[], now: number, includeMembers?: boolean): Promise<Map<string, ConversationDetails>>;
   /** A Home row's unread timeline messages and followed thread replies in their original order. */
   unreadMessages(workspace: string, user: string, conversation: string, from: number, limit: number, now?: number): Promise<StoredMessage[]>;
   threadUnread(workspace: string, user: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadUnread[]>;
   reads(workspace: string, user: string, conversation: string): Promise<ReadPosition[]>;
   /** Moves a read position forward. Answers whether it moved. */
-  putRead(entry: ReadPosition): Promise<boolean>;
+  putRead(entry: ReadPosition, share?: ReceiptShare): Promise<boolean>;
+  /** Commit independent read positions and their private publications together. */
+  orderedRead?(read: PendingRead, publish: PublishPosts): Promise<boolean>;
+  /** Clear notifications through this position on its timeline only if the cursor advanced. */
+  acknowledgeRead(entry: ReadPosition, share?: ReceiptShare): Promise<boolean>;
+  receiptPreference(workspace: string, user: string): Promise<{ enabled: boolean; revision: number }>;
+  setReceiptPreference(workspace: string, user: string, enabled: boolean): Promise<void>;
+  /** Only shared ranges intersecting the requested page. Never return private positions. */
+  sharedReads(workspace: string, conversation: string, thread: string, policy: string, from: number, through: number, after: string, limit: number): Promise<{ user: string; from: number; through: number }[]>;
   /** Sets a read position explicitly (allowing moving backward when marking as unread; CHAT-141). Answers whether it changed. */
   setRead(entry: ReadPosition): Promise<boolean>;
 
@@ -878,6 +940,8 @@ export interface ChatRepository {
   liftMentionMark(workspace: string, message: string, user: string): Promise<boolean>;
   /** Whether what marks the message as a mention for this person is still held back. */
   mentionMarkHeld(workspace: string, message: string, user: string): Promise<boolean>;
+  /** Insert new alerts for people who have not paused them and return those alerts in input order. */
+  addNotifications(workspace: string, entries: StoredNotification[]): Promise<StoredNotification[]>;
   putNotification(entry: StoredNotification): Promise<void>;
   notification(workspace: string, id: string): Promise<StoredNotification | undefined>;
   notifications(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredNotification[]>;
@@ -910,6 +974,8 @@ export interface ChatRepository {
   /** Built-in stateless Chat provider store (SQLite + PostgreSQL). */
   nextProviderSeq(workspace: string): Promise<number>;
   /** Inside the organization's transaction, assign a sequence once or return the previous send. */
+  /** Standalone provider append. Concurrent retries return the original committed event. */
+  orderedProviderMessage?: ChatRepository["appendProviderMessage"];
   appendProviderMessage(entry: Omit<StoredProviderEvent, "seq" | "type"> & { txKey: string }): Promise<StoredProviderEvent>;
   latestProviderSeq(workspace: string): Promise<number>;
   providerSearchHeads(): Promise<{ workspace: string; seq: number }[]>;
@@ -920,6 +986,7 @@ export interface ChatRepository {
   providerEventByTx(workspace: string, txKey: string): Promise<StoredProviderEvent | undefined>;
   putProviderEvent(entry: StoredProviderEvent): Promise<void>;
   redactProviderEvent(workspace: string, room: string, eventId: string, at: number): Promise<void>;
+  providerPreviews(workspace: string, events: ReadonlyMap<string, string>): Promise<StoredProviderEvent[]>;
   providerEventsByIds(workspace: string, room: string | string[], eventIds: string[]): Promise<StoredProviderEvent[]>;
   providerEdits(workspace: string, room: string, target: string): Promise<string[]>;
   providerEventsAfter(workspace: string, afterSeq: number, limit: number): Promise<StoredProviderEvent[]>;

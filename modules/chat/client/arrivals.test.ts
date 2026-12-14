@@ -11,6 +11,23 @@ function deferred<T>() {
 const message = (position: number) => ({ id: String(position), position });
 const page = (positions: number[], newer = false) => ({ messages: positions.map(message), newer });
 
+test("RT1: only a consecutive authorized view can advance the cursor without fetching", () => {
+  const rendered: number[] = [];
+  const stream = timelineArrivals<ReturnType<typeof message>>({
+    list: async () => page([]), canRead: () => true, mark: async () => {}, retry: () => false, failed: assert.fail,
+    append: batch => rendered.push(...batch.map(item => item.position)),
+  });
+  assert.equal(stream.accept(0, message(1)), false);
+  stream.start([message(5)]);
+  assert.equal(stream.accept(4, message(7)), false);
+  assert.ok(stream.accept(5, message(8)));
+  assert.equal(stream.accept(8, message(8)), false);
+  stream.changed();
+  assert.equal(stream.accept(8, message(10)), false);
+  stream.stop();
+  assert.deepEqual(rendered, [8]);
+});
+
 test("an event burst before opening and during a read drains every page from the last server cursor", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const pending = deferred<ReturnType<typeof page>>();
@@ -32,7 +49,8 @@ test("an event burst before opening and during a read drains every page from the
   for (let i = 0; i < 500; i++) stream.changed();
   pending.resolve(page([1, 2]));
   await new Promise<void>((resolve) => setImmediate(resolve));
-  t.mock.timers.tick(80);
+  // A non-empty batch under sustained writes uses the longer catch-up interval.
+  t.mock.timers.tick(180);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(reads, [0, 2, 4]);
   assert.deepEqual(shown, [1, 2, 3, 4, 5]);
@@ -60,11 +78,11 @@ test("read receipts stay inside the rendered page and coalesce while a previous 
   pending.resolve();
   await new Promise<void>((resolve) => setImmediate(resolve));
   focused = false;
-  t.mock.timers.tick(200);
+  t.mock.timers.tick(650);
   assert.deepEqual(marked, ["2"]);
   focused = true;
   stream.rendered(message(4));
-  t.mock.timers.tick(200);
+  t.mock.timers.tick(650);
   await new Promise<void>((resolve) => setImmediate(resolve));
   stream.rendered(message(4));
   t.mock.timers.tick(1000);
@@ -128,5 +146,47 @@ test("a failed read marker retries without requiring another message", async (t)
   await new Promise<void>((resolve) => setImmediate(resolve));
   t.mock.timers.tick(1000);
   assert.deepEqual(marks, ["1", "1"]);
+  stream.stop();
+});
+
+test("RT1: a manual rewind waits for a pending mark and drops the buffered high water mark", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent: string[] = [];
+  const pending = deferred<void>();
+  const stream = timelineArrivals({
+    list: async () => page([]), append() {}, canRead: () => true, retry: () => false, failed: assert.fail,
+    mark: async id => { sent.push(id); await pending.promise; },
+  });
+  stream.start([message(2), message(3)]);
+  stream.rendered(message(2));
+  t.mock.timers.tick(200);
+  stream.rendered(message(3));
+  const rewind = stream.markUnread(async () => { sent.push("rewind"); });
+  assert.deepEqual(sent, ["2"]);
+  pending.resolve();
+  await rewind;
+  stream.rendered(message(3));
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent, ["2", "rewind"]);
+  assert.ok(stream.accept(3, message(4)));
+  stream.rendered(message(4));
+  t.mock.timers.tick(200);
+  assert.deepEqual(sent, ["2", "rewind", "4"]);
+  stream.stop();
+});
+
+test("RT1: catch-up is atomic and never covers a different local cursor", () => {
+  const shown: number[][] = [];
+  const stream = timelineArrivals<ReturnType<typeof message>>({
+    list: async () => page([]), append: rows => shown.push(rows.map(row => row.position)),
+    mark: async () => {}, canRead: () => true, retry: () => false, failed: assert.fail,
+  });
+  stream.start([message(5)]);
+  assert.ok(!stream.accept(10, message(13), { after: 4, messages: [message(10)] }));
+  assert.ok(!stream.accept(10, message(13), { after: 5, messages: [message(9)] }));
+  assert.ok(!stream.accept(10, message(13), { after: 5, messages: [message(12), message(10)] }));
+  assert.ok(stream.accept(10, message(13), { after: 5, messages: [message(8), message(10)] }));
+  assert.ok(!stream.accept(10, message(13), { after: 5, messages: [message(8), message(10)] }));
+  assert.deepEqual(shown, [[8, 10, 13]]);
   stream.stop();
 });

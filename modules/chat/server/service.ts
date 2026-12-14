@@ -44,10 +44,10 @@ import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, messageRe
 import { mentionedPeople, readProviderRooms, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
-import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
+import { MAX_LIVE_MEMBERS, project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
 import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
-import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage, StoredPoll, StoredSurvey } from "./repository.ts";
+import { scopedWrite, type PreparedPost, type AnswerFeedback, type ChatRepository, type StoredChatInvitation, type StoredConversation, type StoredMember, type StoredMessage, type StoredPoll, type StoredSurvey } from "./repository.ts";
 import { admitsGuests, directKey, groupManagerOf, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
@@ -61,6 +61,8 @@ import { readRecording, recordingName, type Recording, type RecordingInput } fro
  */
 
 export interface ChatDeps {
+  batchReads?: boolean;
+  bus?: import("@open-workspace/server-core/bus").Bus;
   emojiBlobs?: BlobStorage;
   /** How long the organization holds a mention before its person is told, in seconds; absent or 0, mentions alert at once (MN1). */
   mentionDelay?(workspace: string): Promise<number>;
@@ -185,6 +187,37 @@ function confirmedAudience(context: ExecutionContext): { audience?: string[] } {
   return Array.isArray(members) ? { audience: members.filter((user): user is string => typeof user === "string") } : {};
 }
 
+// Each member contributes one inclusive interval on this timeline. Mark its edges
+// in the sorted outgoing posts, then sum once, even for a room of 10,000 readers.
+function receiptCounts(messages: StoredMessage[]) {
+  const ordered = [...messages].sort((a, b) => a.position - b.position);
+  const edges = new Int32Array(ordered.length + 1);
+  function lowerBound(position: number) {
+    let low = 0, high = ordered.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (ordered[mid].position < position) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  return {
+    add(from: number, through: number) {
+      if (from > through) return;
+      // Most readers cover the entire visible window. Skip both searches in that case.
+      edges[from <= ordered[0].position ? 0 : lowerBound(from)]++;
+      if (through < ordered[ordered.length - 1].position) edges[lowerBound(through + 1)]--;
+    },
+    result() {
+      let count = 0;
+      return ordered.map((message, index) => {
+        count += edges[index];
+        return { message: message.id, count };
+      });
+    },
+  };
+}
+
 export function createChat(deps: ChatDeps) {
   const { repository, provider, settings, memberships, documents, authorization, events, models } = deps;
   const now = deps.now ?? Date.now;
@@ -286,12 +319,15 @@ export function createChat(deps: ChatDeps) {
       },
     };
   }
-  async function peopleOf(workspace: string, users: string[]): Promise<Map<string, ChatPerson>> {
+  async function peopleOf(workspace: string, users: string[], activeRoles?: ReadonlyMap<string, WorkspaceRole>): Promise<Map<string, ChatPerson>> {
     const ids = [...new Set(users.filter(Boolean))];
     if (!ids.length) return new Map();
-    const [people, roles, displays] = await Promise.all([
+    // The organization port applies departure and erasure policy before any
+    // caller gets a label. Smaller hosts can still provide the original ports.
+    const labels = await memberships?.memberLabels?.(workspace, ids);
+    const [people, roles, displays] = labels ? [[], activeRoles ?? labels.roles, labels.displays] as const : await Promise.all([
       memberships?.people(workspace, ids) ?? [],
-      memberships?.roles?.(workspace, ids) ?? new Map<string, WorkspaceRole>(),
+      activeRoles ?? memberships?.roles?.(workspace, ids) ?? new Map<string, WorkspaceRole>(),
       memberships?.memberDisplay ? memberships.memberDisplay(workspace, ids).catch(() => new Map<string, MemberDisplayInfo>()) : Promise.resolve(new Map<string, MemberDisplayInfo>()),
     ]);
     const found = new Map<string, ChatPerson>();
@@ -409,6 +445,13 @@ export function createChat(deps: ChatDeps) {
       throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
     }
     return role;
+  }
+
+  async function receiptPolicy(workspace: string) {
+    const stored = await deps.configuration?.stored("chat.readReceipts", "organization", { organization: workspace });
+    const mode = stored ? stored.value ?? "personal" : await settings.value<string>(workspace, "chat.readReceipts");
+    // A later return to personal choice must not expose reads made under a mandate.
+    return { mode, key: `${mode}:${stored?.version ?? 0}` };
   }
 
   /** The conversation and the caller's membership, or not found: someone not in it learns nothing of it. */
@@ -589,12 +632,38 @@ export function createChat(deps: ChatDeps) {
   // ---------------------------------------------------------------------------------------------------------------
   // Views.
 
+  async function visibleMemberships(context: ExecutionContext, ids?: readonly string[]) {
+    const role = await callerRole(context);
+    const rows = await repository.activeConversationMemberships(context.workspace, context.actor.id, ids);
+    return rows.filter(({ conversation }) => (conversation.kind !== "self" || conversation.lastPosition > 0)
+      && (role !== "guest" || admitsGuests(conversation)));
+  }
+
+  function orderConversations(rows: Awaited<ReturnType<typeof visibleMemberships>>) {
+    // Keep the self and pin ordering identical for the first page and subsequent updates.
+    rows.sort((a, b) => Number(b.conversation.kind === "self") - Number(a.conversation.kind === "self")
+      || (b.member.pinnedAt ?? 0) - (a.member.pinnedAt ?? 0)
+      || b.conversation.lastActivityAt - a.conversation.lastActivityAt
+      || (a.conversation.id < b.conversation.id ? -1 : 1));
+  }
+
+  async function activitySnapshot(workspace: string, user: string, ids: string[], at: number) {
+    if (repository.activitySnapshot) return repository.activitySnapshot(workspace, user, ids, at);
+    const [details, unread] = await Promise.all([
+      repository.conversationDetails(workspace, user, ids, at, false),
+      repository.unread(workspace, user, at, ids),
+    ]);
+    return { details, unread };
+  }
+
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
     const at = now();
-    const [unread, guests, history, voice, calls, policies, capture] = await Promise.all([
-      repository.unread(workspace, context.actor.id, at),
+    const ids = rows.map(row => row.conversation.id);
+    const [unread, details, guests, history, voice, calls, policies, capture] = await Promise.all([
+      repository.unread(workspace, context.actor.id, at, ids.length <= 500 ? ids : undefined),
+      repository.conversationDetails(workspace, context.actor.id, ids, at),
       guestRules(workspace),
       settings.history(workspace),
       settings.voice(workspace),
@@ -618,7 +687,8 @@ export function createChat(deps: ChatDeps) {
     const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
     const [agents, agentsAvailable] = spaces.length && deps.spaceAgents
       ? await Promise.all([deps.spaceAgents.shown(context, spaces), deps.spaceAgents.availability(context)]) : [new Map<string, ConversationAgent>(), false as const];
-    const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
+    const byConversation = new Map(unread.map(counts => [counts.conversation, counts]));
+    const memberLists = rows.map(({ conversation }) => details.get(conversation.id)?.members ?? []);
     const everyone = new Set(memberLists.flat());
     const [roles, memberDisplays] = await Promise.all([
       rolesOf(workspace, [...everyone]),
@@ -638,11 +708,82 @@ export function createChat(deps: ChatDeps) {
         : [];
       for (const user of shown) profileIds.add(user);
       for (const user of avatarIds) profileIds.add(user);
-      const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: readableFloor(member), limit: 3, order: "desc", now: at }))
-        .find((entry) => !entry.notice) : undefined;
+      const latest = details.get(conversation.id)?.last;
+      const last = conversation.lastPosition && latest && latest.position >= readableFloor(member) ? latest : undefined;
+      previews.push({ conversation, member, members, shown, avatarIds, last, peerState, peerDeparted });
+    }
+    const { people, latest } = await previewViews(context, previews, profileIds, memberDisplays);
+    const views: ConversationView[] = [];
+    for (const { conversation, member, members, shown, avatarIds, peerState, peerDeparted } of previews) {
+      const counts = byConversation.get(conversation.id);
+      const isEphemeral = conversation.kind === "ephemeral";
+      const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
+      const lastView = latest.get(conversation.id);
+      const external = members.some(user => roles.get(user) === "guest");
+      const policy: PolicyRules = {
+        externalMessaging: policies.externalMessaging,
+        externalSpaces: policies.externalSpaces,
+        fileSharing: policies.fileSharing,
+        externalFileSharing: policies.externalFileSharing,
+        thirdPartyApps: policies.thirdPartyApps,
+        historyDefaultLocked: policies.historyDefaultLocked,
+        historyToggleAllowedBy: policies.historyToggleAllowedBy,
+        isAdmin: administers(context.role) || context.scopes.includes("admin"),
+        hasExternal: external,
+        ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
+        peerDeparted,
+        isGroupManager: conversation.kind === "group" && groupManagerOf(conversation, members, roles) === member.user,
+      };
+      const ephemeralView: EphemeralConversationView | undefined = isEphemeral && conversation.ephemeralConfig ? {
+        initiator: conversation.ephemeralConfig.initiator,
+        readSeconds: conversation.ephemeralConfig.readSeconds,
+        unreadSeconds: conversation.ephemeralConfig.unreadSeconds,
+        canEnd: "both",
+        ...(conversation.ephemeralEndedAt !== undefined ? { endedAt: conversation.ephemeralEndedAt } : {}),
+        ...(conversation.ephemeralEndedBy !== undefined ? { endedBy: conversation.ephemeralEndedBy } : {}),
+      } : undefined;
+      const mainRead = details.get(conversation.id)?.read;
+      views.push({
+        id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
+        ...(conversation.avatarKey ? { avatarUrl: chatConversationAvatarUrl(conversation.id, conversation.avatarKey) } : {}),
+        ...(avatarIds.length ? { avatarPeople: avatarIds.map((user) => personOf(people, user)) } : {}),
+        people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
+        ...(conversation.encrypted ? { encrypted: true } : {}),
+        external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
+        historyEnabled: isEphemeral ? false : (conversation.historyEnabled ?? true),
+        historyLocked: isEphemeral ? true : policies.historyDefaultLocked,
+        ...(!isEphemeral && policies.historyOffExpiryHours !== undefined ? { historyOffExpiryHours: policies.historyOffExpiryHours } : {}),
+        settings: conversation.settings, starred: member.starred,
+        pinned: Boolean(member.pinnedAt),
+        ...(member.pinnedAt !== undefined ? { pinnedAt: member.pinnedAt } : {}),
+        ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
+        muted: member.muted, notify: member.notify,
+        ...((member.conversationPausedUntil ?? 0) > now() ? { conversationPausedUntil: member.conversationPausedUntil } : {}),
+        unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
+        threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
+        mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
+        readPosition: mainRead?.position ?? 0, ...(mainRead?.markedUnread ? { markedUnread: true } : {}), createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
+        ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
+        voiceMessageSeconds: voice.maxSeconds,
+        // An ephemeral conversation takes plain text alone (CHAT-161): nothing is captured into it.
+        capture: conversation.kind === "ephemeral" ? { ...capture, screenshots: false, screenRecording: false } : capture,
+        receiptsAvailable: policies.readReceipts !== "off",
+        takeBack,
+        messageWindows,
+        ...(ephemeralView ? { ephemeral: ephemeralView } : {}),
+        ...(peerDeparted ? { peerDeparted: true, peerState } : {}),
+      });
+    }
+    return views;
+  }
+
+  async function previewViews(context: ExecutionContext, previews: { conversation: StoredConversation; last: StoredMessage | undefined }[],
+    profileIds: Set<string>, memberDisplays: Map<string, MemberDisplayInfo>) {
+    const { workspace } = context;
+    for (const { last } of previews) {
       if (last && !last.app) profileIds.add(last.sender);
       if (last?.app?.personalFace && last.app.requester) profileIds.add(last.app.requester);
-      previews.push({ conversation, member, members, shown, avatarIds, last, peerState, peerDeparted });
     }
     const extraRequesters = previews.flatMap(entry => entry.last?.app?.personalFace && !memberDisplays.has(entry.last.app.requester) ? [entry.last.app.requester] : []);
     const [people, extraDisplays, organizations] = await Promise.all([
@@ -687,9 +828,17 @@ export function createChat(deps: ChatDeps) {
         }
       }
     }
-    const views: ConversationView[] = [];
-    for (const { conversation, member, members, shown, avatarIds, last, peerState, peerDeparted } of previews) {
-      const counts = unread.find((entry) => entry.conversation === conversation.id);
+    const sources = new Map<string, string>();
+    for (const { conversation, last } of previews) {
+      if (last && !last.removedAt && conversation.room && conversation.kind !== "ephemeral") {
+        sources.set(last.editEvent ?? last.eventId, conversation.room);
+      }
+    }
+    const events = sources.size && provider.readPreviews
+      ? await provider.readPreviews(workspace, sources).catch(() => new Map<string, ProviderEvent>())
+      : undefined;
+    const latest = new Map<string, ConversationView["last"]>();
+    for (const { conversation, last } of previews) {
       const isEphemeral = conversation.kind === "ephemeral";
       const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
       let lastView: ConversationView["last"];
@@ -706,77 +855,24 @@ export function createChat(deps: ChatDeps) {
               ...(last.voice && !last.removedAt ? { voice: true } : {}),
             };
           } else {
-            const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
+            const text = last.removedAt ? "" : await textOf(context, conversation, last, events).catch(() => "");
             lastView = { id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
           }
         }
       }
-      const reads = await repository.reads(workspace, context.actor.id, conversation.id);
-      const external = members.some(user => roles.get(user) === "guest");
-      const policy: PolicyRules = {
-        externalMessaging: policies.externalMessaging,
-        externalSpaces: policies.externalSpaces,
-        fileSharing: policies.fileSharing,
-        externalFileSharing: policies.externalFileSharing,
-        thirdPartyApps: policies.thirdPartyApps,
-        historyDefaultLocked: policies.historyDefaultLocked,
-        historyToggleAllowedBy: policies.historyToggleAllowedBy,
-        isAdmin: administers(context.role) || context.scopes.includes("admin"),
-        hasExternal: external,
-        ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
-        peerDeparted,
-        isGroupManager: conversation.kind === "group" && groupManagerOf(conversation, members, roles) === member.user,
-      };
-      const ephemeralView: EphemeralConversationView | undefined = isEphemeral && conversation.ephemeralConfig ? {
-        initiator: conversation.ephemeralConfig.initiator,
-        readSeconds: conversation.ephemeralConfig.readSeconds,
-        unreadSeconds: conversation.ephemeralConfig.unreadSeconds,
-        canEnd: "both",
-        ...(conversation.ephemeralEndedAt !== undefined ? { endedAt: conversation.ephemeralEndedAt } : {}),
-        ...(conversation.ephemeralEndedBy !== undefined ? { endedBy: conversation.ephemeralEndedBy } : {}),
-      } : undefined;
-      const mainRead = reads.find((entry) => entry.thread === "");
-      views.push({
-        id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
-        ...(conversation.avatarKey ? { avatarUrl: chatConversationAvatarUrl(conversation.id, conversation.avatarKey) } : {}),
-        ...(avatarIds.length ? { avatarPeople: avatarIds.map((user) => personOf(people, user)) } : {}),
-        people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
-        ...(conversation.encrypted ? { encrypted: true } : {}),
-        external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
-        historyEnabled: isEphemeral ? false : (conversation.historyEnabled ?? true),
-        historyLocked: isEphemeral ? true : policies.historyDefaultLocked,
-        ...(!isEphemeral && policies.historyOffExpiryHours !== undefined ? { historyOffExpiryHours: policies.historyOffExpiryHours } : {}),
-        settings: conversation.settings, starred: member.starred,
-        pinned: Boolean(member.pinnedAt),
-        ...(member.pinnedAt !== undefined ? { pinnedAt: member.pinnedAt } : {}),
-        ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
-        muted: member.muted, notify: member.notify,
-        ...((member.conversationPausedUntil ?? 0) > now() ? { conversationPausedUntil: member.conversationPausedUntil } : {}),
-        unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
-        threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
-        mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
-        readPosition: mainRead?.position ?? 0, ...(mainRead?.markedUnread ? { markedUnread: true } : {}), createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
-        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
-        ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
-        voiceMessageSeconds: voice.maxSeconds,
-        // An ephemeral conversation takes plain text alone (CHAT-161): nothing is captured into it.
-        capture: conversation.kind === "ephemeral" ? { ...capture, screenshots: false, screenRecording: false } : capture,
-        takeBack,
-        messageWindows,
-        ...(ephemeralView ? { ephemeral: ephemeralView } : {}),
-        ...(peerDeparted ? { peerDeparted: true, peerState } : {}),
-      });
+      latest.set(conversation.id, lastView);
     }
-    return views;
+    return { people, latest };
   }
 
   /** What a provider's event holds of a message's content: the message, an edit of it, or a voice message's transcript. */
   const contentOf = (event: ProviderEvent | undefined) => event && (event.type === "message" || event.type === "edit" || event.type === "transcript") ? event.message : undefined;
 
   /** The text a message has now: the edit in effect, a voice message's transcript, or what was first written. */
-  async function textOf(context: ExecutionContext, conversation: StoredConversation, message: StoredMessage) {
+  async function textOf(context: ExecutionContext, conversation: StoredConversation, message: StoredMessage, events?: Map<string, ProviderEvent>) {
     const event = message.editEvent ?? message.eventId;
-    const record = contentOf((await provider.read(conversation.workspace, room(conversation), [event])).get(event));
+    const source = (events ?? await provider.read(conversation.workspace, room(conversation), [event])).get(event);
+    const record = contentOf(source?.room === conversation.room ? source : undefined);
     if (!record?.mentions.length) return record?.text ?? "";
     const mentions = visibleMentions(message, record);
     const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation);
@@ -891,12 +987,22 @@ export function createChat(deps: ChatDeps) {
     const agentMessages = spaceMessages.filter(message => !message.removedAt && (message.app?.personalFace || message.app?.organizationAgent));
     const answers = agentMessages.filter(message => message.id.startsWith("agent-answer-")).map(message => message.id);
     const reminderIds = agentMessages.filter(message => message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX)).map(message => message.id);
-    const [feedback, details, reminderCards, pageDetails, byRoom] = await Promise.all([
-      answers.length ? repository.feedback(workspace, answers) : [],
-      repository.threadDetails(workspace, context.actor.id, roots, at),
-      reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
-      repository.messageDetails(workspace, context.actor.id, stored.map(message => message.id)),
+    const messageIds = stored.map(message => message.id);
+    // A single undecorated page is the common live refresh. Cross-room search
+    // still needs the batched lookups and the distinct history floor per room.
+    const [byRoom, features] = await Promise.all([
       readProviderRooms(provider, workspace, rooms),
+      pages.length === 1 ? repository.pageFeatures?.(workspace, pages[0].conversation.id, context.actor.id, messageIds) : undefined,
+    ]);
+    const noThreads = features && !features.replies && !features.follows && !features.resolutions;
+    const noCards = features && !features.meetings && !features.polls && !features.surveys
+      && !features.reactions && !features.stars && !features.forwards;
+    const [feedback, details, reminderCards, pageDetails] = await Promise.all([
+      answers.length ? repository.feedback(workspace, answers) : [],
+      noThreads ? { threads: [], unread: [], follows: [], resolutions: [] } : repository.threadDetails(workspace, context.actor.id, roots, at),
+      reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
+      noCards ? { reactions: [], starredIds: [], proposals: [], polls: [], surveys: [], forwards: [] }
+        : repository.messageDetails(workspace, context.actor.id, messageIds),
     ]);
     const { reactions, starredIds, proposals, polls, surveys, forwards } = pageDetails;
     const { threads, unread, follows, resolutions } = details;
@@ -1232,17 +1338,35 @@ export function createChat(deps: ChatDeps) {
     const mentionDelaySeconds = event.type === "message" && (event.message.mentions.length > 0 || event.message.everyone) && deps.mentionDelay
       ? await deps.mentionDelay(workspace)
       : undefined;
-    const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
-      const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
-      return project(store, {
-        events,
-        roles,
-        ...(fileMeta ? { fileMeta } : {}),
-        now,
-        ...(mentionDelaySeconds ? { mentionDelaySeconds } : {}),
-        ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}),
-      }, fresh, event, context, removal, kind, mode);
-    });
+    const apply = async (roles: ProjectionDeps["roles"]) => {
+      const write = async (store: ChatRepository) => {
+        const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
+        return project(store, {
+          events, roles, now,
+          ...(fileMeta ? { fileMeta } : {}),
+          ...(mentionDelaySeconds ? { mentionDelaySeconds } : {}),
+          ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}),
+        }, fresh, event, context, removal, kind, mode);
+      };
+      if (event.type === "message" && ["direct", "group", "space"].includes(conversation.kind)
+        && event.sender && !event.message.app && !event.message.root && !event.message.audience
+        && !event.message.everyone && !event.message.mentions.length && !event.message.files.length) {
+        const scope = { kind: "post" as const, conversation: conversation.id, message: event.message.id, event: event.eventId };
+        if (repository.orderedPost && events?.publishOrdered) {
+          const committed = await repository.orderedPost(workspace, scope, MAX_LIVE_MEMBERS, async snapshot => {
+            let prepared: PreparedPost | undefined;
+            await project(repository, {
+              events, roles, now, historyOffExpiryHours,
+              stage: { snapshot, accept(post) { prepared = post; } },
+            }, snapshot.conversation, event, context);
+            return prepared;
+          }, events.publishOrdered);
+          if (committed) return committed.message;
+        }
+        return scopedWrite(repository, workspace, scope, write);
+      }
+      return repository.atomically(workspace, write);
+    };
     if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
       // Most space messages notify mentions and people who opted into All. Check just their organization roles before
       // entering the writer. The projection reads the current recipients again under the lock.
@@ -1346,7 +1470,12 @@ export function createChat(deps: ChatDeps) {
     throw new WorkspaceError("conflict", "That message id is taken.");
   }
 
-  function limitRate(context: ExecutionContext, perMinute: number) {
+  async function limitRate(context: ExecutionContext, perMinute: number) {
+    if (deps.bus?.shared) {
+      const key = JSON.stringify(["chat.send", context.workspace, context.actor.id]);
+      if (await deps.bus.admit(key, perMinute, 60_000)) return;
+      throw new WorkspaceError("rate_limited", `You can send up to ${perMinute} messages a minute. Wait a moment and send again.`);
+    }
     const key = `${context.workspace}\u0000${context.actor.id}`;
     const at = now();
     const kept = (recent.get(key) ?? []).filter((time) => time > at - 60_000);
@@ -1666,13 +1795,8 @@ export function createChat(deps: ChatDeps) {
      */
     async places(context: ExecutionContext) {
       const role = await callerRole(context);
-      const rows: StoredConversation[] = [];
-      for (const member of await repository.memberships(context.workspace, context.actor.id)) {
-        if (member.state !== "active") continue;
-        const conversation = await repository.conversation(context.workspace, member.conversation);
-        if (!conversation || conversation.deletedAt || (role === "guest" && !admitsGuests(conversation))) continue;
-        rows.push(conversation);
-      }
+      const rows = (await repository.activeConversations(context.workspace, context.actor.id))
+        .filter(conversation => role !== "guest" || admitsGuests(conversation));
       return rows.sort((left, right) => right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
     },
 
@@ -1685,30 +1809,65 @@ export function createChat(deps: ChatDeps) {
         && (role !== "guest" || admitsGuests(conversation)));
     },
 
-    async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) {
-      const role = await callerRole(context);
-      const memberships = (await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active");
-      const rows: { conversation: StoredConversation; member: StoredMember }[] = [];
-      for (const member of memberships) {
-        const conversation = await repository.conversation(context.workspace, member.conversation);
-        if (!conversation || conversation.deletedAt || (role === "guest" && !admitsGuests(conversation))) continue;
-        if (filter.kind && conversation.kind !== filter.kind) continue;
-        if (filter.starred && !member.starred) continue;
-        rows.push({ conversation, member });
-      }
-      // The conversation with oneself is listed once it holds anything, and first (BRG-012);
-      // then personally pinned conversations (pinnedAt DESC, independent of starred; CHAT-154);
-      // then unpinned conversations (lastActivityAt DESC, id ASC).
-      const views = await conversationViews(context, rows.filter(({ conversation }) => conversation.kind !== "self" || conversation.lastPosition > 0));
-      const own = (view: ConversationView) => view.kind === "self" ? 0 : 1;
-      const pinRank = (view: ConversationView) => view.pinned ? 0 : 1;
-      return views.filter((view) => !filter.unread || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0)
-        .sort((left, right) =>
-          own(left) - own(right)
-          || pinRank(left) - pinRank(right)
-          || (left.pinned && right.pinned ? (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) : 0)
-          || right.lastActivityAt - left.lastActivityAt
-          || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+    /** A live activity update only needs preview content and counters. Never enumerate the room's audience here. */
+    async activity(context: ExecutionContext, ids: string[]) {
+      const rows = await visibleMemberships(context, ids);
+      if (!rows.length) return [];
+      const at = now();
+      const visible = rows.map(row => row.conversation.id);
+      const { details, unread } = await activitySnapshot(context.workspace, context.actor.id, visible, at);
+      const counts = new Map(unread.map(entry => [entry.conversation, entry]));
+      const previews = rows.map(({ conversation, member }) => {
+        const message = details.get(conversation.id)?.last;
+        const last = conversation.lastPosition && message && message.position >= readableFloor(member) ? message : undefined;
+        return { conversation, last };
+      });
+      const { latest } = await previewViews(context, previews, new Set(), new Map());
+      // A provider or a card resolver can be slow. A membership, history
+      // grant or preview that changed during that wait must not be reused.
+      const reader = await currentReader(context);
+      if (!reader) return [];
+      const messages = previews.flatMap(item => item.last ? [item.last.id] : []);
+      const [memberships, current] = await Promise.all([
+        visibleMemberships(reader, visible),
+        messages.length ? repository.messagesById(context.workspace, messages) : [],
+      ]);
+      const members = new Map(memberships.map(item => [item.conversation.id, item]));
+      const byId = new Map(current.map(item => [item.id, item]));
+      return rows.filter(({ conversation, member }) => {
+        const found = members.get(conversation.id);
+        return found && found.member.addedAt === member.addedAt && readableFloor(found.member) === readableFloor(member)
+          && found.conversation.ephemeralEndedAt === conversation.ephemeralEndedAt;
+      }).map(({ conversation, member }) => {
+        const id = conversation.id;
+        const read = details.get(id)?.read;
+        const last = details.get(id)?.last;
+        const fresh = last && byId.get(last.id);
+        if (last && (!fresh || fresh.conversation !== id || fresh.eventId !== last.eventId || fresh.editEvent !== last.editEvent ||
+            fresh.position !== last.position || fresh.removedAt !== last.removedAt ||
+            fresh.position < readableFloor(member) || isMessageExpired(fresh, now()))) latest.delete(id);
+        const count = conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined ? undefined : counts.get(id);
+        return {
+          id, activity: true, lastActivityAt: conversation.lastActivityAt,
+          unread: count?.unread ?? 0, mentions: count?.mentions ?? 0, threadUnread: count?.threadUnread ?? 0,
+          readPosition: read?.position ?? 0, markedUnread: Boolean(read?.markedUnread), last: latest.get(id),
+        };
+      });
+    },
+
+    async conversationIds(context: ExecutionContext) {
+      const rows = await visibleMemberships(context);
+      orderConversations(rows);
+      return rows.map(row => row.conversation.id);
+    },
+
+    async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean; ids?: string[]; limit?: number } = {}) {
+      const rows = (await visibleMemberships(context, filter.ids)).filter(({ conversation, member }) =>
+        (!filter.kind || conversation.kind === filter.kind) && (!filter.starred || member.starred));
+      orderConversations(rows);
+      const views = await conversationViews(context, filter.unread ? rows : rows.slice(0, filter.limit));
+      if (!filter.unread) return views;
+      return views.filter(view => view.unread > 0 || view.threadUnread > 0 || view.mentions > 0).slice(0, filter.limit);
     },
 
     async conversation(context: ExecutionContext, id: string) {
@@ -2459,13 +2618,24 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
       await callerRole(context);
       const at = now();
       if (input.conversationPausedUntil !== undefined && !input.conversation) throw new WorkspaceError("invalid_input", "Choose a conversation to pause or resume.");
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
           await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > at ? input.pausedUntil : undefined);
+          await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
+        });
+      }
+      const policy = await receiptPolicy(context.workspace);
+      const enabled = input.readReceipts;
+      if (enabled !== undefined) {
+        if (policy.mode !== "personal" || context.actor.kind !== "person") {
+          throw new WorkspaceError("forbidden", "Read receipts are managed by your organization.");
+        }
+        await repository.atomically(context.workspace, async store => {
+          await store.setReceiptPreference(context.workspace, context.actor.id, enabled);
           await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
         });
       }
@@ -2509,12 +2679,14 @@ export function createChat(deps: ChatDeps) {
           }
         });
       }
-      const [pausedUntil, linkPref, quickReactions] = await Promise.all([
+      const [receipt, pausedUntil, linkPref, quickReactions] = await Promise.all([
+        repository.receiptPreference(context.workspace, context.actor.id),
         repository.pausedUntil(context.workspace, context.actor.id),
         settings.linkPreviews(context.workspace, context.actor.id).then((v) => v.personal),
         getQuickReactions(context),
       ]);
-      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref, quickReactions };
+      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref, quickReactions,
+        receiptPolicy: policy.mode, readReceipts: policy.mode === "personal" ? receipt.enabled : policy.mode === "on" };
     },
 
     /** Lists the caller's personal custom sidebar sections in display order, filtering to active accessible conversations. */
@@ -2717,6 +2889,54 @@ export function createChat(deps: ChatDeps) {
         return floor;
       });
       return { conversation: conversation.id, clearedBeforePosition };
+    },
+
+    // A bounded page for one focused device. A cold timeline, rich
+    // messages or a longer gap keep the normal HTTP recovery path.
+    async liveArrival(context: ExecutionContext, id: string, message: string, after: number) {
+      if (context.channel !== "page" || context.actor.kind !== "person" || context.actor.agent) return;
+      const { conversation, member } = await within(context, id);
+      if (conversation.encrypted || conversation.kind === "ephemeral" || !conversation.lastPosition || conversation.lastPosition <= after) return;
+      const limit = after > 0 ? 16 : 1;
+      const rows = await repository.timeline(context.workspace, id, {
+        thread: "", from: readableFloor(member), after, now: now(), limit: limit + 1, order: "asc",
+      });
+      const last = rows.at(-1);
+      if (!last || rows.length > limit || last.id !== message || last.position !== conversation.lastPosition ||
+          rows.some(row => row.app || row.removedAt !== undefined || row.editedAt !== undefined || row.expiresAt !== undefined ||
+            row.hasFile || row.hasImage || row.hasVideo || row.hasLink || row.historyEnabled === false ||
+            row.voice || row.clip || row.notice || row.meeting || row.files.length || row.links?.length || row.linkPreview ||
+            row.mentions.length || row.everyone || row.editEvent || row.unreadExpiresAt !== undefined)) return;
+      const at = now();
+      const [bodies, { details, unread: [counts] }] = await Promise.all([
+        messageViews(context, conversation, member, rows),
+        activitySnapshot(context.workspace, context.actor.id, [id], at),
+      ]);
+      const detail = details.get(id);
+      const body = bodies.at(-1);
+      if (!body || bodies.length !== rows.length || detail?.last?.id !== message ||
+          bodies.some((item, i) => item.id !== rows[i].id || !item.text || item.files.length || item.quote || item.forwarded ||
+            item.links?.length || item.meeting || item.linkPreview || item.mentions.length || item.everyone)) return;
+      // The room and each message can change independently during hydration.
+      const [current, latest] = await Promise.all([
+        within(context, id), repository.messagesById(context.workspace, rows.map(row => row.id)),
+      ]);
+      if (current.conversation.encrypted || current.conversation.kind === "ephemeral" || current.conversation.lastPosition !== last.position ||
+          current.member.addedAt !== member.addedAt || readableFloor(current.member) !== readableFloor(member) ||
+          latest.length !== rows.length || latest.some((item, i) => item.conversation !== id || item.id !== rows[i].id ||
+            item.position !== rows[i].position || item.eventId !== rows[i].eventId || item.editEvent !== rows[i].editEvent ||
+            !canReadMessage(current.member, item, now()))) return;
+      const activity = {
+        id, activity: true, lastActivityAt: current.conversation.lastActivityAt,
+        unread: counts?.unread ?? 0, mentions: counts?.mentions ?? 0, threadUnread: counts?.threadUnread ?? 0,
+        readPosition: detail.read?.position ?? 0, markedUnread: Boolean(detail.read?.markedUnread),
+        last: { id: body.id, sender: body.sender, sentAt: body.sentAt, snippet: snippet(body.text) },
+      };
+      // Older clients only accept one item at their exact cursor. Name
+      // the immediate predecessor so those clients fetch the missing page.
+      const previous = rows.at(-2);
+      if (previous) return { after: previous.position, message: body, activity, catchUp: { after, messages: bodies.slice(0, -1) } };
+      return { after, message: body, activity };
     },
 
     async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
@@ -2924,7 +3144,7 @@ export function createChat(deps: ChatDeps) {
         }
         return service.message(context, { conversation: conversation.id, message: id });
       }
-      limitRate(context, await settings.perMinute(context.workspace));
+      await limitRate(context, await settings.perMinute(context.workspace));
       const draft = await checkDraft(context, conversation, member, id, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
       // A video message (CHAT-166): where the organization lets this person record one, no longer than it says, its one file.
       let clip: MessageClip | undefined;
@@ -3066,7 +3286,7 @@ export function createChat(deps: ChatDeps) {
       const may = await permissions(context, conversation, member);
       must(may.post);
       must(may.voiceMessage);
-      limitRate(context, await settings.perMinute(context.workspace));
+      await limitRate(context, await settings.perMinute(context.workspace));
       const recording = readRecording(input, (await settings.voice(context.workspace)).maxSeconds);
       let root: StoredMessage | undefined;
       if (input.thread) {
@@ -3392,6 +3612,81 @@ export function createChat(deps: ChatDeps) {
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
+    async receipts(context: ExecutionContext, input: { conversation: string; messages: string[]; after?: string; summary?: boolean }) {
+      const { workspace } = context;
+      const { conversation, member } = await within(context, input.conversation);
+      const direct = conversation.kind === "direct";
+      if (conversation.kind === "ephemeral" || conversation.kind === "self") throw messageNotFound();
+      const ids = [...new Set(input.messages)];
+      if (input.summary && (direct || input.after !== undefined)) throw new WorkspaceError("invalid_input", "A group receipt summary has no cursor.");
+      if (!ids.length || ids.length > (direct || input.summary ? 100 : 1)) throw new WorkspaceError("invalid_input", "Choose one group message for a list or up to 100 outgoing messages for status.");
+      const visibleMessages = async (current: StoredMember) => {
+        const messages = await repository.messagesById(workspace, ids);
+        const first = messages[0];
+        const at = now();
+        if (!first || messages.length !== ids.length || messages.some(message =>
+          message.conversation !== conversation.id || message.thread !== first.thread || !canReadMessage(current, message, at)
+          || message.notice || ((direct || input.summary) && (message.app || message.sender !== context.actor.id)))) throw messageNotFound();
+        return messages;
+      };
+      const messages = await visibleMessages(member);
+      const first = messages[0];
+      const policy = await receiptPolicy(workspace);
+      if (policy.mode === "off") return { disabled: true, readers: [], seen: [] };
+      const positions = messages.map(message => message.position);
+      const readers: { id: string; name: string; picture?: string }[] = [];
+      const counts = input.summary ? receiptCounts(messages) : undefined;
+      const seen = new Set<string>();
+      const pageSize = 50;
+      let next: string | undefined;
+      let after = direct ? "" : input.after ?? "";
+      // A full all-hands room fits in one range scan. Both SQL engines take
+      // the role ids as one array parameter. Larger rooms continue by user id.
+      const limit = counts ? 10_000 : pageSize + 2;
+      // Filter departed users before issuing a cursor. Pages never disclose a hidden user's id.
+      while (!next) {
+        // Allow for the author and one lookahead. The last visible reader is the next page's cursor.
+        const rows = await repository.sharedReads(workspace, conversation.id, first.thread, policy.key, Math.min(...positions), Math.max(...positions), after, limit);
+        const candidates = rows.filter(row => first.app || row.user !== first.sender);
+        const roles = await rolesOf(workspace, candidates.map(row => row.user));
+        const active = candidates.filter(({ user }) => roles.has(user) && (roles.get(user) !== "guest" || admitsGuests(conversation)));
+        if (direct) {
+          for (const message of messages) {
+            if (active.some(row => row.from <= message.position && row.through >= message.position)) seen.add(message.id);
+          }
+          break;
+        }
+        if (counts) {
+          for (const row of active) counts.add(row.from, row.through);
+          if (rows.length < limit) break;
+          after = rows[rows.length - 1].user;
+          continue;
+        }
+        const people = await peopleOf(workspace, active.map(row => row.user), roles);
+        for (const row of active) {
+          const person = people.get(row.user);
+          if (!person || person.state && person.state !== "active") continue;
+          if (readers.length === pageSize) {
+            next = readers[pageSize - 1].id;
+            break;
+          }
+          readers.push({ id: person.id, name: person.name, ...(person.picture ? { picture: person.picture } : {}) });
+        }
+        if (rows.length < pageSize + 2) break;
+        after = rows[rows.length - 1].user;
+      }
+      if (readers.length || seen.size || counts) {
+        // Access, retention and policy can change while the directory resolves names.
+        const reader = await currentReader(context);
+        if (!reader) throw notFound();
+        const current = await within(reader, conversation.id);
+        await visibleMessages(current.member);
+        const latest = await receiptPolicy(workspace);
+        if (latest.key !== policy.key) return { disabled: latest.mode === "off", readers: [], seen: [] };
+      }
+      return { disabled: false, readers, seen: [...seen], ...(counts ? { counts: counts.result() } : {}), ...(next ? { next } : {}) };
+    },
+
     async read(context: ExecutionContext, input: { conversation: string; thread?: string; message?: string }) {
       const { conversation, member } = await within(context, input.conversation);
       const thread = input.thread ?? "";
@@ -3404,10 +3699,25 @@ export function createChat(deps: ChatDeps) {
         const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: readableFloor(member), limit: 1, order: "desc", now: now() });
         position = latest?.position ?? 0;
       }
-      const moved = await repository.atomically(context.workspace, async (store) => {
-        const changed = await store.putRead({ workspace: context.workspace, conversation: conversation.id, user: context.actor.id, thread, position, at: now() });
+      const policy = input.message && context.actor.kind === "person" && conversation.kind !== "self" && conversation.kind !== "ephemeral"
+        ? await receiptPolicy(context.workspace) : undefined;
+      const user = context.actor.id;
+      if (deps.batchReads && repository.orderedRead && events?.publishOrdered) {
+        const moved = await repository.orderedRead({
+          entry: { workspace: context.workspace, conversation: conversation.id, user, thread, position, at: now() },
+          receipt: policy && (policy.mode === "on" || policy.mode === "personal")
+            ? { policy: policy.key, personal: policy.mode === "personal", joined: member.addedAt, floor: readableFloor(member) } : undefined,
+          publication: { context, type: "chat.read.changed", subject: user, data: { conversation: conversation.id, thread: thread || null } },
+        }, events.publishOrdered);
+        return { conversation: conversation.id, thread: thread || null, position, moved };
+      }
+      const moved = await scopedWrite(repository, context.workspace, { kind: "read", conversation: conversation.id, user }, async store => {
+        // Revision -1 identifies a mandatory receipt, independent of the saved personal choice.
+        const preference = policy?.mode === "personal" ? await store.receiptPreference(context.workspace, context.actor.id) : undefined;
+        const share = policy && (policy.mode === "on" || preference?.enabled)
+          ? { policy: policy.key, revision: preference?.revision ?? -1, joined: member.addedAt, floor: readableFloor(member) } : undefined;
+        const changed = await store.acknowledgeRead({ workspace: context.workspace, conversation: conversation.id, user: context.actor.id, thread, position, at: now() }, share);
         if (changed) {
-          await store.readNotifications(context.workspace, context.actor.id, conversation.id, thread, position, now());
           await publish(context, "chat.read.changed", { conversation: conversation.id, thread: thread || null }, context.actor.id);
         }
         return changed;
@@ -3619,10 +3929,28 @@ export function createChat(deps: ChatDeps) {
       return true;
     },
 
-    async unread(context: ExecutionContext) {
-      const views = await service.conversations(context);
-      const counted = views.filter((view) => !view.muted && (view.unread > 0 || view.threadUnread > 0));
-      return { conversations: counted.length, mentions: views.reduce((total, view) => total + view.mentions, 0), threads: views.reduce((total, view) => total + view.threadUnread, 0) };
+    async unread(context: ExecutionContext, includeMessages = false) {
+      const [rows, counts] = await Promise.all([
+        visibleMemberships(context),
+        repository.unread(context.workspace, context.actor.id, now()),
+      ]);
+      const byConversation = new Map(counts.map(count => [count.conversation, count]));
+      let conversations = 0;
+      let messages = 0;
+      let mentions = 0;
+      let threads = 0;
+      for (const { conversation, member } of rows) {
+        if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) continue;
+        const count = byConversation.get(conversation.id);
+        if (!count) continue;
+        if (!member.muted && (count.unread || count.threadUnread)) {
+          conversations++;
+          messages += count.unread;
+        }
+        mentions += count.mentions;
+        threads += count.threadUnread;
+      }
+      return { conversations, mentions, threads, ...(includeMessages && { messages }) };
     },
 
     async follow(context: ExecutionContext, input: { conversation: string; thread: string; following: boolean }) {

@@ -1,5 +1,7 @@
 # The content index
 
+Search is optional. A product owns its source, enumerates existing IDs in bounded pages and checks candidates against current originals. The index can lag a successful write or Live notification. A committed change enters the outbox, a delivery task runs the registered subscriber, and an idempotent resource task updates the index. Resource, ACL and backfill handoffs opt into waiting for queue space. Monitor all three stages, including undispatched events. A full index queue must not turn a transient capacity refusal into a permanently failed delivery. A retry reads the current source again and every result still needs a current access and revision check (KAT-01).
+
 Each producer supplies a resource reference, the places containing it, a revision, and passages with source-local keys and anchors. Drive reads immutable input inside a file transaction. Office projects text after the transaction ends. The producer alone decides which current revision each reader may see. A resource, an index entry and a cursor confer no permission.
 
 W7 delivers source events to a subscriber which schedules W14 tasks with the workspace's internal actor. Installing the module over an existing organization also schedules a paged backfill. A monotonically increasing reservation lets the store discard a late result from an earlier read. Replacing a resource removes its obsolete passages and search entries together.

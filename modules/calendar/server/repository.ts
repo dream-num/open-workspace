@@ -274,6 +274,8 @@ export interface CalendarRepository {
   /** The events a person is invited to whose occurrences can fall between two instants. */
   invitations(workspace: string, person: string, from: number, to: number): Promise<EventRecord[]>;
   event(workspace: string, id: string, lock?: "update"): Promise<EventRecord | undefined>;
+  /** Candidate rows and their calendars from a single snapshot. A missing calendar can be a virtual primary. */
+  eventsForIndex?(workspace: string, ids: string[]): Promise<{ event: EventRecord; calendar?: CalendarRecord }[]>;
   /** The event of a calendar with a `uid`: an event that comes back, from an import, finds itself. */
   eventByUid(workspace: string, calendar: string, uid: string): Promise<EventRecord | undefined>;
   /** Adds an event or replaces it whole, its attendees with it. */

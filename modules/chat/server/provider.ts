@@ -114,12 +114,14 @@ export interface ChatProvider {
   read(workspace: string, room: string, eventIds: string[]): Promise<Map<string, ProviderEvent>>;
   /** Return only requested room and event pairs, grouped by room and then event id. */
   readMany?(workspace: string, rooms: ReadonlyMap<string, string[]>): Promise<Map<string, Map<string, ProviderEvent>>>;
+  /** Event id to expected room. Providers without a cross-room read keep their room-specific path. */
+  readPreviews?(workspace: string, events: ReadonlyMap<string, string>): Promise<Map<string, ProviderEvent> | undefined>;
   /** Events whose text matches, newest first, in these rooms, and where to go on. The workspace decides what of it a person sees. */
   search(workspace: string, rooms: string[], term: string, next?: string): Promise<{ hits: { room: string; eventId: string }[]; next?: string }>;
   /** Ends every session the person has with the provider, at once. */
   revoke(workspace: string, user: string): Promise<void>;
   /** What happened since `since`, waiting up to `timeoutMs` for something, and where to go on from. */
-  sync(workspace: string, since: string | undefined, timeoutMs: number, signal?: AbortSignal): Promise<{ events: ProviderEvent[]; next: string }>;
+  sync(workspace: string, since: string | undefined, timeoutMs: number, signal?: AbortSignal): Promise<{ events: ProviderEvent[]; next: string; localEcho?: boolean }>;
   close(): Promise<void>;
 }
 

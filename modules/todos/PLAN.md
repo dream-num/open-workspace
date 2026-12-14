@@ -34,6 +34,10 @@ The notifications module's package ([its plan](../notifications/PLAN.md#mn1-done
 - [x] `todos.mention.removed` declared beside `todos.mention.created`, published when a related member is taken out and when a to-do with related members is deleted
 - [x] The platform's `MentionNotice` in the calendar's Tasks view and grid, with `mentionMade()` after a save that changed the related members; Undo takes the person out again
 
+## Knowledge candidates (KAT-01)
+
+Test a shared list alongside private tasks and events, then revoke the grant before the next search. Run the API's `knowledge-workday.test.ts` against SQLite and PostgreSQL.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

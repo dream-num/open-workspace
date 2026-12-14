@@ -24,6 +24,9 @@ export interface ExternalIdentity {
 
 /** The person a session is, as identifying a request needs them. */
 export interface SessionHolder {
+  /** Only for a fresh web lookup. The sign-out applies to the session's
+   * named workspace. A different organization needs its own lookup. */
+  webAccess?: { workspace: string; administrator: boolean; signedOutAt?: number };
   user: User;
   /** Whether their address was verified when they last signed in. */
   emailVerified: boolean;
@@ -194,7 +197,7 @@ export interface AccountsRepository {
   /** A person's sessions that have not ended, the newest first. */
   sessionsOf(userId: string, now: number): Promise<StoredSession[]>;
   /** Whose session this is, unless it has ended, and the organization it chose to work in. */
-  session(id: string, now: number): Promise<SessionHolder | undefined>;
+  session(id: string, now: number, includeAccess?: boolean): Promise<SessionHolder | undefined>;
   /** The organization a session works in from now on. */
   setSessionWorkspace(id: string, workspace: string): Promise<void>;
   removeSession(id: string): Promise<void>;

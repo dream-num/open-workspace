@@ -131,6 +131,8 @@ export const chatSettings: ConfigDefinition[] = [
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
   // BP33: organization & department-scopable Chat policies (CHT-BP-001 to CHT-BP-010; BP57 ROL-BP-004).
+  setting({ key: "chat.readReceipts", type: "enum", options: ["personal", "on", "off"], default: "personal", label: "Read receipts",
+    description: "Let each person choose whether to share read receipts, or require them on or off for the organization." }),
   setting({ key: "chat.historyDefault", scopes: [...policyScopes], type: "enum", options: [...historyDefaults], default: "on", label: "Default conversation history",
     description: "Whether history is turned on or off by default for new Chat spaces and conversations (CHT-BP-001)." }),
   setting({ key: "chat.historyDefaultLocked", scopes: [...policyScopes], type: "boolean", default: false, label: "Lock conversation history setting",
@@ -384,7 +386,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         messageEditEnabled, messageEditWindowMinutes, messageDeleteEnabled, messageDeleteWindowMinutes,
         ephemeralEnabled, ephemeralMinReadSeconds, ephemeralMaxReadSeconds, ephemeralDefaultReadSeconds,
         ephemeralMinUnreadSeconds, ephemeralMaxUnreadSeconds, ephemeralDefaultUnreadSeconds,
-        linkCardsWorkspace, outsideLinkPreviews, outsideLinkPreviewsWithGuests, linkPreviewBlockedDomains, linkPreviewAllowedDomains, linkPreviewCacheMinutes,
+        readReceipts, linkCardsWorkspace, outsideLinkPreviews, outsideLinkPreviewsWithGuests, linkPreviewBlockedDomains, linkPreviewAllowedDomains, linkPreviewCacheMinutes,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
@@ -416,6 +418,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         value<number>(workspace, "chat.ephemeral.minUnreadSeconds"),
         value<number>(workspace, "chat.ephemeral.maxUnreadSeconds"),
         value<number>(workspace, "chat.ephemeral.defaultUnreadSeconds"),
+        value<"personal" | "on" | "off">(workspace, "chat.readReceipts"),
         atValue<boolean>("chat.linkCards.workspace"),
         atValue<boolean>("chat.linkPreviews.outside"),
         atValue<boolean>("chat.linkPreviews.withGuests"),
@@ -460,6 +463,7 @@ export function chatSettingsOf(reader: SettingsReader) {
           defaultUnreadSeconds: ephemeralDefaultUnreadSeconds,
         },
         linkCardsWorkspace: linkCardsWorkspace !== false,
+        readReceipts,
         outsideLinkPreviews: outsideLinkPreviews !== false,
         outsideLinkPreviewsWithGuests: outsideLinkPreviewsWithGuests !== false,
         linkPreviewBlockedDomains: cleanDomains(linkPreviewBlockedDomains),

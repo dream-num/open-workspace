@@ -1275,7 +1275,7 @@ export const files: ServerModule = {
           throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.");
         }
         const caller = callerOf(context);
-        const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+        const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller, "listing")).views);
         const withApprovals = await approvals.enrichViews(caller.workspace, labeled);
         const views = await enrichViewsWithDisclosure(caller.workspace, withApprovals);
         const trashed = trashedIds(views);
@@ -1292,7 +1292,7 @@ export const files: ServerModule = {
       capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
         // What is searched, ordered and paged is the caller's own view of the catalog, never the catalog (GLB-048).
         const caller = callerOf(context);
-        const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+        const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller, "listing")).views);
         const views = await enrichViewsWithDisclosure(caller.workspace, labeled);
         const source = filtersOf(input).source;
         let sentFiles: Set<string> | undefined;

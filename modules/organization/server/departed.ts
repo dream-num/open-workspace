@@ -164,19 +164,18 @@ export function createDepartedMembers(options: DepartedMembersOptions) {
     return raw !== false;
   }
 
-  async function memberDisplay(workspace: string, userIds: string[]): Promise<Map<string, MemberDisplayInfo>> {
+  async function directory(workspace: string, userIds: string[], departments: boolean) {
     const unique = [...new Set(userIds.filter(Boolean))];
     const map = new Map<string, MemberDisplayInfo>();
-    if (!unique.length) return map;
+    const roles = new Map<string, WorkspaceRole>();
+    if (!unique.length) return { displays: map, roles };
 
-    const [records, keepAvatar] = await Promise.all([
-      repository.memberSnapshots(workspace, unique),
-      showAvatar(workspace),
-    ]);
+    const records = await repository.memberSnapshots(workspace, unique);
+    const keepAvatar = records.some(record => record.state === "departed") && await showAvatar(workspace);
 
     const nonDepartedIds = records.filter((r) => r.state !== "departed").map((r) => r.userId);
     let activeDeptPaths: Map<string, string> | undefined;
-    if (nonDepartedIds.length > 0) {
+    if (departments && nonDepartedIds.length > 0) {
       const [memberDepts, allDepts] = await Promise.all([
         repository.allMemberDepartments(workspace, nonDepartedIds),
         repository.departments(workspace, { includeArchived: true }),
@@ -216,6 +215,7 @@ export function createDepartedMembers(options: DepartedMembersOptions) {
         });
         continue;
       }
+      if (record.state === "active") roles.set(record.userId, record.role);
       const deptPath = activeDeptPaths?.get(record.userId);
       map.set(record.userId, {
         userId: record.userId,
@@ -227,8 +227,13 @@ export function createDepartedMembers(options: DepartedMembersOptions) {
         ...(deptPath ? { departmentPath: deptPath } : {}),
       });
     }
-    return map;
+    return { displays: map, roles };
   }
+
+  async function memberDisplay(workspace: string, userIds: string[]) {
+    return (await directory(workspace, userIds, true)).displays;
+  }
+  const memberLabels = (workspace: string, userIds: string[]) => directory(workspace, userIds, false);
 
   const capabilities: Capability[] = [{
     definition: {
@@ -615,5 +620,5 @@ export function createDepartedMembers(options: DepartedMembersOptions) {
     },
   }];
 
-  return { showAvatar, memberDisplay, capabilities };
+  return { showAvatar, memberDisplay, memberLabels, capabilities };
 }

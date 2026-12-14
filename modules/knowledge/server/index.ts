@@ -717,6 +717,29 @@ export const knowledge: ServerModule = {
     services.get(EVENTS).subscribe({
       name: "knowledge.index", types: ["*"],
       wants: event => ontology.feeds(event.type) || [...types.values()].some(source => source.events.includes(event.type)),
+      project(event) {
+        // A single original can go straight into the same durable worker queue. Expansions,
+        // container changes and deletions still need the ordinary subscriber.
+        let original: ResourceRef | undefined;
+        for (const [type, source] of types) {
+          if (!source.events.includes(event.type)) continue;
+          if (original || source.affectedPlaces) return;
+          original = source.directOriginal?.(event);
+          if (!original || original.workspace !== event.workspace || original.type !== type) return;
+        }
+        if (!original) return;
+        const key = JSON.stringify([event.id, original]);
+        const facts: GraphFact[] = [];
+        for (const entry of ontology.facts(event)) {
+          if (!types.has(entry.resource.type)) continue;
+          if (JSON.stringify([event.id, entry.resource]) !== key) return;
+          facts.push(...entry.facts);
+        }
+        // Facts describe a particular event. Only duplicate requests to read current text
+        // may collapse, and only within this transaction's page.
+        return { kind: "knowledge.resource.index", key, input: facts.length ? { ...original, facts } : original,
+          ...(!facts.length && { replace: JSON.stringify(original) }) };
+      },
       async handle(event) {
         const context: ExecutionContext = {
           workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation",

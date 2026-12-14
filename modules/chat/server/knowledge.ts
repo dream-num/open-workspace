@@ -44,6 +44,11 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader"> & { no
       const page = found.slice(0, limit);
       return { resources: page.map(message => ref(workspace, MESSAGE, message.id)), ...(found.length > limit ? { nextCursor: String(page[page.length - 1].position) } : {}) };
     },
+    directOriginal(event) {
+      if (event.type !== "chat.message.created" && event.type !== "chat.message.edited" && event.type !== "chat.message.transcribed") return;
+      const { message } = event.data as { message?: string };
+      if (message) return ref(event.workspace, MESSAGE, message);
+    },
     async affected(event) {
       const data = event.data as { conversation?: string; message?: string; fields?: string[] };
       if (event.type === "chat.conversation.changed" && !data.fields?.includes("knowledgeTopics")) return [];

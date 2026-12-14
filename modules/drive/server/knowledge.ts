@@ -62,6 +62,10 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const resources = ids.slice(0, limit).map(id => fileRef(workspace, id));
       return { resources, ...(ids.length > limit ? { nextCursor: resources[resources.length - 1].id } : {}) };
     },
+    directOriginal(event) {
+      const { id } = event.data as { id?: string };
+      if (event.type === "files.file.saved" && id) return fileRef(event.workspace, id);
+    },
     async affected(event) {
       const { workspace } = event;
       const data = event.data as { id?: string; ids?: string[]; fields?: string[]; kind?: string };

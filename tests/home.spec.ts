@@ -100,12 +100,21 @@ test("the launcher opens the personal address book and its product bar opens oth
   await page.getByLabel("Apps").click();
   const contacts = page.locator(".apps-card").getByRole("link", { name: "Contacts", exact: true });
   await expect(contacts).not.toHaveClass(/planned/);
-  await contacts.click();
-  await expect(page.getByRole("heading", { name: "My contacts" })).toBeVisible();
-  // The bar is every app's: its launcher leads back to the apps that are built.
-  await page.getByLabel("Apps").click();
-  await page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+  const source = page.url();
+  const [book] = await Promise.all([page.waitForEvent("popup"), contacts.click()]);
+  await expect(book.getByRole("heading", { name: "My contacts" })).toBeVisible();
+  expect(await book.evaluate(() => window.opener === null)).toBe(true);
+  await expect(page).toHaveURL(source);
+  await expect(page.locator(".apps-card")).toBeHidden();
+
+  await book.getByLabel("Apps").click();
+  const links = book.locator(".popover.apps a");
+  expect(await links.evaluateAll(items => items.every(item => item.getAttribute("target") === "_blank"))).toBe(true);
+  const [drive] = await Promise.all([book.waitForEvent("popup"), book.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).click()]);
+  await expect(drive.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+  await expect(book.getByRole("heading", { name: "My contacts" })).toBeVisible();
+  await drive.close();
+  await book.close();
 });
 
 test("a file's link opens the file, as a shared link or an app would", async ({ page }) => {

@@ -46,6 +46,7 @@ export const google: InterfacePack = {
     fileFrameOwnsWorkspacePlaces: true,
     railIconStyle: "product",
     persistentChrome: false,
+    launcherNewTab: true,
   },
   defaultPalette: "default",
   palettes: [{ id: "default", label: "Default", swatch: "#0b57d0", darkSwatch: "#a8c7fa" }],

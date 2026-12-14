@@ -4,6 +4,10 @@ The account menu opens Settings › Language and region at `#/settings`. The pag
 
 Admin › Account › Language and region uses the workspace's settings forms. Each organization row includes the effective source, lock reason and saved version. Deployment administrators can open the read-only deployment view from that page.
 
+## App launcher
+
+In the Google pack, each app tile, organization link and full-page shortcut in the nine-dot menu opens a separate browser tab. The source tab keeps its route and unsaved work. Pinning and opening a side panel stay in place. The Slack rail and its overflow menu retain in-place workspace navigation.
+
 ## Account panel
 
 Both interface packs use a single surface up to 360px wide, with an 8px inset and thin dividers between groups. The profile and settings shortcuts share a 40px row when setup is complete. Desktop links are at least 36px high. On small screens and coarse pointers, links and shortcuts have a 44px minimum. The menu scrolls within the available height. The header's open menus sit above sticky page content, including the date strip in Meet and floating attention cards.

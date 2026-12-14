@@ -1,7 +1,7 @@
 import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
@@ -15,8 +15,8 @@ import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
-import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Assistant, BlurOn, BookOpen, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, Hand, Info, Lock, MessageSquare, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenRecord, ScreenShare, Search, Settings, Shapes, ShieldCheck, Sparkles, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { Assistant, BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -62,9 +62,38 @@ interface Props {
 }
 
 const panelIcons = {
-  effects: Sparkles, assistant: Assistant, agenda: ClipboardList, sources: BookOpen,
-  people: Users, chat: MessageSquare, activities: Shapes, info: Info, host: ShieldCheck, recording: ScreenRecord,
+  effects: BackgroundIcon, assistant: Assistant, agenda: ClipboardList, sources: BookOpen,
+  people: Users, chat: MessageSquare, activities: ChartColumn, info: Info, host: ShieldCheck, recording: ScreenRecord,
 };
+
+function HangUp({ mayEnd, leave }: { mayEnd: boolean; leave(everyone?: boolean): Promise<void> }) {
+  const t = useT();
+  const title = useId();
+  const [choosing, setChoosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const close = () => setChoosing(false);
+  async function finish(everyone: boolean) {
+    close();
+    setBusy(true);
+    try { await leave(everyone); }
+    finally { setBusy(false); }
+  }
+  const label = t("meet.control.leave");
+  return <>
+    <button type="button" className="mc-leave" aria-label={label} aria-haspopup={mayEnd ? "dialog" : undefined}
+      disabled={busy} onClick={() => mayEnd ? setChoosing(true) : void finish(false)}><PhoneOff size={22}/></button>
+    {choosing && mayEnd && <Modal className="mc-hangup" labelledBy={title} onClose={close}>
+      <header>
+        <h2 id={title}>{t("meet.hangup.title")}</h2>
+        <button type="button" className="mc-settings-close" aria-label={t("meet.close")} onClick={close}><X size={22}/></button>
+      </header>
+      <div className="mc-hangup-actions">
+        <button type="button" onClick={() => void finish(false)}>{t("meet.hangup.leave")}</button>
+        <button type="button" className="mc-end" onClick={() => void finish(true)}>{t("meet.more.endForAll")}</button>
+      </div>
+    </Modal>}
+  </>;
+}
 
 export default function Room(props: Props) {
   const session = useSession();
@@ -382,13 +411,15 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
 
   const may = (action: CallAction) => snapshot.you.actions.includes(action);
   const host = may("call.admit");
+  const mayEnd = may("call.end");
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
   const self = people.find((person) => person.id === snapshot.you.participant);
   function panelButton(name: keyof typeof panelIcons) {
     const Icon = panelIcons[name];
     const label = t(`meet.panel.${name}`);
-    return <button type="button" title={label} aria-label={label} aria-pressed={panel === name}
+    const hint = name === "sources" || name === "activities" ? t(`meet.hint.${name}`) : label;
+    return <button type="button" data-tooltip={hint} aria-label={label} aria-pressed={panel === name}
       onClick={() => setPanel(panel === name ? undefined : name)}><Icon size={22}/></button>;
   }
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
@@ -421,7 +452,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const videoSetting = source === "camera" && <>
       <button type="button" role="menuitemcheckbox" aria-checked={effects.mode === "blur"} disabled={effects.busy}
         onClick={() => effects.select(effects.mode === "blur" ? "off" : "blur")}><BlurOn size={20}/>{t("meet.effects.blur")}</button>
-      <button type="button" role="menuitem" onClick={() => setPanel("effects")}><Sparkles size={20}/>{t("meet.panel.effects")}</button>
+      <button type="button" role="menuitem" onClick={() => setPanel("effects")}><BackgroundIcon size={20}/>{t("meet.panel.effects")}</button>
       <VideoEnhancementControls prefs={mediaPrefs.prefs} onChange={(patch) => void mediaPrefs.update(patch)} busy={mediaPrefs.saving} menu/>
     </>;
     return <DeviceGroup audioSetting={audioSetting} videoSetting={videoSetting} source={source} devices={devices} chosen={own.chosen} why={notice ? t(notice) : undefined} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
@@ -620,8 +651,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
           </button>
           <button type="button" onClick={() => setSettingsOpen(true)}><Settings size={20}/>{t("meet.settings.title")}</button>
         </Popover>
-        <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
-        {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
+        <HangUp key={String(mayEnd)} mayEnd={mayEnd} leave={leave}/>
       </div>
       <nav className="mc-bar-end">
         {panelButton("info")}
@@ -641,7 +671,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       </>}
       video={<>
         <button type="button" className="mefx-link" onClick={() => { setSettingsOpen(false); setPanel("effects"); }}>
-          <Sparkles size={20}/>{t("meet.panel.effects")}
+          <BackgroundIcon size={20}/>{t("meet.panel.effects")}
         </button>
         <div className="mefx-camera">
           {deviceSetting("camera", devices.cameras)}
@@ -981,7 +1011,7 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
           {video && cameraState === "live" ? <video ref={view} autoPlay playsInline muted className="mg-self" style={previewFilter ? { filter: previewFilter } : undefined}/> : <div className="mg-off" role="status">{cameraNotice ?? (video ? problemText(cameraPreview.problem) : undefined) ?? t("meet.green.cameraOff")}</div>}
           <span className="mg-name">{who?.name}</span>
           <button type="button" className="mefx-open" title={t("meet.panel.effects")} aria-label={t("meet.panel.effects")}
-            aria-expanded={effectsOpen} onClick={() => setEffectsOpen(!effectsOpen)}><Sparkles size={22}/></button>
+            aria-expanded={effectsOpen} onClick={() => setEffectsOpen(!effectsOpen)}><BackgroundIcon size={22}/></button>
           <div className="mg-toggles">
             <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
               aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(micPreview.problem) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>

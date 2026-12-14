@@ -316,8 +316,18 @@
 .mc-round.on { background: var(--ow-palette-primary-200); color: var(--ow-color-preview-stage); }
 .mc-leave { width: 72px; border-radius: 24px; background: var(--ow-color-call-danger); color: var(--ow-palette-neutral-0); }
 .mc-leave:hover { background: var(--ow-color-call-danger); }
-.mc-end { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--ow-color-error-container) 55%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--ow-color-error) 18%, transparent); color: var(--ow-color-error-container); font: 500 12px/18px var(--ow-font-family-display); white-space: nowrap; }
-.mc-end:hover:not(:disabled) { border-color: var(--ow-color-error); background: var(--ow-color-error); color: var(--ow-palette-neutral-0); }
+.app-dialog.mc-hangup { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 24px 24px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+.mc-hangup header { display: flex; align-items: center; justify-content: space-between; margin-inline-end: -12px; }
+.app-dialog.mc-hangup h2 { margin: 0; font: 400 22px/28px var(--ow-font-family-display); color: inherit; }
+.mc-hangup .mc-settings-close { flex: none; }
+.mc-hangup-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.mc-hangup-actions button { min-height: 44px; padding: 8px 20px; border: 1px solid var(--ow-color-outline); border-radius: 24px; color: var(--ow-color-primary); background: transparent; font: 500 14px/20px var(--ow-font-family-display); overflow-wrap: anywhere; cursor: pointer; }
+.mc-hangup-actions button:hover { background: var(--ow-color-state-hover); }
+.mc-hangup-actions .mc-end { border-color: transparent; background: var(--ow-color-call-danger); color: var(--ow-palette-neutral-0); }
+.mc-hangup-actions .mc-end:hover { background: color-mix(in srgb, var(--ow-color-call-danger) 88%, var(--ow-palette-neutral-1000)); }
+@media (max-width: 440px) {
+  .mc-hangup-actions button { width: 100%; }
+}
 .mc-more { position: relative; }
 .mc-menu { position: absolute; z-index: 30; bottom: 52px; left: 50%; min-width: 260px; padding: 8px 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); transform: translateX(-50%); box-shadow: var(--ow-elevation-menu); }
 .mc-menu button { display: flex; align-items: center; gap: 16px; width: 100%; height: var(--ow-control-height-48); padding: 0 16px; border: 0; background: transparent; color: var(--ow-color-on-surface); text-align: start; }
@@ -334,7 +344,7 @@
 .mc-dot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--ow-palette-primary-200); }
 
 /* The roster and its portaled action menu share the dark call surface in either workspace theme. */
-.mc-panel:has(> .mc-panel-body > .mp), .mp-actions {
+.mc-panel:has(> .mc-panel-body > .mp), .mp-actions, .app-dialog.mc-hangup {
   color-scheme: dark;
   --ow-color-surface: var(--ow-color-preview-stage);
   --ow-color-surface-tonal: var(--ow-color-preview-group);
@@ -449,7 +459,12 @@
 @media (max-width: 1640px) {
   .mc-bar :is(.mc-bar-start, .mc-bar-end) button { width: 40px; height: 40px; }
 }
-@media (max-width: 1539px) {
+@media (min-width: 1340px) and (max-width: 1539px) {
+  .mc-controls { gap: 4px; }
+  .mc-bar-start { flex-wrap: nowrap; }
+  .mc-bar-start button { flex: none; }
+}
+@media (max-width: 1339px) {
   .mc-bar { grid-template-columns: 1fr 1fr; gap: 6px; }
   .mc-controls { grid-area: 1 / 1 / 2 / -1; }
 }

@@ -72,6 +72,7 @@ test("a call without a media service says so and keeps the microphone, the camer
     const { join } = await call<{ join: { media: { state: string }; grant?: string; signaling?: string; call: { mediaEpoch: number } } }>(host, "meet.session.join", { code: meeting.code, endpoint: stored.endpoint });
     expect([join.media.state, join.grant, join.signaling, join.call.mediaEpoch]).toEqual(["not_configured", undefined, undefined, 0]);
     await host.getByRole("button", { name: "Leave call" }).click();
+    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
@@ -114,7 +115,42 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
 
     await expect.poll(async () => (await layout()).rows).toBe(1);
     await info.attach("three-person-call", { body: await host.screenshot(), contentType: "image/png" });
+    const bar = host.locator(".mc-bar");
+    await expect(bar.getByRole("button", { name: "End the call for everyone" })).toHaveCount(0);
+    const hangUp = bar.getByRole("button", { name: "Leave call" });
+    const choice = host.getByRole("dialog", { name: "Leave or end the call?" });
+    await hangUp.click();
+    await expect(choice.getByRole("button", { name: "Just leave" })).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(hangUp).toBeFocused();
+    await hangUp.click();
+    await choice.getByRole("button", { name: "Close" }).click();
+    await expect(tiles).toHaveCount(3);
+
     await host.setViewportSize({ width: 1360, height: 880 });
+    const hints = [
+      ["Backgrounds and effects", "Backgrounds and effects"], ["AI assistant", "AI assistant"],
+      ["Agenda", "Agenda"], ["Sources", "Sources and open questions"],
+      ["Meeting details", "Meeting details"], ["People", "People"], ["In-call messages", "In-call messages"],
+      ["Activities", "Activities: polls, Q&A, breakout rooms and quizzes"], ["Host controls", "Host controls"], ["Recording", "Recording"],
+    ] as const;
+    const tip = host.getByRole("tooltip");
+    for (const [label, hint] of hints) {
+      const button = bar.getByRole("button", { name: label, exact: true });
+      await button.hover();
+      await expect(tip).toHaveText(hint);
+      await expect(tip).toBeInViewport();
+      const bubble = await tip.boundingBox();
+      const controls = await host.locator(".mc-controls").boundingBox();
+      expect(bubble!.y + bubble!.height).toBeLessThanOrEqual(controls!.y);
+      await host.mouse.move(10, 10);
+      await expect(tip).toBeHidden();
+    }
+    await bar.getByRole("button", { name: "Agenda", exact: true }).focus();
+    await host.keyboard.press("Tab");
+    await expect(tip).toHaveText("Sources and open questions");
+    await host.keyboard.press("Escape");
+    await expect(tip).toBeHidden();
     await host.getByRole("button", { name: "People", exact: true }).click();
     const people = host.getByRole("complementary", { name: "People" });
     await expect(people).toBeVisible();
@@ -153,7 +189,12 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
       expect(result.offset).toBeLessThan(1);
       expect(result.overflow).toBeLessThanOrEqual(1);
     }
-    await host.getByRole("button", { name: "End the call for everyone" }).click();
+    await hangUp.click();
+    await expect(choice).toBeVisible();
+    expect(await choice.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);
+    await info.attach("hang-up", { body: await host.screenshot(), contentType: "image/png" });
+    await choice.getByRole("button", { name: "End the call for everyone" }).click();
+    await expect(first.getByRole("heading", { name: "The call has ended" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
 
@@ -194,6 +235,7 @@ test("a phone opens a device-free lobby, rotates and returns to the same call en
     expect(state.participants).toHaveLength(1);
     expect(state.participants[0].endpoints.map(item => item.id)).toEqual([endpoint.endpoint]);
     await host.getByRole("button", { name: "Leave call" }).click();
+    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     expect(await host.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally { await closeAccounts(pages); }
@@ -242,7 +284,8 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     await expect(member.getByRole("button", { name: "Raise hand" })).toHaveCount(0);
 
     await expect(host.getByTestId("tile")).toHaveCount(1);
-    await host.getByRole("button", { name: "End the call for everyone" }).click();
+    await host.getByRole("button", { name: "Leave call" }).click();
+    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "End the call for everyone" }).click();
     await expect(host.getByRole("heading", { name: "The call has ended" })).toBeVisible();
     const next = await call<{ join: { call: { id: string } } }>(host, "meet.session.join", { code: meeting.code });
     expect(next.join.call.id).not.toBe(first.id);
@@ -282,7 +325,8 @@ test("a member leaves a meeting for themselves and a co-host can end it for ever
       await expect(page.getByText("Co-host", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /Turn off .* microphone|Remove .* from the call/ })).toHaveCount(0);
     }
-    await member.getByRole("button", { name: "End the call for everyone" }).click();
+    await member.getByRole("button", { name: "Leave call" }).click();
+    await member.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "End the call for everyone" }).click();
     for (const page of [host, member]) {
       await expect(page.getByRole("heading", { name: "The call has ended" })).toBeVisible();
       await expect(page.getByTestId("tile")).toHaveCount(0);

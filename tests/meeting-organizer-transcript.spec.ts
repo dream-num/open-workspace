@@ -123,6 +123,7 @@ async function organizerRecording(organizer: Page, browser: Browser, info: TestI
     await organizer.waitForTimeout(4_000);
     if (requested) {
       await organizer.getByRole("button", { name: "Leave call" }).click();
+      await organizer.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
       await expect(organizer.getByRole("button", { name: "Leave call" })).toBeHidden();
     }
     await recordingPanel(stopper).click();

@@ -205,6 +205,7 @@ test("two people see and hear each other, share a screen, and devices open only 
     await expect(host.getByTestId("tile")).toHaveCount(1);
     await expect(host.locator("audio")).toHaveCount(0);
     await control(host, "Leave call").click();
+    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect.poll(() => open(host)).toEqual(["audio ended", "audio ended", "video ended", "video ended"]);
   } finally { await closeAccounts(pages); }
@@ -309,7 +310,8 @@ test("what a host stopped is silent for everyone, comes back only by the person'
     await control(member, "Leave call").click();
     await expect(member.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect(host.getByTestId("tile")).toHaveCount(1);
-    await host.getByRole("button", { name: "End the call for everyone" }).click();
+    await host.getByRole("button", { name: "Leave call" }).click();
+    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "End the call for everyone" }).click();
     await expect(host.getByRole("heading", { name: "The call has ended" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
@@ -385,6 +387,7 @@ test("a phone joins with its camera, turns to the other one, is turned, and come
       expect(box.x + box.width).toBeLessThanOrEqual(390);
     }
     await control(phone, "Leave call").click();
+    await phone.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(phone.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect.poll(() => captures(phone).then((list) => list.map((entry) => entry.state))).toEqual(["ended", "ended", "ended"]);
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

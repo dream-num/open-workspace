@@ -39,7 +39,8 @@ test("the organizer tracks two people in a call and downloads its final attendan
     await member.getByRole("button", { name: "Join now" }).click();
     await expect(host.getByTestId("tile")).toHaveCount(2);
     await expect(member.getByRole("button", { name: "Host controls" })).toHaveCount(0);
-    await host.getByRole("button", { name: "End the call for everyone" }).click();
+    await host.getByRole("button", { name: "Leave call" }).click();
+    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "End the call for everyone" }).click();
     await expect(member.getByRole("heading", { name: "The call has ended" })).toBeVisible();
     await host.goto(server.origin + "/#/meet");
     const occurrence = host.getByRole("listitem").filter({ hasText: "Attendance drill" });

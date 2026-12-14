@@ -113,7 +113,13 @@ Nothing here was measured anew. R3 takes the values recorded above, and was not 
 
 With two people the self-view sits 16px from the lower trailing corner if at least 720×400 is available. With three, a stage at least 3:2 wide has three equal tiles across. A stage at most 3:4 stacks the tiles. In between, the last tile fills the second row. The stage measures the space left after panels and captions. Rows share the width with 8px gaps. Crowded rooms scroll within the grid. Presenting retains the separate strip and fits the shared screen without cropping.
 
-The media controls are centered between workspace tools and call panels. Panel buttons have distinct symbols, translated titles and accessible names. Secondary actions move to a separate row below 1540px. On a phone they use 44px targets. Recording and listening status have space above the stage.
+The media controls are centered between workspace tools and call panels. Panel buttons have distinct symbols, translated titles and accessible names. Secondary actions move to a separate row below 1340px. On a phone they use 44px targets. Recording and listening status have space above the stage.
+
+### Hang-up and panel hints (RTC-012)
+
+[Google Meet's host flow](https://support.google.com/meet/answer/9303164?hl=en) starts from the single phone button. The full bar keeps that button at 72×48 on desktop and 56×44 on a phone. With `call.end`, it opens a choice between leaving this device and ending the call for everyone. Close or Escape dismisses it. Without that permission the button leaves directly. The compact dock and floating window retain their leave-only controls.
+
+The dark dialog has a local maximum width of 440px. Its actions are at least 44px high and stack on phones. All ten panel buttons and the phone button use the shared tooltip on hover and keyboard focus. Backgrounds uses a landscape, Activities a chart. The Sources and Activities hints explain what each panel contains.
 
 ### People in the call
 

@@ -262,3 +262,42 @@ test("MA9: minutes post-back review & Drive card, absent recap access control, a
     for (const close of closing.reverse()) await close();
   }
 });
+
+test("a named meeting previews joined people and lets the host request notes without starting capture", async ({ page, browser }, info) => {
+  const server = await freshServer(MODULES);
+  const guest = await browser.newPage();
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).first()).toBeVisible();
+    const person = await createMember(page, guest, server.origin, "lena@example.com", "Lena");
+    const { meeting } = await call(page, server.origin, "meet.meeting.create", {
+      title: "Design weekly sync", invitees: [person], autoCapture: { recording: false, transcript: false },
+    });
+    const url = new URL(meeting.link, server.origin).href;
+    await guest.goto(url);
+    await expect(guest.getByRole("heading", { name: meeting.title })).toBeVisible();
+    await expect(guest.locator(".mg-notes")).toHaveCount(0);
+    await call(guest, server.origin, "meet.session.join", { code: meeting.code, clientKind: "page" });
+    await page.goto(url);
+    await expect(page.getByText("Lena is in this call")).toBeVisible();
+    const notes = page.getByRole("button", { name: "Request notes for this meeting" });
+    await expect(notes).toHaveAttribute("aria-pressed", "false");
+    await info.attach("lobby-people", { body: await page.screenshot(), contentType: "image/png" });
+    await notes.click();
+    await expect(notes).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(notes).toHaveAttribute("aria-pressed", "true");
+    const saved = await call(page, server.origin, "meet.meeting.get", { meeting: meeting.id });
+    expect(saved.meeting.autoCapture).toEqual({ notes: true, recording: false, transcript: false });
+    await notes.click();
+    await expect(notes).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByText("Lena is in this call")).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(page.getByRole("button", { name: "Join now" })).toBeInViewport({ ratio: 1 });
+    await info.attach("lobby-people-phone", { body: await page.screenshot(), contentType: "image/png" });
+  } finally {
+    await guest.close();
+    await server.stop();
+  }
+});

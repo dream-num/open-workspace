@@ -149,8 +149,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(attached).toHaveAttribute("href", new URL(meeting).hash);
     await attached.click();
     await expect(page).toHaveURL(meeting);
-    await expect(page.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
-    await expect(page.getByText("Office hours", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Office hours" })).toBeVisible();
     // The 9–10 appointment already exists. Widening the window distinguishes a buffer from a full day or a date outside the horizon.
     const morning = { ...longer, windows: [{ weekday, startMinute: 540, endMinute: 720 }] };
     let revision = updated.version;

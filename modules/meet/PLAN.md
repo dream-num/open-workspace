@@ -8,6 +8,8 @@ R5/R6 playback links the authorized recording and transcript in both directions 
 
 ## R2: Meetings
 
+- [x] Preview up to three admitted people and the remaining count for named members before joining. Keep meeting notes, device checks and agent delegation separate. [Visibility tests](server/service.test.ts) and [browser checks](../../tests/meet-after-meeting.spec.ts) cover preparation for a discussion.
+
 Needs: R1 (the contracts and the actions of `modules/rtc`), W4, W5; with R3 for the media.
 
 1. Instant meetings with a link; joining as a member or a guest; the waiting room

@@ -139,5 +139,17 @@ test("the lobby reveals devices after permission, releases the probes and tests 
     await testSound.click();
     await expect(page.getByRole("alert")).toContainText("Could not play the test sound");
     await info.attach("lobby-test-failed", { body: await page.screenshot(), contentType: "image/png" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(id => {
+      const media = navigator.mediaDevices;
+      const enumerate = media.enumerateDevices.bind(media);
+      media.enumerateDevices = async () => (await enumerate()).filter(device => device.deviceId !== id);
+      media.dispatchEvent(new Event("devicechange"));
+    }, output);
+    const fallback = page.getByRole("button", { name: "System default" });
+    await expect(fallback).toBeVisible();
+    await info.attach("lobby-output-removed", { body: await page.screenshot(), contentType: "image/png" });
+    await fallback.click();
+    await expect(fallback).toBeHidden();
   } finally { await server.stop(); }
 });

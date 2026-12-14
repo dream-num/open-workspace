@@ -23,6 +23,10 @@ Meet details and the Drive recording reader can follow the current transcript wh
 - The Meet client, which follows Google Meet
 - The entry to a meeting's recordings, transcripts and minutes, each owned by its own module
 
+## Preparing to join
+
+The lobby helps people **prepare** for a discussion. A named meeting shows its title and, for named members, a limited preview of people already present. A host or co-host can request automatic notes for eligible transcripts. This choice is independent of recording, transcription and delegating the meeting to an agent.
+
 ## Offers to others
 
 - `meet.session.create` requires `host` on a meeting session, and `meet.session.join` requires `join`. Meeting chat posts reach the session participants (AGP-024, AGP-025).

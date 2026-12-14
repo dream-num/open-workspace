@@ -215,7 +215,27 @@
 }
 .mg-side { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(340px, 100%); text-align: center; overflow-wrap: anywhere; }
 .mg-side h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.mg-title { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.mg-people { display: grid; justify-items: center; gap: 10px; margin-block: 4px; min-width: 0; }
+.mg-avatars { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.mg-avatars .mg-count {
+  display: grid; place-items: center; min-width: 30px; height: 30px; border-radius: var(--ow-radius-pill);
+  padding-inline: 6px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); font-size: var(--ow-font-size-13);
+}
+.mg-notes {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%;
+  padding: 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container); text-align: start;
+}
+.mg-notes > svg { color: var(--ow-color-primary); }
+.mg-notes strong { display: block; font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); }
+.mg-notes p { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }
+.mg-notes p[role="alert"] { grid-column: 1 / -1; color: var(--ow-color-error); }
+.mg-notes button {
+  display: inline-flex; align-items: center; gap: 4px; padding-inline: 14px; min-height: var(--ow-control-height-40);
+  border: 0; border-radius: var(--ow-radius-pill); color: var(--ow-color-primary); background: var(--ow-color-primary-container);
+  font-weight: var(--ow-font-weight-medium);
+}
+.mg-notes button:hover { box-shadow: var(--ow-elevation-control); }
+.mg-notes button[aria-pressed=true] { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
 .mg-here { color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .mg-join { height: var(--ow-control-height-56); min-width: 246px; padding: 0 28px; border: 0; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body) !important; transition: box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .mg-join:hover:not(:disabled) { box-shadow: var(--ow-elevation-control); }
@@ -505,7 +525,10 @@
 .meet-phone .mh-week { flex-wrap: wrap; gap: 4px; }
 .meet-phone .mg-bar { padding: 8px 12px; }
 .meet-phone .mg { gap: 20px; padding: 16px; }
-.meet-phone .mg-side { width: 100%; }
+.meet-phone .mg-side { width: 100%; gap: 10px; }
+.meet-phone .mg-notes { padding: 10px 12px; gap: 8px; }
+.meet-phone .mg-people { gap: 4px; margin-block: 0; }
+.meet-phone .mg-side h1 { font-size: var(--ow-font-size-22); line-height: var(--ow-font-line-28); }
 /* Leave room for wrapped media settings and Join within the space the shell gives us. */
 .meet-phone .mg-video { aspect-ratio: 3 / 4; max-height: clamp(164px, var(--ow-frame-height, 100dvh) - 390px, 42dvh); width: 100%; }
 .meet-phone .mc-top { height: 48px; padding: 4px 8px 0; }

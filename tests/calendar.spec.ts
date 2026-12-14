@@ -435,7 +435,7 @@ test("an event attaches Open Meet video conferencing on save, opens the meeting,
   expect(href).toMatch(/^#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
   await openMeeting.click();
   await expect(page).toHaveURL(new RegExp(`${href.replace("/", "\\/")}$`));
-  await expect(page.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Product sync" })).toBeVisible();
 
   // Attach a Drive file to verify removing Open Meet preserves non-meeting attachments.
   const { occurrences } = await capability<{ occurrences: Occurrence[] }>(request, "calendar.event.list", { from: "2026-11-19T00:00:00.000Z", to: "2026-11-22T00:00:00.000Z", timeZone: "UTC" });
@@ -508,7 +508,7 @@ test.describe("with accounts, default conferencing policy", () => {
       expect(href).toMatch(/^#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
       await openMeeting.click();
       await expect(grace).toHaveURL(new RegExp(`${href.replace("/", "\\/")}$`));
-      await expect(grace.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+      await expect(grace.getByRole("heading", { name: autoTitle })).toBeVisible();
 
       // (c) Member can click Remove to opt out of conferencing, and adding another guest does not re-add it.
       await visit(grace, "#/calendar/week/2027-05-06");

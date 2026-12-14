@@ -41,6 +41,7 @@ import { MicrophoneLevel, routeSpeaker, SpeakerTest } from "./AudioCheck";
 import { LobbyNetworkCheck } from "./NetworkCheck";
 import { hasTurnRelayServer } from "./call/network-check";
 import { AssistantPanel } from "./AssistantPanel";
+import { LobbyNotes, LobbyPeople } from "./LobbyDetails";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { recordingQualities, type RecordingQuality } from "@open-workspace/core/call-artifacts";
 import { go } from "./Meet";
@@ -137,11 +138,41 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
+  const reading = useRef(0);
+  const loading = useRef(false);
+  const [readError, setReadError] = useState<string>();
+  const inLobby = kind === "meeting" && !joined && !ended;
   const loadMeeting = useCallback(() => {
-    if (kind === "meeting") void callCapability<{ meeting: MeetingView }>("meet.meeting.get", { code: id })
-      .then((result) => { if (valid.current) setMeeting(result.meeting); }, (error) => { if (valid.current) setProblem(errorText(error)); });
-  }, [kind, id]);
+    if (kind !== "meeting") return;
+    const request = ++reading.current;
+    loading.current = true;
+    void callCapability<{ meeting: MeetingView }>("meet.meeting.get", { code: id, lobby: inLobby })
+      .then(result => {
+        if (!valid.current || request !== reading.current) return;
+        setReadError(undefined);
+        setMeeting(result.meeting);
+      }, error => {
+        if (!valid.current || request !== reading.current) return;
+        // A missed refresh should hide stale identities without tearing down a working preview.
+        setMeeting(previous => previous && { ...previous, lobby: undefined });
+        setReadError(errorText(error));
+      }).finally(() => { if (request === reading.current) loading.current = false; });
+  }, [kind, id, inLobby]);
   useEffect(loadMeeting, [loadMeeting]);
+  // Pre-join viewers do not receive the call's private participant events.
+  useEffect(() => {
+    if (!inLobby) return;
+    const refresh = () => { if (!document.hidden && !loading.current) loadMeeting(); };
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [inLobby, loadMeeting]);
+  const updateLobby = (next: MeetingView) => {
+    reading.current++;
+    loading.current = false;
+    setMeeting(previous => previous?.call?.id && previous.call.id === next.call?.id
+      ? { ...next, lobby: previous.lobby } : next);
+  };
   useLiveEvents(["meet.listening.*", "meet.agent.*", MEET_EVENTS.meetings, MEET_EVENTS.attendeeAgentChanged, MEET_EVENTS.hostDelegated, MEET_EVENTS.externalInvited], loadMeeting, loadMeeting);
 
   const enter = useCallback(async () => {
@@ -393,6 +424,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [silenced, setSilenced] = useState(false);
   const [heard, setHeard] = useState(0);
   const [failedSpeaker, setFailedSpeaker] = useState<string>();
+  const missingSpeaker = own.chosen.speaker && devices.loaded && !devices.speakers.some(device => device.deviceId === own.chosen.speaker);
 
   const refreshAll = useCallback(() => { refreshHosting(); agendaState.refresh(); void refresh(); }, [refreshHosting, agendaState.refresh, refresh]);
   const leave = async (everyone = false) => {
@@ -407,11 +439,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   if (!placed && (!activeCall || !snapshot)) return null;
 
   if (ended) return <Ended title={t(ended)}/>;
+  if (readError && !meeting && !joined) return <Ended title={t("meet.ended.failed")} text={readError}/>;
   if (problem && !joined) return <Ended title={t("meet.ended.failed")} text={problem}/>;
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
     // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
-    return <GreenRoom backgrounds={backgrounds} meeting={meeting} phone={phone} noise={noise} mediaPrefs={mediaPrefs.prefs} relayOnly={relayOnly} onRelayOnlyChange={setRelayOnly} onUpdatePrefs={(patch) => void mediaPrefs.update(patch)} onMeetingChanged={setMeeting} onRefresh={loadMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
+    return <GreenRoom backgrounds={backgrounds} meeting={meeting} phone={phone} noise={noise} mediaPrefs={mediaPrefs.prefs} relayOnly={relayOnly} onRelayOnlyChange={setRelayOnly} onUpdatePrefs={(patch) => void mediaPrefs.update(patch)} onMeetingChanged={updateLobby} onRefresh={loadMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -640,7 +673,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     {own.suspended.map((source) => <p key={source} className="mc-banner" role="status">{t(source === "camera" ? "meet.camera.paused" : "meet.microphone.paused")}</p>)}
     {own.problem && <p className="mc-banner mc-banner-warn" role="alert">{own.problem.id ? t(own.problem.id) : own.problem.text}</p>}
     {problem && <p className="mc-banner mc-banner-warn" role="alert">{problem}</p>}
-    {failedSpeaker && failedSpeaker === own.chosen.speaker && <div className="mc-banner mc-banner-warn" role="alert">
+    {(missingSpeaker || (failedSpeaker && failedSpeaker === own.chosen.speaker)) && <div className="mc-banner mc-banner-warn" role="alert">
       {t("meet.devices.outputFailed")}
       <button type="button" className="mc-sound" onClick={() => { setFailedSpeaker(undefined); void local.choose("speaker", ""); }}>
         {t("meet.green.systemSpeaker")}
@@ -937,7 +970,7 @@ function useDevices(active: boolean, microphone?: MediaStreamTrack, camera?: Med
     setRequesting(false);
   }
 
-  const [devices, setDevices] = useState<Devices>({ microphones: [], cameras: [], speakers: [] });
+  const [devices, setDevices] = useState<Devices>();
   useEffect(() => {
     if (!active) return;
     // Permission can reveal more inputs and speakers without a devicechange event.
@@ -950,8 +983,11 @@ function useDevices(active: boolean, microphone?: MediaStreamTrack, camera?: Med
     const stop = watchDevices(refresh);
     return () => { revision++; stop(); };
   }, [active, microphone, camera, permissions]);
-  const speakers = devices.speakers.filter(device => device.deviceId);
-  return { ...devices, speakers, requesting, accessProblem, setAccessProblem, allowDevice };
+  return {
+    loaded: !!devices, microphones: devices?.microphones ?? [], cameras: devices?.cameras ?? [],
+    speakers: devices?.speakers.filter(device => device.deviceId) ?? [],
+    requesting, accessProblem, setAccessProblem, allowDevice,
+  };
 }
 
 function AccessButton({ devices, kind, menu }: { devices: ReturnType<typeof useDevices>; kind: "microphone" | "camera"; menu?: boolean }) {
@@ -1071,8 +1107,8 @@ function useTrackState(track?: MediaStreamTrack) {
 
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
 function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relayOnly, onRelayOnlyChange, onUpdatePrefs, onMeetingChanged }: {
-  backgrounds: Backgrounds; meeting?: MeetingView; phone: boolean; noise: NoisePreference; mediaPrefs: MediaPreferencesState; relayOnly: boolean; onRelayOnlyChange(next: boolean): void; onUpdatePrefs(patch: Partial<MediaPreferencesState>): void; onRefresh?(): void;
-  onMeetingChanged?: (next: MeetingView) => void;
+  backgrounds: Backgrounds; meeting?: MeetingView; phone: boolean; noise: NoisePreference; mediaPrefs: MediaPreferencesState; relayOnly: boolean; onRelayOnlyChange(next: boolean): void; onUpdatePrefs(patch: Partial<MediaPreferencesState>): void; onRefresh(): void;
+  onMeetingChanged(next: MeetingView): void;
   /** What is turned on at the moment of joining, and the devices chosen. */
   onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
 }) {
@@ -1123,7 +1159,6 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
   // Who is not invited and not let in by the meeting's access asks, as Google Meet's button says.
   const guest = principal?.workspace?.role === "guest";
   const asks = meeting && meeting.you === "none" && (meeting.access === "restricted" || guest);
-  const here = meeting?.call ? t("meet.green.inProgress") : t("meet.green.nobody");
   // One call per browser (RTC-063): while another tab is in one, this one does not join a second.
   const elsewhere = useSyncExternalStore(watchInCall, inCall, () => false);
   const problemText = (problem?: DeviceProblem) => problem ? t(`meet.device.${problem}`) : undefined;
@@ -1147,8 +1182,15 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
     </select></label>;
   const speakerReason = !canChooseSpeaker() ? t("meet.green.speakerWhy")
     : unlockAudio && !devices.speakers.length ? t("meet.devices.unlock") : undefined;
+  const lostSpeaker = speaker && !devices.speakers.some(device => device.deviceId === speaker);
+  const outputWarning = lostSpeaker && <p className="mp-problem" role="alert">
+    {t("meet.devices.outputFailed")} <button type="button" className="mefx-link" onClick={() => setSpeaker(undefined)}>
+      {t("meet.green.systemSpeaker")}
+    </button>
+  </p>;
   const speakerChoice = <select aria-label={t("meet.green.speaker")} value={speaker ?? ""}
     onChange={event => setSpeaker(event.target.value || undefined)} disabled={!canChooseSpeaker() || !devices.speakers.length} title={speakerReason}>
+    {lostSpeaker && <option disabled value={speaker}>{t("meet.devices.none")}</option>}
     {!canChooseSpeaker() || !devices.speakers.length ? <option value="">{t("meet.green.systemSpeaker")}</option> : options(devices.speakers)}
   </select>;
   const cameraChoice = unlockVideo
@@ -1190,6 +1232,7 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
         {micNotice && <p role="status">{micNotice}</p>}
         {audio && micPreview.problem && <p className="mp-problem" role="alert">{problemText(micPreview.problem)}</p>}
         {!settingsOpen && permissionError}
+        {!settingsOpen && outputWarning}
         <div className="mg-devices">
           {!phone && <>
             {micChoice}
@@ -1205,9 +1248,10 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
         </div>
       </div>
       <form className="mg-side" onSubmit={join}>
-        <h1>{t("meet.green.ready")}</h1>
-        {meeting?.title && <p className="mg-title">{meeting.title}</p>}
-        <p className="mg-here">{here}</p>
+        <h1>{meeting?.title || t("meet.green.ready")}</h1>
+        {meeting && <LobbyPeople meeting={meeting}/>}
+        {meeting && (meeting.you === "host" || meeting.you === "cohost") &&
+          <LobbyNotes meeting={meeting} onChange={onMeetingChanged} refresh={onRefresh}/>}
         {meeting && <LobbyListening agent={hosting.agent} listening={meeting.call?.listening}/>}
         {elsewhere && <p className="mg-elsewhere" role="status">{t("meet.green.elsewhere")}</p>}
         <button type="submit" className="mg-join" disabled={!meeting || elsewhere} title={elsewhere ? t("meet.green.elsewhere") : undefined}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
@@ -1227,6 +1271,7 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
         <NoiseCancellation preference={noise} track={micPreview.stream?.getAudioTracks()[0]} replace={micPreview.replaceMicrophone} busy={audio && !micPreview.stream && !micPreview.problem} onPersist={(value) => onUpdatePrefs({ noiseSuppression: value })}/>
         <AudioEnhancementControl prefs={mediaPrefs} onChange={onUpdatePrefs}/>
         <div className="mg-devices"><label title={speakerReason}><Volume2 size={18}/>{speakerChoice}</label></div>
+        {outputWarning}
         {speakerReason && <p className="mh-hint">{speakerReason}</p>}
         {audio && micPreview.problem && <p role="alert">{problemText(micPreview.problem)}</p>}
         <SpeakerTest sink={speaker}/>

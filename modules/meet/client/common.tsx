@@ -36,6 +36,7 @@ export interface MeetingView {
   start?: number; end?: number; timeZone: string; recurrence?: string; access: "open" | "trusted" | "restricted"; guests: boolean;
   allowAttendingAgents?: boolean;
   autoCapture?: MeetingAutoCapture;
+  lobby?: { count: number; people: { id: string; name: string; picture?: string }[] };
   externalInvitees?: MeetExternalInvite[];
   attendingAgents?: AttendeeAgentView[];
   createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };

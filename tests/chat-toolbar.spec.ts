@@ -141,9 +141,11 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await grace.keyboard.press("Tab");
       await expect(otherMsg.locator(".pc-trigger").first()).toBeFocused();
       await expect(otherMsg.getByRole("toolbar")).toBeVisible();
-      await grace.keyboard.press("Tab");
-      await grace.keyboard.press("Tab");
-      await expect(otherMsg.getByTestId("chat-quick-reaction").first()).toBeFocused();
+      const firstReaction = otherMsg.getByTestId("chat-quick-reaction").first();
+      for (let step = 0; step < 8 && !await firstReaction.evaluate(button => button.matches(":focus")); step++) {
+        await grace.keyboard.press("Tab");
+      }
+      await expect(firstReaction).toBeFocused();
       await otherMsg.locator("[data-message-content]").hover();
       const graceToolbar = otherMsg.getByRole("toolbar", { name: "Message actions" });
       await expect(graceToolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();

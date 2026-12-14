@@ -106,8 +106,14 @@ export function anchorActions(items: SummaryItem[], previous?: Pick<MeetingSumma
   for (const evidence of ordered) {
     const group = groupFor(evidence);
     const used = new Set<number>();
+    // Only carried items have a slot before matching. A renamed action may
+    // now share a label with a sibling, but it must keep its original task.
+    for (const point of group.points) {
+      if (point.actionSlot !== undefined) used.add(point.actionSlot);
+    }
     const candidates = new Map<string, IterableIterator<number>>();
     for (const point of group.points) {
+      if (point.actionSlot !== undefined) continue;
       const slots = group.labels.get(point.text);
       if (!slots) continue;
       let remaining = candidates.get(point.text);

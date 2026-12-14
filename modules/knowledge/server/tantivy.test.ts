@@ -46,3 +46,34 @@ test("SRC-007 retries one failed publication without another read and yields on 
   assert.deepEqual(attempts, ["temporary", "busy", "temporary", "busy"]);
   assert.equal(saved.has("busy"), false);
 });
+
+test("SRC-007 a failed SQL acknowledgement cannot turn a retry into repeated native rebuilds", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const start = { version: 0, key: "" }, page = { version: 1, key: "file" };
+  let disk: SearchCheckpoint | undefined;
+  let saves = 0, drops = 0;
+  const store: Partial<KnowledgeRepository> = {
+    async searchCheckpoint() { return start; },
+    async searchChanges() { return [page]; },
+    async searchExport() { return []; },
+    async saveSearchCheckpoint() { saves++; throw new Error("database unavailable"); },
+    async resetSearchCheckpoint() {},
+  };
+  const engine: Partial<SearchEngine> = {
+    async checkpoint() { return disk; },
+    async applyBatch(_id, batch) { disk = batch.checkpoint; },
+    async dropWorkspace() { drops++; disk = undefined; },
+    async close() {},
+  };
+  const local = tantivy(store as KnowledgeRepository, engine as SearchEngine, undefined);
+  t.after(() => local.close());
+  await local.schedule("temporary");
+  for (let step = 0; step < 8; step++) {
+    t.mock.timers.tick(200);
+    await setImmediate();
+  }
+  assert.equal(saves, 1);
+  assert.equal(drops, 0);
+  assert.deepEqual(disk, page);
+  assert.equal(local.summary().state, "fallback_database");
+});

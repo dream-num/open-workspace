@@ -37,7 +37,7 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
       const next = pending.values().next().value!;
       pending.delete(next);
       const retry = retrying.delete(next);
-      running = sync(next, stop.signal).catch(() => {
+      running = sync(next, stop.signal, retry).catch(() => {
         observed.set(next, fallback);
         // A brief file lock can interrupt the last page with no later write to wake it.
         // Re-read the durable cursor once, then leave persistent failures to the poll.
@@ -122,11 +122,14 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     if (state.state !== "active") enqueue(workspace);
   }
 
-  async function sync(workspace: string, signal: AbortSignal) {
+  async function sync(workspace: string, signal: AbortSignal, retry: boolean) {
     if (!engine) return;
     try {
       const { saved, disk, consistent } = await position(workspace);
       if (!consistent) {
+        // A disk commit may have succeeded before its SQL acknowledgement failed.
+        // A quick retry must never turn that gap into a loop of full rebuilds.
+        if (retry) return;
         // Another writer may be between its filesystem commit and the SQL compare-and-set.
         if (!(await position(workspace)).consistent) await recover(workspace);
         else enqueue(workspace);
@@ -193,7 +196,7 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
       await store.saveSearchCheckpoint(workspace, target, saved, checkpoint);
       enqueue(workspace);
     } catch (error) {
-      if (isSearchCorruption(error)) return recover(workspace);
+      if (!retry && isSearchCorruption(error)) return recover(workspace);
       observed.set(workspace, fallback);
       throw error;
     }

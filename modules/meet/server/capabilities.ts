@@ -68,6 +68,13 @@ const meetingSchema = {
     externalInvitees: { type: "array", items: meetExternalInviteSchema, description: "External guest emails invited to this meeting (visible to hosts and co-hosts)." },
     attendingAgents: { type: "array", items: attendeeAgentViewSchema, description: "Invited members who configured their personal agent to attend this meeting." },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
+    lobby: {
+      type: "object", required: ["count", "people"], description: "Other people currently present. Visible only to named workspace members on a lobby read.",
+      properties: {
+        count: { type: "integer", minimum: 0 },
+        people: { type: "array", maxItems: 3, items: { type: "object", required: ["id", "name"], properties: { id: text, name: text, picture: text } } },
+      },
+    },
     call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" }, listening: { type: "array", items: listeningStateSchema } } },
   },
 } as const;
@@ -122,12 +129,14 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
     },
     run: async (input, context) => ({ meeting: await service.create(context, input) }),
   };
-  const get: Capability<{ meeting?: string; code?: string }> = {
+  const get: Capability<{ meeting?: string; code?: string; lobby?: boolean }> = {
     definition: {
       ...read, id: "meet.meeting.get", version: 1, module: "meet",
       acts: [{ act: "read", resource: "meet.meeting" }],
       description: "Answers a meeting by its code, as anyone with its link may, or by its id, as the people it names may: its title, host, schedule, access, and the call that holds it now with that call's id.",
-      input: { type: "object", additionalProperties: false, properties: which }, output: one("meeting", meetingSchema),
+      input: { type: "object", additionalProperties: false, properties: {
+        ...which, lobby: { type: "boolean", description: "Include a pre-join count and up to three names and avatars when available." },
+      } }, output: one("meeting", meetingSchema),
     },
     run: async (input, context) => ({ meeting: await service.get(context, input) }),
   };

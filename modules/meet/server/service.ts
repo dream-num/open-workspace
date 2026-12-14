@@ -93,6 +93,8 @@ export interface MeetingView {
   revision: number;
   /** What the caller is in it: its host, a co-host, invited, or none of these. */
   you: "host" | "cohost" | "invited" | "none";
+  /** A small pre-join summary, only on explicit reads by named members of the meeting. */
+  lobby?: { count: number; people: { id: string; name: string; picture?: string }[] };
   /** The call that runs it now, if one does. */
   call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
 }
@@ -107,7 +109,7 @@ export interface MeetService {
   rules: CallOriginRules[];
   appointments: AppointmentMeetings;
   create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean }): Promise<MeetingView>;
-  get(context: ExecutionContext, which: { meeting?: string; code?: string }): Promise<MeetingView>;
+  get(context: ExecutionContext, which: { meeting?: string; code?: string; lobby?: boolean }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
   update(context: ExecutionContext, id: string, change: MeetingInput, expectedRevision?: number): Promise<MeetingView>;
   /** Promote/demote a co-host or transfer primary host to another active organization member (BP27). */
@@ -458,7 +460,24 @@ export function createMeetService(options: {
       return { id, code };
     } },
     create,
-    async get(context, which) { return view(context, await find(context, which)); },
+    async get(context, which) {
+      const meeting = await view(context, await find(context, which));
+      if (!which.lobby || !meeting.call || !calls.participants || meeting.you === "none" ||
+        !context.role || context.role === "guest" || context.actor.kind !== "person" || context.actor.agent) return meeting;
+
+      // Only named members get this preview. A link alone never grants roster access.
+      // Keep endpoint, admission and moderation data inside the service.
+      const people = await calls.participants(context.workspace, meeting.call.id);
+      const self = people.find(person => person.user.id === context.actor.id && person.kind !== "agent");
+      if (self && self.admission !== "invited" && self.admission !== "admitted" && self.admission !== "left") return meeting;
+      const present = people.filter(person => person !== self && person.kind !== "agent" && person.admission === "admitted" &&
+        person.endpoints.some(endpoint => endpoint.state !== "left"));
+      meeting.lobby = {
+        count: present.length,
+        people: present.slice(0, 3).map(({ user }) => ({ id: user.id, name: user.name, ...(user.picture ? { picture: user.picture } : {}) })),
+      };
+      return meeting;
+    },
     async list(context, limit) {
       return Promise.all((await repository.meetingsOf(context.workspace, context.actor.id, limit)).map((meeting) => view(context, meeting)));
     },

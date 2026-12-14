@@ -197,3 +197,33 @@ test("a meeting's schedule for its recording: the host organizes it, co-hosts an
   assert.deepEqual(await service.schedule("default", instant.id, Date.now()), { organizer: "ada", timeZone: "Pacific/Auckland", invitees: [] });
   assert.equal(await service.schedule("default", "gone", Date.now()), undefined);
 });
+
+test("only a named member can preview up to three active people, without call metadata", async () => {
+  const people: Awaited<ReturnType<NonNullable<Calls["participants"]>>> = [];
+  const service = createMeetService({
+    repository: memoryMeet(), defaults: async () => ({ access: "trusted", guests: true }),
+    calls: { ...calls, running: async () => call, participants: async () => people },
+  });
+  const meeting = await service.create(as("ada"), { title: "Sync", invitees: ["grace"], cohosts: ["hedy"] });
+  const preview = { code: meeting.code, lobby: true };
+  const person = (id: string): typeof people[number] => ({
+    id, user: { id, name: id }, admission: "admitted", role: "participant",
+    stopped: { audio: false, video: false, screen: false },
+    endpoints: [{ id: "private", clientKind: "page", mode: "publish", state: "connected" }],
+  });
+  const grace = person("grace");
+  people.push(grace, ...["one", "two", "three", "four"].map(person),
+    { ...person("agent"), kind: "agent" }, { ...person("waiting"), admission: "waiting" },
+    { ...person("gone"), endpoints: [] }, { ...person("left"), admission: "left" });
+  const visible = (await service.get(as("grace"), preview)).lobby;
+  assert.deepEqual(visible, { count: 4, people: ["one", "two", "three"].map(id => ({ id, name: id })) });
+  for (const user of ["ada", "hedy"]) assert.equal((await service.get(as(user), preview)).lobby?.count, 5);
+  assert.equal((await service.get(as("ada"), { code: meeting.code })).lobby, undefined);
+  for (const caller of [as("uninvited"), as("grace", "guest"), { ...as("grace"), role: undefined }]) {
+    assert.equal((await service.get(caller, preview)).lobby, undefined);
+  }
+  for (const status of ["waiting", "denied", "removed"] as const) {
+    grace.admission = status;
+    assert.equal((await service.get(as("grace"), preview)).lobby, undefined);
+  }
+});

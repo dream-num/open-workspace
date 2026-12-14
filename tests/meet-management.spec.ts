@@ -112,7 +112,8 @@ test("video calls, protected waiting room admission, host delegation, raised han
 
     // Delegate hosting: primary host promotes Ada to co-host in People panel.
     await host.getByRole("button", { name: "People", exact: true }).click();
-    await host.getByRole("button", { name: "Make co-host" }).first().click();
+    await host.getByRole("button", { name: "More actions for Ada Lovelace" }).click();
+    await host.getByRole("menuitem", { name: "Make co-host" }).click();
     await expect(member.getByRole("button", { name: "Host controls", exact: true })).toBeVisible({ timeout: 8000 });
 
     // Delegated co-host Ada opens People panel and admits Grace from the waiting room!
@@ -122,8 +123,11 @@ test("video calls, protected waiting room admission, host delegation, raised han
     await expect(secondMember.getByRole("button", { name: "Leave call" })).toBeVisible({ timeout: 8000 });
 
     // Primary host transfers primary hosting to Ada; Ada now sees Remove co-host for Hedy.
-    await host.getByRole("button", { name: "Transfer host" }).first().click();
-    await expect(member.getByRole("button", { name: "Remove co-host" }).first()).toBeVisible({ timeout: 8000 });
+    await host.getByRole("button", { name: "More actions for Ada Lovelace" }).click();
+    await host.getByRole("menuitem", { name: "Transfer host" }).click();
+    await member.getByRole("button", { name: "More actions for Hedy Lamarr" }).click({ timeout: 8000 });
+    await expect(member.getByRole("menuitem", { name: "Remove co-host" })).toBeVisible();
+    await member.keyboard.press("Escape");
 
     // Raised-hand queue in order + host lowers one hand and Lower all.
     await secondMember.getByRole("button", { name: "Raise hand" }).click();
@@ -170,6 +174,8 @@ test("external guest invitation flow honors organization trusted domains and gue
     await expect(page.getByRole("button", { name: "Leave call" })).toBeVisible();
 
     await page.getByRole("button", { name: "People", exact: true }).click();
+    const add = page.getByRole("button", { name: "Add people" });
+    await add.click();
     const form = page.getByTestId("external-invite-form");
     await expect(form).toBeVisible();
 
@@ -187,6 +193,7 @@ test("external guest invitation flow honors organization trusted domains and gue
     await page.getByRole("button", { name: "Host controls", exact: true }).click();
     await page.getByTestId("host-allow-guests").uncheck();
     await page.getByRole("button", { name: "People", exact: true }).click();
+    await add.click();
     await form.locator("#mp-external-email").fill("other@partner.example");
     await form.getByRole("button", { name: "Invite" }).click();
     await expect(page.getByRole("alert")).toContainText(/guest/i);

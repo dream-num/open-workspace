@@ -1,7 +1,7 @@
 import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
@@ -13,9 +13,10 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { canFloat, openFloating, whenAutomatic, type Floating } from "@open-workspace/client-core/floating";
 import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { BlurOn, Sparkles, Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, Settings, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Assistant, BlurOn, BookOpen, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, Hand, Info, Lock, MessageSquare, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenRecord, ScreenShare, Search, Settings, Shapes, ShieldCheck, Sparkles, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -60,6 +61,11 @@ interface Props {
   keptKey?: string;
 }
 
+const panelIcons = {
+  effects: Sparkles, assistant: Assistant, agenda: ClipboardList, sources: BookOpen,
+  people: Users, chat: MessageSquare, activities: Shapes, info: Info, host: ShieldCheck, recording: ScreenRecord,
+};
+
 export default function Room(props: Props) {
   const session = useSession();
   const t = useT();
@@ -86,7 +92,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"effects" | "people" | "chat" | "assistant" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
+  const [panel, setPanel] = useState<keyof typeof panelIcons>();
   const [presentDialog, setPresentDialog] = useState<boolean | string>(false);
   const showLecture = useCallback((title: string) => setPresentDialog(current => current || title), []);
   const [sourcesTick, setSourcesTick] = useState(0);
@@ -379,11 +385,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
   const self = people.find((person) => person.id === snapshot.you.participant);
-  const panels = [
-    ...(kind === "meeting" ? ["assistant", "agenda"] as const : []),
-    ...(host ? ["people", "chat", "sources", "activities", "info", "host"] as const : ["people", "chat", "sources", "activities", "info"] as const),
-    ...(recording.status ? ["recording"] as const : []),
-  ];
+  function panelButton(name: keyof typeof panelIcons) {
+    const Icon = panelIcons[name];
+    const label = t(`meet.panel.${name}`);
+    return <button type="button" title={label} aria-label={label} aria-pressed={panel === name}
+      onClick={() => setPanel(panel === name ? undefined : name)}><Icon size={22}/></button>;
+  }
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
   const assistant = appById("copilot");
@@ -483,7 +490,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
     const picture = <Avatar id={person.user.id} name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>;
     const selfFilter = mine ? videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment) : undefined;
-    return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
+    return <div key={person.id} className="mc-tile" data-self={mine || undefined} data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
       {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter} fallback={mine ? undefined : picture}/> : picture}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
       {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16} filled/></span>}
@@ -496,14 +503,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     {placed && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
     <div className={placed ? "mc" : "mc mc-away"}>
     <div className="mc-stage-pills">
+      <RecordingPill status={recording.status}/>
       {own.camera === "on" && panel !== "effects" && <BackgroundStatus effects={effects}/>}
-      <button type="button" className="mefx-open" title={t("meet.panel.effects")} aria-label={t("meet.panel.effects")}
-        aria-expanded={panel === "effects"} onClick={() => setPanel(panel === "effects" ? undefined : "effects")}><Sparkles size={21}/></button>
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
     </div>
-    <RecordingPill status={recording.status}/>
     <PendingHostConfirmations agent={hosting.agent} refresh={refreshAll}/>
     <AgentHostActBanner activity={hosting.agent?.activity} me={account?.principal?.user.id}/>
     {listeningChange && <p className="mc-banner mc-listening-change" role="status">{listeningChange}</p>}
@@ -540,7 +545,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         <span className="mc-name">{t("meet.call.screenOf", { name: screen.name })}</span>
       </div>)}
       <div className="mc-strip">{tiles}</div>
-    </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
+    </div> : <div className="mc-grid" data-count={tiles.length}
+      style={{ "--mc-columns": Math.max(1, Math.ceil(Math.sqrt(tiles.length))) } as CSSProperties}>{tiles}</div>}
     {panel === "effects" && <BackgroundPanel effects={effects} prefs={mediaPrefs.prefs} onChange={patch => void mediaPrefs.update(patch)}
       track={own.suspended.includes("camera") ? undefined : own.tracks.camera} mirror={own.facing !== "environment"} onClose={() => setPanel(undefined)}/>}
     {panel && panel !== "effects" && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
@@ -558,7 +564,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
             refresh={refreshAll}
           />
         )}
-        {panel === "people" && <People snapshot={snapshot} meeting={meeting} host={host} may={may} agentState={agentState} hosting={hosting.agent} onFloorChanged={refreshAll} onMeetingChanged={loadMeeting}/>}
+        {panel === "people" && <People microphoneOn={known ? speaks : undefined} snapshot={snapshot} meeting={meeting} host={host} may={may} agentState={agentState} hosting={hosting.agent} onFloorChanged={refreshAll} onMeetingChanged={loadMeeting}/>}
         {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
         {panel === "sources" && <SourcesPanel call={snapshot.call.id} agent={hosting.agent} tick={sourcesTick}/>}
         {panel === "activities" && <ActivitiesPanel call={snapshot.call.id} host={host} snapshot={snapshot} breakout={breakout.breakout} onBreakoutChanged={breakout.refresh}/>}
@@ -583,7 +589,13 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       onOpenTranslation={() => setTranslationOpen(true)}
     />}
     <footer className="mc-bar">
-      {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
+      <div className="mc-bar-start">
+        {!phone && <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
+        {panelButton("effects")}
+        {kind === "meeting" && panelButton("assistant")}
+        {kind === "meeting" && panelButton("agenda")}
+        {panelButton("sources")}
+      </div>
       <div className="mc-controls">
         {control("microphone")}
         {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
@@ -611,7 +623,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
-      <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
+      <nav className="mc-bar-end">
+        {panelButton("info")}
+        {panelButton("people")}
+        {panelButton("chat")}
+        {panelButton("activities")}
+        {host && panelButton("host")}
+        {recording.status && panelButton("recording")}
+      </nav>
     </footer>
     {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}
       audio={<>
@@ -1042,18 +1061,23 @@ function Ended({ title, text, again }: { title: string; text?: string; again?: (
 }
 
 
-function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChanged, onMeetingChanged }: {
-  snapshot: CallSnapshot; meeting?: MeetingView; host: boolean; may(action: CallAction): boolean;
+function People({ snapshot, meeting, host, may, microphoneOn, agentState, hosting, onFloorChanged, onMeetingChanged }: {
+  snapshot: CallSnapshot; meeting?: MeetingView; host: boolean; may(action: CallAction): boolean; microphoneOn?: (id: string) => boolean;
   agentState(participant: string): AgentState | undefined; hosting?: HostingAgent; onFloorChanged?: () => void; onMeetingChanged?: () => void;
 }) {
   const t = useT();
   const [problem, setProblem] = useState<string>();
+  const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState("");
+  const locale = useLocale();
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviting, setInviting] = useState(false);
   const act = async (work: () => Promise<unknown>) => { setProblem(undefined); try { await work(); onFloorChanged?.(); onMeetingChanged?.(); } catch (error) { setProblem(errorText(error)); } };
   const call = snapshot.call.id;
   const waiting = snapshot.participants.filter((entry) => entry.admission === "waiting");
   const inCall = snapshot.participants.filter((entry) => entry.admission === "admitted");
+  const query = search.trim().toLocaleLowerCase(locale);
+  const shown = query ? inCall.filter(person => person.user.name.toLocaleLowerCase(locale).includes(query)) : inCall;
   const hands = inCall.flatMap(p => p.hand !== undefined && p.handRevision !== undefined
     ? [{ user: p.user.id, revision: p.handRevision, name: p.user.name, raisedAt: p.hand }] : [])
     .sort((a, b) => a.raisedAt - b.raisedAt || a.user.localeCompare(b.user));
@@ -1078,46 +1102,101 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
       setInviting(false);
     }
   };
+
+  function personRow(entry: CallSnapshot["participants"][number]) {
+    if (entry.kind === "agent") {
+      const summary = hosting?.agents?.find(item => item.participant.id === entry.id);
+      const hasFloor = Boolean(summary && hosting?.floor?.delegation === summary.delegation);
+      return <AgentPerson key={entry.id} person={entry} state={agentState(entry.id)} call={call} host={host} summary={summary} hasFloor={hasFloor} onFloorChanged={onFloorChanged}/>;
+    }
+
+    const { id, name, picture } = entry.user;
+    const mine = entry.id === snapshot.you.participant;
+    const canModerate = !mine && !hosts(entry.role);
+    const actions: MenuEntry[] = [];
+    if (!mine && isPrimaryHost && meeting && entry.role !== "guest") {
+      const delegate = (role: "host" | "cohost" | "participant") => act(() =>
+        callCapability("meet.host.delegate", { meeting: meeting.id, call, user: id, role }));
+      const cohost = entry.role === "cohost";
+      actions.push(
+        { id: "cohost", label: t(cohost ? "meet.people.removeCohost" : "meet.people.makeCohost"), onSelect: () => void delegate(cohost ? "participant" : "cohost") },
+        { id: "host", label: t("meet.people.transferHost"), onSelect: () => void delegate("host") },
+      );
+    }
+    if (canModerate && may("call.remove")) {
+      actions.push({ id: "remove", label: t("meet.people.remove", { name }), danger: true,
+        onSelect: () => void act(() => callCapability("rtc.participant.remove", { call, participant: entry.id })) });
+    }
+    const mic = microphoneOn?.(entry.id);
+    const details = [
+      entry.role !== "participant" && t(`meet.role.${entry.role}`),
+      entry.endpoints.length > 1 && t("meet.people.devices", { count: entry.endpoints.length }),
+    ].filter(Boolean).join(" · ");
+    return <li key={entry.id} className="mp-person">
+      <Avatar id={id} name={name} picture={picture} size={32}/>
+      <span className="mp-identity">
+        <span title={name}>{name}{mine && ` (${t("meet.call.you")})`}</span>
+        {details && <small>{details}</small>}
+        {entry.stopped.audio && <small>{t("meet.people.audioStopped")}</small>}
+      </span>
+      {canModerate && may("call.mute") && !entry.stopped.audio
+        ? <button type="button" className="mp-icon" aria-label={t("meet.people.mute", { name })} title={t("meet.people.mute", { name })}
+            onClick={() => void act(() => callCapability("rtc.participant.restrict", { call, participant: entry.id, stop: ["audio"] }))}><MicOff size={20}/></button>
+        : mic !== undefined && <span className="mp-mic" role="img" aria-label={t(mic ? "meet.call.micOn" : "meet.call.micOff")}>
+            {mic ? <Mic size={18}/> : <MicOff size={18}/>}
+          </span>}
+      {actions.length > 0 && <Menu entries={actions} trigger={<EllipsisVertical size={20}/>} triggerClassName="mp-icon"
+        triggerLabel={t("meet.people.actions", { name })} className="mp-actions"/>}
+    </li>;
+  }
+
   return <div className="mp">
     {host && meeting ? (
-      <form className="mp-external-invite" onSubmit={inviteExternal} data-testid="external-invite-form">
-        <label className="mp-external-label" htmlFor="mp-external-email"><UserPlus size={18}/>{t("meet.people.inviteExternal")}</label>
-        <div className="mp-external-row">
-          <PeoplePicker
-            inputId="mp-external-email"
-            value={inviteEmail}
-            onValueChange={setInviteEmail}
-            label={t("meet.people.externalEmailPlaceholder")}
-            placeholder={t("meet.people.externalEmailPlaceholder")}
-            kinds={["person"]}
-            includeContacts
-            showSourceBadge
-            disabled={inviting}
-            onPick={(entry) => {
-              const target = entry.email ?? entry.emails?.[0] ?? "";
-              if (target) setInviteEmail(target);
-            }}
-          />
-          <button type="submit" disabled={inviting || !inviteEmail.trim()}>{t("meet.people.inviteSend")}</button>
-        </div>
-        {externalInvitees.length > 0 && (
-          <ul className="mp-external-list" data-testid="external-invite-list">
-            {externalInvitees.map((ext) => (
-              <li key={ext.id}>
-                <span>{ext.email}</span>
-                <button
-                  type="button"
-                  className="mp-icon"
-                  aria-label={t("meet.people.revokeExternal", { email: ext.email })}
-                  onClick={() => void act(() => callCapability("meet.external.revoke", { meeting: meeting.id, email: ext.email }))}
-                >
-                  <X size={16}/>
-                </button>
-              </li>
-            ))}
-          </ul>
+      <>
+        <button type="button" className="mp-add" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          <UserPlus size={20}/>{t("meet.people.add")}
+        </button>
+        {adding && (
+          <form className="mp-external-invite" onSubmit={inviteExternal} data-testid="external-invite-form">
+            <label className="mp-external-label" htmlFor="mp-external-email"><UserPlus size={18}/>{t("meet.people.inviteExternal")}</label>
+            <div className="mp-external-row">
+              <PeoplePicker
+                inputId="mp-external-email"
+                value={inviteEmail}
+                onValueChange={setInviteEmail}
+                label={t("meet.people.externalEmailPlaceholder")}
+                placeholder={t("meet.people.externalEmailPlaceholder")}
+                kinds={["person"]}
+                includeContacts
+                showSourceBadge
+                disabled={inviting}
+                onPick={(entry) => {
+                  const target = entry.email ?? entry.emails?.[0] ?? "";
+                  if (target) setInviteEmail(target);
+                }}
+              />
+              <button type="submit" disabled={inviting || !inviteEmail.trim()}>{t("meet.people.inviteSend")}</button>
+            </div>
+            {externalInvitees.length > 0 && (
+              <ul className="mp-external-list" data-testid="external-invite-list">
+                {externalInvitees.map((ext) => (
+                  <li key={ext.id}>
+                    <span>{ext.email}</span>
+                    <button
+                      type="button"
+                      className="mp-icon"
+                      aria-label={t("meet.people.revokeExternal", { email: ext.email })}
+                      onClick={() => void act(() => callCapability("meet.external.revoke", { meeting: meeting.id, email: ext.email }))}
+                    >
+                      <X size={16}/>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </form>
         )}
-      </form>
+      </>
     ) : may("call.invite") && snapshot.call.mode !== "direct" ? <>
       <button type="button" className="mp-add" disabled aria-describedby="mp-invite-reason"><UserPlus size={20}/>{t("meet.people.add")}</button>
       <p id="mp-invite-reason">{t("meet.people.inviteUnavailable")}</p>
@@ -1142,53 +1221,14 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
           title={t("meet.people.lowerHand", { name: hand.name })} onClick={() => void lower([hand])}><ChevronDown size={20}/></button>}
       </li>)}</ol>
     </section>}
-    <section>
-      <h3>{t("meet.people.inCall")}</h3>
-      <ul>{inCall.map((entry) => entry.kind === "agent" ? (() => {
-        const summary = hosting?.agents?.find((item) => item.participant.id === entry.id);
-        const hasFloor = Boolean(summary && hosting?.floor?.delegation === summary.delegation);
-        return <AgentPerson key={entry.id} person={entry} state={agentState(entry.id)} call={call} host={host} summary={summary} hasFloor={hasFloor} onFloorChanged={onFloorChanged}/>;
-      })() : <li key={entry.id} className="mp-person">
-        <Avatar id={entry.user.id} name={entry.user.name} picture={entry.user.picture} size={32}/>
-        <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small>
-          {entry.stopped.audio && <small>{t("meet.people.audioStopped")}</small>}
-        </span>
-        {entry.id !== snapshot.you.participant && isPrimaryHost && meeting && entry.role !== "guest" && (
-          <div className="mp-delegate-actions">
-            {entry.role === "cohost" ? (
-              <button
-                type="button"
-                className="mp-delegate"
-                data-testid={`remove-cohost-${entry.user.id}`}
-                onClick={() => void act(() => callCapability("meet.host.delegate", { meeting: meeting.id, call, user: entry.user.id, role: "participant" }))}
-              >
-                {t("meet.people.removeCohost")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="mp-delegate"
-                data-testid={`make-cohost-${entry.user.id}`}
-                onClick={() => void act(() => callCapability("meet.host.delegate", { meeting: meeting.id, call, user: entry.user.id, role: "cohost" }))}
-              >
-                {t("meet.people.makeCohost")}
-              </button>
-            )}
-            <button
-              type="button"
-              className="mp-delegate"
-              data-testid={`transfer-host-${entry.user.id}`}
-              onClick={() => void act(() => callCapability("meet.host.delegate", { meeting: meeting.id, call, user: entry.user.id, role: "host" }))}
-            >
-              {t("meet.people.transferHost")}
-            </button>
-          </div>
-        )}
-        {entry.id !== snapshot.you.participant && !hosts(entry.role) && <>
-          {may("call.mute") && !entry.stopped.audio && <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.restrict", { call, participant: entry.id, stop: ["audio"] }))} aria-label={t("meet.people.mute", { name: entry.user.name })} title={t("meet.people.mute", { name: entry.user.name })}><MicOff size={20}/></button>}
-          {may("call.remove") && <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.remove", { call, participant: entry.id }))} aria-label={t("meet.people.remove", { name: entry.user.name })} title={t("meet.people.remove", { name: entry.user.name })}><X size={20}/></button>}
-        </>}
-      </li>)}</ul>
+    <section className="mp-roster">
+      <label className="mp-search">
+        <Search size={20}/>
+        <input type="search" value={search} aria-label={t("meet.people.search")} placeholder={t("meet.people.search")}
+          onChange={event => setSearch(event.target.value)}/>
+      </label>
+      <h3>{t("meet.people.inCall")} · {shown.length}</h3>
+      {shown.length ? <ul>{shown.map(personRow)}</ul> : <p role="status">{t("meet.people.noMatches")}</p>}
     </section>
     {invited.length > 0 && <section>
       <h3>{t("meet.people.invited")}</h3>

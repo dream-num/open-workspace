@@ -76,6 +76,87 @@ test("a call without a media service says so and keeps the microphone, the camer
   } finally { await closeAccounts(pages); }
 });
 
+test("RAT-33: a three-person call fills the available stage and keeps the controls centered", async ({ browser }, info) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [host, first] = pages;
+  try {
+    await host.setViewportSize({ width: 2560, height: 1350 });
+    const { meeting } = await call<{ meeting: { link: string } }>(host, "meet.meeting.create", { title: "Design review" });
+    const grid = host.locator(".mc-grid");
+    const tiles = grid.getByTestId("tile");
+    for (const [index, page] of pages.entries()) {
+      await visit(page, meeting.link);
+      await page.getByRole("button", { name: "Join now" }).click();
+      await expect(page.getByRole("button", { name: "Leave call" })).toBeVisible();
+      await expect(tiles).toHaveCount(index + 1);
+      if (page === first) {
+        await expect(grid.locator("[data-self]")).toHaveCSS("width", "234px");
+        await expect(grid.locator("[data-self]")).toHaveCSS("height", "132px");
+      }
+    }
+
+    async function layout() {
+      return grid.evaluate(stage => {
+        const area = stage.getBoundingClientRect();
+        const boxes = Array.from(stage.children, element => element.getBoundingClientRect());
+        const bar = document.querySelector(".mc-bar")!;
+        const controls = bar.querySelector(".mc-controls")!.getBoundingClientRect();
+        return {
+          rows: boxes.filter((box, index) => !index || box.top !== boxes[index - 1].top).length,
+          inside: boxes.every(box => box.left >= area.left - 1 && box.right <= area.right + 1
+            && box.top >= area.top - 1 && box.bottom <= area.bottom + 1),
+          coverage: boxes.reduce((sum, box) => sum + box.width * box.height, 0) / (area.width * area.height),
+          offset: Math.abs(controls.left + controls.width / 2 - innerWidth / 2),
+          overflow: bar.scrollWidth - bar.clientWidth,
+        };
+      });
+    }
+
+    await expect.poll(async () => (await layout()).rows).toBe(1);
+    await info.attach("three-person-call", { body: await host.screenshot(), contentType: "image/png" });
+    await host.setViewportSize({ width: 1360, height: 880 });
+    await host.getByRole("button", { name: "People", exact: true }).click();
+    const people = host.getByRole("complementary", { name: "People" });
+    await expect(people).toBeVisible();
+    const add = people.getByRole("button", { name: "Add people" });
+    const invite = people.getByTestId("external-invite-form");
+    await expect(invite).toBeHidden();
+    await add.click();
+    await expect(invite).toBeVisible();
+    expect(await invite.evaluate(form => form.scrollWidth - form.clientWidth)).toBeLessThanOrEqual(1);
+    await add.click();
+    const search = people.getByRole("searchbox", { name: "Search for people" });
+    await search.fill("ada");
+    await expect(people.getByRole("listitem")).toHaveCount(1);
+    const more = people.getByRole("button", { name: "More actions for Ada Lovelace" });
+    await expect(more).toBeVisible();
+    await more.focus();
+    await host.keyboard.press("Enter");
+    await expect(host.getByRole("menuitem", { name: "Make co-host" })).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    await search.fill("nobody-here");
+    await expect(people.getByText("No matching participants")).toBeVisible();
+    await search.clear();
+    await expect(people.getByRole("listitem")).toHaveCount(3);
+    await expect(people.getByRole("menuitem")).toHaveCount(0);
+    await info.attach("participants", { body: await people.screenshot(), contentType: "image/png" });
+    await expect.poll(async () => (await layout()).rows).toBe(2);
+    expect((await layout()).coverage).toBeGreaterThan(0.94);
+    await host.getByRole("button", { name: "People", exact: true }).click();
+
+    for (const [width, height] of [[2560, 1350], [1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+      await host.setViewportSize({ width, height });
+      await expect.poll(async () => (await layout()).inside).toBe(true);
+      const result = await layout();
+      expect(result.coverage).toBeGreaterThan(0.94);
+      expect(result.offset).toBeLessThan(1);
+      expect(result.overflow).toBeLessThanOrEqual(1);
+    }
+    await host.getByRole("button", { name: "End the call for everyone" }).click();
+  } finally { await closeAccounts(pages); }
+});
+
 test("a phone opens a device-free lobby, rotates and returns to the same call endpoint", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const host = pages[0];
@@ -146,6 +227,7 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     await expect(member.getByRole("button", { name: "Host controls" })).toHaveCount(0);
     await expect(member.getByRole("button", { name: "End the call for everyone" })).toHaveCount(0);
     await expect(member.getByRole("button", { name: /Turn off .* microphone|Remove .* from the call/ })).toHaveCount(0);
+    await expect(member.getByRole("button", { name: /More actions for/ })).toHaveCount(0);
     const mute = host.getByRole("button", { name: "Turn off Ada Lovelace's microphone" });
     await mute.click();
     for (const page of [host, member]) {
@@ -153,7 +235,8 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
       await expect(muted).toContainText("Ada Lovelace");
     }
     await expect(mute).toHaveCount(0);
-    await host.getByRole("button", { name: "Remove Ada Lovelace from the call" }).click();
+    await host.getByRole("button", { name: "More actions for Ada Lovelace" }).click();
+    await host.getByRole("menuitem", { name: "Remove Ada Lovelace from the call" }).click();
     await expect(member.getByRole("heading", { name: "You no longer have access to this call" })).toBeVisible();
     await expect(member.getByTestId("tile")).toHaveCount(0);
     await expect(member.getByRole("button", { name: "Raise hand" })).toHaveCount(0);
@@ -273,12 +356,13 @@ test("a meeting planned in another time zone shows the reader's time first, with
   try {
     // Kiritimati is UTC+14: no reader of these tests is on its clock, so the meeting's own time is always named.
     const start = Date.now() + 2 * 60_000;
+    const title = "Line Islands sync " + start;
     const { meeting } = await call<{ meeting: { timeZone: string; local: { start: string } } }>(host, "meet.meeting.create", {
-      title: "Line Islands sync", start, end: start + 30 * 60_000, timeZone: "Pacific/Kiritimati",
+      title, start, end: start + 30 * 60_000, timeZone: "Pacific/Kiritimati",
     });
     expect(meeting.timeZone).toBe("Pacific/Kiritimati");
     await visit(host, "#/meet");
-    const item = host.getByRole("listitem").filter({ hasText: "Line Islands sync" });
+    const item = host.getByRole("listitem").filter({ hasText: title });
     await expect(item).toBeVisible();
     await expect(item.locator(".mh-list-zone")).toContainText("GMT+14");
     await expect(item.locator(".mh-list-zone")).toHaveAttribute("title", "In the meeting's own time zone, Pacific/Kiritimati");

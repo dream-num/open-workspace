@@ -238,7 +238,7 @@ test("keyboard navigation, visible focus, and Escape dialog dismissal work acros
   expect((focused!.outlineStyle !== "none" && focused!.outlineWidth !== "0px") || focused!.boxShadow !== "none").toBe(true);
 
   // Apps launcher opens from keyboard and closes with Escape, returning focus cleanly.
-  const appsButton = page.getByLabel("Apps");
+  const appsButton = page.getByRole("button", { name: "Apps", exact: true });
   await appsButton.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".apps-card")).toBeVisible();

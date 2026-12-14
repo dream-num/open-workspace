@@ -487,6 +487,8 @@ export default {
   "workspace.linkCopied": "链接已复制",
   "workspace.listView": "列表视图",
   "workspace.loadingEditor": "正在加载编辑器…",
+  "workspace.loadingPage": "正在加载页面…",
+  "workspace.pageLoadFailed": "页面加载失败，请刷新重试。",
   "workspace.mainMenu": "主菜单",
   "workspace.me": "我",
   "workspace.menuBar": "菜单栏",

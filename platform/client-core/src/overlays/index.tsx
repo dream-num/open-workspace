@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover as Base } from "@base-ui/react/popover";
-import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { Activity, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { usePopoverPlacement } from "./placement";
 
 /*
@@ -37,12 +37,14 @@ export interface PopoverProps {
   inset?: number;
   /** Set when the button was pressed before this file had loaded: the menu then opens as soon as it has. */
   startOpen?: boolean;
+  /** Preserve expensive artwork between visits, disconnecting subscriptions while the popup is hidden. */
+  retainContents?: boolean;
 }
 
 export function PopoverMenu({
   icon, label, children, className = "", title, customTooltip, tooltip, describedBy, onOpenChange,
   onTriggerPointerEnter, onTriggerPointerLeave, onTriggerPointerDown, onTriggerFocus, onTriggerBlur,
-  align = "end", offset = 5, inset = 0, startOpen,
+  align = "end", offset = 5, inset = 0, startOpen, retainContents,
 }: PopoverProps) {
   const [open, setOpen] = useState(Boolean(startOpen));
   const placement = usePopoverPlacement();
@@ -76,7 +78,7 @@ export function PopoverMenu({
       {/* The menu stays inside its holder, so the styles a page gives its own menus keep applying.
        * Fixed positioning keeps the unpositioned popup at the viewport origin instead of extending
        * document scrollWidth past the right edge of the page when the trigger sits at the end of a header. */}
-      {holder && <Base.Portal container={holder}>
+      {holder && <Base.Portal container={holder} keepMounted={retainContents}>
         <Base.Positioner
           className="popover-positioner"
           positionMethod="fixed"
@@ -88,10 +90,10 @@ export function PopoverMenu({
           collisionPadding={8}
           collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
         >
-          <Base.Popup className="popover-items" aria-label={label} onClick={(event) => {
+          <Base.Popup className="popover-items" aria-label={open ? label : undefined} onClick={(event) => {
             // Choosing something closes the menu, whatever the entry does.
             if ((event.target as HTMLElement).closest("button, a")) handleOpenChange(false);
-          }}>{children}</Base.Popup>
+          }}>{retainContents ? <Activity mode={open ? "visible" : "hidden"}>{children}</Activity> : children}</Base.Popup>
         </Base.Positioner>
       </Base.Portal>}
     </span>

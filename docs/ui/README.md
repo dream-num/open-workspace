@@ -76,6 +76,8 @@ When navigation waits for an app or file view to load, the workspace keeps the c
 
 The Apps menu keeps its artwork between openings on the same page. Closing it returns keyboard focus and suspends its subscriptions. Reopening refreshes optional entries and counts. See [the navigation tests](../../tests/workspace-navigation.spec.ts).
 
+In Google Drive on 2026-12-14 at 1920 × 945, the Apps button measured 40 × 40 px. Its outer menu frame measured 370 × 570 px, collapsed to zero height on close and returned to the same size on reopen. Open Workspace keeps the 40 px button and uses its own grouped menu layout. At 1440 × 900 in Chrome, reopening that menu issued no additional product SVG requests in either pack.
+
 ## Editors
 
 The seven editors share a title bar (product icon, file name, star, move, save state; version history, comments, Share and the account picture on the right), a menu bar and a toolbar. Format commands act on the selection and controls show its state. An action that is unavailable says why.

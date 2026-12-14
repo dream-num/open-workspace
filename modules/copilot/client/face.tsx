@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MountedAvatar } from "open-bot-avatar/dom";
+import { agentArtworkSrc } from "@open-workspace/core/agent-face";
 import type { AgentFace, FaceMood, FaceState } from "@open-workspace/copilot-contracts";
 import { facePresentation } from "./face-ribbons";
 import "./face.css";
@@ -24,6 +25,8 @@ export interface FaceProps {
   size?: number;
   /** Shown still: where nothing may move, or for a suspended agent. Less motion asked of the system is honored too. */
   still?: boolean;
+  /** Keep an idle menu mark on its cached picture until the pointer moves over it. */
+  menu?: boolean;
   /** What a screen reader says: the agent's label. */
   label: string;
 }
@@ -47,19 +50,34 @@ function onMotionChange(changed: () => void) {
   return () => query.removeEventListener("change", changed);
 }
 
-export function AgentFaceView({ face, seed, state = "idle", mood = "neutral", size = 40, still = false, label }: FaceProps) {
+export function AgentFaceView({ face, seed, state = "idle", mood = "neutral", size = 40, still = false, menu = false, label }: FaceProps) {
   const reduced = useSyncExternalStore(onMotionChange, lessMotion, () => false);
-  const isStill = still || reduced;
   const [engines, setEngines] = useState({ still: stillEngine, live: liveEngine });
   const [failed, setFailed] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [failedImage, setFailedImage] = useState<string>();
+  const restingMenu = menu && (state === "idle" || state === "done");
+  const isStill = still || reduced || (restingMenu && !hovered);
+  const src = restingMenu ? agentArtworkSrc(face, "idle") : undefined;
+  const picture = src !== failedImage ? src : undefined;
   useEffect(() => {
     let gone = false;
-    if (!engines.still) void loadStill().then((engine) => { if (!gone) setEngines((now) => ({ ...now, still: engine })); }, () => undefined);
+    if (!picture && !engines.still) void loadStill().then((engine) => { if (!gone) setEngines((now) => ({ ...now, still: engine })); }, () => undefined);
     if (!isStill && !engines.live) void loadLive().then((engine) => { if (!gone) setEngines((now) => ({ ...now, live: engine })); }, () => undefined);
     return () => { gone = true; };
-  }, [isStill]);
+  }, [isStill, picture]);
+
+  useEffect(() => {
+    if (!restingMenu || !hovered) return;
+    const pause = () => setHovered(false);
+    document.addEventListener("scroll", pause, true);
+    return () => {
+      document.removeEventListener("scroll", pause, true);
+      // Activity preserves the launcher between openings, including its React state.
+      pause();
+    };
+  }, [restingMenu, hovered]);
 
   const root = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -98,16 +116,21 @@ export function AgentFaceView({ face, seed, state = "idle", mood = "neutral", si
     try { if (live) mounted.current?.update(live.optionsOf(face, drawnState, mood)); } catch { setFailed(true); }
   }, [live, face.shape, face.color, face.eyes, drawnState, mood]);
 
-  const svg = !live && engines.still ? engines.still.drawStill(face, drawnState, mood) : "";
+  const svg = !picture && !live && engines.still ? engines.still.drawStill(face, drawnState, mood) : "";
   return <span ref={root} className="cp-face" role="img" aria-label={label} style={{ width: size, height: size }}
     data-shape={face.shape} data-state={state} data-ribbons={ribbons} data-mood={mood} data-still={isStill || undefined} data-seed={seed}
-    onPointerEnter={(event) => { if (event.pointerType !== "touch") setHovered(true); }}
+    onPointerEnter={(event) => { if (!restingMenu && event.pointerType !== "touch") setHovered(true); }}
+    onPointerMove={restingMenu && !hovered ? (event) => {
+      // Scrolling an entry under a stationary pointer also sends pointerenter.
+      if (event.pointerType !== "touch" && (event.movementX || event.movementY)) setHovered(true);
+    } : undefined}
     onPointerLeave={() => setHovered(false)}
     onPointerCancel={() => setHovered(false)}
     onFocus={() => setFocused(true)}
     onBlur={() => setFocused(false)}>
+    {picture && <img className="cp-face-picture" src={picture} alt="" draggable={false} onError={() => setFailedImage(picture)}/>}
     {live
       ? <span ref={host} key="live" className="cp-face-live" aria-hidden="true"/>
-      : <span key="still" className="cp-face-still" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }}/>}
+      : !picture && <span key="still" className="cp-face-still" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }}/>}
   </span>;
 }

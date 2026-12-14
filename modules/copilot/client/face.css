@@ -1,2 +1,5 @@
 .cp-face { display: inline-block; position: relative; flex: none; vertical-align: middle; }
 .cp-face > span, .cp-face-still > svg { display: block; width: 100%; height: 100%; }
+/* Keep the picture in place until the first live frame, and reuse it on pointer leave. */
+.cp-face-picture { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cp-face:has(> .cp-face-live:not(:empty)) > .cp-face-picture { visibility: hidden; }

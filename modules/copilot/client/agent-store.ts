@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { session, sessionScope, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { agentArtworkSrc } from "@open-workspace/core/agent-face";
 import { agentProfileChanged, type AgentChange, type AgentView, type RunView } from "@open-workspace/copilot-contracts";
 import type { FaceState } from "./face";
 
@@ -15,7 +16,16 @@ let current = empty;
 let scope: string | undefined;
 let loading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
-const set = (next: typeof empty) => { current = next; for (const listener of listeners) listener(); };
+const set = (next: typeof empty) => {
+  // Warm the immutable menu picture on first read or a saved appearance change, never for unsaved previews.
+  const src = next.agent && agentArtworkSrc(next.agent.face, "idle");
+  if (src && (!current.agent || agentArtworkSrc(current.agent.face, "idle") !== src)) {
+    const image = new Image();
+    image.src = src;
+  }
+  current = next;
+  for (const listener of listeners) listener();
+};
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
 const read = () => current;
 

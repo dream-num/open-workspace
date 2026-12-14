@@ -8,9 +8,9 @@ export function PersonalIdentity({ children }: IdentityProps) {
   return children(agent && { id: agent.id, name: agent.name, active: agent.state === "active" });
 }
 
-export function PersonalAgentMark({ size, state }: AppMarkProps) {
+export function PersonalAgentMark({ size, state, menu }: AppMarkProps) {
   const { agent } = useAgent();
-  return agent && <AgentFaceView face={agent.face} seed={agent.id} size={size} state={state} still={agent.state === "suspended"} label={agent.label}/>;
+  return agent && <AgentFaceView face={agent.face} seed={agent.id} size={size} state={state} menu={menu} still={agent.state === "suspended"} label={agent.label}/>;
 }
 
 export function PersonalRequestIdentity({ request, children }: RequestIdentityProps) {

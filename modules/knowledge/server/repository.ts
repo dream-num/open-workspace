@@ -227,12 +227,16 @@ export interface KnowledgeRepository {
   workspaceIds(): Promise<string[]>;
   /** Reserve before reading the source. A slow, older read cannot replace data published by a later one. */
   begin(resource: ResourceRef): Promise<number>;
+  /** Return the checkpoint from the row reserved by the same write, when supported. */
+  reserve?(resource: ResourceRef): Promise<{ generation: number; checkpoint?: string }>;
   checkpoint(resource: ResourceRef): Promise<string | undefined>;
   /** Atomically replace text, index tokens and vectors when the reservation still owns the resource, and add the
    * facts the index brings to the ones this resource is already the source of.
    * Omitting the index removes all its content, and every fact it is the source of with the relations and entities
    * nothing else states. A disabled scope must reject repopulation.
    */
+  /** A worker may publish fresh sources in pages, preserving the generation fence. */
+  publish?(resource: ResourceRef, generation: number, index: ResourceIndex): Promise<boolean>;
   replace(resource: ResourceRef, generation: number, index?: ResourceIndex): Promise<boolean>;
   /** A pending revision keeps its reservation while its text or embeddings are reindexed. */
   extractionGeneration(resource: ResourceRef, revision: string): Promise<number | undefined>;

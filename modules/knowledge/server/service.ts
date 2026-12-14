@@ -65,8 +65,9 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
   async function index(resource: ResourceRef, context: ExecutionContext, signal?: AbortSignal, facts: GraphFact[] = [], incremental = false) {
     const source = sources.get(resource.type);
     if (!source) return;
-    const generation = await store.begin(resource);
-    const previous = incremental ? await store.checkpoint(resource) : undefined;
+    const reservation = await store.reserve?.(resource);
+    const generation = reservation?.generation ?? await store.begin(resource);
+    const previous = incremental ? (reservation ? reservation.checkpoint : await store.checkpoint(resource)) : undefined;
     const snapshot = await source.read(resource, previous);
     if (!snapshot || !await store.enabled(resource.workspace, source.module, snapshot.places)) {
       await store.replace(resource, generation);
@@ -126,7 +127,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         origin: "module" as const, evidence: { passage } };
     });
     const delta = changes && previous ? { previous, ids: [...changes].map(key => passageId(resource, key)) } : undefined;
-    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages,
+    const published = await (store.publish ?? store.replace)(resource, generation, { module: source.module, resource, places: snapshot.places, passages,
       revision: snapshot.revision, documentVersion: snapshot.documentVersion ?? snapshot.revision, updatedAt: snapshot.updatedAt, recordedAt: now(),
       checkpoint: snapshot.checkpoint, delta, facts, citedFacts, extractionRevision });
     // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.

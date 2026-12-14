@@ -21,18 +21,85 @@ function refOf(workspace: string, key: string): ResourceRef {
 const marks = (values: Argument[], items: readonly Argument[]) => items.map(item => "$" + values.push(item)).join(",");
 const entityOf = (row: Record<string, unknown>): GraphEntity => ({ ...JSON.parse(String(row.entity)) as Omit<GraphEntity, "id" | "type">, id: String(row.id), type: String(row.type) });
 
+async function addEndpoints(tx: IndexSql, workspace: string, facts: readonly GraphFact[]) {
+  // Both databases keep the first assertion. Group endpoints and edges, leaving
+  // evidence and supersession in source order, including repeated assertions.
+  for (let offset = 0; offset < facts.length; offset += 80) {
+    const page = facts.slice(offset, offset + 80);
+    const entities: Argument[] = [], relations: Argument[] = [];
+    const endpoints = page.flatMap(fact => [fact.from, fact.to]).map(end => {
+      if (end.resource && end.resource.workspace !== workspace) throw new Error("A fact names a resource of another organization.");
+      const { id, type, ...reference } = end;
+      return "(" + marks(entities, [workspace, id, type, end.resource ? keyOf(end.resource) : null, JSON.stringify(reference)]) + ")";
+    });
+    const edges = page.map(fact => "(" + marks(relations, [workspace, fact.id, fact.type, fact.from.id, fact.to.id]) + ")");
+    await tx.write(`INSERT INTO knowledge_entities(workspace_id,id,type,resource_key,entity) VALUES ${endpoints.join(",")}
+      ON CONFLICT(workspace_id,id) DO NOTHING`, entities);
+    await tx.write(`INSERT INTO knowledge_relations(workspace_id,id,type,from_id,to_id) VALUES ${edges.join(",")}
+      ON CONFLICT(workspace_id,id) DO NOTHING`, relations);
+  }
+}
+
+interface Assertion { fact: GraphFact; source: string; at: number }
+function assertionRows(workspace: string, { fact, source, at: defaultRecordedAt }: Assertion, restored: boolean) {
+  const recordedAt = fact.recordedAt ?? defaultRecordedAt;
+  const validFrom = fact.validFrom ?? fact.sourceTime ?? recordedAt;
+  const validTo = fact.validTo ?? null;
+  const sourceTime = fact.sourceTime ?? validFrom;
+  const factKey = fact.factKey ?? `${fact.from.id}:${fact.type}:${fact.to.id}`;
+  const extracted = fact.extracted ?? (fact.origin === "model") ? 1 : 0;
+  const confidence = fact.confidence ?? (fact.origin === "model" ? fact.evidence.confidence : null);
+  const factId = restored ? randomUUID() : `rel:${fact.id}:${fact.module}:${fact.origin}:${source}`;
+  const principalId = fact.from.principal ?? fact.to.principal ?? null;
+  const provenance = [
+    workspace, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
+    validFrom, validTo, recordedAt, fact.supersededAt ?? null, factKey, sourceTime, extracted, confidence,
+    fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0,
+  ];
+  const temporal = [
+    workspace, factId, factKey, fact.from.id, fact.from.type, fact.type, fact.to.id, fact.to.type,
+    fact.to.quote ?? null, null, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
+    sourceTime, validFrom, validTo, recordedAt, fact.supersededAt ?? null, extracted, confidence,
+    fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0, principalId, principalId,
+  ];
+  return { provenance, temporal };
+}
+
+async function insertRows(tx: IndexSql, rows: Argument[][], statement: (tuples: string) => string) {
+  for (let i = 0; i < rows.length; i += 32) {
+    const values: Argument[] = [];
+    const tuples = rows.slice(i, i + 32).map(row => "(" + marks(values, row) + ")");
+    await tx.write(statement(tuples.join(",")), values);
+  }
+}
+
+const provenanceSql = (tuples: string) => `INSERT INTO knowledge_provenance(
+        workspace_id,relation_id,resource_key,module,origin,evidence,
+        valid_from,valid_to,recorded_at,superseded_at,fact_key,source_time,extracted,confidence,conflict_group_id,in_conflict
+      ) VALUES ${tuples}
+      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`;
+const temporalSql = (tuples: string) => `INSERT INTO knowledge_facts(
+          workspace_id,id,fact_key,subject_id,subject_type,predicate,object_id,object_type,
+          value_text,value_json,relation_id,source_resource_key,source_module,origin,evidence_json,
+          source_time,valid_from,valid_to,recorded_at,superseded_at,extracted,confidence,
+          conflict_group_id,in_conflict,principal_id,created_by
+        ) VALUES ${tuples}
+        ON CONFLICT(workspace_id,id) DO NOTHING`;
+
+/** Only for first publications, with no superseded assertions to restore. */
+export async function addInitialFacts(tx: IndexSql, workspace: string, assertions: Assertion[]) {
+  if (!assertions.length) return;
+  await addEndpoints(tx, workspace, assertions.map(entry => entry.fact));
+  const rows = assertions.map(entry => assertionRows(workspace, entry, false));
+  await insertRows(tx, rows.map(row => row.provenance), provenanceSql);
+  await insertRows(tx, rows.map(row => row.temporal), temporalSql);
+}
+
 /** Adds facts taken from one resource. An entity or a relation that is already there stays as it is. */
 export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: readonly GraphFact[], defaultRecordedAt = Date.now(), bitemporal = true) {
   const source = keyOf(resource);
+  await addEndpoints(tx, resource.workspace, facts);
   for (const fact of facts) {
-    for (const end of [fact.from, fact.to]) {
-      if (end.resource && end.resource.workspace !== resource.workspace) throw new Error("A fact names a resource of another organization.");
-      const { id, type, ...reference } = end;
-      await tx.write(`INSERT INTO knowledge_entities(workspace_id,id,type,resource_key,entity) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(workspace_id,id) DO NOTHING`, [resource.workspace, id, type, end.resource ? keyOf(end.resource) : null, JSON.stringify(reference)]);
-    }
-    await tx.write(`INSERT INTO knowledge_relations(workspace_id,id,type,from_id,to_id) VALUES($1,$2,$3,$4,$5)
-      ON CONFLICT(workspace_id,id) DO NOTHING`, [resource.workspace, fact.id, fact.type, fact.from.id, fact.to.id]);
     if (!bitemporal) {
       await tx.write(`INSERT INTO knowledge_provenance(workspace_id,relation_id,resource_key,module,origin,evidence) VALUES($1,$2,$3,$4,$5,$6)
         ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [
@@ -40,45 +107,18 @@ export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: reado
       ]);
       continue;
     }
-    const recordedAt = fact.recordedAt ?? defaultRecordedAt;
-    const validFrom = fact.validFrom ?? fact.sourceTime ?? recordedAt;
-    const validTo = fact.validTo ?? null;
-    const sourceTime = fact.sourceTime ?? validFrom;
-    const factKey = fact.factKey ?? `${fact.from.id}:${fact.type}:${fact.to.id}`;
-    const extracted = fact.extracted ?? (fact.origin === "model") ? 1 : 0;
-    const confidence = fact.confidence ?? (fact.origin === "model" ? fact.evidence.confidence : null);
-    await tx.write(`INSERT INTO knowledge_provenance(
-        workspace_id,relation_id,resource_key,module,origin,evidence,
-        valid_from,valid_to,recorded_at,superseded_at,fact_key,source_time,extracted,confidence,conflict_group_id,in_conflict
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [
-      resource.workspace, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
-      validFrom, validTo, recordedAt, fact.supersededAt ?? null, factKey, sourceTime, extracted, confidence,
-      fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0,
-    ]);
-    const deterministicId = `rel:${fact.id}:${fact.module}:${fact.origin}:${source}`;
     const existingFacts = await tx.rows(
       `SELECT id, superseded_at FROM knowledge_facts
        WHERE workspace_id=$1 AND relation_id=$2 AND source_resource_key=$3 AND source_module=$4 AND origin=$5`,
       [resource.workspace, fact.id, source, fact.module, fact.origin],
     );
-    // Keep live facts idempotent while allowing a restored/re-indexed file to re-assert after prior supersession (Finding #10).
+    const deterministicId = `rel:${fact.id}:${fact.module}:${fact.origin}:${source}`;
+    const restored = existingFacts.some(row => String(row.id) === deterministicId);
+    const rows = assertionRows(resource.workspace, { fact, source, at: defaultRecordedAt }, restored);
+    await insertRows(tx, [rows.provenance], provenanceSql);
+    // A restored source can assert the same fact again after supersession.
     if (!existingFacts.some(row => row.superseded_at === null)) {
-      const hasDeterministic = existingFacts.some(row => String(row.id) === deterministicId);
-      const factId = hasDeterministic ? randomUUID() : deterministicId;
-      const principalId = fact.from.principal ?? fact.to.principal ?? null;
-      await tx.write(`INSERT INTO knowledge_facts(
-          workspace_id,id,fact_key,subject_id,subject_type,predicate,object_id,object_type,
-          value_text,value_json,relation_id,source_resource_key,source_module,origin,evidence_json,
-          source_time,valid_from,valid_to,recorded_at,superseded_at,extracted,confidence,
-          conflict_group_id,in_conflict,principal_id,created_by
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
-        ON CONFLICT(workspace_id,id) DO NOTHING`, [
-        resource.workspace, factId, factKey, fact.from.id, fact.from.type, fact.type, fact.to.id, fact.to.type,
-        fact.to.quote ?? null, null, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
-        sourceTime, validFrom, validTo, recordedAt, fact.supersededAt ?? null, extracted, confidence,
-        fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0, principalId, principalId,
-      ]);
+      await insertRows(tx, [rows.temporal], temporalSql);
     }
   }
 }

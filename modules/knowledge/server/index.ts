@@ -476,7 +476,11 @@ export const knowledge: ServerModule = {
     }));
     const tasks = services.get(TASKS);
     const timings = { index_jobs: 0, index_queue_ms: 0, index_run_ms: 0 };
-    tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
+    // Let one page of independent originals reach a bulk publisher. SQLite and
+    // adapters that publish one at a time keep their original scheduler.
+    const pageSize = store.publish && tasks.enqueuePage ? 8 : 1;
+    tasks.defineQueue({ name: "knowledge.index", concurrency: 2 * pageSize, organizationShare: pageSize, backgroundShare: 1,
+      pageCompletions: true, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
     async function scheduleSearch(workspace: string) {
@@ -541,19 +545,36 @@ export const knowledge: ServerModule = {
         workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: key,
       }, { idempotencyKey: key, waitForCapacity: true });
     };
+    // Batch admission only. Each original keeps its own lease, retry key, facts and publication fence.
+    async function scheduleResources(entries: { input: ResourceRef & { facts?: GraphFact[]; rebuild?: boolean }; key: string }[],
+      context: ExecutionContext, priority: "interactive" | "batch", signal?: AbortSignal) {
+      const kind = "knowledge.resource.index";
+      for (let offset = 0; offset < entries.length; offset += 32) {
+        const page = entries.slice(offset, offset + 32);
+        signal?.throwIfAborted();
+        if (tasks.enqueuePage && (priority === "interactive" || page.length > 1)) {
+          const failed = await tasks.enqueuePage(kind, page, context, priority);
+          if (priority === "batch") for (const id of failed) await tasks.retry(id);
+          continue;
+        }
+        for (const { input, key } of page) {
+          signal?.throwIfAborted();
+          const task = await tasks.enqueue(kind, input, context, { idempotencyKey: key, priority, waitForCapacity: true });
+          if (priority === "batch" && task.state === "failed") await tasks.retry(task.id);
+        }
+      }
+    }
     tasks.define({ kind: "knowledge.source.backfill", queue: "knowledge.index", description: "Index a source's pre-existing resources.",
       async run({ type, version, after }: { type: string; version: string; after?: string }, { context, signal }) {
         if (context.actor.kind !== "system") throw new Error("The indexing task requires the internal principal.");
         const source = types.get(type);
         if (!source) return;
         const page = await source.existing(context.workspace, after, 32);
-        for (const resource of page.resources) {
-          signal.throwIfAborted();
+        const entries = page.resources.map(resource => {
           if (resource.workspace !== context.workspace || resource.type !== type) throw new Error("The source listed a resource outside its workspace.");
-          const idempotencyKey = JSON.stringify(["knowledge.backfill.resource", version, resource]);
-          const task = await tasks.enqueue("knowledge.resource.index", { ...resource, rebuild: true }, context, { idempotencyKey, priority: "batch", waitForCapacity: true });
-          if (task.state === "failed") await tasks.retry(task.id);
-        }
+          return { input: { ...resource, rebuild: true }, key: JSON.stringify(["knowledge.backfill.resource", version, resource]) };
+        });
+        await scheduleResources(entries, context, "batch", signal);
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
       },
     });
@@ -682,10 +703,11 @@ export const knowledge: ServerModule = {
         // The facts the event states, by their source. One nobody offers to the index cannot be checked for a reader,
         // so its facts are not kept.
         const stated = ontology.facts(event).filter(entry => types.has(entry.resource.type));
-        const withFacts = new Set<string>();
+        const entries = new Map<string, ResourceRef & { facts?: GraphFact[] }>();
         for (const { resource, facts } of stated) {
-          withFacts.add(JSON.stringify(resource));
-          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]), priority: "interactive", waitForCapacity: true });
+          const key = JSON.stringify([event.id, resource]);
+          const previous = entries.get(key);
+          entries.set(key, { ...resource, facts: previous?.facts ? [...previous.facts, ...facts] : facts });
         }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
@@ -696,10 +718,11 @@ export const knowledge: ServerModule = {
           for (const ref of refs) {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
             // The task that carries a resource's facts indexes it too.
-            if (withFacts.has(JSON.stringify(ref))) continue;
-            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]), priority: "interactive", waitForCapacity: true });
+            const key = JSON.stringify([event.id, ref]);
+            if (!entries.has(key)) entries.set(key, ref);
           }
         }
+        await scheduleResources([...entries].map(([key, input]) => ({ key, input })), context, "interactive");
       },
     });
     const sourceList: Capability = { definition: knowledgeCapabilities.sources, async run(_input, context) {

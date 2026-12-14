@@ -391,17 +391,19 @@ function LauncherApps({ current }: { current: string }) {
   const brand = useBrand();
   const entries = useOfferedWorkspaceEntries();
   const packCapabilities = currentPack()?.capabilities;
+  const newTab = { target: "_blank", rel: "noopener noreferrer" };
+  const launch = packCapabilities?.launcherNewTab ? newTab : {};
   const compactLauncher = packCapabilities?.launcherStyle === "list";
   const pinnableRail = Boolean(packCapabilities?.pinnableRail);
   const rail = useRailPinActions(entries);
 
   const tile = (entry: LauncherEntry) => entry.app
-    ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
+    ? <a key={entry.id} href={appPath(entry.app)} {...launch} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
       <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 40}/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
-    : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
+    : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? launch : newTab)}>
       <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
     </a>;
 
@@ -517,7 +519,7 @@ function LauncherApps({ current }: { current: string }) {
               <span>{label}</span>
             </button>
             <div className="apps-panel-actions">
-              {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+              {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
                 <ExternalLink size={16}/>
               </a>}
               <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
@@ -569,7 +571,7 @@ function LauncherApps({ current }: { current: string }) {
             <span>{label}</span>
           </button>
           <div className="apps-panel-actions">
-            {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+            {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
               <ExternalLink size={16}/>
             </a>}
             <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}

@@ -4,6 +4,10 @@ The account menu opens Settings › Language and region at `#/settings`. The pag
 
 Admin › Account › Language and region uses the workspace's settings forms. Each organization row includes the effective source, lock reason and saved version. Deployment administrators can open the read-only deployment view from that page.
 
+## Account panel
+
+Both interface packs use a single surface up to 360px wide, with an 8px inset and thin dividers between groups. The profile and settings shortcuts share a 40px row when setup is complete. Desktop links are at least 36px high. On small screens and coarse pointers, links and shortcuts have a 44px minimum. The menu scrolls within the available height. The header's open menus sit above sticky page content, including the date strip in Meet and floating attention cards.
+
 ## Reference review
 
 The comparison points are Google Account's language chooser and Google Calendar's distinct language, region and time zone settings. The workspace combines these controls in its own single-column form and places the preview beside Save. The Google Admin console was read on 2026-11-23 in the Plus test organization: Account › Account settings › Profile has a "Language and timezone" group with "Language for <organization>", one choice from a select list of every language, and "Timezone for <organization>" as a country then a zone. It has no list of languages members may choose and no lock; a setting row opens to a lifted panel with Cancel and Save ([admin.md](admin.md#measured-on-2026-11-23)).

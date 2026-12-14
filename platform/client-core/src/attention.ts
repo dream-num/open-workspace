@@ -30,10 +30,31 @@ export function attentionCardHost(node: HTMLElement | null) {
   };
 }
 
+// On phones, leave the bottom of the page available for primary actions. A conversation's own host takes priority.
+let workspaceHost: HTMLElement | undefined;
+export function workspaceAttentionHost(node: HTMLElement | null) {
+  if (!node) return;
+  workspaceHost = node;
+  for (const listener of hostListeners) listener();
+  const body = node.parentElement!;
+  const observer = new ResizeObserver(() => {
+    const height = node.offsetHeight;
+    if (height) body.style.setProperty("--ow-frame-height", `calc(100dvh - var(--ow-frame-top, 0px) - ${height}px)`);
+    else body.style.removeProperty("--ow-frame-height");
+  });
+  observer.observe(node);
+  return () => {
+    observer.disconnect();
+    body.style.removeProperty("--ow-frame-height");
+    workspaceHost = undefined;
+    for (const listener of hostListeners) listener();
+  };
+}
+
 export function useAttentionCardHost() {
   return useSyncExternalStore(
     listener => { hostListeners.add(listener); return () => { hostListeners.delete(listener); }; },
-    () => [...cardHosts].at(-1),
+    () => [...cardHosts].at(-1) ?? workspaceHost,
   );
 }
 

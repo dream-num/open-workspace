@@ -14,6 +14,7 @@ import { INTERFACE_CHANGED_EVENT } from "@open-workspace/core/interface";
 import { AccountMenu } from "./AccountMenu";
 import { persistOrgPack, reconcileSessionInterface } from "./boot";
 import { applyPalette, currentPack, packDescriptor } from "./interface";
+import { workspaceAttentionHost } from "./attention";
 import { AttentionHost } from "./AttentionHost";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
 import { FeedbackHost } from "./feedback/FeedbackHost";
@@ -116,6 +117,7 @@ function WorkspaceAppShell({
   extraBanner?: ReactNode;
   children: ReactNode;
 }) {
+  const mobile = useFormFactor() === "mobile";
   const meta = useShellMeta();
   const mode = meta.mode === "immersive" ? "immersive" : fallbackMode === "file" ? "file" : meta.mode;
   const activeAppId = meta.appId ?? currentAppId;
@@ -134,6 +136,7 @@ function WorkspaceAppShell({
       aside={<PanelHost/>}
       overlays={<><AttentionHost/><FeedbackHost/><TooltipHost/></>}
     >
+      {mobile && mode === "workspace" && <div className="ow-app-notices" ref={workspaceAttentionHost}/>}
       {children}
     </Shell>
   );

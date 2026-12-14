@@ -392,6 +392,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       list: (after) => which ? chatApi.messages({ conversation: id, thread: which, after, limit: 100 })
         : mainPage({ conversation: id, after, limit: 100 }),
       append: (newMessages) => {
+        // Live deltas and catch-up batches can reach the timeline without a page read.
+        if (!which) for (const entry of newMessages) loadedRoots.current.add(entry.id);
         const element = (which ? threadScroller : scroller).current;
         const stay = element && element.scrollHeight - element.scrollTop - element.clientHeight < 120;
         (which ? setReplies : setMessages)((current) => merge(current, newMessages));
@@ -425,6 +427,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     mainArrivals.current = stream;
     const roots = threadSummaries((root) => refreshMessage(root, null));
     summaries.current = roots;
+    loadedRoots.current.clear();
     setLoading(true);
     setUnavailable("");
     setBanner("");
@@ -581,6 +584,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     if (fresh.thread) {
       if (fresh.thread === activeThread.current) setReplies((current) => merge(current, [fresh]));
     } else {
+      if (insert) loadedRoots.current.add(fresh.id);
       setMessages((current) => insert || current.some((entry) => entry.id === fresh.id) ? merge(current, [fresh]) : current);
       if (fresh.id === activeThread.current) setRoot(fresh);
     }

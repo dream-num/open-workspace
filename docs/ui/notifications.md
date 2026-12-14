@@ -27,7 +27,7 @@ Taken from the workspace's tokens, which hold Google's measured values for the h
 | Entry actions | Two 36px round buttons at the entry's right, shown on hover and on focus, always on a phone |
 | Page | A column 760 wide; tabs 48 high with a 3px underline; cards with radius 16 and a 1px outline; table rows 48, device rows at least 56 |
 
-The bell opens on All. Google uses 36px rounded filter buttons with a filled selection. Slack uses 40px tabs with a 2px underline. The controls take their colors from the popup surface even on a dark top bar. On phones the two row actions stack vertically. Checked at 1440 × 900 and 375 × 760 in both packs.
+The bell opens on All. Google uses 36px rounded filter buttons with a filled selection. Slack uses 40px tabs with a 2px underline. The controls take their colors from the popup surface even on a dark top bar. On phones the bell stacks the two row actions vertically. The full inbox keeps them side by side. Checked at 1440 × 900 and 375 × 760 in both packs.
 
 ## Behavior
 

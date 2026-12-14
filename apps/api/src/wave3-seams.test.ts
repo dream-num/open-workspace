@@ -237,11 +237,16 @@ dualDb("Wave 3 seams: AIOps->Attention kind, Emergency Stop across BP62/BP59, an
   assert.ok(breachCheck.rollbacks[0]!.p0Notified.includes("ada"));
 
   const breachAttention = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", {
-    status: "todo",
+    status: "all",
     kind: "models.release.guardrail.breach",
   }, ada);
   assert.ok(
     breachAttention.items.some((item) => item.resource?.id === relRes.release.id && item.level === "P0"),
     "Guardrail auto-rollback must deliver a P0 models.release.guardrail.breach attention item to the initiating admin",
   );
+  const tasks = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", {
+    status: "todo",
+    kind: "models.release.guardrail.breach",
+  }, ada);
+  assert.equal(tasks.items.length, 0, "An automatic rollback needs no further decision from the admin");
 });

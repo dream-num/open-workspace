@@ -58,8 +58,13 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
 
       // Own message hover toolbar: two pill groups (quick reactions + actions).
       const ownMsg = message(timeline(ada), "Beta message from Ada");
-      await ownMsg.hover();
       const toolbar = ownMsg.getByRole("toolbar", { name: "Message actions" });
+      const ownBox = (await ownMsg.boundingBox())!;
+      await ada.mouse.move(ownBox.x + 16, ownBox.y + ownBox.height / 2);
+      await expect(toolbar).toBeHidden();
+      await ada.mouse.click(ownBox.x + 16, ownBox.y + ownBox.height / 2);
+      await expect(toolbar).toBeHidden();
+      await ownMsg.locator("[data-message-content]").hover();
       await expect(toolbar).toBeVisible();
 
       const quickButtons = toolbar.getByTestId("chat-quick-reaction");
@@ -83,7 +88,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await ada.reload();
       await expect(message(timeline(ada), "Beta message from Ada")).toBeVisible();
       const reloadedMsg = message(timeline(ada), "Beta message from Ada");
-      await reloadedMsg.hover();
+      await reloadedMsg.locator("[data-message-content]").hover();
       await expect(reloadedMsg.getByTestId("chat-quick-reaction").nth(0)).toHaveText("🎉");
 
       // Open More menu on own message and verify 3-group order + keyboard navigation (Arrows + Escape).
@@ -127,7 +132,10 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await openConversation(grace, space.id);
       const otherMsg = message(timeline(grace), "Alpha message from Ada");
       await expect(otherMsg).toBeVisible();
-      await otherMsg.hover();
+      const incoming = (await otherMsg.boundingBox())!;
+      await grace.mouse.move(incoming.x + incoming.width - 24, incoming.y + incoming.height / 2);
+      await expect(otherMsg.getByRole("toolbar")).toBeHidden();
+      await otherMsg.locator("[data-message-content]").hover();
       const graceToolbar = otherMsg.getByRole("toolbar", { name: "Message actions" });
       await expect(graceToolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();
       await expect(graceToolbar.getByRole("button", { name: "Reply in thread" })).toHaveCount(0);
@@ -144,7 +152,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(timeline(grace).getByRole("separator", { name: "Unread" }).or(timeline(grace).locator(".ch-unread-line"))).toBeVisible();
 
       // Star Alpha message as Grace -> appears in Starred messages view, clicking opens it, Unstar removes it.
-      await otherMsg.hover();
+      await otherMsg.locator("[data-message-content]").hover();
       await graceToolbar.getByRole("button", { name: "More options" }).click();
       await otherMsg.getByRole("menuitem", { name: "Star" }).click();
       await expect(grace.getByTestId("chat-toast")).toHaveText("Message starred");
@@ -205,7 +213,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await box.press("Enter");
       const sent = message(timeline(ada), "Launch 🚀👩🏾‍💻");
       await expect(sent.locator(".ch-text .ch-motion")).toHaveText("🚀");
-      await sent.hover();
+      await sent.locator("[data-message-content]").hover();
       await sent.getByRole("button", { name: "Add reaction" }).click();
       await search.fill("rocket");
       await picker.getByRole("button", { name: "🚀", exact: true }).click();
@@ -490,25 +498,25 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await openConversation(grace, room.id);
       const received = message(timeline(grace), "Welcome ");
       await expect(received.locator(".ch-text img")).toHaveCount(3);
-      await received.hover();
+      await received.locator("[data-message-content]").hover();
       await received.getByRole("button", { name: "Add reaction" }).click();
       const reactions = grace.getByRole("dialog", { name: "Emoji", exact: true });
       await reactions.getByRole("button", { name: "Custom", exact: true }).click();
       await reactions.getByRole("button", { name: token }).click();
       await expect(received.locator(".ch-reactions img")).toHaveJSProperty("naturalWidth", 1);
-      await received.hover();
+      await received.locator("[data-message-content]").hover();
       await received.getByRole("button", { name: "Add reaction" }).click();
       await reactions.getByRole("button", { name: "3D" }).click();
       await reactions.locator('button:has(img[alt=":3d_fire:"])').click();
       await expect(received.locator('.ch-reactions img[alt=":3d_fire:"]')).toHaveJSProperty("naturalWidth", 96);
       const shortcuts = received.getByTestId("chat-quick-reaction");
-      await received.hover();
+      await received.locator("[data-message-content]").hover();
       await expect(shortcuts.locator(`img[alt="${token}"]`)).toHaveJSProperty("naturalWidth", 1);
       // A single unavailable image must not leak its shortcode or leave a gap in either toolbar.
       const image = api("chat/emoji/" + name);
       await grace.route(image, route => route.abort());
       await openConversation(grace, room.id);
-      await received.hover();
+      await received.locator("[data-message-content]").hover();
       await expect(shortcuts).toHaveCount(3);
       await expect(shortcuts.first().locator('img[alt=":3d_fire:"]')).toBeVisible();
       await expect(shortcuts.nth(1)).toHaveText("👍");
@@ -522,7 +530,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const status = await call<{ quickReactions: string[] }>(grace, "chat.status.get", {});
       expect(status.quickReactions).toEqual([":3d_fire:", "👍", "😂"]);
       await openConversation(grace, room.id);
-      await received.hover();
+      await received.locator("[data-message-content]").hover();
       await expect(shortcuts).toHaveCount(3);
       await expect(shortcuts.locator(`img[alt="${token}"]`)).toHaveCount(0);
       await expect(shortcuts.nth(1)).toHaveText("👍");
@@ -614,6 +622,9 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await send(phone, "Phone long-press test message");
       const msg = message(timeline(phone), "Phone long-press test message");
       await expect(msg).toBeVisible();
+
+      await msg.dispatchEvent("contextmenu");
+      await expect(phone.getByTestId("chat-message-sheet")).toBeHidden();
 
       // Long-press on the message body (pointerdown held > 450ms).
       const box = await msg.locator(".ch-bubble").boundingBox();

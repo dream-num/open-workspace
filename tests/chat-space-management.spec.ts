@@ -120,7 +120,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.reload();
       const msgRow = page.locator(".ch-message").filter({ hasText: "Release calendar is updated every Monday." });
       await expect(msgRow).toBeVisible();
-      await msgRow.hover();
+      await msgRow.locator("[data-message-content]").hover();
       await msgRow.getByRole("button", { name: "More options" }).click();
       await page.getByRole("menuitem", { name: "Pin to board" }).click();
 

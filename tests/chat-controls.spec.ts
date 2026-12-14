@@ -368,7 +368,7 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       const msgId = (await authorRow.getAttribute("data-message"))!;
 
       // Author sees Edit disabled with refusal reason (toolbar), Delete still enabled (More menu).
-      await authorRow.hover();
+      await authorRow.locator("[data-message-content]").hover();
       const editBtnDisabled = authorRow.getByRole("button", { name: "Edit", exact: true });
       await expect(editBtnDisabled).toBeDisabled();
       await expect(editBtnDisabled).toHaveAttribute("title", "Your organization does not allow editing sent messages.");
@@ -389,7 +389,7 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       await openConversation(ada, space.id);
       const reloadedRow = timeline(ada).locator(`article[data-message="${msgId}"]`);
       await expect(reloadedRow).toBeVisible();
-      await reloadedRow.hover();
+      await reloadedRow.locator("[data-message-content]").hover();
       await expect(reloadedRow.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
       await reloadedRow.getByRole("button", { name: "More options", exact: true }).click();
       const deleteItemDisabled = reloadedRow.getByRole("menuitem", { name: /Delete/ });
@@ -400,7 +400,7 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       await openConversation(hedy, space.id);
       const managerRow = timeline(hedy).locator(`article[data-message="${msgId}"]`);
       await expect(managerRow).toBeVisible();
-      await managerRow.hover();
+      await managerRow.locator("[data-message-content]").hover();
       await managerRow.getByRole("button", { name: "More options", exact: true }).click();
       const managerDelete = managerRow.getByRole("menuitem", { name: "Delete", exact: true });
       await expect(managerDelete).toBeEnabled();

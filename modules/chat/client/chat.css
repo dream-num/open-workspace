@@ -281,13 +281,17 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-digest-kind { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-notice { margin: 8px 24px; text-align: center; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-message { position: relative; display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding: 6px 24px; }
+/* Keep the article in the keyboard order without focusing it when the pointer lands in the gutter. */
+.ch-message, .ch-message > .ch-body, .ch-message .ch-receipt-line { pointer-events: none; }
+.ch-message > :not(.ch-body), .ch-body > :not(.ch-receipt-line), .ch-receipt-line > * { pointer-events: auto; }
 .ch-message.compact { padding-top: 0; }
-.ch-message:hover, .ch-message:focus-within { background: var(--ow-color-surface-hover); }
+[data-message-content]:not(.ch-cards) { width: fit-content; max-width: 100%; }
+.ch-cards[data-message-content] { width: min(440px, 100%); }
 .ch-message.highlighted { background: var(--ow-color-primary-container); }
 .ch-message.pending { opacity: .7; }
 .ch-gutter { display: flex; justify-content: center; padding-top: 2px; }
 .ch-hover-time { visibility: hidden; font-size: var(--ow-font-size-11); color: var(--ow-color-on-surface-variant); }
-.ch-message:hover .ch-hover-time { visibility: visible; }
+.ch-message:has([data-message-content]:hover) .ch-hover-time { visibility: visible; }
 .ch-body { min-width: 0; }
 .ch-head { display: flex; align-items: baseline; gap: 8px; }
 .ch-name { font-weight: var(--ow-font-weight-medium); }
@@ -338,7 +342,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 [data-presentation-message="flat"] .ch-message.own .ch-cards { justify-content: flex-start; }
 [data-presentation-message="flat"] .ch-bubble,
 [data-presentation-message="flat"] .ch-message.own .ch-bubble {
-  width: auto;
+  width: fit-content;
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -348,7 +352,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 [data-presentation-message="flat"] .ch-message .ch-actions,
 [data-presentation-message="flat"] .ch-message:not(.own) .ch-actions {
   top: -16px;
-  inset-inline: auto 16px;
+  inset-inline: min(76px, 12%) auto;
 }
 [data-presentation-message="flat"] .ch-actions-pill {
   border-radius: var(--ow-radius-sm);
@@ -392,8 +396,11 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-state { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-state.failed { color: var(--ow-color-error); }
 .ch-state button { padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); text-decoration: underline; }
-.ch-actions { position: absolute; top: -24px; inset-inline-end: 12px; z-index: 20; display: none; max-width: calc(100% - 16px); flex-wrap: nowrap; align-items: center; gap: 6px; }
-.ch-message:hover .ch-actions, .ch-message:focus-within .ch-actions, .ch-actions[data-menu-open="true"] { display: flex; }
+.ch-actions { position: absolute; top: -24px; inset-inline-end: 12px; z-index: 20; display: flex; visibility: hidden; max-width: calc(100% - 16px); flex-wrap: nowrap; align-items: center; gap: 6px; }
+/* Keep the toolbar reachable across the gap above the bubble without laying out the timeline on each hover. */
+.ch-message:hover > .ch-actions { transition: visibility 0s var(--ow-motion-duration-short); }
+.ch-message:has([data-message-content]:hover) > .ch-actions, .ch-message:focus > .ch-actions,
+.ch-message > .ch-actions:is(:hover, :focus-within, [data-menu-open="true"]) { visibility: visible; transition: none; }
 .ch-actions-pill { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-menu); }
 .ch-actions-pill > button, .ch-more-trigger { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 :is(.ch-actions-reactions, .ch-sheet-reactions) .ch-image-emoji { overflow: hidden; color: transparent; }
@@ -402,7 +409,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-actions-pill > button:focus-visible, .ch-more-trigger:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }
 .ch-more-wrap { position: relative; display: inline-flex; }
 .ch-more-menu { position: absolute; top: calc(100% + 4px); inset-inline-end: 0; z-index: 40; min-width: 210px; max-width: min(280px, calc(100vw - 24px)); padding: 8px 0; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-menu); }
-.ch-message:not(.own) .ch-more-menu { inset-inline: 0 auto; }
+.ch-message:not(.own) .ch-more-menu, [data-presentation-message="flat"] .ch-message.own .ch-more-menu { inset-inline: 0 auto; }
 .ch-more-group { display: flex; flex-direction: column; }
 .ch-more-divider { margin: 6px 0; border: 0; border-top: 1px solid var(--ow-color-outline-variant); }
 .ch-more-menu button[role="menuitem"] { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 12px; border: 0; background: transparent; color: var(--ow-color-on-surface); font: inherit; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); text-align: start; cursor: pointer; }

@@ -123,7 +123,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
 
       const row = message(timeline(ada), draft);
       await expect(row).toBeVisible();
-      await row.hover();
+      await row.locator("[data-message-content]").hover();
       await row.getByRole("button", { name: "More options" }).click();
       await expect(row.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
       await expect(row.getByRole("menuitem", { name: "Recall", exact: true })).toHaveCount(0);
@@ -201,7 +201,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
       await expect(sentRow.getByRole("link", { name: /1 reply/ })).toBeVisible();
 
       // 4. Ada hovers her message -> opens More options -> sees Recall item, measures it, clicks Recall.
-      await sentRow.hover();
+      await sentRow.locator("[data-message-content]").hover();
       await sentRow.getByRole("button", { name: "More options" }).click();
       const recallBtn = sentRow.getByRole("menuitem", { name: "Recall", exact: true });
       await expect(recallBtn).toBeVisible();
@@ -298,7 +298,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
       const secondRow = message(timeline(ada), secondText);
       await expect(secondRow).toBeVisible();
       const secondId = (await secondRow.getAttribute("data-message"))!;
-      await secondRow.hover();
+      await secondRow.locator("[data-message-content]").hover();
       await secondRow.getByRole("button", { name: "More options" }).click();
       await secondRow.getByRole("menuitem", { name: "Recall", exact: true }).click();
       const secondRecalled = timeline(ada).locator(`article[data-message="${secondId}"]`);
@@ -322,7 +322,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
       const timedRow = message(timeline(clockAda), timedText);
       await expect(timedRow).toBeVisible();
       const timedId = (await timedRow.getAttribute("data-message"))!;
-      await timedRow.hover();
+      await timedRow.locator("[data-message-content]").hover();
       await timedRow.getByRole("button", { name: "More options" }).click();
       await timedRow.getByRole("menuitem", { name: "Recall", exact: true }).click();
 
@@ -375,7 +375,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
       const msgId = (await graceRow.getAttribute("data-message"))!;
 
       // Before expiry: Recall is enabled in More options.
-      await graceRow.hover();
+      await graceRow.locator("[data-message-content]").hover();
       await graceRow.getByRole("button", { name: "More options" }).click();
       await expect(graceRow.getByRole("menuitem", { name: "Recall", exact: true })).toBeEnabled();
       await clockGrace.keyboard.press("Escape");
@@ -383,7 +383,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
       // Move past the 2-minute recall window -> Recall becomes disabled with clear explanation.
       await clockGrace.clock.fastForward("03:00");
       const trackedGraceRow = timeline(clockGrace).locator(`article[data-message="${msgId}"]`);
-      await trackedGraceRow.hover();
+      await trackedGraceRow.locator("[data-message-content]").hover();
       await trackedGraceRow.getByRole("button", { name: "More options" }).click();
       const expiredRecallBtn = trackedGraceRow.getByRole("menuitem", { name: /^Recall/ });
       await expect(expiredRecallBtn).toBeDisabled();
@@ -394,7 +394,7 @@ test.describe("Chat message recall (CHAT-112 to CHAT-117)", () => {
       await openConversation(ada, space.id);
       const adaRow = timeline(ada).locator(`article[data-message="${msgId}"]`);
       await expect(adaRow).toBeVisible();
-      await adaRow.hover();
+      await adaRow.locator("[data-message-content]").hover();
       await adaRow.getByRole("button", { name: "More options" }).click();
       const managerRemoveBtn = adaRow.getByRole("menuitem", { name: "Delete", exact: true });
       await expect(managerRemoveBtn).toBeEnabled();

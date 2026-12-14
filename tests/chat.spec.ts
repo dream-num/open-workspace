@@ -124,7 +124,7 @@ test("CHAT-174: a group reader list, a direct check and organization control ove
     await openConversation(hedy, room.id);
     const incoming = message(timeline(hedy), post.text);
     await expect(incoming.locator(".ch-receipt")).toHaveCount(0);
-    await incoming.hover();
+    await incoming.locator("[data-message-content]").hover();
     await incoming.getByRole("button", { name: "More options" }).click();
     await incoming.getByRole("menuitem", { name: "Read by" }).click();
     const readers = hedy.getByRole("dialog", { name: "Read by" });
@@ -250,7 +250,7 @@ test("CHAT-014: quote in reply stays in the selected timeline and follows edits 
   await openConversation(grace, room.id);
   const source = timeline(grace).locator(`[id="message-${original.id}"]`);
   async function quote(row: Locator) {
-    await row.hover();
+    await row.locator("[data-message-content]").hover();
     await row.getByRole("button", { name: "More options" }).click();
     await row.getByRole("menuitem", { name: "Quote in reply" }).click();
   }
@@ -264,7 +264,7 @@ test("CHAT-014: quote in reply stays in the selected timeline and follows edits 
   await expect(thread(grace)).toHaveCount(0);
   await call(ada, "chat.message.edit", { conversation: room.id, message: original.id, text: "Updated agenda" });
   await expect(reply.getByRole("link", { name: /Updated agenda/ })).toBeVisible();
-  await source.hover();
+  await source.locator("[data-message-content]").hover();
   await source.getByRole("button", { name: "More options" }).click();
   await source.getByRole("menuitem", { name: "Reply in thread" }).click();
   const pane = thread(grace);
@@ -701,7 +701,7 @@ test("CAT-04: confirmed timeline and thread messages clear ambiguous send failur
     releaseResponse();
     await responded;
     await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
-    await root.hover();
+    await root.locator("[data-message-content]").hover();
     await root.getByRole("button", { name: "More options" }).click();
     await root.getByRole("menuitem", { name: "Reply in thread" }).click();
     await expect(message(thread(ada), rootText)).toBeVisible();
@@ -836,7 +836,7 @@ test("CAT-25: a message is edited and removed in the page, and the thread under 
   await openConversation(ada, room.id);
   await send(ada, "Frist draft");
   const mine = message(timeline(ada), "Frist draft");
-  await mine.hover();
+  await mine.locator("[data-message-content]").hover();
   await mine.getByRole("button", { name: "Edit" }).click();
   await ada.getByRole("textbox", { name: "Message", exact: true }).fill("*First* draft");
   await ada.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
@@ -845,7 +845,7 @@ test("CAT-25: a message is edited and removed in the page, and the thread under 
   await expect(edited.locator("strong")).toHaveText("First");
   const root = (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text === "*First* draft")!;
   await call(grace, "chat.message.send", { conversation: room.id, thread: root.id, text: "Under the draft" });
-  await edited.hover();
+  await edited.locator("[data-message-content]").hover();
   await edited.getByRole("button", { name: "More options" }).click();
   await edited.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(timeline(ada).getByText("Message removed")).toBeVisible();
@@ -1145,7 +1145,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   await openConversation(grace, room.id);
   await expect(message(timeline(grace), "Review soon").locator("em")).toHaveText("soon");
   const sent = message(timeline(ada), "Review soon");
-  await sent.hover();
+  await sent.locator("[data-message-content]").hover();
   await sent.getByRole("button", { name: "Edit", exact: true }).click();
   await box.press("ControlOrMeta+a");
   await box.press("Backspace");
@@ -1155,7 +1155,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   await box.press("Enter");
   const edited = message(timeline(grace), "Review today");
   await expect(edited.locator("strong")).toHaveText("today");
-  await edited.hover();
+  await edited.locator("[data-message-content]").hover();
   await edited.getByRole("button", { name: "More options" }).click();
   await edited.getByRole("menuitem", { name: "Reply in thread" }).click();
   const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
@@ -1223,12 +1223,12 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await box.fill("Queued ");
   await pick("Gra", "Grace Hopper");
   const mine = timeline(ada).locator(`article[data-message="${sent.id}"]`);
-  await mine.hover();
+  await mine.locator("[data-message-content]").hover();
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(box.locator("strong")).toHaveText(name);
   await box.press("Escape");
   await expect(box).toHaveValue("Queued " + name + " ");
-  await mine.hover();
+  await mine.locator("[data-message-content]").hover();
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(box.locator("strong")).toHaveText(name);
   const selectName = async (index: number) => box.locator(".ch-mention").nth(index).evaluate(element => {
@@ -1280,7 +1280,7 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await expect.poll(stored).toMatchObject({ text: name, mentions: expected });
   const mineId = (await stored())!.id;
   const mine = timeline(ada).locator(`article[data-message="${mineId}"]`);
-  await mine.hover();
+  await mine.locator("[data-message-content]").hover();
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
   await box.press("End");
   await box.press("y");
@@ -1461,7 +1461,7 @@ test("CAT-46: without a translator no message offers Translate message and Chat 
   try {
     await openConversation(grace, room.id);
     const item = grace.locator(`#message-${posted.id}`);
-    await item.hover();
+    await item.locator("[data-message-content]").hover();
     await expect(item.getByRole("toolbar", { name: "Message actions" })).toBeVisible();
     await item.getByRole("button", { name: "More options" }).click();
     await expect(item.getByRole("menuitem", { name: "Translate", exact: true })).toHaveCount(0);

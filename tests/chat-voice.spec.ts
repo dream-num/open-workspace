@@ -140,7 +140,7 @@ test("VAT-04 and VAT-09: dictation drafts a thread reply and turning it off leav
   await expect(dictate(main(grace))).toBeVisible();
   // Even an existing auto-send preference cannot post a dictated reply.
   await call(grace, "models.voice.set", { use: "chat.voice", ending: "send" });
-  await message(timeline(grace), "When do we ship?").hover();
+  await message(timeline(grace), "When do we ship?").locator("[data-message-content]").hover();
   await message(timeline(grace), "When do we ship?").getByRole("button", { name: "More options" }).click();
   await message(timeline(grace), "When do we ship?").getByRole("menuitem", { name: "Reply in thread" }).click();
   await expect(thread(grace)).toBeVisible();
@@ -383,7 +383,7 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
 
     // It is a message like any other: replied to in a thread, which its sender sees under it.
     const spoken = timeline(ada).getByRole("article", { name: /^Message from / }).filter({ has: ada.getByRole("group", { name: "Voice message" }) });
-    await spoken.hover();
+    await spoken.locator("[data-message-content]").hover();
     await spoken.getByRole("button", { name: "More options" }).click();
     await spoken.getByRole("menuitem", { name: "Reply in thread" }).click();
     await expect(thread(ada).getByRole("group", { name: "Voice message" })).toBeVisible();
@@ -394,7 +394,7 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await expect(timeline(grace).getByRole("article", { name: /^Message from / }).filter({ has: grace.getByRole("group", { name: "Voice message" }) }).getByRole("link", { name: /1 reply/ })).toBeVisible();
     // A voice message's words are not edited: its author is offered no Edit, and Delete is in More options.
     const own = timeline(grace).getByRole("article", { name: /^Message from / }).filter({ has: grace.getByRole("group", { name: "Voice message" }) });
-    await own.hover();
+    await own.locator("[data-message-content]").hover();
     await expect(own.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
     await own.getByRole("button", { name: "More options" }).click();
     await expect(own.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();

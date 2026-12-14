@@ -120,7 +120,7 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     await visit(ada, `#/chat/c/${room.id}`);
     const msgLocator = ada.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
     await expect(msgLocator).toBeVisible();
-    await msgLocator.hover();
+    await msgLocator.locator("[data-message-content]").hover();
     await msgLocator.getByRole("button", { name: "More options" }).click();
     await msgLocator.getByTestId("chat-use-as-evidence").click();
 

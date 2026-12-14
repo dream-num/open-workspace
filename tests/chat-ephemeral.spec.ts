@@ -184,7 +184,7 @@ test.describe("CL5 1:1 ephemeral plain-text conversations (CHAT-158 to CHAT-162)
     await composer.press("Enter");
     const adaM2 = message(timeline(ada), m2Text);
     await expect(adaM2).toBeVisible();
-    await adaM2.hover();
+    await adaM2.locator("[data-message-content]").hover();
     await adaM2.getByRole("button", { name: "More options", exact: true }).click();
     await adaM2.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await expect(adaM2).toHaveCount(0);

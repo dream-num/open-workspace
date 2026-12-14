@@ -10,6 +10,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .ch-motion [class] { transform-box: fill-box; transform-origin: center; animation-duration: 1.35s; animation-iteration-count: 2; }
   .ch-motion:hover [class], button:is(:hover, :focus-visible) .ch-motion [class] { animation-iteration-count: infinite; }
+  /* Hidden toolbars share the timeline. Only animate a shortcut when the person points at it. */
+  .ch-actions-pill > button:not(:hover, :focus-visible) .ch-motion [class] { animation: none; }
   .ch-motion .pulse { animation-name: ch-beat; }
   .ch-motion .bob { animation-name: ch-bob; transform-origin: center bottom; }
   .ch-motion .blink { animation-name: ch-blink; }

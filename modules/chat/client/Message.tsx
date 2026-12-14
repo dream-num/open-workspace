@@ -739,7 +739,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [sheetOpen]);
   const refreshClock = () => {
-    if (nextDeadline !== undefined) setNow(Date.now());
+    if (nextDeadline !== undefined && Date.now() > nextDeadline) setNow(Date.now());
   };
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
@@ -885,7 +885,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLElement>) {
-    if (removed) return;
+    if (removed || !(event.target as Element).closest("[data-message-content]")) return;
     if (event.pointerType === "mouse" && !(window.matchMedia?.("(max-width: 600px)").matches)) return;
     if ((event.target as HTMLElement | null)?.closest("button, a, input, textarea, [role='menu'], [role='dialog']")) return;
     clearLongPress();
@@ -910,7 +910,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const clickableSender = Boolean(senderCard);
   const files = message.files.filter(card => !app || message.agentAnswer || card.shared);
   const attachments = !removed && (files.length > 0 || (message.links?.length ?? 0) > 0) && (
-    <div className="ch-cards">
+    <div className="ch-cards" data-message-content={!hasBubble || undefined}>
       {files.map(card => (
         <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
       ))}
@@ -926,7 +926,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     </div>
   );
   const bubble = !removed && (
-    <div className={(() => {
+    <div data-message-content={hasBubble || message.unavailable || undefined} className={(() => {
       const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent);
       if (!app && !message.quote && !message.forwarded && isSingleEmoji(translation && !original ? translation.text : message.text)) return "ch-emoji-only";
       if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
@@ -949,11 +949,11 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   );
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
     tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: senderDisplayName, time })}
-    onMouseEnter={refreshClock} onFocus={refreshClock}
+    onFocus={refreshClock}
     onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={clearLongPress} onPointerCancel={clearLongPress}
     onContextMenu={(event) => {
       if (removed || !window.matchMedia?.("(max-width: 600px)").matches) return;
-      if ((event.target as HTMLElement | null)?.closest("a, input, textarea")) return;
+      if (!(event.target as Element).closest("[data-message-content]") || (event.target as Element).closest("a, input, textarea")) return;
       event.preventDefault();
       refreshClock();
       setSheetOpen(true);

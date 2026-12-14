@@ -237,6 +237,8 @@ export default {
   "chat.agents": "Agents",
   "chat.agentUnavailable": "Your agent is unavailable in this workspace.",
   "chat.directMessages": "Direct messages",
+  "chat.directMore": "Show more ({count})",
+  "chat.directLess": "Show less",
   "chat.discoverable": "Anyone in your organization can find and join",
   "chat.discoverableMeans": "Members find this space by browsing spaces.",
   "chat.discoverableNoGuests": "A space that allows guests can't be found by browsing.",

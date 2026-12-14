@@ -138,14 +138,19 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
 
       // Tabbing through the sender and message must still reach the toolbar without pointer help.
       await otherMsg.focus();
-      await grace.keyboard.press("Tab");
-      await expect(otherMsg.locator(".pc-trigger").first()).toBeFocused();
-      await expect(otherMsg.getByRole("toolbar")).toBeVisible();
-      const firstReaction = otherMsg.getByTestId("chat-quick-reaction").first();
-      for (let step = 0; step < 8 && !await firstReaction.evaluate(button => button.matches(":focus")); step++) {
+      // The avatar and name each open a card whose actions depend on the installed apps.
+      const senders = otherMsg.locator(".pc-trigger");
+      await expect(senders).toHaveCount(2);
+      for (const trigger of await senders.all()) {
         await grace.keyboard.press("Tab");
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect(otherMsg.getByRole("toolbar")).toBeVisible();
+        await grace.keyboard.press("Escape");
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
       }
-      await expect(firstReaction).toBeFocused();
+      await grace.keyboard.press("Tab");
+      await expect(otherMsg.getByTestId("chat-quick-reaction").first()).toBeFocused();
       await otherMsg.locator("[data-message-content]").hover();
       const graceToolbar = otherMsg.getByRole("toolbar", { name: "Message actions" });
       await expect(graceToolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();

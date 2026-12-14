@@ -383,7 +383,9 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
     },
   }, { lock: "outbox", joined: "none", joins: true });
   const outbox: OutboxRepository = { ...repository, commitOutcome: () => commitOutcome(database) };
-  if (database.pool && "projectedWrites" in database.pool && database.pool.projectedWrites) {
+  // The ordinary pg client can execute the projection and COMMIT separately on its pinned connection.
+  // A transport with its own terminal statement can still opt out.
+  if (!("projectedWrites" in database.pool) || database.pool.projectedWrites) {
     outbox.project = async (ticket, entries) => {
       const projection = projections.get(ticket);
       if (!projection || projection.database !== database) throw new Error("Invalid outbox projection.");

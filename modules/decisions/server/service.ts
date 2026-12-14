@@ -459,6 +459,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => true);
       if (!enabled) return out;
     }
+    if (options.memberships.reportIds) {
+      const reports = await options.memberships.reportIds(context.workspace, context.actor.id).catch(() => []);
+      return new Set(reports);
+    }
     if (options.memberships.memberProfiles) {
       const profiles = await options.memberships.memberProfiles(context.workspace).catch(() => undefined);
       if (profiles) {
@@ -494,7 +498,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => true);
       if (!enabled) return false;
     }
-    if (options.memberships.memberProfiles) {
+    if (options.memberships.reportIds || options.memberships.memberProfiles) {
       const subtree = await reportingSubtreeIdsOf(context);
       return subtree.has(ownerId);
     }
@@ -1465,12 +1469,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
     }
     const lookup = options.decisionRights?.()?.forListing?.(context);
-    const [sharedDecisionIds, teamReportIds] = await Promise.all([
+    // An owner's own results (and any direct participation) do not need a directory read.
+    // Resolve indirect access once per listing, only if a candidate actually needs it.
+    const loadIndirect = () => Promise.all([
       authorization && context.actor.kind !== "system"
         ? authorization.sharedWith(context, DECISION_RESOURCE).then((ids) => new Set(ids)).catch(() => new Set<string>())
         : Promise.resolve(new Set<string>()),
       reportingSubtreeIdsOf(context),
     ]);
+    let indirect: Awaited<ReturnType<typeof loadIndirect>> | undefined;
     const projects = new Map<string | null, DecisionProjectCounts>();
     let nextCursor: string | undefined;
     for (let rounds = 0; ; rounds++) {
@@ -1496,12 +1503,11 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           }
           return cachedRole;
         };
-        if (
-          !canReadDecision(context, d)
-          && !teamReportIds.has(d.ownerId)
-          && !sharedDecisionIds.has(d.id)
-          && (await checkRightsRole()) === null
-        ) continue;
+        if (!canReadDecision(context, d)) {
+          indirect ??= await loadIndirect();
+          const [sharedDecisionIds, teamReportIds] = indirect;
+          if (!teamReportIds.has(d.ownerId) && !sharedDecisionIds.has(d.id) && (await checkRightsRole()) === null) continue;
+        }
         if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
         if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
         let waitingForCaller = false;

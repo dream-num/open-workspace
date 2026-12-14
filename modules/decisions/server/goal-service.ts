@@ -350,7 +350,9 @@ export function createDecisionGoalsService(options: DecisionGoalsServiceOptions)
     if (!(await managerVisibilityOn(workspaceId))) return [];
     let profiles: Awaited<ReturnType<NonNullable<Memberships["memberProfiles"]>>>;
     try {
-      profiles = await memberships.memberProfiles(workspaceId);
+      const ids = await memberships.reportIds?.(workspaceId, managerUserId);
+      if (ids && !ids.length) return [];
+      profiles = await memberships.memberProfiles(workspaceId, ids);
     } catch {
       return [];
     }

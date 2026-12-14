@@ -40,6 +40,7 @@ function buildHarness(
   orgProfiles?: Map<string, { userId: string; name: string; email?: string; title?: string; managerId?: string | null }>,
   extra?: {
     isManagerVisibilityEnabled?: (workspace: string) => Promise<boolean>;
+    onProfiles?: () => void;
     capabilities?: { execute(cap: string, input: Record<string, unknown>, context?: ExecutionContext): Promise<unknown> };
     models?: { generate(req: unknown, context: ExecutionContext): Promise<{ text: string }> };
   },
@@ -95,6 +96,7 @@ function buildHarness(
           }));
         },
         async memberProfiles() {
+          extra?.onProfiles?.();
           return orgProfiles;
         },
       } as unknown as Parameters<typeof createDecisionGoalsService>[0]["memberships"])
@@ -224,6 +226,20 @@ function buildHarness(
 }
 
 describe("DecisionGoalsService + Advisor + Post-Decision Watch (ADR 0117)", () => {
+  it("lists the caller's own decisions without enumerating reports and still resolves indirect visibility", async () => {
+    let reads = 0;
+    const h = buildHarness(new Set(["ada"]), new Map([["ada", { userId: "ada", name: "Ada", managerId: "bob" }]]),
+      { onProfiles: () => { reads++; } });
+    const goal = await h.goalsService.createGoal(ctx("ada"), { title: "Review the operating plan" });
+    reads = 0;
+    const own = await h.decisionsService.listDecisions(ctx("ada"), { role: "owner" });
+    assert.ok(own.decisions.some(row => row.id === goal.primaryDecisionId));
+    assert.equal(reads, 0);
+    const reports = await h.decisionsService.listDecisions(ctx("bob"), { role: "all" });
+    assert.ok(reports.decisions.some(row => row.id === goal.primaryDecisionId));
+    assert.equal(reads, 1);
+  });
+
   it("enforces initiation policy, computes shared DecisionIdentity, detects consistency mismatches, triggers watches, and archives", async () => {
     const h = buildHarness(new Set(["ada"]));
 

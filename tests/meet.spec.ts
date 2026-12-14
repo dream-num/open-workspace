@@ -76,6 +76,63 @@ test("a call without a media service says so and keeps the microphone, the camer
   } finally { await closeAccounts(pages); }
 });
 
+test("RAT-33: a three-person call fills the available stage and keeps the controls centered", async ({ browser }, info) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [host, first, second] = pages;
+  try {
+    await host.setViewportSize({ width: 2560, height: 1350 });
+    const { meeting } = await call<{ meeting: { link: string } }>(host, "meet.meeting.create", { title: "Design review" });
+    const grid = host.locator(".mc-grid");
+    const tiles = grid.getByTestId("tile");
+    for (const page of [host, first, second]) {
+      await visit(page, meeting.link);
+      await page.getByRole("button", { name: "Join now" }).click();
+      await expect(page.getByRole("button", { name: "Leave call" })).toBeVisible();
+      await expect(tiles).toHaveCount(pages.indexOf(page) + 1);
+      if (page === first) {
+        await expect(grid.locator("[data-self]")).toHaveCSS("width", "234px");
+        await expect(grid.locator("[data-self]")).toHaveCSS("height", "132px");
+      }
+    }
+
+    async function layout() {
+      return grid.evaluate(stage => {
+        const area = stage.getBoundingClientRect();
+        const boxes = Array.from(stage.children, element => element.getBoundingClientRect());
+        const bar = document.querySelector(".mc-bar")!;
+        const controls = bar.querySelector(".mc-controls")!.getBoundingClientRect();
+        return {
+          rows: new Set(boxes.map(box => box.top)).size,
+          inside: boxes.every(box => box.left >= area.left - 1 && box.right <= area.right + 1
+            && box.top >= area.top - 1 && box.bottom <= area.bottom + 1),
+          coverage: boxes.reduce((sum, box) => sum + box.width * box.height, 0) / (area.width * area.height),
+          offset: Math.abs(controls.left + controls.width / 2 - innerWidth / 2),
+          overflow: bar.scrollWidth - bar.clientWidth,
+        };
+      });
+    }
+
+    await expect.poll(async () => (await layout()).rows).toBe(1);
+    await info.attach("three-person-call", { body: await host.screenshot(), contentType: "image/png" });
+    await host.setViewportSize({ width: 1360, height: 880 });
+    await host.getByRole("button", { name: "People", exact: true }).click();
+    await expect(host.getByRole("complementary", { name: "People" })).toBeVisible();
+    await expect.poll(async () => (await layout()).rows).toBe(2);
+    expect((await layout()).coverage).toBeGreaterThan(0.94);
+    await host.getByRole("button", { name: "People", exact: true }).click();
+
+    for (const [width, height] of [[2560, 1350], [1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+      await host.setViewportSize({ width, height });
+      await expect.poll(async () => (await layout()).inside).toBe(true);
+      const result = await layout();
+      expect(result.coverage).toBeGreaterThan(0.94);
+      expect(result.offset).toBeLessThan(1);
+      expect(result.overflow).toBeLessThanOrEqual(1);
+    }
+    await host.getByRole("button", { name: "End the call for everyone" }).click();
+  } finally { await closeAccounts(pages); }
+});
+
 test("a phone opens a device-free lobby, rotates and returns to the same call endpoint", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const host = pages[0];

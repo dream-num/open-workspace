@@ -1,7 +1,7 @@
 import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
@@ -15,7 +15,7 @@ import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { BlurOn, Sparkles, Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, Settings, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Assistant, BlurOn, BookOpen, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, Hand, Info, Lock, MessageSquare, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenRecord, ScreenShare, Settings, Shapes, ShieldCheck, Sparkles, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -60,6 +60,11 @@ interface Props {
   keptKey?: string;
 }
 
+const panelIcons = {
+  effects: Sparkles, assistant: Assistant, agenda: ClipboardList, sources: BookOpen,
+  people: Users, chat: MessageSquare, activities: Shapes, info: Info, host: ShieldCheck, recording: ScreenRecord,
+};
+
 export default function Room(props: Props) {
   const session = useSession();
   const t = useT();
@@ -86,7 +91,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"effects" | "people" | "chat" | "assistant" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
+  const [panel, setPanel] = useState<keyof typeof panelIcons>();
   const [presentDialog, setPresentDialog] = useState<boolean | string>(false);
   const showLecture = useCallback((title: string) => setPresentDialog(current => current || title), []);
   const [sourcesTick, setSourcesTick] = useState(0);
@@ -379,11 +384,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
   const self = people.find((person) => person.id === snapshot.you.participant);
-  const panels = [
-    ...(kind === "meeting" ? ["assistant", "agenda"] as const : []),
-    ...(host ? ["people", "chat", "sources", "activities", "info", "host"] as const : ["people", "chat", "sources", "activities", "info"] as const),
-    ...(recording.status ? ["recording"] as const : []),
-  ];
+  function panelButton(name: keyof typeof panelIcons) {
+    const Icon = panelIcons[name];
+    const label = t(`meet.panel.${name}`);
+    return <button type="button" title={label} aria-label={label} aria-pressed={panel === name}
+      onClick={() => setPanel(panel === name ? undefined : name)}><Icon size={22}/></button>;
+  }
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
   const assistant = appById("copilot");
@@ -483,7 +489,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
     const picture = <Avatar id={person.user.id} name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>;
     const selfFilter = mine ? videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment) : undefined;
-    return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
+    return <div key={person.id} className="mc-tile" data-self={mine || undefined} data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
       {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter} fallback={mine ? undefined : picture}/> : picture}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
       {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16} filled/></span>}
@@ -496,14 +502,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     {placed && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
     <div className={placed ? "mc" : "mc mc-away"}>
     <div className="mc-stage-pills">
+      <RecordingPill status={recording.status}/>
       {own.camera === "on" && panel !== "effects" && <BackgroundStatus effects={effects}/>}
-      <button type="button" className="mefx-open" title={t("meet.panel.effects")} aria-label={t("meet.panel.effects")}
-        aria-expanded={panel === "effects"} onClick={() => setPanel(panel === "effects" ? undefined : "effects")}><Sparkles size={21}/></button>
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
     </div>
-    <RecordingPill status={recording.status}/>
     <PendingHostConfirmations agent={hosting.agent} refresh={refreshAll}/>
     <AgentHostActBanner activity={hosting.agent?.activity} me={account?.principal?.user.id}/>
     {listeningChange && <p className="mc-banner mc-listening-change" role="status">{listeningChange}</p>}
@@ -540,7 +544,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         <span className="mc-name">{t("meet.call.screenOf", { name: screen.name })}</span>
       </div>)}
       <div className="mc-strip">{tiles}</div>
-    </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
+    </div> : <div className="mc-grid" data-count={tiles.length}
+      style={{ "--mc-columns": Math.max(1, Math.ceil(Math.sqrt(tiles.length))) } as CSSProperties}>{tiles}</div>}
     {panel === "effects" && <BackgroundPanel effects={effects} prefs={mediaPrefs.prefs} onChange={patch => void mediaPrefs.update(patch)}
       track={own.suspended.includes("camera") ? undefined : own.tracks.camera} mirror={own.facing !== "environment"} onClose={() => setPanel(undefined)}/>}
     {panel && panel !== "effects" && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
@@ -583,7 +588,13 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       onOpenTranslation={() => setTranslationOpen(true)}
     />}
     <footer className="mc-bar">
-      {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
+      <div className="mc-bar-start">
+        {!phone && <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
+        {panelButton("effects")}
+        {kind === "meeting" && panelButton("assistant")}
+        {kind === "meeting" && panelButton("agenda")}
+        {panelButton("sources")}
+      </div>
       <div className="mc-controls">
         {control("microphone")}
         {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
@@ -611,7 +622,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
-      <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
+      <nav className="mc-bar-end">
+        {panelButton("info")}
+        {panelButton("people")}
+        {panelButton("chat")}
+        {panelButton("activities")}
+        {host && panelButton("host")}
+        {recording.status && panelButton("recording")}
+      </nav>
     </footer>
     {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}
       audio={<>

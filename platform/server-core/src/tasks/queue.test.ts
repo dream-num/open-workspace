@@ -52,6 +52,32 @@ test("database pressure reduces only shared queue leases and recovers on the nex
   assert.equal(ran.length, 8);
 });
 
+test("embedded event and index queues share one foreground reserve and both make progress", async () => {
+  const pool = { max: 8, open: 8, idle: 8, waiting: 0 };
+  const tasks = createTasks({ repository: memoryTasks(), databasePool: () => pool });
+  const running: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  for (const name of ["events-test", "index-test"]) {
+    tasks.defineQueue(queue({ name, concurrency: 4, sharesDatabase: true }));
+    tasks.define(kind(async () => { running.push(name); await gate.promise; }, { kind: "test." + name, queue: name }));
+    for (let i = 0; i < 4; i++) await tasks.enqueue("test." + name, {}, ada);
+  }
+  try {
+    await tasks.tick();
+    assert.equal(running.length, 4);
+    assert.equal(new Set(running).size, 2);
+    pool.waiting = 1;
+    await tasks.tick();
+    assert.equal(running.length, 4);
+  } finally {
+    gate.resolve();
+    await tasks.idle();
+  }
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(running.length, 6);
+});
+
 test("a burst fills the free slots, then yields to interactive work before taking another batch", async () => {
   const { tasks, ended } = setup({ concurrency: 2 });
   tasks.define(kind(async () => {}));

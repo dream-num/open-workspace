@@ -159,7 +159,7 @@ interface TaskDelivery {
 export interface Tasks {
   enqueueDeliveries?(kind: string, deliveries: readonly TaskDelivery[]): Promise<void>;
   /** Admit an internal page, counting failed batch replays against the same quota. */
-  enqueuePage?(kind: string, entries: readonly { input: unknown; key: string }[], caller: ExecutionContext, priority: "interactive" | "batch"): Promise<void>;
+  enqueuePage?(kind: string, entries: readonly { input: unknown; key: string; trace?: Pick<ExecutionContext, "requestId" | "correlationId"> }[], caller: ExecutionContext, priority: "interactive" | "batch"): Promise<void>;
   registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
@@ -476,10 +476,16 @@ export function createTasks(options: TaskOptions): Tasks {
       let free = queue.concurrency - active;
       const pool = queue.sharesDatabase && options.databasePool?.();
       if (pool) {
-        // Keep half of the spare connections available to foreground requests. Count running work
-        // against the local limit, but always let one lease progress even under sustained load.
+        // Event delivery and indexing borrow from the same foreground pool. Count their
+        // outstanding leases together and reserve one turn for each other ready queue.
+        // Under sustained pressure allow one per queue so a dependency cannot starve.
         const spare = pool.waiting ? 0 : pool.max - pool.open + pool.idle;
-        free = Math.min(free, Math.max(1, Math.floor(spare / 2)) - active);
+        let budget = Math.floor(spare / 2);
+        for (const other of queues.values()) {
+          if (!other.sharesDatabase || other === queue) continue;
+          budget -= Math.max(runningHere.get(other.name) ?? 0, candidates.has(other.name) ? 1 : 0);
+        }
+        free = Math.min(free, Math.max(1, budget) - active);
       }
       if (queue.perMinute) {
         const recent = (started.get(queue.name) ?? []).filter((at) => at > now() - 60_000);
@@ -675,12 +681,14 @@ export function createTasks(options: TaskOptions): Tasks {
           throw new WorkspaceError("forbidden", "Only internal work can schedule a page of tasks.");
         }
         const records: TaskRecord[] = [];
-        for (const { input, key } of entries) {
+        for (const { input, key, trace } of entries) {
           if (!key) throw new Error("Every task in a page needs a replay key.");
-          const { record } = await prepare(kindId, input, caller, { idempotencyKey: key, priority }, records[0]?.localization);
+          const context = trace ? { ...caller, requestId: trace.requestId, correlationId: trace.correlationId } : caller;
+          const { record } = await prepare(kindId, input, context, { idempotencyKey: key, priority }, records[0]?.localization);
           records.push(record);
         }
-        if (priority === "interactive" && records.length === 1) {
+        // A traced outbox handoff must join its own transaction even when only one row remains.
+        if (priority === "interactive" && records.length === 1 && !entries[0].trace) {
           await admit(JSON.stringify([caller.workspace, kindId]), records[0]);
           return;
         }

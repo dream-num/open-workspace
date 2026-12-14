@@ -1,4 +1,5 @@
-import type { Events } from "./events/bus.ts";
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import { DISPATCH_PAGE, type Events } from "./events/bus.ts";
 import type { IdempotencyRepository } from "./idempotency.ts";
 import type { Tasks } from "./tasks/queue.ts";
 
@@ -46,7 +47,15 @@ export function startWorker(options: {
     polling = true;
     running = running.then(async () => {
       if (stopped) return;
-      if (await events.dispatch()) await tasks.tick();
+      // Catch up only while pages are full. Yield to foreground I/O and leave a bounded
+      // turn even if producers never stop. Explicit rounds still dispatch one page.
+      for (let page = 0; page < 4 && !stopped; page++) {
+        const count = await events.dispatch();
+        if (!count || stopped) break;
+        await tasks.tick();
+        if (count < DISPATCH_PAGE) break;
+        await yieldTurn();
+      }
       if (now() - swept > 3_600_000) {
         swept = now();
         await options.idempotency?.sweep(now());

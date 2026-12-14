@@ -47,6 +47,8 @@ export interface IndexedSource extends PassageSource {
   events: readonly string[];
   /** Supported containers and their containing places. Checks only identifiers, never opening their content. */
   indexingPlace?: { type: string; ancestors(place: ResourceRef): Promise<ResourceRef[] | undefined> };
+  /** Only when the event alone identifies one original to re-read. No lookups or side effects. */
+  directOriginal?(event: EventEnvelope): ResourceRef | undefined;
   /** A container change can affect descendants, and a bulk deletion can affect several resources. */
   affected(event: EventEnvelope): Promise<ResourceRef[]>;
   /** A parent can disappear along with children whose IDs the product can no longer enumerate. */

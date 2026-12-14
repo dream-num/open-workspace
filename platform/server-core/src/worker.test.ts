@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
-import { createEvents } from "./events/bus.ts";
+import { createEvents, DISPATCH_PAGE } from "./events/bus.ts";
 import { memoryOutbox } from "./events/repository.ts";
 import { memoryTasks } from "./tasks/memory.ts";
 import { createTasks } from "./tasks/queue.ts";
@@ -36,6 +36,24 @@ test("W14: a slow outbox poll does not accumulate overdue rounds and recovers af
     assert.equal(calls, 2);
     await worker.round();
     assert.equal(calls, 3);
+  } finally {
+    await worker.stop();
+  }
+});
+
+test("W14: full outbox pages catch up in bounded turns and a partial page ends the pass", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const tasks = createTasks({ repository: memoryTasks() });
+  const events = createEvents({ tasks, outbox: memoryOutbox() });
+  let calls = 0;
+  const worker = startWorker({ tasks, intervalMs: 100,
+    events: { ...events, async dispatch() { return ++calls === 6 ? 1 : DISPATCH_PAGE; } } });
+  try {
+    for (const expected of [4, 6]) {
+      t.mock.timers.tick(100);
+      for (let i = 0; i < 8; i++) await flush();
+      assert.equal(calls, expected);
+    }
   } finally {
     await worker.stop();
   }

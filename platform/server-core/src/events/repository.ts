@@ -17,6 +17,9 @@ export interface OutboxRepository {
   undispatched(limit: number): Promise<EventEnvelope[]>;
   /** Count of undispatched events and the creation timestamp (ms) of the oldest one, for monitoring lag. */
   stats(): Promise<{ undispatched: number; oldestUndispatchedAt?: number }>;
+  /** In the outbox transaction, take only rows a competing dispatcher has not already handed on.
+   * The mark and all resulting tasks roll back together. */
+  claim?(ids: string[], at: number): Promise<Set<string>>;
   /** Marks events as handed on. */
   dispatched(ids: string[], at: number): Promise<void>;
   get(id: string): Promise<EventEnvelope | undefined>;

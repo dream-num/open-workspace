@@ -43,11 +43,17 @@ test("dispatch reuses candidates only for one subscriber, workspace, type and pa
     type: `notes.note.${action}`, version: 1, description: "A note changed.", data: { type: "object" },
   })));
   const selections: string[] = [];
+  const queries: string[][] = [];
+  const candidates = async (workspace: string, types: readonly string[]) => {
+    queries.push([workspace, ...types]);
+    return new Set(types);
+  };
   const handed: string[] = [];
   let enabled = true;
   for (const name of ["first", "second"]) events.subscribe({
     name, types: ["notes.*"],
-    async select(workspace, type, page) {
+    async select(workspace, type, page, selection) {
+      assert.ok((await selection!.read(candidates)).has(type));
       assert.ok(page.every(event => event.workspace === workspace && event.type === type));
       assert.equal(page.length, enabled && workspace === "acme" && type === "notes.note.added" ? 2 : 1);
       selections.push(`${name}:${workspace}:${type}`);
@@ -68,6 +74,9 @@ test("dispatch reuses candidates only for one subscriber, workspace, type and pa
   await publish("acme", "added");
   await events.dispatch();
   assert.equal(selections.length, 8);
+  assert.deepEqual(queries, [
+    ["acme", "notes.note.added", "notes.note.removed"], ["globex", "notes.note.added"], ["acme", "notes.note.added"],
+  ]);
   await tasks.tick();
   await tasks.idle();
   assert.deepEqual(handed, [visible.id]);

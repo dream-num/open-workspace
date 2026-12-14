@@ -77,6 +77,12 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 In OWS desktop Chrome at 1440 × 900, **In-call messages** measured 360 × 772 px. Its **Open workspace Chat** link has a 40 px target beneath the call-only notice. Choosing a shared space and addressing its organization agent happens in the new Chat tab. The meeting and its draft stay open.
 
+### Camera backgrounds (RTC-010, RAT-33)
+
+The supplied Google Meet screenshots at 2× scale show a 360 px dark panel, a 64 px header, a 334 × 188 preview with a 16 px radius, a 60 px tab row and 16 px rounded sections on #333537. The 68 px square controls have 8 px gaps. OWS keeps those dimensions for blur, reset, upload and color controls. The twelve photo thumbnails use two columns of 16:9 tiles so the preview shows the actual widescreen composition. The three collections are Cozy home, Professional and Scenery. The photos and their source records are in [Licenses](../licenses.md).
+
+The camera menu offers one-click blur and the effects panel. A live status beside the preview distinguishes fetching files, preparing a cached model and starting the effect. It remains visible until the first processed frame. The indicator respects reduced motion. Settings uses the existing 800 × 650 dialog, a 248 px navigation column and 48 px rows. Audio reuses the device and microphone controls. Video has a 100 × 56 preview and a shortcut to the panel. Appearance changes only the local preview. The background itself is composited before encoding and sent to everyone. The lobby reserves room for the panel on wide displays.
+
 ### Gemini in the call
 
 | Part | Google Meet |
@@ -183,7 +189,7 @@ Not compared yet: the dock beside Google Chat's and Google Meet's small call sur
 
 ## Picture-in-picture (MC2)
 
-Google Meet's picture-in-picture, in Chrome on a computer ([Google Meet Help](https://support.google.com/meet/answer/13665919), [decision 0098](../decisions/0098-picture-in-picture-in-the-browser.md)): More options in the call's bar, a 48px round button like the bar's others before Leave, opens a menu with **Open picture-in-picture** and **Settings**. Settings is Google Meet's dialog (the row "Settings" above) with its General tab only, since the devices are chosen from the bar's own menus and captions from their button; there **Automatic picture-in-picture** offers, as radio buttons, the four choices Google Meet's settings offer: Never, Only for switching tabs, Only for sharing a window or screen, Always (chosen until the person chooses). The values below were read in Chrome on 2026-12-11 ([`meet-floating.spec.ts`](../../tests/meet-floating.spec.ts) attaches the window's picture).
+Google Meet's picture-in-picture, in Chrome on a computer ([Google Meet Help](https://support.google.com/meet/answer/13665919), [decision 0098](../decisions/0098-picture-in-picture-in-the-browser.md)): More options in the call's bar, a 48px round button like the bar's others before Leave, opens a menu with **Open picture-in-picture** and **Settings**. Settings is Google Meet's dialog (the row "Settings" above) with Audio, Video and General. General opens first and **Automatic picture-in-picture** offers, as radio buttons, the four choices Google Meet's settings offer: Never, Only for switching tabs, Only for sharing a window or screen, Always (chosen until the person chooses). The values below were read in Chrome on 2026-12-11 ([`meet-floating.spec.ts`](../../tests/meet-floating.spec.ts) attaches the window's picture).
 
 | Part | As built |
 | --- | --- |

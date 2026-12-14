@@ -58,6 +58,8 @@ export interface LocalMediaState {
 export interface LocalMediaOptions {
   /** Asks the browser for a device or a screen. Called only from the person's own act. */
   capture(source: LocalSource, choice: LocalChoice): Promise<Captured>;
+  /** Derive a track for the sender. The physical camera remains the owner of mute and ended events. */
+  processCamera?(input: MediaStreamTrack): { track: MediaStreamTrack; stop(): void } | undefined;
   /**
    * Whether the call's rules let this person publish a source now, where the page knows them (`rtc.call.get`). A
    * device is not opened only to have the server refuse it. Unknown: what the session was told when it opened.
@@ -75,6 +77,7 @@ export interface LocalMedia {
   toggle(source: "microphone" | "camera"): Promise<void>;
   /** Swap processing on the current microphone without replacing or unmuting its producer. */
   replaceMicrophone: ReplaceMicrophone;
+  refreshCamera(): Promise<void>;
   /** Starts or stops sharing a screen. */
   share(): Promise<void>;
   /** Turns a phone's camera to face the other way, in the same producer. */
@@ -100,6 +103,16 @@ function problemOf(source: LocalSource, error: unknown): LocalProblem {
 export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
   const listeners = new Set<() => void>();
   const tracks = new Map<TrackSource, MediaStreamTrack>();
+  let effect: ReturnType<NonNullable<LocalMediaOptions["processCamera"]>>;
+  function stopEffect() {
+    effect?.stop();
+    effect = undefined;
+  }
+  function output(source: LocalSource, track: MediaStreamTrack) {
+    if (source !== "camera") return track;
+    effect = options.processCamera?.(track);
+    return effect?.track ?? track;
+  }
   const unwatch = new Map<MediaStreamTrack, () => void>();
   const busy = new Set<LocalSource>();
   const suspended = new Set<"microphone" | "camera">();
@@ -116,6 +129,7 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
 
   /** Stops capturing what a control stands for. */
   function release(source: LocalSource) {
+    if (source === "camera") stopEffect();
     for (const key of sourcesOf(source)) {
       const track = tracks.get(key);
       if (!track) continue;
@@ -179,9 +193,10 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
       return;
     }
     for (const [key, track] of mine) { tracks.set(key, track); watch(key, track); }
-    changed();
     try {
-      await using.publish(source, tracks.get(source)!);
+      const sent = output(source, tracks.get(source)!);
+      changed();
+      await using.publish(source, sent);
     } catch (error) {
       if (session === using) release(source);
       throw error;
@@ -209,6 +224,7 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
     if (!before) return;
     unwatch.get(before)?.();
     unwatch.delete(before);
+    if (source === "camera") stopEffect();
     before.stop();
     const merged: LocalChoice = { ...choice, ...change };
     for (const key of Object.keys(merged) as (keyof LocalChoice)[]) if (merged[key] === undefined) delete merged[key];
@@ -228,8 +244,11 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
     tracks.set(source, next);
     suspended.delete(source);
     watch(source, next);
-    changed();
-    try { await using.replace(source, next); } catch (error) {
+    try {
+      const sent = output(source, next);
+      changed();
+      await using.replace(source, sent);
+    } catch (error) {
       release(source);
       await using.unpublish(source).catch(() => undefined);
       throw error;
@@ -283,7 +302,7 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
         camera: tracks.has("camera") ? "on" : "off",
         screen: tracks.has("screen") ? "on" : "off",
         busy: [...busy], suspended: [...suspended],
-        tracks: { ...(tracks.has("microphone") ? { microphone: tracks.get("microphone") } : {}), ...(tracks.has("camera") ? { camera: tracks.get("camera") } : {}), ...(tracks.has("screen") ? { screen: tracks.get("screen") } : {}) },
+        tracks: { ...(tracks.has("microphone") ? { microphone: tracks.get("microphone") } : {}), ...(tracks.has("camera") ? { camera: effect?.track ?? tracks.get("camera") } : {}), ...(tracks.has("screen") ? { screen: tracks.get("screen") } : {}) },
         ...(choice.facing ? { facing: choice.facing } : {}),
         chosen: { ...(choice.microphone ? { microphone: choice.microphone } : {}), ...(choice.camera ? { camera: choice.camera } : {}), ...(choice.speaker ? { speaker: choice.speaker } : {}) },
         ...(problem ? { problem } : {}),
@@ -316,6 +335,22 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
       muted = !muted;
       changed();
       try { await settle(source, using); } catch (error) { if (tracks.has(source)) muted = true; throw error; }
+    }),
+    refreshCamera: () => act("camera", async using => {
+      const input = tracks.get("camera");
+      if (!input) return;
+      // Block the original sender until the protected track takes over, including on replacement failure.
+      input.enabled = false;
+      stopEffect();
+      try {
+        const next = output("camera", input);
+        changed();
+        await using.replace("camera", next);
+        if (tracks.get("camera") === input) input.enabled = true;
+      } catch (error) {
+        if (tracks.get("camera") === input) await turnOff("camera", using);
+        throw error;
+      }
     }),
     async replaceMicrophone(before, open) {
       let installed: MediaStreamTrack | undefined;

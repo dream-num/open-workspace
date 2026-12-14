@@ -1,5 +1,17 @@
 # Meet media capacity
 
+## Camera backgrounds on loopback
+
+Use the workspace dependencies, the installed optional media service (including its mediasoup worker), Chrome and a production build with Meet enabled. Run from the repository root in a local test checkout with no external service settings. The [configuration](meet-backgrounds.config.ts) starts a local test directory, workspace, preview and one SFU. Ports 3011, 3012, 4383 and 39373 must be available. It uses a separate test workspace and generates temporary media credentials. Run one profile at a time.
+
+```sh
+pnpm build
+WORKSPACE_TEST_EXPECT_MEDIA=ready MEET_BACKGROUND_SECONDS=20 pnpm exec playwright test --config=tests/perf/meet-backgrounds.config.ts -g 'camera backgrounds'
+WORKSPACE_TEST_EXPECT_MEDIA=ready MEET_BACKGROUND_SECONDS=20 MEET_BACKGROUND_CORES=4 pnpm exec playwright test --config=tests/perf/meet-backgrounds.config.ts -g 'camera backgrounds'
+```
+
+Each run uses two Chrome contexts with a synthetic camera and microphone. The receiver samples slight blur, stronger blur, a custom solid image, a built-in living room photo and the unprocessed baseline, for the requested seconds **per mode**. Without a duration only the assertions run. Each JSON line gives the final dimensions, presented frames per second from playback counters, dropped frames and callback gaps longer than 350 ms. A gap is a rendering observation, not a WebRTC freeze counter. The core override changes the processor's starting tier by changing the reported core count. It does not isolate cores or emulate a slower CPU. This measures the local media path, not human segmentation accuracy or multi-party capacity.
+
 See [cluster and publisher drills](meet-cluster.md) for the two-API, two-SFU failover test, the device lease load test and the comparison with open-source benchmarks.
 
 See [large-room drills](#large-room-drills) for 2,000-person server measurements. Browser media has **partial** 500-person coverage. The [original loopback test](https://github.com/dream-num/open-workspace/actions/runs/46205413458) reached 499/499 receivers. The [integrated repeat](https://github.com/dream-num/open-workspace/actions/runs/46214735153) reached 253/499 on the same class of machine. A separate [private-network rehearsal](https://github.com/dream-num/open-workspace/actions/runs/46215582980/job/141198814528) verified the receiver wiring at 7/7. A [two-host private LAN run](https://github.com/dream-num/open-workspace/actions/runs/46227157659) subsequently delivered the same live source to all 499 listeners. The measurement covers one audio publisher on the specified hardware.

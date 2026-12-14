@@ -453,3 +453,199 @@ test("a slow main camera yields secondary tiles while speech and presentation ke
     expect(await captures(viewer)).toEqual([]);
   } finally { await closeAccounts(pages); }
 });
+
+test("camera backgrounds reach the other participant and reuse one capture (RTC-010, RAT-33)", async ({ browser }) => {
+  const seconds = Number(process.env.MEET_BACKGROUND_SECONDS ?? 0);
+  test.setTimeout(180_000 + seconds * 5000);
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [host, member] = pages;
+  try {
+    const cores = Number(process.env.MEET_BACKGROUND_CORES ?? 0);
+    if (cores) {
+      const cdp = await host.context().newCDPSession(host);
+      await cdp.send("Emulation.setHardwareConcurrencyOverride", { hardwareConcurrency: cores });
+    }
+    await watchCapture(host, PAGE);
+    const assets: string[] = [];
+    const photos: string[] = [];
+    host.context().on("request", request => {
+      if (/\.(tflite|wasm)$/.test(request.url())) assets.push(request.url());
+      if (/\/meet-[a-z]+-.*\.webp$/.test(request.url())) photos.push(request.url());
+    });
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    await visit(host, `#/meet/${meeting.code}`);
+    const panel = host.getByRole("complementary", { name: "Backgrounds and effects" });
+    const show = host.getByRole("button", { name: "Backgrounds and effects", exact: true });
+    const option = (name: string) => panel.getByRole("button", { name, exact: true });
+    const ready = () => expect(panel).toHaveAttribute("data-effect-status", cores && cores <= 4 ? /reduced/ : /ready|reduced/, { timeout: 25_000 });
+    await expect(show).toBeVisible();
+    expect(photos).toEqual([]);
+    await show.click();
+    const thumbnails = panel.locator(".mefx-photos img");
+    await expect(thumbnails).toHaveCount(12);
+    await expect.poll(() => thumbnails.first().evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([256, 144]);
+    expect(photos.every(url => url.includes("-thumb-"))).toBe(true);
+    await option("Slightly blur background").click();
+    expect(await captures(host)).toEqual([]);
+    expect(assets).toEqual([]);
+    await option("Close").click();
+    await host.getByRole("button", { name: "Turn on camera" }).click();
+    await show.click();
+    await ready();
+    await plays(panel.locator("video"));
+    await test.info().attach("backgrounds-lobby.png", { body: await host.screenshot(), contentType: "image/png" });
+    expect(assets.filter(url => url.endsWith(".tflite"))).toHaveLength(1);
+    expect(assets.filter(url => url.endsWith(".wasm"))).toHaveLength(1);
+    expect(assets.every(url => url.startsWith(PAGE))).toBe(true);
+    await option("Close").click();
+    await host.getByRole("button", { name: "Turn on microphone" }).click();
+    await host.getByRole("button", { name: "Join now" }).click();
+    await expect(tile(host, "Hedy Lamarr")).toBeVisible();
+    await live(host);
+    await control(host, "More options").click();
+    await host.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = host.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Audio", exact: true }).click();
+    await expect(settings.getByRole("combobox", { name: "Microphone" })).toBeEnabled();
+    await settings.getByRole("button", { name: "Video", exact: true }).click();
+    await plays(settings.locator("video"));
+    await settings.getByRole("button", { name: "Backgrounds and effects" }).click();
+    await ready();
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    await live(member);
+    const incoming = tile(member, "Hedy Lamarr").locator("video");
+    await plays(incoming);
+    async function sample(mode: string) {
+      if (!seconds) return;
+      const stats = await incoming.evaluate(async (video: HTMLVideoElement, duration) => {
+        const start = performance.now();
+        const before = video.getVideoPlaybackQuality();
+        let last = start, maxGap = 0, gaps = 0;
+        function tick(now: number) {
+          maxGap = Math.max(maxGap, now - last);
+          if (now - last > 350) gaps++;
+          last = now;
+          callback = video.requestVideoFrameCallback(tick);
+        }
+        let callback = video.requestVideoFrameCallback(tick);
+        await new Promise(resolve => setTimeout(resolve, duration * 1000));
+        video.cancelVideoFrameCallback(callback);
+        const end = performance.now();
+        const after = video.getVideoPlaybackQuality();
+        const dropped = after.droppedVideoFrames - before.droppedVideoFrames;
+        const frames = after.totalVideoFrames - before.totalVideoFrames - dropped;
+        return { width: video.videoWidth, height: video.videoHeight, fps: +(1000 * frames / (end - start)).toFixed(2),
+          dropped, gaps: gaps + Number(end - last > 350), maxGapMs: Math.round(Math.max(maxGap, end - last)) };
+      }, seconds);
+      console.log(JSON.stringify({ mode, seconds, cores, ...stats }));
+      expect(stats.fps).toBeGreaterThan(0);
+    }
+    await sample("soft");
+    await option("Blur background").click();
+    await plays(incoming);
+    await sample("blur");
+    const upload = panel.locator("input[type=file]");
+    await upload.setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("broken") });
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(option("Blur background")).toHaveAttribute("aria-pressed", "true");
+    const png = await host.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      const brush = canvas.getContext("2d")!;
+      brush.fillStyle = "#ff00ff";
+      brush.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL().split(",")[1];
+    });
+    await upload.setInputFiles({ name: "pink.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await expect(option("My background")).toHaveAttribute("aria-pressed", "true");
+    // The synthetic camera has no person. A magenta corner must cross the actual SFU.
+    const pink = () => incoming.evaluate((video: HTMLVideoElement) => {
+      const brush = document.createElement("canvas").getContext("2d")!;
+      brush.drawImage(video, 0, 0, 100, 100);
+      const [red, green, blue] = brush.getImageData(5, 5, 1, 1).data;
+      return red > 185 && green < 60 && blue > 185;
+    });
+    await expect.poll(pink).toBe(true);
+    await test.info().attach("backgrounds-call.png", { body: await host.screenshot(), contentType: "image/png" });
+    await sample("custom");
+    const camera = (await made(host)).filter(item => item.source === "camera");
+    expect(camera).toHaveLength(1);
+    const photo = host.waitForResponse(response => /\/meet-lounge-(?!thumb-).*\.webp$/.test(response.url()));
+    await option("Living room").click();
+    expect((await photo).ok()).toBe(true);
+    await expect(option("Living room")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(pink).toBe(false);
+    expect(photos.filter(url => !url.includes("-thumb-"))).toHaveLength(1);
+    const path = test.info().outputPath("backgrounds-places.png");
+    await host.screenshot({ path });
+    await test.info().attach("backgrounds-places.png", { path, contentType: "image/png" });
+    await sample("lounge");
+    await hears(member);
+    await option("My background").click();
+    await expect.poll(pink).toBe(true);
+    await option("No background effect").click();
+    await expect.poll(pink).toBe(false);
+    await plays(incoming);
+    await sample("off");
+    await option("My background").click();
+    await ready();
+    await expect.poll(pink).toBe(true);
+    expect(assets).toHaveLength(2);
+    expect((await made(host)).filter(item => item.source === "camera")).toEqual(camera);
+    expect(await open(host)).toEqual(["audio ended", "audio live", "video ended", "video live"]);
+    await option("Close").click();
+    await control(host, "Turn off camera").click();
+    await expect.poll(() => open(host)).toEqual(["audio ended", "audio live", "video ended", "video ended"]);
+    await hears(member);
+  } finally { await closeAccounts(pages); }
+});
+
+test("camera backgrounds hide video if the model cannot load and recover on retry", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [host] = pages;
+  try {
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    const download = Promise.withResolvers<void>();
+    await host.context().route("**/*.tflite", async route => {
+      await download.promise;
+      await route.abort();
+    }, { times: 1 });
+    await visit(host, `#/meet/${meeting.code}`);
+    await host.getByRole("button", { name: "Blur background", exact: true }).click();
+    await host.getByRole("button", { name: "Turn on camera" }).click();
+    try {
+      await expect(host.getByRole("status").filter({ hasText: "Loading background files" })).toBeVisible();
+    } finally { download.resolve(); }
+    const retry = host.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeVisible({ timeout: 35_000 });
+    const preview = host.locator("video.mg-self");
+    await expect.poll(() => preview.evaluate((video: HTMLVideoElement) => {
+      if (!video.videoWidth) return false;
+      const brush = document.createElement("canvas").getContext("2d")!;
+      brush.drawImage(video, 0, 0, 4, 4);
+      return brush.getImageData(0, 0, 4, 4).data.every((value, index) => index % 4 === 3 || value < 55);
+    })).toBe(true);
+    await retry.click();
+    await host.getByRole("button", { name: "Backgrounds and effects", exact: true }).click();
+    const panel = host.getByRole("complementary", { name: "Backgrounds and effects" });
+    const ready = () => expect(panel).toHaveAttribute("data-effect-status", /ready|reduced/, { timeout: 25_000 });
+    await ready();
+    await plays(preview);
+
+    // Hold the loader while the worker starts from cached weights and runtime, without relying on machine speed.
+    await panel.getByRole("button", { name: "No background effect" }).click();
+    const initialize = Promise.withResolvers<void>();
+    await host.context().route("**/vision_wasm_module_internal*.js", async route => {
+      await initialize.promise;
+      await route.continue();
+    }, { times: 1 });
+    await panel.getByRole("button", { name: "Blur background", exact: true }).click();
+    try {
+      await expect(panel.getByRole("status")).toHaveText("Preparing effects from the local cache…");
+    } finally { initialize.resolve(); }
+    await ready();
+    await expect(panel.locator("[data-preparing=true]")).toHaveCount(0);
+    await plays(preview);
+  } finally { await closeAccounts(pages); }
+});

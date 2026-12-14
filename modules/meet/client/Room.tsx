@@ -14,7 +14,7 @@ import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, Settings, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { BlurOn, Sparkles, Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, Settings, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -27,6 +27,8 @@ import { CALL_SLOT, keptCall } from "./call/kept";
 import { MiniCall } from "./MiniCall";
 import { FloatingCall, type FloatingTile } from "./FloatingCall";
 import { floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
+import { BackgroundPanel, BackgroundPreview, BackgroundStatus, useEffects } from "./Backgrounds";
+import { createBackgrounds, type Backgrounds } from "./call/background";
 import { MeetSettings } from "./MeetSettings";
 import { createNoisePreference, type NoisePreference, type OpenMicrophone } from "./call/noise";
 import { useMediaPreferences, videoFilterOf, type MediaPreferencesState } from "./call/enhancement";
@@ -83,7 +85,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
-  const [panel, setPanel] = useState<"people" | "chat" | "assistant" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
+  const [panel, setPanel] = useState<"effects" | "people" | "chat" | "assistant" | "agenda" | "sources" | "activities" | "info" | "host" | "recording">();
   const [presentDialog, setPresentDialog] = useState(false);
   const [sourcesTick, setSourcesTick] = useState(0);
   const [translationOpen, setTranslationOpen] = useState(false);
@@ -277,11 +279,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   // The call's rules as the call itself answers them, which every change of the call brings up to date.
   const rules = useRef<CallAction[] | undefined>(undefined);
   rules.current = snapshot?.you.actions;
+  const [backgrounds] = useState(createBackgrounds);
   const [local] = useState(() => createLocalMedia({
+    processCamera: backgrounds.process,
     capture: (source, choice) => captureSource(source, choice, onPhone.current, noise.state().preferred),
     allowed: (source) => rules.current?.includes(actionOfSource(source)),
   }));
   const own = useSyncExternalStore<LocalMediaState>(local.subscribe, local.state, local.state);
+  const effects = useEffects(backgrounds, own.busy.includes("camera"), local.refreshCamera);
   // The devices to choose from in the call, again whenever one is plugged in or out (RTC-010).
   const devices = useDevices(!!joined && !ended);
   // Picture-in-picture (MC2, RTC-064 to RTC-067): the call drawn into a floating window by a portal, opened from More
@@ -350,7 +355,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
     // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
-    return <GreenRoom meeting={meeting} phone={phone} noise={noise} mediaPrefs={mediaPrefs.prefs} relayOnly={relayOnly} onRelayOnlyChange={setRelayOnly} onUpdatePrefs={(patch) => void mediaPrefs.update(patch)} onMeetingChanged={setMeeting} onRefresh={loadMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
+    return <GreenRoom backgrounds={backgrounds} meeting={meeting} phone={phone} noise={noise} mediaPrefs={mediaPrefs.prefs} relayOnly={relayOnly} onRelayOnlyChange={setRelayOnly} onUpdatePrefs={(patch) => void mediaPrefs.update(patch)} onMeetingChanged={setMeeting} onRefresh={loadMeeting} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -393,9 +398,25 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       <NoiseCancellation preference={noise} track={own.tracks.microphone} replace={local.replaceMicrophone} busy={own.busy.includes("microphone")} menu onPersist={(value) => void mediaPrefs.update({ noiseSuppression: value })}/>
       <AudioEnhancementControl prefs={mediaPrefs.prefs} onChange={(patch) => void mediaPrefs.update(patch)} busy={mediaPrefs.saving} menu/>
     </>;
-    const videoSetting = source === "camera" && <VideoEnhancementControls prefs={mediaPrefs.prefs} onChange={(patch) => void mediaPrefs.update(patch)} busy={mediaPrefs.saving} menu/>;
+    const videoSetting = source === "camera" && <>
+      <button type="button" role="menuitemcheckbox" aria-checked={effects.mode === "blur"} disabled={effects.busy}
+        onClick={() => effects.select(effects.mode === "blur" ? "off" : "blur")}><BlurOn size={20}/>{t("meet.effects.blur")}</button>
+      <button type="button" role="menuitem" onClick={() => setPanel("effects")}><Sparkles size={20}/>{t("meet.panel.effects")}</button>
+      <VideoEnhancementControls prefs={mediaPrefs.prefs} onChange={(patch) => void mediaPrefs.update(patch)} busy={mediaPrefs.saving} menu/>
+    </>;
     return <DeviceGroup audioSetting={audioSetting} videoSetting={videoSetting} source={source} devices={devices} chosen={own.chosen} why={notice ? t(notice) : undefined} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
   };
+  function deviceSetting(kind: "microphone" | "camera" | "speaker", found: MediaDeviceInfo[]) {
+    return <label className="mefx-device">
+      {t(`meet.green.${kind}`)}
+      <select value={own.chosen[kind] ?? found[0]?.deviceId ?? ""} disabled={!found.length || (kind !== "speaker" && own.busy.includes(kind))}
+        onChange={event => void local.choose(kind, event.target.value)}>
+        {found.length ? found.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>
+          {device.label || t("meet.devices.unnamed", { number: index + 1 })}
+        </option>) : <option value="">{t("meet.devices.none")}</option>}
+      </select>
+    </label>;
+  }
   const toggleButton = (source: "microphone" | "camera") => {
     const on = own[source] === "on";
     const why = whyNot(source === "microphone" ? "media.publishAudio" : "media.publishVideo");
@@ -462,6 +483,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     {placed && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
     <div className={placed ? "mc" : "mc mc-away"}>
     <div className="mc-stage-pills">
+      {own.camera === "on" && panel !== "effects" && <BackgroundStatus effects={effects}/>}
+      <button type="button" className="mefx-open" title={t("meet.panel.effects")} aria-label={t("meet.panel.effects")}
+        aria-expanded={panel === "effects"} onClick={() => setPanel(panel === "effects" ? undefined : "effects")}><Sparkles size={21}/></button>
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
@@ -504,7 +528,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       </div>)}
       <div className="mc-strip">{tiles}</div>
     </div> : <div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>{tiles}</div>}
-    {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
+    {panel === "effects" && <BackgroundPanel effects={effects} prefs={mediaPrefs.prefs} onChange={patch => void mediaPrefs.update(patch)}
+      track={own.suspended.includes("camera") ? undefined : own.tracks.camera} mirror={own.facing !== "environment"} onClose={() => setPanel(undefined)}/>}
+    {panel && panel !== "effects" && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
       <div className="mc-panel-body">
         {panel === "assistant" && kind === "meeting" && <AssistantPanel call={snapshot.call.id} agent={hosting.agent}/>}
@@ -574,7 +600,23 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       </div>
       <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
     </footer>
-    {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}/>}
+    {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}
+      audio={<>
+        {deviceSetting("microphone", devices.microphones)}
+        <NoiseCancellation preference={noise} track={own.tracks.microphone} replace={local.replaceMicrophone} busy={own.busy.includes("microphone")} onPersist={value => void mediaPrefs.update({ noiseSuppression: value })}/>
+        <AudioEnhancementControl prefs={mediaPrefs.prefs} onChange={patch => void mediaPrefs.update(patch)} busy={mediaPrefs.saving}/>
+        {canChooseSpeaker() && deviceSetting("speaker", devices.speakers)}
+      </>}
+      video={<>
+        <button type="button" className="mefx-link" onClick={() => { setSettingsOpen(false); setPanel("effects"); }}>
+          <Sparkles size={20}/>{t("meet.panel.effects")}
+        </button>
+        <div className="mefx-camera">
+          {deviceSetting("camera", devices.cameras)}
+          <div className="mefx-view"><BackgroundPreview track={own.suspended.includes("camera") ? undefined : own.tracks.camera}
+            mirror={own.facing !== "environment"} filter={videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment)}/></div>
+        </div>
+      </>}/>}
     {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
   </div>
   {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}
@@ -767,7 +809,7 @@ function DeviceGroup({ source, devices, chosen, why, onChoose, children, audioSe
       {source === "microphone" ? list("microphone", devices.microphones) : list("camera", devices.cameras)}
       {source === "microphone" && canChooseSpeaker() && list("speaker", devices.speakers)}
       {audioSetting}
-      {videoSetting}
+      {videoSetting && <div onClick={event => { if ((event.target as Element).closest("button")) setOpen(false); }}>{videoSetting}</div>}
     </div>}
   </div>;
 }
@@ -828,8 +870,8 @@ function useTrackState(track?: MediaStreamTrack) {
 }
 
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
-function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relayOnly, onRelayOnlyChange, onUpdatePrefs, onMeetingChanged }: {
-  meeting?: MeetingView; phone: boolean; noise: NoisePreference; mediaPrefs: MediaPreferencesState; relayOnly: boolean; onRelayOnlyChange(next: boolean): void; onUpdatePrefs(patch: Partial<MediaPreferencesState>): void; onRefresh?(): void;
+function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relayOnly, onRelayOnlyChange, onUpdatePrefs, onMeetingChanged }: {
+  backgrounds: Backgrounds; meeting?: MeetingView; phone: boolean; noise: NoisePreference; mediaPrefs: MediaPreferencesState; relayOnly: boolean; onRelayOnlyChange(next: boolean): void; onUpdatePrefs(patch: Partial<MediaPreferencesState>): void; onRefresh?(): void;
   onMeetingChanged?: (next: MeetingView) => void;
   /** What is turned on at the moment of joining, and the devices chosen. */
   onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
@@ -859,7 +901,21 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
     const stop = watchDevices(refresh);
     return () => { active = false; stop(); };
   }, [micPreview.stream, cameraPreview.stream]);
-  useEffect(() => { if (view.current) view.current.srcObject = cameraPreview.stream ?? null; }, [cameraPreview.stream, cameraState]);
+  const effects = useEffects(backgrounds);
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const [preview, setPreview] = useState<MediaStreamTrack>();
+  useEffect(() => {
+    const input = cameraPreview.stream?.getVideoTracks()[0];
+    const element = view.current;
+    if (!input || !element || cameraState !== "live") { setPreview(undefined); return; }
+    try {
+      const effect = backgrounds.process(input);
+      const track = effect?.track ?? input;
+      element.srcObject = new MediaStream([track]);
+      setPreview(track);
+      return () => { element.srcObject = null; effect?.stop(); };
+    } catch { setPreview(undefined); }
+  }, [backgrounds, effects.revision, cameraPreview.stream, cameraState]);
 
   // What the person turned on in the lobby is on in the call, even if joining before the preview opened; a device that could not be opened or stopped here is not asked for again.
   const join = (event: FormEvent) => {
@@ -889,6 +945,8 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
         <div className="mg-video" data-lighting={mediaPrefs.lightingAdjustment ? "on" : "off"} data-appearance={mediaPrefs.appearanceTouchUp}>
           {video && cameraState === "live" ? <video ref={view} autoPlay playsInline muted className="mg-self" style={previewFilter ? { filter: previewFilter } : undefined}/> : <div className="mg-off" role="status">{cameraNotice ?? (video ? problemText(cameraPreview.problem) : undefined) ?? t("meet.green.cameraOff")}</div>}
           <span className="mg-name">{who?.name}</span>
+          <button type="button" className="mefx-open" title={t("meet.panel.effects")} aria-label={t("meet.panel.effects")}
+            aria-expanded={effectsOpen} onClick={() => setEffectsOpen(!effectsOpen)}><Sparkles size={22}/></button>
           <div className="mg-toggles">
             <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
               aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(micPreview.problem) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
@@ -898,9 +956,12 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
               aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(cameraPreview.problem) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
               {video ? <Video size={24}/> : <VideoOff size={24} filled/>}
             </button>
+            <button type="button" className="mg-round mefx-quick" aria-pressed={effects.mode === "blur"} aria-label={t("meet.effects.blur")}
+              title={t("meet.effects.blur")} onClick={() => effects.select(effects.mode === "blur" ? "off" : "blur")}><BlurOn size={24}/></button>
             {phone && <button type="button" className="mg-round" onClick={() => setFacing(facing === "user" ? "environment" : "user")} aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}><SwitchCamera size={24}/></button>}
           </div>
         </div>
+        {video && !effectsOpen && <BackgroundStatus effects={effects}/>}
         {micNotice && <p role="status">{micNotice}</p>}
         <div className="mg-enhancements">
           <NoiseCancellation preference={noise} track={micPreview.stream?.getAudioTracks()[0]} replace={micPreview.replaceMicrophone} busy={audio && !micPreview.stream && !micPreview.problem} onPersist={(value) => onUpdatePrefs({ noiseSuppression: value })}/>
@@ -938,6 +999,8 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
         <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
       </form>
     </div>
+    {effectsOpen && <BackgroundPanel effects={effects} prefs={mediaPrefs} onChange={onUpdatePrefs}
+      track={preview} mirror={facing !== "environment"} onClose={() => setEffectsOpen(false)}/>}
   </div>
   </PageSurface>;
 }

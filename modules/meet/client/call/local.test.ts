@@ -414,3 +414,43 @@ test("changing a muted microphone's processing keeps its producer and refuses a 
   assert.equal(await local.replaceMicrophone(next, () => assert.fail("a stopped mic must stay off")), undefined);
   assert.equal(local.state().microphone, "off");
 });
+
+test("the camera processor follows hardware switches, browser suspension and host stop (RTC-010, RTC-012)", async () => {
+  const { capture, made } = browser();
+  const call = sessionOf();
+  const outputs: Track[] = [];
+  const local = createLocalMedia({ capture, processCamera(input) {
+    const track = trackOf("protected-" + input.id);
+    outputs.push(track);
+    return { track: track as unknown as MediaStreamTrack, stop: track.stop };
+  } });
+  local.attach(call.session);
+  await local.toggle("camera");
+  assert.equal(local.state().tracks.camera?.id, "protected-camera-1");
+  made[0].say("mute");
+  made[0].say("unmute");
+  await local.choose("camera", "second");
+  assert.deepEqual(call.did, ["publish camera protected-camera-1", "pause camera", "resume camera", "replace camera protected-camera-2"]);
+  assert.equal(outputs[0].readyState, "ended");
+  call.stop("camera", "host");
+  assert.equal(local.state().camera, "off");
+  assert.ok([...made, ...outputs].every(track => track.readyState === "ended"));
+});
+
+test("enabling effects never reopens a camera or sends it unprotected if replacement fails", async () => {
+  const { capture, made } = browser();
+  const call = sessionOf();
+  const processed = trackOf("protected");
+  let enabled = false;
+  const local = createLocalMedia({ capture, processCamera: () => enabled
+    ? { track: processed as unknown as MediaStreamTrack, stop: processed.stop } : undefined });
+  local.attach(call.session);
+  await local.toggle("camera");
+  enabled = true;
+  call.refuse.set("replace camera", forbidden);
+  await local.refreshCamera();
+  assert.deepEqual(call.did, ["publish camera camera-1", "replace camera protected", "unpublish camera"]);
+  assert.deepEqual(made.map(track => track.readyState), ["ended"]);
+  assert.equal(processed.readyState, "ended");
+  assert.equal(local.state().camera, "off");
+});

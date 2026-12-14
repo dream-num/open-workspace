@@ -479,7 +479,7 @@ export const knowledge: ServerModule = {
     // Let one page of independent originals reach a bulk publisher. SQLite and
     // adapters that publish one at a time keep their original scheduler.
     const pageSize = store.publish && tasks.enqueuePage ? 8 : 1;
-    tasks.defineQueue({ name: "knowledge.index", concurrency: 2 * pageSize, organizationShare: pageSize,
+    tasks.defineQueue({ name: "knowledge.index", concurrency: 2 * pageSize, organizationShare: pageSize, sharesDatabase: true,
       ...(pageSize > 1 && {
         backgroundShare: 1,
         serialKey(kind: string, input: unknown) {
@@ -491,7 +491,20 @@ export const knowledge: ServerModule = {
       pageCompletions: true, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
-    async function scheduleSearch(workspace: string) {
+    // A page of committed resources needs one checkpoint scan. Detach the group before
+    // reading it so any later commit schedules a fresh scan, even while this one is in flight.
+    const scans = new Map<string, Promise<void>>();
+    function scheduleSearch(workspace: string) {
+      const pending = scans.get(workspace);
+      if (pending) return pending;
+      const scan = new Promise<void>(resolve => setImmediate(resolve)).then(() => {
+        scans.delete(workspace);
+        return scanSearch(workspace);
+      });
+      scans.set(workspace, scan);
+      return scan;
+    }
+    async function scanSearch(workspace: string) {
       await local.schedule(workspace);
       const work = await backend.next(workspace);
       if (!work) return;
@@ -538,9 +551,11 @@ export const knowledge: ServerModule = {
         try {
           await indexResource(resource, context, signal, facts, !rebuild);
         } catch (error) {
-          // A source that changed under the indexing ends this attempt for good where only text is at stake, since the
-          // newer change brings its own task. That task does not carry these facts, so they are handed over again.
-          if (facts.length && isWorkspaceError(error) && error.code === "precondition_failed") throw new RetryLater(error.message, 250);
+          // Re-read the current source and permissions on a revision race. A text-only task
+          // gets one fresh attempt. Facts are unique to this event and keep the queue's retry budget.
+          if ((facts.length || task.attempts === 1) && isWorkspaceError(error) && error.code === "precondition_failed") {
+            throw new RetryLater(error.message, 250);
+          }
           throw error;
         } finally {
           timings.index_run_ms += Math.round(performance.now() - start);

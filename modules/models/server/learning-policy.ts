@@ -3,6 +3,7 @@ import {
   type LearningCapturePolicy,
   type LearningPolicyScope,
 } from "@open-workspace/core/learning";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 
 export interface DeptNodeInfo {
   id: string;
@@ -92,6 +93,25 @@ export function departmentAncestorChain(allDepts: readonly DeptNodeInfo[], deptI
     cur = node?.parentId ?? undefined;
   }
   return chain.reverse();
+}
+
+/** A task needs only its own policy path. Older directories can still resolve an explicit department from the tree. */
+export async function bindingDepartmentChain(
+  memberships: Pick<Memberships, "departmentChain" | "listDepartments"> | undefined,
+  workspace: string,
+  department: string | undefined,
+  user: string | undefined,
+): Promise<string[]> {
+  if (!department) {
+    if (!user || !memberships?.departmentChain) return [];
+    return memberships.departmentChain(workspace, { user }).catch(() => []);
+  }
+  if (memberships?.departmentChain) {
+    const chain = await memberships.departmentChain(workspace, { department }).catch(() => undefined);
+    if (chain) return chain;
+  }
+  const tree = await memberships?.listDepartments?.(workspace).catch(() => []);
+  return departmentAncestorChain(tree ?? [], department);
 }
 
 /** Expands `deptId` to include itself plus all active descendant sub-departments (by both `parentId` and `displayPath`). */

@@ -78,7 +78,7 @@ import type { OrganizationSkillSnapshot, Skills as SkillsPort } from "@open-work
 import { hasConfiguredModel, type DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import { deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
-import { departmentAncestorChain, departmentSubtreeIds, resolveLayeredCapturePolicy } from "./learning-policy.ts";
+import { bindingDepartmentChain, departmentAncestorChain, departmentSubtreeIds, resolveLayeredCapturePolicy } from "./learning-policy.ts";
 import type { LearningRepository } from "./learning-repository.ts";
 import { monthStart, policyKeys, refKey } from "./policy.ts";
 import type { ProcessOpsRepository } from "./process-ops-repository.ts";
@@ -1878,27 +1878,20 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
     liveCall?: boolean;
   }) {
-    const [task, roleBound, connections, models, allowedModels, allDepts] = await Promise.all([
+    const [task, roleBound, connections, models, allowedModels] = await Promise.all([
       input.taskId ? repository.getTask(input.workspace, input.taskId) : Promise.resolve(undefined),
       rolesPort.resolveBindingForCall(input.workspace, input.useId, input.context ?? { workspace: input.workspace }),
       modelsRepository.connections(),
       modelsRepository.models(),
       configuration.value<string[]>(policyKeys.allowedModels, placesOf(input.workspace)).catch(() => undefined),
-      memberships?.listDepartments ? memberships.listDepartments(input.workspace).catch(() => []) : Promise.resolve([]),
     ]);
 
     const connById = new Map(connections.map((c) => [c.id, c]));
     const modelByKey = new Map(models.map((m) => [`${m.connection}\0${m.model}`, m]));
 
     // Resolve full root-to-leaf department chain and caller groups so department/group task overrides inherit cleanly (M.7).
-    let deptChain: string[] = [];
-    if (input.departmentId) {
-      deptChain = memberships?.departmentChain
-        ? await memberships.departmentChain(input.workspace, { department: input.departmentId }).catch(() => departmentAncestorChain(allDepts, input.departmentId))
-        : departmentAncestorChain(allDepts, input.departmentId);
-    } else if (input.context?.actor?.kind === "person" && memberships?.departmentChain) {
-      deptChain = await memberships.departmentChain(input.workspace, { user: input.context.actor.id }).catch(() => [] as string[]);
-    }
+    const deptChain = await bindingDepartmentChain(memberships, input.workspace, input.departmentId,
+      input.context?.actor?.kind === "person" ? input.context.actor.id : undefined);
     const deptChainSet = new Set(deptChain);
 
     const userGroups = input.groupIds

@@ -36,10 +36,16 @@ test("storage:move verifies existing Drive and SDK files under their stable keys
   await mkdir(join(directory, "files"));
   await writeFile(join(directory, "files", "sdk-id"), "document");
   await writeFile(join(directory, "files", oldUpload), "sdk");
+  const areas = ["agent-voice", "brand", "chat-voice", "chat-emoji", "chat-avatars", "chat-link-previews",
+    "covers", "exports", "imports", "learning-exports", "learning-exports-s3", "recording", "recording-speech"];
+  for (const area of [...areas, "private-local"]) {
+    await mkdir(join(directory, area));
+    await writeFile(join(directory, area, "same-id"), area);
+  }
   const resumed = (await move()).stdout;
   assert.match(resumed, /blobs verified: 0 copied \(0 bytes\), 2 already present/);
   assert.match(resumed, /files verified: 2 copied \(11 bytes\), 0 already present/);
-  assert.deepEqual(gateway.objects("workspace"), { "example/blobs/empty-id": 0, "example/blobs/legacy-id": 8, "example/univer/files/sdk-id": 8, [`example/univer/files/${oldUpload}`]: 3 });
+  assert.deepEqual(gateway.objects("workspace"), { ...Object.fromEntries(areas.map(area => [`example/${area}/same-id`, area.length])), "example/blobs/empty-id": 0, "example/blobs/legacy-id": 8, "example/univer/files/sdk-id": 8, [`example/univer/files/${oldUpload}`]: 3 });
   assert.equal(await readFile(join(directory, "blobs", "legacy-id"), "utf8"), "original");
   assert.equal(await readFile(join(directory, "files", "sdk-id"), "utf8"), "document");
   assert.equal(await readFile(join(directory, "blobs", oldUpload), "utf8"), "unfinished PUT");

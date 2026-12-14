@@ -309,6 +309,7 @@ export const chat: ServerModule = {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
         availability: async (context) => await agents?.availability(context) ?? false,
         named: async (workspace, conversation) => agents?.named(workspace, conversation),
+        currentReader: async (workspace, conversation, delegation) => await agents?.currentReader(workspace, conversation, delegation) ?? false,
         mentionNames: async (workspace, conversation, ids) => await agents?.mentionNames(workspace, conversation, ids) ?? new Map(),
       },
       todoReminders: async (context, messages) => await todosCardReader?.(context, messages) ?? new Map(),
@@ -821,7 +822,7 @@ export const chat: ServerModule = {
         }
       },
     });
-    registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);
+    registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf, () => services.find(AGENT_DELEGATIONS));
     const search = chatSearch(service, repository, provider);
     // Outside targets come from the identity module's connections once they have them (BR2); until then none.
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });

@@ -2,6 +2,10 @@
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
 export default {
+  "chat.agents.allowed": {
+    label: "聊天室智能体",
+    description: "允许聊天室管理员委任专属智能体、个人智能体或已获授权的组织智能体。关闭后暂停现有智能体并保留设置。",
+  },
   "chat.provider": {
     label: "Chat 存储后端",
     description: "选择 Chat 消息内容和语音录音的存储方式：auto（默认）在配置了 chat.matrix.url 时使用 Matrix，否则使用内置工作区数据库（SQLite/PostgreSQL）；builtin 强制使用内置数据库；matrix 要求外部 Matrix 服务器（Tuwunel）；none 禁用此组织的 Chat。",

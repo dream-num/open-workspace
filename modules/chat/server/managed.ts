@@ -2,7 +2,7 @@ import { managedSkip, type ManagedMessage, type ManagedSkip } from "@open-worksp
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { conversationRoute } from "@open-workspace/core/navigation";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { agentReader } from "./space-reader.ts";
 import type { DelegationPolicy } from "@open-workspace/server-core/agent-delegations";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -51,21 +51,19 @@ export function managedWake(deps: ManagedDeps) {
   async function decide(workspace: string, conversation: string, message: string): Promise<ManagedSkip | "question" | "gone" | undefined> {
     const record = await repository.spaceAgent(workspace, conversation);
     if (!appointed(record) || (!record.duties.includes("answering") && !record.duties.includes("housekeeping"))) return "mode";
-    if ((await deps.delegationPolicy?.()?.space?.(workspace, record.appointedBy))?.managedMode === false) return "mode";
+    if ((await deps.delegationPolicy?.()?.space?.(workspace, record.agent.kind === "space" ? record.agent.id : record.appointedBy))?.managedMode === false) return "mode";
     const space = await repository.conversation(workspace, conversation);
     const stored = await repository.message(workspace, message);
     if (!space || space.deletedAt || space.kind !== "space" || !stored || stored.conversation !== conversation || stored.removedAt) return "gone";
     const limits = await deps.settings.agents(workspace);
     const facts: ManagedMessage = {
-      author: stored.app ? (stored.app.personalFace || stored.app.organizationAgent ? "agent" : "app") : "person",
+      author: stored.app ? (stored.app.personalFace || stored.app.organizationAgent || stored.app.spaceAgent ? "agent" : "app") : "person",
       ...(space.encrypted ? { encrypted: true } : {}), ...(stored.notice ? { notice: true } : {}), ...(stored.editedAt ? { edited: true } : {}),
     };
     // A message an agent or an app wrote is never read for the rules: it starts nothing (AGH-027).
     if (facts.author === "person" && !facts.notice && !facts.encrypted) {
-      const reader = record.agent.person ?? record.appointedBy;
-      const role = (await deps.chat.rolesOf(workspace, [reader])).get(reader);
-      if (!role) return "mode";
-      const context: ExecutionContext = { workspace, role, actor: { id: reader, name: reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: `managed-${message}` };
+      const context = await agentReader(deps.chat, workspace, record);
+      if (!context) return "mode";
       const shown = await deps.chat.message(context, { conversation, message }).catch(() => undefined);
       if (!shown) return "gone";
       facts.mentionsAgent = shown.mentions.some((mention) => mention.ref.kind === "agent" && mention.ref.id === record.agent.id);
@@ -154,7 +152,7 @@ export function managedWake(deps: ManagedDeps) {
     await deps.events?.publish(systemContext(workspace), "chat.agent.limited", { conversation, agent: record.agent.id, reason: skip }, { subject: conversation })
       .catch((error) => deps.log?.(error));
     if (!deps.notifications) return;
-    const recipients = [...new Set([record.appointedBy, ...await deps.agents.managers(workspace, conversation)])];
+    const recipients = [...new Set([...(record.agent.kind === "space" ? [] : [record.appointedBy]), ...await deps.agents.managers(workspace, conversation)])];
     const window = Math.floor(now() / (skip === "day" ? 86_400_000 : 3_600_000));
     await deps.notifications.notify(systemContext(workspace), {
       recipients, app: "chat", category: "agent", key: `chat-agent-limit:${conversation}:${skip}:${window}`, title: { id: "chat.agentLimit.title" },

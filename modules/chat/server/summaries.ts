@@ -1,3 +1,4 @@
+import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   CHAT_SPACE_SUMMARIES_USE, CONVERSATION, MESSAGE, chatRoute, digestDeliveries, digestFrequencies, digestItemKinds,
@@ -212,12 +213,6 @@ export function spaceSummaries(deps: SummaryDeps) {
   // Reading what a digest or a conclusion is made from.
 
   /** Who reads the space as the agent does: its person, or the manager who appointed the organization's agent (AGH-204). */
-  async function agentReader(workspace: string, record: Appointed): Promise<ExecutionContext | undefined> {
-    const user = record.agent.person ?? record.appointedBy;
-    const role = (await chat.rolesOf(workspace, [user])).get(user);
-    return role ? { workspace, role, actor: { id: user, name: user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() } : undefined;
-  }
-
   /**
    * The messages of a space after a position, as one reader may read them: the main timeline and each thread that
    * had a reply, from the reader's history's start, the latest `READ_LIMIT` in order. Notices, removed messages and
@@ -278,7 +273,7 @@ export function spaceSummaries(deps: SummaryDeps) {
     if (!record.duties.includes("summaries")) throw new WorkspaceError("precondition_failed", "This space's agent does not make summaries.");
     const space = await repository.conversation(context.workspace, conversation);
     if (!space || space.deletedAt || space.kind !== "space" || space.encrypted) throw new WorkspaceError("precondition_failed", "Only a space that is not encrypted has an agent.");
-    const reader = await agentReader(context.workspace, record);
+    const reader = await agentReader(chat, context.workspace, record);
     if (!reader) throw new WorkspaceError("forbidden", "The agent's person is no longer a member of the organization.");
     return { under, record, space, reader };
   }
@@ -470,7 +465,7 @@ export function spaceSummaries(deps: SummaryDeps) {
   /** The conclusion of a thread from what every member may read, or `undefined` where nothing of it is everyone's. */
   async function conclusionOf(context: ExecutionContext, record: Appointed, space: StoredConversation, thread: string) {
     const { workspace } = context;
-    const reader = await agentReader(workspace, record);
+    const reader = await agentReader(chat, workspace, record);
     if (!reader) return undefined;
     const read = await readAfter(reader, space.id, -1, thread);
     const { messages } = await forEveryone(workspace, space, read);

@@ -1,3 +1,4 @@
+import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   CHAT_SPACE_TODOS_USE, CONVERSATION, MESSAGE, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, chatRoute,
@@ -141,12 +142,6 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
 
   async function localized(workspace: string) {
     return await deps.localization?.(workspace).catch(() => undefined) ?? { uiLocale: "en-US", timeZone: "UTC" };
-  }
-
-  async function agentReader(workspace: string, record: Appointed): Promise<ExecutionContext | undefined> {
-    const user = record.agent.person ?? record.appointedBy;
-    const role = (await chat.rolesOf(workspace, [user])).get(user);
-    return role ? { workspace, role, actor: { id: user, name: user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() } : undefined;
   }
 
   function nextWeekly(at: string, weekday: number, zone: string, after: number) {
@@ -332,7 +327,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     if (member?.state !== "active" || !roles.has(stored.sender) || roles.get(stored.sender) === "guest") {
       return { proposed: false as const };
     }
-    const reader = await agentReader(workspace, record);
+    const reader = await agentReader(chat, workspace, record);
     if (!reader) throw new WorkspaceError("forbidden", "The agent's person is no longer a member of the organization.");
     const shown = await chat.message(reader, { conversation: id, message: messageId }).catch(() => undefined);
     if (!shown || shown.removed || shown.unavailable) return { proposed: false as const };
@@ -635,7 +630,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     // 2. Managed mode commitment detection (AGH-230, AGH-306: rules before models).
     const record = await repository.spaceAgent(event.workspace, conversation);
     if (!appointedAgent(record) || record.mode !== "managed" || !record.duties.includes("todos")) return;
-    const reader = await agentReader(event.workspace, record);
+    const reader = await agentReader(chat, event.workspace, record);
     if (!reader) return;
     const shown = await chat.message(reader, { conversation, message }).catch(() => undefined);
     if (!shown || shown.removed || shown.unavailable) return;
@@ -660,7 +655,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     Promise<{ text: string; sources: ResourceRef[] } | undefined> {
     if (!record.duties.includes("todos")) return undefined;
     const stripped = stripAgentMentions(asked, record.agent.id);
-    const reader = await agentReader(context.workspace, record);
+    const reader = await agentReader(chat, context.workspace, record);
     if (!reader) return undefined;
 
     let target: ChatMessage | undefined;

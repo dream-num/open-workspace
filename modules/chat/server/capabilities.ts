@@ -92,7 +92,7 @@ const conversation = {
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
-      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, owner: agentOwnerBadgeSchema, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
+      properties: { kind: { enum: ["personal", "organization", "space"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, owner: agentOwnerBadgeSchema, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
         summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." },
         todos: { const: true, description: "Its duty of to-dos is on: the space's agent tracks commitments, reminders and weekly task lists." },
         meetings: { const: true, description: "Its duty of arranging meetings is on: members may ask it to find a time and schedule meetings for the space." },

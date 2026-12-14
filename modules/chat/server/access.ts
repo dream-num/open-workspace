@@ -2,7 +2,9 @@ import { CONVERSATION, CONVERSATION_SUBJECT, INBOX, MESSAGE } from "@open-worksp
 import { rank, roles, type Role } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
+import { appointmentPlace, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
+import { spaceReaderDelegation } from "./space-reader.ts";
 import { readableFloor } from "./lifecycle.ts";
 import type { ChatRepository, StoredConversation, StoredMember } from "./repository.ts";
 import { admitsGuests, permissionsOf } from "./rules.ts";
@@ -20,7 +22,7 @@ import type { ChatSettings } from "./settings.ts";
  */
 
 export function registerChatAccess(authorization: Authorization | undefined, repository: ChatRepository, settings: ChatSettings,
-  rolesOf: (workspace: string, users: string[]) => Promise<Map<string, WorkspaceRole>>) {
+  rolesOf: (workspace: string, users: string[]) => Promise<Map<string, WorkspaceRole>>, delegations?: () => AgentDelegations | undefined) {
   if (!authorization) return;
   const hidden = (id: string): Placement => ({ owner: "", parents: [], boundary: { id, hidden: true } });
   function inConversation(room: StoredConversation, role?: WorkspaceRole, member?: StoredMember["role"]): Placement {
@@ -151,6 +153,14 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
   });
   authorization.registerSubjects?.({
     kind: CONVERSATION_SUBJECT,
+    async appointedReader(context) {
+      const place = appointmentPlace(context);
+      if (place?.type !== CONVERSATION) return undefined;
+      const id = spaceReaderDelegation(context, place.id);
+      if (!id) return undefined;
+      const active = await delegations?.()?.of(context.workspace, context.actor.id);
+      return active?.some(entry => entry.id === id && entry.agent.kind === "space" && entry.place.id === place.id) ? place.id : undefined;
+    },
     async of(workspace, user) {
       const role = (await rolesOf(workspace, [user])).get(user);
       if (!role) return [];

@@ -1,3 +1,4 @@
+import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { CONVERSATION, MESSAGE, chatRoute, type ChatMessage, type FaqEntry, type Mention } from "@open-workspace/chat-contracts";
 import { asksToArrangeMeeting } from "@open-workspace/core/space-meeting";
@@ -159,7 +160,7 @@ export const ANSWER_PREFIX = "agent-answer-";
 const REPLY_PREFIX = "agent-reply-";
 const ROUTE_PREFIX = "agent-route-";
 const replyId = (asked: string, kind: string) => (kind === "answer" || kind === "faq" ? ANSWER_PREFIX : kind === "offTopic" ? ROUTE_PREFIX : REPLY_PREFIX) + createHash("sha256").update(asked).digest("hex").slice(0, 40);
-export const isAgentAnswer = (message: Pick<StoredMessage, "id" | "app">) => Boolean(message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith(ANSWER_PREFIX));
+export const isAgentAnswer = (message: Pick<StoredMessage, "id" | "app">) => Boolean(message.app && (message.app.personalFace || message.app.organizationAgent || message.app.spaceAgent) && message.id.startsWith(ANSWER_PREFIX));
 
 const appointedAgent = (record: StoredSpaceAgent | undefined): record is StoredSpaceAgent & Required<Pick<StoredSpaceAgent, "agent" | "delegation" | "appointedBy">> =>
   Boolean(record?.delegation && record.agent && record.appointedBy);
@@ -167,13 +168,6 @@ const appointedAgent = (record: StoredSpaceAgent | undefined): record is StoredS
 export function spaceAnswers(deps: AnswerDeps) {
   const { chat, repository, events } = deps;
   const now = deps.now ?? Date.now;
-
-  /** The member the agent reads the space as: its person, or the manager who appointed the organization's agent (AGH-204). */
-  function readerOf(context: ExecutionContext, record: StoredSpaceAgent & { agent: NonNullable<StoredSpaceAgent["agent"]> }, role: string): ExecutionContext {
-    const user = record.agent.person ?? record.appointedBy!;
-    return { workspace: context.workspace, role: role as ExecutionContext["role"], actor: { id: user, name: user, kind: "person" }, scopes: ["read"], channel: "automation",
-      requestId: randomUUID(), ...(context.localization ? { localization: context.localization } : {}) };
-  }
 
   const readingOf = audienceReading({ audiences: deps.audiences });
 
@@ -234,10 +228,8 @@ export function spaceAnswers(deps: AnswerDeps) {
     if (!under) throw new WorkspaceError("forbidden", "Only the agent appointed to this space answers in it, in the run it was woken for.");
     const { record } = under;
     if (!appointedAgent(record)) throw new WorkspaceError("not_found", "This space has no agent.");
-    const roles = await chat.rolesOf(workspace, [record.agent.person ?? record.appointedBy]);
-    const role = roles.get(record.agent.person ?? record.appointedBy);
-    if (!role) throw new WorkspaceError("forbidden", "The agent's person is no longer a member of the organization.");
-    const reader = readerOf(context, record, role);
+    const reader = await agentReader(chat, workspace, record, context.localization);
+    if (!reader) throw new WorkspaceError("forbidden", "The agent has no reader in this space.");
     const { conversation } = await chat.within(reader, id);
     if (conversation.kind !== "space" || conversation.encrypted) throw new WorkspaceError("precondition_failed", "Only a space that is not encrypted has an agent.");
     const asked = await chat.message(reader, { conversation: id, message: String(input.message) });
@@ -357,19 +349,19 @@ export function spaceAnswers(deps: AnswerDeps) {
           ...(record.tone ? { tone: record.tone } : {}),
         }
         : undefined;
-      found = await knowledge.answer(question, context, access(workspace, conversation, files, reader, each, admitted), signal, undefined, guidance);
+      found = await knowledge.answer(question, record.agent.kind === "space" ? reader : context, access(workspace, conversation, files, reader, each, admitted), signal, undefined, guidance);
     }
     if (found.found && found.answer) {
       const cited = [...new Set(found.sources.filter((source) => source.resource.type === "drive.file").map((source) => source.resource.id))];
       const sources = found.sources.map((source) => source.resource);
       // Every member may read each of them, the agent's person among them: they go as cards, each opened under its reader's access.
-      const own = deps.documents ? (await Promise.all(cited.map(async (file) => await deps.documents!.allowed(callerOf(reader), file, "read").catch(() => false) ? file : undefined))).filter((file): file is string => Boolean(file)) : [];
+      const own = record.agent.kind === "space" ? cited : deps.documents ? (await Promise.all(cited.map(async (file) => await deps.documents!.allowed(callerOf(reader), file, "read").catch(() => false) ? file : undefined))).filter((file): file is string => Boolean(file)) : [];
       // A message carries at most 20 files: the first cited go as cards, every source is still checked before posting.
       return reply(found.answer, own.slice(0, 20), "answer", sources);
     }
 
     // 3. Not everyone may read what answers it: said so, and nothing of it is named (AGH-211).
-    if (knowledge?.search && question) {
+    if (record.agent.kind !== "space" && knowledge?.search && question) {
       const mine = async (resource: ResourceRef) => resource.type === "drive.file" ? Boolean(await deps.documents?.allowed(callerOf(reader), resource.id, "read"))
         : resource.type === MESSAGE ? Boolean(await chat.message(reader, { conversation: id, message: resource.id }).then(() => true, () => false)) : false;
       const page = await knowledge.search({ query: question, ranking: "keyword", limit: 10 }, context, access(workspace, conversation, files, reader, mine));

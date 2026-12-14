@@ -24,7 +24,7 @@ export interface ProviderMessage {
    */
   audience?: string[];
   /** An app posts through the workspace service account and never holds a Matrix session. */
-  app?: { connector: string; name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number; kept?: AnswerKept };
+  app?: { connector: string; name: string; organizationAgent?: true; spaceAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number; kept?: AnswerKept };
   everyone: boolean;
   files: string[];
   /** Workspace resource links recognized on this message (URL, ResourceRef, and optional target only; CHAT-130). */

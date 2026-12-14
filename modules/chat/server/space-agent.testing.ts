@@ -195,8 +195,8 @@ export function standInAccounts(agents: Record<string, { id: string; name: strin
 export function standInRuns() {
   const wakes: { context: ExecutionContext; wake: SpaceAgentWake; run: string }[] = [];
   const cancelled: { workspace: string; delegation: string; only?: "managed" }[] = [];
-  const state: { available: Record<"personal" | "organization", Availability>; act?: (context: ExecutionContext, wake: SpaceAgentWake) => Promise<void> } = {
-    available: { personal: { state: "ready" }, organization: { state: "ready" } },
+  const state: { available: Record<"personal" | "organization" | "space", Availability>; act?: (context: ExecutionContext, wake: SpaceAgentWake) => Promise<void> } = {
+    available: { space: { state: "ready" }, personal: { state: "ready" }, organization: { state: "ready" } },
   };
   const port: SpaceAgentRuns = {
     available: async (_workspace, kind) => state.available[kind],

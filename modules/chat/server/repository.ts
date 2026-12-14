@@ -143,7 +143,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
+  app?: { name: string; organizationAgent?: true; spaceAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;

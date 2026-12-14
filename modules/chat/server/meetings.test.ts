@@ -63,6 +63,7 @@ async function setup() {
     spaceAgents: {
       shown: async (ctx, convs) => await agentsRef?.shown(ctx, convs) ?? new Map(),
       availability: async (ctx) => await agentsRef?.availability(ctx) ?? false,
+      currentReader: async (w, c, id) => await agentsRef?.currentReader(w, c, id) ?? false,
       named: async (w, c) => agentsRef?.named(w, c),
       mentionNames: async (w, c, ids) => await agentsRef?.mentionNames(w, c, ids) ?? new Map(),
     },

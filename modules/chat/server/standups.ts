@@ -1,3 +1,4 @@
+import { agentReader } from "./space-reader.ts";
 import { randomUUID } from "node:crypto";
 import { CHAT_SPACE_ASYNC_USE, CONVERSATION } from "@open-workspace/chat-contracts";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
@@ -150,12 +151,8 @@ export function spaceStandups(deps: StandupsDeps) {
   async function readerContextFor(workspace: string, conversation: string, fallback?: ExecutionContext): Promise<ExecutionContext> {
     if (fallback && fallback.actor.kind === "person" && !namesAgent(fallback)) return fallback;
     const record = await repository.spaceAgent(workspace, conversation);
-    const user = record?.agent?.person ?? record?.appointedBy;
-    if (user) {
-      const role = (await chat.rolesOf(workspace, [user])).get(user);
-      if (role) return { workspace, role, actor: { id: user, name: user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
-    }
-    return fallback ?? systemContext(workspace);
+    const reader = record && await agentReader(chat, workspace, record);
+    return reader ?? fallback ?? systemContext(workspace);
   }
 
   /** Reads the space's G4 business calendar rules (falling back to org calendar, then Mon-Fri in org time zone). */

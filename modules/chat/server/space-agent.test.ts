@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spaceAgentId } from "@open-workspace/server-core/space-agents";
 import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
@@ -52,7 +53,7 @@ test("a manager appoints their own agent: the space, its list and a notice show 
   const world = await sales();
   const { space } = world;
   assert.deepEqual((await world.view()).may.appointAgent, { allowed: true });
-  assert.deepEqual((await world.read()).offers, { own: { id: "agent-ada", name: "Mochi" }, organization: [] });
+  assert.deepEqual((await world.read()).offers, { space: { id: spaceAgentId("acme", space.id), name: "Space agent" }, own: { id: "agent-ada", name: "Mochi" }, organization: [] });
   assert.equal((await world.read("grace")).offers, undefined, "only a manager is told what can be appointed");
 
   const { agent, delegation } = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, duties: ["answering", "summaries"], tone: "Brief and kind" }, as("ada"));
@@ -197,6 +198,8 @@ test("the organization turns agents for spaces off, or no agent can run: appoint
   const world = await sales();
   world.runs.state.available.personal = { state: "not_enabled", reason: "The AI feature for space agents is turned off. An administrator turns it on in Admin › Apps › AI models." };
   world.runs.state.available.organization = { state: "not_enabled", reason: "off" };
+  assert.equal((await world.view()).may.appointAgent.allowed, true);
+  world.runs.state.available.space = { state: "not_enabled", reason: "off" };
   const may = (await world.view()).may.appointAgent;
   assert.deepEqual([may.allowed, !may.allowed && may.why, !may.allowed && may.reason], [false, "agentsOff", "The AI feature for space agents is turned off. An administrator turns it on in Admin › Apps › AI models."]);
   assert.equal((await refusal(world.call("chat.agent.appoint", { conversation: world.space.id }, as("ada")))).code, "not_enabled");
@@ -231,7 +234,7 @@ test("when its appointer leaves, the agent stops and the managers are told; the 
   assert.equal((await world.call<Page>("chat.message.list", { conversation: space.id }, as("grace"))).messages.some((message) => message.text === "A late answer"), false);
   // The space is told, its remaining managers are notified, and programs hear of it.
   assert.equal((await world.view("grace")).agent, undefined);
-  assert.deepEqual(await world.read("grace"), { offers: { own: { id: "agent-grace", name: "Pico" }, organization: [] } });
+  assert.deepEqual(await world.read("grace"), { offers: { space: { id: spaceAgentId("acme", space.id), name: "Space agent" }, own: { id: "agent-grace", name: "Pico" }, organization: [] } });
   assert.deepEqual((await world.notices("grace")).at(-1), { kind: "agent", change: "stopped", people: ["ada"], agent: { kind: "personal", id: "agent-ada", name: "Mochi", of: "ada" }, reason: "appointer_left" });
   assert.deepEqual(world.of("chat.agent.stopped").map((event) => event.data), [{ conversation: space.id, agent: "agent-ada", reason: "appointer_left" }]);
   assert.deepEqual(world.agentNotices.map((notice) => [notice.recipients, notice.title.id, notice.body?.id, notice.body?.params, notice.key]),

@@ -122,6 +122,7 @@ export function decisionLog(deps: DecisionLogDeps) {
     if (kept) return { conversation: id, thread, file: kept.file, ...(kept.worktree ? { worktree: true as const } : {}) };
     const registry = deps.registry();
     if (!registry) throw new WorkspaceError("unavailable", "The decision log needs the capabilities of Office, which this server cannot reach.");
+    if (record.agent.kind === "space") throw new WorkspaceError("forbidden", "A space agent has no personal Drive for a decision log.");
     const person = record.agent.person ?? record.appointedBy;
     const role = (await deps.chat.rolesOf(workspace, [person])).get(person);
     if (!role) throw new WorkspaceError("forbidden", "The agent's person is no longer a member of the organization.");

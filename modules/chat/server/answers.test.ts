@@ -356,3 +356,46 @@ test("an answer's cards are checked as the member the agent reads as; the agent'
     .then(() => "posted", (error) => error.code);
   assert.equal(sent, "forbidden", "a post of its own sends only what the run may open");
 });
+
+test("a space owns its reader across manager changes and pauses under organization policy (CA9)", async () => {
+  const facts = knowledge({
+    policy: { words: ["refund"], answer: "Refunds take two days." },
+    private: { words: ["margin"], answer: "Private forecast." },
+  });
+  const world = await space({ answers: facts.port });
+  const conversation = world.sales.id;
+  world.drive.add("policy", "ada", "Policy", ["grace", "bob", "mei"]);
+  world.drive.add("private", "ada", "Forecast", []);
+  const read = () => world.call<{ offers: { space: { id: string; name: string } } }>("chat.agent.get", { conversation }, as("ada"));
+  const { id, name } = (await read()).offers.space;
+  const ask = async (question: string) => {
+    const asked = await world.call<ChatMessage>("chat.message.send", {
+      conversation, text: `@${name} ${question}`, mentions: [{ ref: { kind: "agent", id, resource: { workspace: "acme", type: "chat.conversation", id: conversation } }, start: 0, length: name.length + 1 }],
+    }, as("bob"));
+    await world.deliver();
+    return world.agentReplies(asked.id);
+  };
+  const input = { conversation, agent: id, duties: ["answering"], sources: ["policy", "private"].map(file => ({ type: "drive.file", id: file })) };
+  await assert.rejects(world.call("chat.agent.appoint", input, as("bob")));
+  await world.call("chat.agent.appoint", input, as("ada"));
+  const [hidden] = await ask("what is our margin?");
+  const [unknown] = await ask("where is the library?");
+  assert.equal(hidden.text, unknown.text);
+  assert.deepEqual(hidden.files, []);
+  await world.call("chat.member.update", { conversation, user: "grace", role: "manager" }, as("ada"));
+  world.roles.delete("ada");
+  await world.chat.forget("acme", "ada", "membership");
+  await world.deliver();
+  const [answer] = await ask("what is the refund policy?");
+  assert.equal(answer.text, "Refunds take two days.");
+  assert.equal(answer.sender.id, id);
+  assert.ok(answer.sender.kind === "app" && answer.sender.spaceAgent && !answer.sender.of);
+  assert.equal(answer.files[0].id, "policy");
+  assert.ok(world.runs.wakes.every(({ context }) => context.actor.kind === "service" && context.actor.id === id));
+  world.settingsValues["chat.agents.allowed"] = false;
+  assert.deepEqual(await ask("refund policy?"), []);
+  assert.equal(facts.asked.length, 3);
+  world.settingsValues["chat.agents.allowed"] = true;
+  assert.equal((await ask("refund policy?"))[0].text, answer.text);
+  await world.call("chat.agent.stop", { conversation }, as("grace"));
+});

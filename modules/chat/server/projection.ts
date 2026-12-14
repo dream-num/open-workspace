@@ -82,7 +82,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
     const app = event.message.app;
     const sender = app?.connector ?? event.sender ?? "";
-    if (app) context = { ...context, actor: { id: sender, name: app.name, kind: app.personalFace || app.organizationAgent ? "agent" : "service" }, taskId: app.task };
+    if (app) context = { ...context, actor: { id: sender, name: app.name, kind: app.personalFace || app.organizationAgent || app.spaceAgent ? "agent" : "service" }, taskId: app.task };
     else if (namesAgent(context)) {
       context = {
         ...context,
@@ -134,7 +134,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ...(ephemeralUnreadExpiresAt !== undefined ? { unreadExpiresAt: ephemeralUnreadExpiresAt } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(isEphemeral && classifiedAt !== undefined ? { classifiedAt } : {}),
-      ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
+      ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.spaceAgent === true && { spaceAgent: true }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(classified ? {
         ...(classified.hasImage ? { hasImage: true } : {}),

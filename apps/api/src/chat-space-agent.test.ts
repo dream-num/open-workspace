@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spaceAgentId } from "@open-workspace/server-core/space-agents";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { toolName } from "@open-workspace/core/capability";
@@ -86,7 +87,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       // HAT-71. Ada, a manager, appoints her own agent.
       assert.deepEqual((await view(ada)).may.appointAgent, { allowed: true });
-      assert.deepEqual((await read(ada)).offers, { own: { id: mochi, name: `Mochi${channel}` }, organization: [] });
+      assert.deepEqual((await read(ada)).offers, { space: { id: spaceAgentId("default", conversation), name: "Space agent" }, own: { id: mochi, name: `Mochi${channel}` }, organization: [] });
       const file = await ok<{ id: string }>("drive.folder.create", { name: `Price lists ${channel}` }, ada);
       const appointed = await ok<{ agent: View; delegation: Delegation }>("chat.agent.appoint", { conversation, duties: ["answering"], sources: [{ type: "drive.folder", id: file.id }], tone: "Plain" }, ada);
       assert.deepEqual([appointed.agent.agent, appointed.agent.mode, appointed.agent.duties, appointed.agent.tone, appointed.agent.appointedBy],
@@ -212,8 +213,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const ended = await ok<{ delegation: Delegation }>("chat.agent.stop", { conversation }, lee);
       assert.deepEqual([ended.delegation.id, ended.delegation.ended, ended.delegation.endedBy], [next.delegation.id, "stopped", id("lee")]);
       assert.equal((await refused("chat.agent.stop", { conversation }, lee)).code, "not_found");
+      // CA9. A manager chooses only the principal offered for this space.
+      const local = spaceAgentId("default", conversation);
+      const foreign = spaceAgentId("default", other.id);
+      assert.notEqual(local, foreign);
+      assert.equal((await refused("chat.agent.appoint", { conversation, agent: foreign }, grace)).code, "not_found");
+      const dedicated = await ok<{ agent: View }>("chat.agent.appoint", { conversation, agent: local }, grace);
+      assert.deepEqual(dedicated.agent.agent, { kind: "space", id: local, name: "Space agent" });
+      assert.equal(dedicated.agent.mode, "mentioned");
+      assert.equal((await view(grace)).agent?.kind, "space");
+      await ok("chat.agent.stop", { conversation }, grace);
       // The outbox lists the newest first.
-      assert.deepEqual((await stopped()).map((data) => [data.reason, data.by]).reverse(), [["appointer_left", undefined], ["stopped", id("lee")]]);
+      assert.deepEqual((await stopped()).map((data) => [data.reason, data.by]).reverse(), [["appointer_left", undefined], ["stopped", id("lee")], ["stopped", id("grace")]]);
     });
   });
 }

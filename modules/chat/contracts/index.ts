@@ -70,12 +70,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; /** Whose agent a personal agent is, by name (WSA-031). */ of?: string; /** Who an agent belongs to, carried for composite agent avatars (AGV1). */ owner?: AgentOwnerBadge; face?: AgentFace; platform?: string };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; spaceAgent?: true; organizationAgent?: true; personalAgent?: true; /** Whose agent a personal agent is, by name (WSA-031). */ of?: string; /** Who an agent belongs to, carried for composite agent avatars (AGV1). */ owner?: AgentOwnerBadge; face?: AgentFace; platform?: string };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, of: { type: "string", description: "Whose agent a personal agent is, by name." }, owner: agentOwnerBadgeSchema, face: agentFaceSchema, platform: { type: "string", minLength: 1 }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, spaceAgent: { const: true }, organizationAgent: { const: true }, personalAgent: { const: true }, of: { type: "string", description: "Whose agent a personal agent is, by name." }, owner: agentOwnerBadgeSchema, face: agentFaceSchema, platform: { type: "string", minLength: 1 }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -453,7 +453,7 @@ export interface AgentNotice {
   change: "appointed" | "managed" | "mentioned" | "stopped";
   by?: string;
   people: string[];
-  agent: { kind: "personal" | "organization"; id: string; name: string; of?: string };
+  agent: { kind: "personal" | "organization" | "space"; id: string; name: string; of?: string };
   /** Why the appointment ended, for `stopped`. */
   reason?: DelegationEnd;
 }
@@ -782,7 +782,7 @@ export interface AgentAnswerState { disputed?: true; mine?: "helpful" | "wrong" 
  * whether it acts only when mentioned or also by itself. It is no member: it reads the space as its person does.
  */
 export interface ConversationAgent {
-  kind: "personal" | "organization";
+  kind: "personal" | "organization" | "space";
   /** The agent's account: what a mention of it names. */
   id: string;
   name: string;

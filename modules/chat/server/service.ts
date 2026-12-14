@@ -46,6 +46,7 @@ import { meetingViewOf } from "./meetings.ts";
 import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
 import { MAX_LIVE_MEMBERS, project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
+import { spaceReaderDelegation } from "./space-reader.ts";
 import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import { scopedWrite, type PreparedPost, type AnswerFeedback, type ChatRepository, type StoredChatInvitation, type StoredConversation, type StoredMember, type StoredMessage, type StoredPoll, type StoredSurvey } from "./repository.ts";
 import { admitsGuests, directKey, groupManagerOf, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
@@ -100,6 +101,7 @@ export interface ChatDeps {
    */
   spaceAgents?: {
     shown(context: ExecutionContext, conversations: StoredConversation[]): Promise<Map<string, ConversationAgent>>;
+    currentReader(workspace: string, conversation: string, delegation: string): Promise<boolean>;
     availability(context: ExecutionContext): Promise<false | Availability>;
     named(workspace: string, conversation: string): Promise<{ id: string; name: string } | undefined>;
     /** The names of the agents among these ids that the space has had, its agent now and the organization's after it stopped, for mentions already written. */
@@ -373,6 +375,7 @@ export function createChat(deps: ChatDeps) {
   }
   function ownerBadgeFor(people: Map<string, ChatPerson>, message: StoredMessage, displays?: Map<string, MemberDisplayInfo>): AgentOwnerBadge | undefined {
     if (!message.app) return undefined;
+    if (message.app.spaceAgent) return undefined;
     if (message.app.organizationAgent) return { kind: "organization" };
     if (!message.app.personalFace) return undefined;
     const requester = message.app.requester;
@@ -411,6 +414,7 @@ export function createChat(deps: ChatDeps) {
       id: message.sender,
       name: message.app.name,
       ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace, ...(ofName ? { of: ofName } : {}) }),
+      ...(message.app.spaceAgent && { spaceAgent: true as const, face: firstFace(message.sender) }),
       ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }),
       ...(owner ? { owner } : {}),
       ...(message.app.platform && { platform: message.app.platform }),
@@ -458,10 +462,29 @@ export function createChat(deps: ChatDeps) {
     return { mode, key: `${mode}:${stored?.version ?? 0}` };
   }
 
+  // A space reader has the intersection of current history grants. It never joins the roster or borrows a manager's access.
+  async function sharedEntry(workspace: string, id: string, user: string, delegation: string) {
+    const record = await repository.spaceAgent(workspace, id);
+    if (record?.agent?.kind !== "space" || record.agent.id !== user || record.delegation !== delegation ||
+        !await deps.spaceAgents?.currentReader(workspace, id, delegation)) throw notFound();
+    const conversation = await repository.conversation(workspace, id);
+    if (!conversation || conversation.deletedAt || conversation.kind !== "space" || conversation.encrypted) throw notFound();
+    const active = (await repository.members(workspace, id)).filter(entry => entry.state === "active");
+    if (!active.length) throw notFound();
+    const firstPosition = active.reduce((floor, entry) => Math.max(floor, readableFloor(entry)), 0);
+    const member: StoredMember = {
+      workspace, conversation: id, user, role: "member", state: "active", firstPosition, history: { mode: "all" },
+      addedBy: user, addedAt: record.appointedAt!, notify: "none", muted: true, starred: false, changedAt: record.changedAt,
+    };
+    return { conversation, member };
+  }
+
   /** The conversation and the caller's membership, or not found: someone not in it learns nothing of it. */
   async function within(context: ExecutionContext, id: string) {
     const role = await callerRole(context);
-    const entry = await repository.conversationMembership(context.workspace, id, context.actor.id);
+    const delegation = spaceReaderDelegation(context, id);
+    const entry = delegation ? await sharedEntry(context.workspace, id, context.actor.id, delegation)
+      : await repository.conversationMembership(context.workspace, id, context.actor.id);
     if (!entry || entry.conversation.deletedAt || entry.member.state !== "active") throw notFound();
     const { conversation, member } = entry;
     if (role === "guest" && !admitsGuests(conversation)) throw notFound();
@@ -988,7 +1011,7 @@ export function createChat(deps: ChatDeps) {
       .map(message => ({ root: message.id, conversation: conversation.id, from: readableFloor(member) })));
     const spaceMessages = pages.flatMap(page => page.conversation.kind === "space" ? page.stored : []);
     // Only real agent answers carry feedback. The other replies from the same app have no answer state.
-    const agentMessages = spaceMessages.filter(message => !message.removedAt && (message.app?.personalFace || message.app?.organizationAgent));
+    const agentMessages = spaceMessages.filter(message => !message.removedAt && (message.app?.personalFace || message.app?.organizationAgent || message.app?.spaceAgent));
     const answers = agentMessages.filter(message => message.id.startsWith("agent-answer-")).map(message => message.id);
     const reminderIds = agentMessages.filter(message => message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX)).map(message => message.id);
     const messageIds = stored.map(message => message.id);
@@ -1147,7 +1170,7 @@ export function createChat(deps: ChatDeps) {
         ...(!removed && pollCards.has(message.id) ? { poll: pollCards.get(message.id) } : {}),
         ...(!removed && surveyCards.has(message.id) ? { survey: surveyCards.get(message.id) } : {}),
         ...(!removed && approvalCards.has(message.id) ? { approvalCard: approvalCards.get(message.id) } : {}),
-        ...(!removed && Boolean(message.app?.personalFace || message.app?.organizationAgent || message.app?.task) ? { aiGenerated: true } : {}),
+        ...(!removed && Boolean(message.app?.personalFace || message.app?.organizationAgent || message.app?.spaceAgent || message.app?.task) ? { aiGenerated: true } : {}),
         ...(!removed && starredSet.has(message.id) ? { starred: true } : {}),
       };
     });
@@ -3209,8 +3232,9 @@ export function createChat(deps: ChatDeps) {
      * (AGH-004). The agent mentions people only, and never everyone.
      */
     async sendAsAgent(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole },
-      agent: { id: string; name: string; reader: string; face?: AgentFace; organization?: true; cardsAsReader?: true }, authorize: () => Promise<void>, sharer?: ExecutionContext) {
-      const entry = await repository.conversationMembership(context.workspace, input.conversation, agent.reader);
+      agent: { id: string; name: string; reader: string; face?: AgentFace; organization?: true; space?: string; cardsAsReader?: true }, authorize: () => Promise<void>, sharer?: ExecutionContext) {
+      const entry = agent.space ? await sharedEntry(context.workspace, input.conversation, agent.reader, agent.space)
+        : await repository.conversationMembership(context.workspace, input.conversation, agent.reader);
       if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || entry.conversation.kind !== "space" || entry.conversation.encrypted) throw notFound();
       const { conversation, member } = entry;
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
@@ -3236,7 +3260,9 @@ export function createChat(deps: ChatDeps) {
       const role = agent.cardsAsReader ? (await rolesOf(context.workspace, [agent.reader])).get(agent.reader) : undefined;
       const cards: ExecutionContext | undefined = sharer ?? (!agent.cardsAsReader ? context
         : role && { workspace: context.workspace, role, actor: { id: agent.reader, name: agent.reader, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() });
+      const sharedAudience = agent.space && agent.cardsAsReader && !input.share && files.length ? await appAudience(context.workspace, conversation) : undefined;
       for (const file of files) {
+        if (sharedAudience && await sharedAudience.readable(file)) continue;
         if (!cards || !documents || !await documents.allowed(callerOf(cards), file, "read")) throw new WorkspaceError("forbidden", "The agent can only send files it can open.");
       }
       let root: StoredMessage | undefined;
@@ -3248,7 +3274,7 @@ export function createChat(deps: ChatDeps) {
       const agentLinks = normalizeMessageLinks(deps.resourceLinks, context.workspace, text, undefined, await settings.linkCardsWorkspace(context.workspace));
       const message: ProviderMessage = {
         id, text, mentions, everyone: false, files, ...(agentLinks.length ? { links: agentLinks } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(input.meeting ? { meeting: input.meeting } : {}), ...(root ? { root: root.eventId } : {}),
-        app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
+        app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.space ? { spaceAgent: true as const } : agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
       };
       // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10
       // and 12): checked as the run's own context (or the organizer's when sharing minutes), granted only after
@@ -3436,7 +3462,7 @@ export function createChat(deps: ChatDeps) {
         const isAdminPerson = context.actor.kind === "person" && !isAgentCaller && (context.role === "owner" || context.role === "admin");
         const direct = await repository.message(context.workspace, input.message);
         const directConv = direct && direct.conversation === conversationId ? await repository.conversation(context.workspace, conversationId) : undefined;
-        if (!isUndo && !isAgentCaller && isAdminPerson && direct && directConv && !directConv.deletedAt && (direct.app?.personalFace || direct.app?.organizationAgent)) {
+        if (!isUndo && !isAgentCaller && isAdminPerson && direct && directConv && !directConv.deletedAt && (direct.app?.personalFace || direct.app?.organizationAgent || direct.app?.spaceAgent)) {
           conversation = directConv;
           stored = direct;
           by = "administrator";
@@ -3447,7 +3473,7 @@ export function createChat(deps: ChatDeps) {
           const ownPerson = !stored.app && stored.sender === context.actor.id;
           const ownAgentPost = Boolean(
             stored.app
-            && (stored.app.personalFace || stored.app.organizationAgent)
+            && (stored.app.personalFace || stored.app.organizationAgent || stored.app.spaceAgent)
             && (context.actor.agent?.id === stored.sender || (isUndo && stored.app.requester === context.actor.id)),
           );
           own = ownPerson || ownAgentPost;

@@ -1,3 +1,4 @@
+import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   CONVERSATION, MESSAGE, chatAuthorSchema, type ChatMessage, type FlagView, type InactiveMemberView, type Mention, type PinView,
@@ -387,10 +388,10 @@ export function spaceManagement(deps: ManagementDeps) {
       const under = await deps.agents.posting(context, conversationId, "chat.message.pin");
       if (!under) throw new WorkspaceError("forbidden", "Only the space's appointed agent pins messages under its appointment.");
       byAgent = under.record.agent!.id;
-      const person = under.record.agent!.person ?? under.record.appointedBy!;
-      const role = (await chat.rolesOf(workspace, [person])).get(person);
-      if (!role) throw new WorkspaceError("forbidden", "The agent's person is no longer an active member.");
-      reader = { workspace, role, actor: { id: person, name: person, kind: "person" }, scopes: ["read"], channel: "automation", requestId: context.requestId };
+      const current = await agentReader(chat, workspace, under.record);
+      if (!current) throw new WorkspaceError("forbidden", "The agent has no reader in this space.");
+      await chat.message(current, { conversation: conversationId, message: stored.id });
+      reader = current;
     } else {
       const { conversation, member, role } = await chat.within(context, conversationId);
       if (conversation.kind === "self") throw new WorkspaceError("forbidden", "Messages cannot be pinned in your conversation with yourself.");
@@ -512,10 +513,8 @@ export function spaceManagement(deps: ManagementDeps) {
     if (!existingPins.length) return;
     const newWords = meaningfulWords(newText);
     if (newWords.size < 2) return;
-    const person = record.agent.person ?? record.appointedBy;
-    const role = (await chat.rolesOf(workspace, [person])).get(person);
-    if (!role) return;
-    const reader: ExecutionContext = { workspace, role, actor: { id: person, name: person, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
+    const reader = await agentReader(chat, workspace, record);
+    if (!reader) return;
     for (const oldPin of existingPins) {
       const oldShown = await chat.message(reader, { conversation: conversationId, message: oldPin.message }).catch(() => undefined);
       if (!oldShown?.text) continue;
@@ -716,10 +715,8 @@ export function spaceManagement(deps: ManagementDeps) {
     if (!appointed(record) || record.mode !== "managed" || !record.duties.includes("housekeeping")) return;
     const stored = await repository.message(workspace, data.message);
     if (!stored || stored.conversation !== space.id || stored.removedAt || stored.notice || stored.app) return;
-    const person = record.agent.person ?? record.appointedBy;
-    const role = (await chat.rolesOf(workspace, [person])).get(person);
-    if (!role) return;
-    const reader: ExecutionContext = { workspace, role, actor: { id: person, name: person, kind: "person" }, scopes: ["read"], channel: "automation", requestId: `housekeep-${stored.id}` };
+    const reader = await agentReader(chat, workspace, record);
+    if (!reader) return;
     const shown = await chat.message(reader, { conversation: space.id, message: stored.id }).catch(() => undefined);
     if (!shown?.text) return;
 

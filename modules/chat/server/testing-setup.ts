@@ -251,6 +251,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     ...(options.agents ? { spaceAgents: {
       shown: async (context, conversations) => agents!.shown(context, conversations), availability: async (context) => agents!.availability(context),
       named: async (workspace, conversation) => agents!.named(workspace, conversation),
+      currentReader: async (workspace, conversation, delegation) => await agents?.currentReader(workspace, conversation, delegation) ?? false,
       mentionNames: async (workspace, conversation, ids) => agents!.mentionNames(workspace, conversation, ids),
     } } : {}),
   });

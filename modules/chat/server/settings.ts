@@ -100,7 +100,7 @@ export const chatSettings: ConfigDefinition[] = [
   setting({ key: "chat.videoMessage.maxSeconds", scopes: [...policyScopes], type: "integer", default: VIDEO_MESSAGE_SECONDS, minimum: 10, maximum: VIDEO_MESSAGE_SECONDS, label: "Longest video message (seconds)",
     description: "The longest video message, in seconds (10 to 180). The default and the most is Google Chat's three minutes (CHAT-166)." }),
   setting({ key: "chat.agents.allowed", type: "boolean", default: true, narrows: true, label: "Agents for spaces",
-    description: "Whether a space's managers may appoint an agent to it: their own Workspace Agent, or the organization's where its administrators gave it the space (AGH-200). Turned off, nothing can be appointed; an agent already appointed is stopped by its managers or an administrator." }),
+    description: "Allow managers to appoint a dedicated, personal or authorized organization agent. Turning this off pauses existing agents without deleting their settings." }),
   setting({ key: "chat.agents.managedMode", type: "boolean", default: true, narrows: true, label: "Managed mode for space agents",
     description: "Whether a space's managers may turn managed mode on, in which the space's agent also answers and does its duties without being mentioned (AGH-202). Off: an agent acts only when a member mentions it." }),
   setting({ key: "chat.agents.waitSeconds", type: "integer", default: 120, minimum: 0, label: "Wait before a space agent answers by itself",

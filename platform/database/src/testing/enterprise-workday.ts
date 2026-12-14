@@ -11,7 +11,7 @@ export async function workdayQueues(url: string) {
       SELECT queue,state,count(*)::int AS count,
         CASE WHEN state IN ('queued','waiting','retrying','running')
           THEN greatest(0,extract(epoch FROM now()) * 1000 - min(created_at))::int END AS oldest_ms
-      FROM tasks WHERE queue IN ('events','knowledge.index')
+      FROM tasks WHERE queue IN ('events','knowledge.index','automation','copilot.agents')
       GROUP BY queue,state
       UNION ALL
       SELECT 'outbox','undispatched',count(*)::int,
@@ -21,6 +21,21 @@ export async function workdayQueues(url: string) {
       SELECT 'outbox','dispatched',count(*)::int,NULL FROM outbox WHERE dispatched_at IS NOT NULL
       ORDER BY queue,state`);
     return rows;
+  } finally {
+    await client.end();
+  }
+}
+
+/** PostgreSQL 14+ exposes cluster-wide WAL counters. Use an isolated instance
+ * for attribution. A reset in the middle of a stage invalidates its delta. */
+export async function workdayWal(url: string) {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ bytes: string; images: string; syncs: string | null; reset: string }>(
+      "SELECT wal_bytes::text AS bytes,wal_fpi::text AS images,to_jsonb(w)->>'wal_sync' AS syncs,stats_reset::text AS reset FROM pg_stat_wal w");
+    const [row] = rows;
+    return { bytes: Number(row.bytes), images: Number(row.images), syncs: row.syncs === null ? null : Number(row.syncs), reset: row.reset };
   } finally {
     await client.end();
   }

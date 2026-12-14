@@ -1,7 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { KnowledgePassage } from "../../platform/core/src/knowledge.ts";
-import { checkResults, workdayRoom } from "./enterprise-workday.mts";
+import { activities, requireAgentResult, requireFlowResult, suiteOwner } from "./enterprise-suite.mts";
+import { checkAgent } from "./enterprise-agent.mts";
+import { checkResults, suiteSchedule, walDifference, workdayApi, workdayRoom } from "./enterprise-workday.mts";
+
+test("the suite makes no agent requests by default and requires an explicit loopback test relay", () => {
+  assert.deepEqual(suiteSchedule({}), { suiteRate: 0, agentEvery: 0 });
+  assert.throws(() => suiteSchedule({ agentEvery: 10 }));
+  for (const rate of [-1, 0.5, NaN, Infinity]) {
+    assert.throws(() => suiteSchedule({ suiteRate: rate }));
+    assert.throws(() => suiteSchedule({ suiteRate: 6, agentEvery: rate }));
+  }
+  const relay = { endpoint: "http://127.0.0.1:8888/v1", token: "test", model: "chat" };
+  checkAgent(relay);
+  assert.throws(() => checkAgent({ ...relay, endpoint: "https://example.test/v1" }));
+  assert.throws(() => checkAgent({ ...relay, token: "" }));
+});
+
+test("primary writer placement changes only the destination of chat writes", () => {
+  for (const operation of ["chat.message.send", "chat.read.mark"]) {
+    assert.equal(workdayApi(3, 2, operation), 1);
+    assert.equal(workdayApi(3, 2, operation, true), 0);
+  }
+  for (const operation of ["knowledge.search", "chat.message.list", "contacts.contact.update"]) {
+    assert.equal(workdayApi(3, 2, operation, true), 1);
+  }
+});
+
+test("the synthetic table and interactive model sessions use their owning API", () => {
+  for (const op of ["copilot.run.start", "copilot.run.read", "forms.form.create", "forms.response.submit", "office.sheet.write"]) {
+    assert.equal(suiteOwner(op), 0);
+    assert.equal(suiteOwner(op, true), op.startsWith("forms.") ? 1 : 0);
+  }
+  for (const op of ["forms.response.mine", "calendar.event.get", "knowledge.search", "chat.message.send"]) {
+    assert.equal(suiteOwner(op), undefined);
+  }
+});
 
 test("scheduled rooms stay inside the online cohort and exclude the observer", () => {
   for (const online of [10, 37, 499, 501, 10000]) {
@@ -38,4 +73,26 @@ test("global search rejects a missing original, a private hit, a partial respons
   assert.throws(() => checkResults({ passages }, "u34", common.text, false));
   assert.throws(() => checkResults({ passages, unavailableModules: ["calendar"] }, "u33", common.text, true));
   assert.throws(() => checkResults({ passages: [], nextCursor: "more" }, "u34", common.text, false));
+});
+
+test("a mixed workday measures completed runs and the requested read-only agent action", () => {
+  assert.equal(activities.length, 6);
+  const steps = [{ capability: "drive.file.search", outcome: "done" }];
+  requireAgentResult({ state: "done", steps });
+  assert.throws(() => requireAgentResult({ state: "running", steps }));
+  assert.throws(() => requireAgentResult({ state: "done", steps: [] }));
+  assert.throws(() => requireAgentResult({ state: "done", steps: [...steps, ...steps] }));
+  assert.throws(() => requireAgentResult({ state: "done", steps: [{ capability: "drive.file.search", outcome: "denied" }] }));
+  assert.throws(() => requireAgentResult({ state: "done", steps: [{ capability: "drive.file.search", outcome: "failed",
+    reason: "invalid_input: This is not a cursor. Unknown input." }] }), /invalid pagination cursor/);
+  assert.throws(() => requireFlowResult({ state: "done", steps: [], answer: { marker: "saved" } }, "saved"));
+});
+
+test("workday WAL measurements discard a reset and regressing counters", () => {
+  const start = { bytes: 120, images: 10, syncs: 65, reset: "one" };
+  const end = { bytes: 300, images: 12, syncs: 72, reset: "one" };
+  assert.deepEqual(walDifference(start, end), { bytes: 180, images: 2, syncs: 7 });
+  assert.deepEqual(walDifference(start, { ...end, syncs: null }), { bytes: 180, images: 2, syncs: null });
+  assert.equal(walDifference(start, { ...end, reset: "two" }), null);
+  assert.equal(walDifference(start, { ...end, images: 2 }), null);
 });

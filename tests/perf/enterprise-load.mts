@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp } from "node:fs/promises";
@@ -8,11 +9,15 @@ import { createHistogram } from "node:perf_hooks";
 import { setImmediate as yieldTurn, setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { summarizeLatencies } from "../../apps/api/src/benchmark-300-seats.ts";
+import { conversationAffinity } from "../../apps/api/src/gateway.ts";
+import { startGateway, type Gateway } from "../../platform/server-core/src/cluster/gateway.ts";
 import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
 import { seedEnterprise } from "../../platform/database/src/testing/enterprise.ts";
-import { seedWorkday, workdayQueues } from "../../platform/database/src/testing/enterprise-workday.ts";
+import { seedWorkday, workdayQueues, workdayWal } from "../../platform/database/src/testing/enterprise-workday.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
-import { runWorkday, type WorkdayOptions } from "./enterprise-workday.mts";
+import { checkAgent, configureAgent, type TestAgent } from "./enterprise-agent.mts";
+import { suiteOwner } from "./enterprise-suite.mts";
+import { runWorkday, suiteSchedule, workdayApi, type WorkdayOptions } from "./enterprise-workday.mts";
 
 const { values } = parseArgs({ options: {
   large: { type: "boolean", default: false },
@@ -20,10 +25,18 @@ const { values } = parseArgs({ options: {
   metrics: { type: "boolean", default: false },
   pgCalls: { type: "boolean", default: false },
   workflowsOnly: { type: "boolean", default: false },
+  suiteRate: { type: "string", default: "0" },
+  splitForms: { type: "boolean", default: false },
+  agentEvery: { type: "string", default: "0" },
   workday: { type: "boolean", default: false },
   profile: { type: "string", default: "office" },
   baseRate: { type: "string", default: "60" },
   searchRate: { type: "string", default: "10" },
+  searchMode: { type: "string", default: "on" },
+  primaryWriter: { type: "boolean", default: false },
+  workerPool: { type: "string", default: "0" },
+  soakSeconds: { type: "string", default: "0" },
+  httpGateway: { type: "boolean", default: false },
   compare: { type: "boolean", default: false },
   rates: { type: "string" },
   seconds: { type: "string", default: "30" },
@@ -39,23 +52,29 @@ const rates = values.rates?.split(",").map(Number) ?? [];
 const drainRate = values.drainRate === undefined ? undefined : Number(values.drainRate);
 const { large, metrics, pgCalls, compare, workflowsOnly } = values;
 const profile = values.profile;
+const searchMode = values.searchMode;
+assert(searchMode === "on" || searchMode === "idle" || searchMode === "off");
 assert(profile === "office" || profile === "challenge");
 const pools = values.pool.split(",").map(Number);
 assert(pools.every(pool => Number.isSafeInteger(pool) && pool >= 2));
 assert([seats, concurrency, rounds, seconds, active, ...rates, drainRate ?? 1].every(n => Number.isSafeInteger(n) && n > 0));
 assert(seats > active + 1 && active >= concurrency && concurrency <= 128);
+const schedule = suiteSchedule({ suiteRate: Number(values.suiteRate), agentEvery: Number(values.agentEvery) });
+assert(values.workday || (!schedule.suiteRate && !values.splitForms), "Run the concurrent suite with --workday.");
+assert(!values.splitForms || schedule.suiteRate, "Separate Forms routing needs a positive suite rate.");
 if (values.workday) {
   assert(!large && !compare && !workflowsOnly && drainRate === undefined);
   assert(seats >= 40 && seats % 10 === 0 && active >= 10);
   assert([values.baseRate, values.searchRate].every(rate => Number.isSafeInteger(Number(rate)) && Number(rate) > 0));
 }
 
-async function startNode(url: string, directory: string, pool: number, workday?: { worker: boolean; bus: string }) {
+export interface SuiteNode { key: string; agent: boolean }
+async function startNode(url: string, directory: string, pool: number, workday?: { worker: boolean; workerOnly?: boolean; bus: string; searchMode?: WorkdayOptions["searchMode"]; suite?: SuiteNode }) {
   const child = fork(new URL("./enterprise-node.mts", import.meta.url), [], { silent: false });
   const exited = once(child, "exit");
   child.send({ url, directory, pool, metrics, pgCalls: pgCalls || !!workday, workday });
   const [ready] = await Promise.race([once(child, "message"), exited]);
-  if (!ready?.address || (metrics && !ready.scrape)) {
+  if (workday?.workerOnly ? !ready?.workerReady : !ready?.address || (metrics && !ready.scrape)) {
     if (child.connected) child.disconnect();
     await exited;
     throw new Error("API process failed to start its listeners.");
@@ -82,7 +101,7 @@ async function startNode(url: string, directory: string, pool: number, workday?:
 
 type Session = Awaited<ReturnType<typeof seedEnterprise>>["sessions"][number];
 type Node = Awaited<ReturnType<typeof startNode>>;
-async function request(node: Node, session: Session, operation: string, input: object) {
+async function request(node: Pick<Node, "address">, session: Pick<Session, "cookie">, operation: string, input: object) {
   const response = await fetch(node.address + "/workspace-api/capabilities/" + operation, {
     method: "POST", headers: { origin: "http://127.0.0.1:4999", cookie: session.cookie, "content-type": "application/json" },
     body: JSON.stringify(input), signal: AbortSignal.timeout(60_000),
@@ -90,7 +109,7 @@ async function request(node: Node, session: Session, operation: string, input: o
   return { status: response.status, body: await response.json() };
 }
 
-async function call<T>(node: Node, session: Session, operation: string, input: object) {
+async function call<T>(node: Pick<Node, "address">, session: Session, operation: string, input: object) {
   const response = await request(node, session, operation, input);
   const { body } = response;
   if (response.status !== 200) throw new Error(operation + " " + response.status + " " + (body as { message?: string }).message);
@@ -101,7 +120,7 @@ const reads = [
   "calendar.event.list", "todos.item.list", "forms.response.mine", "sites.project.get", "contacts.contact.list", "automation.decision.list",
   ...(workflowsOnly ? [] : ["decisions.decision.list"]),
 ];
-async function exercise(node: Node, session: Session, operation: string) {
+async function exercise(node: Pick<Node, "address">, session: Session, operation: string) {
   const { person } = session;
   if (operation === "contacts.contact.update") {
     const result = await call<{ version: number }>(node, session, operation, {
@@ -342,26 +361,91 @@ async function trial(url: string, data: Awaited<ReturnType<typeof seedEnterprise
 }
 
 export async function workdayTrial(url: string, sessions: Session[], options: WorkdayOptions, pool: number, bus = "memory",
-  placement: { primary?: () => Promise<Node>; secondWorker?: boolean } = {}) {
+  placement: { primary?: (role: "api" | "worker" | "embedded", connections: number, suite?: SuiteNode) => Promise<Node>; secondWorker?: boolean; agent?: TestAgent } = {}) {
+  const { suiteRate, agentEvery } = suiteSchedule(options);
+  assert(!options.splitForms || (suiteRate && bus !== "memory"), "The separate Forms host requires a suite and two APIs.");
+  if (agentEvery) {
+    assert(!options.workerPool, "Interactive agent runs require an API with a local worker. Omit --workerPool.");
+    assert(placement.agent, "Agent work requires a test relay.");
+    checkAgent(placement.agent);
+  }
+  const suite = suiteRate ? { key: randomBytes(32).toString("base64"), agent: !!agentEvery } : undefined;
   const directory = await mkdtemp(join(tmpdir(), "enterprise-workday-"));
   const nodes: Node[] = [];
+  let gateway: Gateway | undefined;
+  let formsGateway: Gateway | undefined;
+  const writes = new Map<string, number>();
+  const workerPool = options.workerPool ?? 0;
+  let separate: Node | undefined;
   try {
     const started = performance.now();
+    if (workerPool) {
+      assert(bus !== "memory" && Number.isSafeInteger(workerPool) && workerPool >= 2 && pool - workerPool >= 2 && !placement.secondWorker);
+      separate = placement.primary ? await placement.primary("worker", workerPool, suite)
+        : await startNode(url, join(directory, "worker"), workerPool, { worker: true, workerOnly: true, bus, suite, searchMode: options.searchMode });
+    }
     for (let i = 0; i < (bus === "memory" ? 1 : 2); i++) {
-      const worker = i === 0 || !!placement.secondWorker;
+      const worker = i === 0 ? !separate : !!placement.secondWorker;
+      const connections = i === 0 ? pool - workerPool : pool;
       nodes.push(i === 0 && placement.primary
-        ? await placement.primary()
-        : await startNode(url, join(directory, String(i)), pool, { worker, bus }));
+        ? await placement.primary(worker ? "embedded" : "api", connections, suite)
+        : await startNode(url, join(directory, String(i)), connections, { worker, bus, suite, searchMode: options.searchMode }));
+    }
+    if (options.agentEvery) {
+      await configureAgent(url, placement.agent!, (cookie, op, input) => request(nodes[0], { cookie }, op, input));
+    }
+    let entry: Pick<Node, "address"> | undefined;
+    let formsEntry: Pick<Node, "address"> | undefined;
+    if (options.httpGateway) {
+      const api = nodes.map(({ address }, i) => ({ node: String(i), name: "api-" + i, address: new URL(address).host }));
+      gateway = await startGateway({
+        routes: async () => ({ api, collab: [] }),
+        ...((options.primaryWriter || suite) && {
+          apiAffinity(request, body) {
+            const operation = request.url?.split("?", 1)[0].split("/").at(-1);
+            if (suite && operation && suiteOwner(operation, options.splitForms) === 0) return operation;
+            return options.primaryWriter ? conversationAffinity(request, body) : undefined;
+          },
+          affinityLimit: 1, affinityNode: api[0].node,
+        }),
+        onForward(endpoint, request) {
+          if (request.url?.endsWith("/chat.message.send") || request.url?.endsWith("/chat.read.mark")) {
+            writes.set(endpoint.name, (writes.get(endpoint.name) ?? 0) + 1);
+          }
+        },
+      });
+      entry = { address: "http://127.0.0.1:" + await gateway.listen(0) };
+      // Keep one HTTP gateway hop on both paths when testing separate editor hosts.
+      if (options.splitForms) {
+        formsGateway = await startGateway({ routes: async () => ({ api: [api[1]], collab: [] }) });
+        formsEntry = { address: "http://127.0.0.1:" + await formsGateway.listen(0) };
+      }
     }
     console.log(JSON.stringify({ nodes: nodes.length, pool, readyMs: Math.round(performance.now() - started) }));
     await runWorkday(options, nodes, sessions, {
-      exercise: (i, operation) => exercise(nodes[i % nodes.length], sessions[i], operation),
-      call: (i, operation, input) => call(nodes[i % nodes.length], sessions[i], operation, input),
+      exercise: (i, operation) => exercise(entry ?? nodes[i % nodes.length], sessions[i], operation),
+      call: (i, operation, input) => {
+        const owner = suite && suiteOwner(operation, options.splitForms);
+        const target = owner === 1 ? formsEntry : entry;
+        const api = owner ?? workdayApi(i, nodes.length, operation, options.primaryWriter);
+        return call(target ?? nodes[api], sessions[i], operation, input);
+      },
+      worker: separate,
       monitor: () => monitor(nodes),
       queues: () => workdayQueues(url),
+      ...(suite && { wal: () => workdayWal(url) }),
     });
+    if (gateway && options.primaryWriter) {
+      assert.deepEqual([...writes.keys()], ["api-0"], "Gateway write placement differed from the requested primary");
+    }
   } finally {
+    await formsGateway?.close(1000);
+    if (gateway) {
+      console.log(JSON.stringify({ gatewayWrites: Object.fromEntries(writes) }));
+      await gateway.close(1000);
+    }
     for (const node of nodes.reverse()) await node.close();
+    await separate?.close();
     removeTestDirectory(directory);
   }
 }
@@ -374,9 +458,15 @@ if (import.meta.main) {
     if (values.workday) {
       const extra = await seedWorkday(url, seats, data.sessions.slice(0, active).map(row => row.person));
       console.log(JSON.stringify({ counts: { ...data.counts, ...extra } }));
-      const options: WorkdayOptions = { profile, seconds, rates: rates.length ? rates : [30, 200],
+      const options: WorkdayOptions = { profile, seconds, searchMode, ...schedule, splitForms: values.splitForms,
+        workerPool: Number(values.workerPool),
+        soakSeconds: Number(values.soakSeconds), primaryWriter: values.primaryWriter, httpGateway: values.httpGateway, rates: rates.length ? rates : [30, 200],
         baseRate: Number(values.baseRate), searchRate: Number(values.searchRate) };
-      for (const pool of pools) await workdayTrial(url, data.sessions, options, pool, process.env.ENTERPRISE_TEST_REDIS);
+      const agent = options.agentEvery ? {
+        endpoint: process.env.ENTERPRISE_TEST_AGENT_URL ?? "", token: process.env.ENTERPRISE_TEST_AGENT_TOKEN ?? "",
+        model: process.env.ENTERPRISE_TEST_AGENT_MODEL ?? "",
+      } : undefined;
+      for (const pool of pools) await workdayTrial(url, data.sessions, options, pool, process.env.ENTERPRISE_TEST_REDIS, { agent });
     } else {
       // Keep versions and sessions in memory across trials. Never run more than two API processes.
       for (const pool of pools) await trial(url, data, pool);

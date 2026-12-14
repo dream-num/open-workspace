@@ -32,6 +32,16 @@ Keep single-server delivery in process. Use the existing PostgreSQL task and eve
 
 ## Running the drill
 
+Repeat each placement on fresh clones with the same duration, session set, schedule and total connection budget. Use `--searchMode on` for the default workload, `--searchMode idle` for indexing with only preflight and recovery probes, and `--searchMode off` to omit Knowledge on every API and worker. The office stream still includes Drive search. The search stage keeps its duration in every mode. An external primary factory must apply the same module choice. Report missing search measurements as unavailable.
+
+Use `--primaryWriter` separately to model a gateway choosing one API for sends and read marks. This changes only the destination of those HTTP requests. It excludes the gateway hop. Readers, Live sockets, other APIs and final authorization stay in place. Compare `callsByNode` and queue completions with the overall driver calls. Calls include draining. Divide by drained acknowledgements for a workload ratio, and report cutoff throughput separately. Changes in background indexing and missed arrivals affect the ratio.
+
+Add `--httpGateway` to route HTTP requests through the built-in gateway in the driver process with a fixed roster. Live sockets still connect directly. With `--primaryWriter` the gateway selects API zero using the conversation key, equivalent to `WORKSPACE_CHAT_WRITER_NODE` set to its roster ID and `WORKSPACE_CHAT_WRITERS=1`. Without it the gateway rotates requests. Check `gatewayWrites` for sends and read marks across the whole run. HTTP timings include the extra hop. API process CPU and RSS exclude the driver and its gateway. A production rollout needs a separate check with roster discovery and failover.
+
+With Redis, add `--workerPool 4` to move the worker into a separate process and assign it four connections from the first API's budget. With `--pool 12` that leaves eight on the first API and twelve on the second. A physical drill supplies a primary factory for the first API and the worker on the database host. The CLI by itself starts the processes locally.
+
+Use `--soakSeconds 1800 --rates 30 --seconds 30` to hold one mixed rate for 30 uninterrupted minutes. The other stages retain their 30-second windows. Minute observations sample cumulative acknowledgements, receipts, latency, outstanding work, process CPU time, RSS and queues without draining. For interval throughput subtract consecutive acknowledgement counts and divide by elapsed seconds. Check the final cutoff, then the drain and recovery separately. A missed scheduled arrival still fails the drill even when every admitted post arrives.
+
 Use Node 24 and the same isolated PostgreSQL fixture as the parent drill. Allow several GB for tables and extra space for WAL. Use a dedicated Redis test instance for the two-API run. Neither a production database nor a real user login is needed.
 
 ```sh
@@ -122,3 +132,160 @@ The exported `workdayTrial` accepts a primary process factory. For a physical co
 Compare admissions within the measurement window and again after draining. Sample outstanding work, its oldest age, completed index tasks and dispatched events after each phase. Compute differences between consecutive observations for completion rates. Report search visibility of the latest acknowledged post independently of transport completion. A fresh index requires both a positive result for the recipient and no result for an unrelated observer.
 
 A separate Redis Streams probe on the LAN submitted 40 batches of 100 synthetic identifiers. Median batch timings were 5.19 ms for enqueue, 3.88 ms for group read and 2.50 ms for acknowledgement. A replacement consumer reclaimed all 100 deliberately unacknowledged entries. This measures transport alone. The PostgreSQL commit, replay keys and authorization checks would still be required. No end-to-end gain has been demonstrated, so no additional queue service is installed.
+
+## Search and placement comparison on 2026-12-14
+
+The physical drill used the office distribution, 48 scheduled office operations/s, 8 global queries/s when enabled, one worker on the database host and the same 24 application connections in total. Both machines also ran other workloads. Each row below comes from a fresh clone and the 200/s window after the 30/s window. The baseline is `314488a99` with the same driver. Each 12-second window offered 2,400 sends. The first two columns after placement show acknowledgements/s at cutoff. Driver calls per drained acknowledgement include the concurrent office, worker and search operations. The index completion rate differs across placements.
+
+| APIs and search | Baseline | Changed | Baseline calls/ack | Changed calls/ack |
+| --- | ---: | ---: | ---: | ---: |
+| One, off | 55.83 | 80.92 | 32.62 | 27.00 |
+| One, on | 46.50 | 69.33 | 47.92 | 38.46 |
+| Two, off | 34.25 | 42.33 | 70.73 | 62.32 |
+| Two, on | 29.33 | 37.08 | 153.71 | 115.18 |
+
+One-API repeats measured 89.33/s with search off and 26.92/s with search on. In the two search-enabled trials, statements containing advisory locks averaged 3.00 and 6.67 ms from PostgreSQL statement totals, including the work of those statements. With indexing enabled but no scheduled global queries, one and two APIs measured 55.67 and 44.58/s. These short samples cannot establish a stable improvement on one machine.
+
+Directing sends and read marks to the API near PostgreSQL with a second API serving its share of other work gave 78.67/s with search on and 108.08/s with it off. In a separate 30-second window with search on, 2,543 of 6,000 scheduled sends were acknowledged by cutoff. All 2,575 issued sends were confirmed after drain. All 41,182 expected deliveries for those sends arrived. Send and push p95 were 478 and 1,433 ms. After the 30-second recovery there were still 1,000 queued index tasks, 1,464 queued event tasks and 459 waiting event tasks. The latest admitted message was absent at the 31.39-second probe. No outsider saw it.
+
+The built-in HTTP gateway ran with a static roster in the driver on host B. The gateway's write counts include warm-up, sends and read marks in both windows. The old in-memory gateway chose B for all 1,040 writes and measured 19.50 acknowledgements/s with search on. After reloading the changed gateway with A preferred, A received all 2,428 writes and the rate was 68.50/s. The 200/s window used 43,550 calls for 853 drained acknowledgements. Push p95 was 1,776 ms. With search off and the same preferred API, the gateway reported 3,030 writes to A and the rate was 93.92/s. The 200/s window used 37,766 calls for 1,154 drained acknowledgements. Push p95 was 909 ms. Live connections remained direct.
+
+A temporary test raised the per-organization index share from one to two. In the same gateway layout it completed 139 index jobs instead of 59 in the 12-second window and acknowledged 75.00/s. Push p95 fell to 1,013 ms but send p95 rose from 602 to 785 ms. The recovery check still missed the latest message with 793 jobs queued. Leave the default share at one. More simultaneous publications contend for the Knowledge lock. Batching the admission of a backfill page does not batch the publications of independent posts. No trial met the 200/s and recovery requirements.
+
+## Batched publication and recovery on 2026-12-14
+
+This follow-up used a fresh copy of the 100,000-seat fixture per run, 1,000 departments, 110,201 conversations, 200,000 indexed private originals, 10,000 active employee sockets and one observer socket. The office profile sends to the 10,000-person room once a minute, starting at slot zero. It sends the remaining messages to pairs, teams of ten and departments of 500. This is a mixed enterprise challenge. It does not deliver 200 broadcasts a second to the whole organization.
+
+The driver on B ran the HTTP gateway with a fixed roster. It sent writes and read marks to A and connected sockets directly. A ran PostgreSQL and the first API. The single API used the memory bus and an embedded worker with 24 database connections in total. Both dual placements used Redis and added an API on B. The dual control kept the worker in A's API with 12 connections per API. The split placement assigned 8 to A's API, 4 to its independent worker and 12 to B's API. Both computers had other workloads. The driver shares B with the second API, so these comparisons include placement, worker scheduling and network effects. CPU and resident memory cover API and worker processes only.
+
+The table uses the 12-second 200/s stage immediately after the 12-second 30/s stage. Both had 48 scheduled office operations/s. Search on added eight global queries/s. Search off omitted Knowledge on every process and kept ordinary Drive search. Send and push p95 start at the scheduled send time. The driver marks missed arrivals as failures. Only admitted posts are eligible for the drain check. All 2,400 planned arrivals count toward the challenge.
+
+| Placement | Sent | Confirmed at cutoff | Confirmed/s | Send p95 ms | Push p95 ms | Global p95 ms | Calls/ack | CPU cores | RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single control, on | 792 | 761 | 63.42 | 603 | 466 | 1,018 | 40.00 | 1.04 | 1,409 |
+| Dual control, on | 939 | 926 | 77.17 | 729 | 987 | 4,403 | 52.20 | 1.52 | 2,923 |
+| Single, on | 882 | 850 | 70.83 | 603 | 482 | 1,030 | 38.50 | 1.03 | 1,445 |
+| Dual split, on | 1,095 | 1,065 | 88.75 | 435 | 389 | 1,861 | 68.41 | 1.98 | 3,509 |
+| Single, off | 1,048 | 1,020 | 85.00 | 601 | 503 | — | 27.33 | 0.99 | 1,589 |
+| Dual split, off | 1,353 | 1,334 | 111.17 | 390 | 319 | — | 33.31 | 1.48 | 2,593 |
+
+All issued sends were acknowledged, delivered to the expected recipients and read by the designated reader after drain. The four changed placements above received respectively 23,776, 25,454, 22,670 and 27,528 deliveries. No misdelivery, duplicate, disconnect or reset was recorded. The dual split run with search on issued 1,095 sends, 571 office calls and 95 searches. Of 1,305 missed sends, 1,283 hit the 32-sender limit and 22 hit the overall limit of 128 requests. An intermediate dual run reached 104/s but global p95 reached 3,123 ms. Short runs varied substantially.
+
+With search on, single and dual controls completed 37 and 84 index jobs during the 200/s window. Changed runs completed 264 and 1,355. Mean execution time for statements containing advisory locks fell from 3.64 to 1.42 ms on one API and from 1.76 to 0.45 ms on two. These figures include statement work. In the dual split run 41,106 database calls came from the two APIs and 33,798 from the worker. That is 37.54 plus 30.87 per drained acknowledgement. The single API includes worker calls. Comparing only the dual APIs to the combined single process would understate the cost of keeping search current.
+
+After 12 seconds of continued office traffic the controls still had 276 and 124 queued or waiting event tasks, with 1,000 and 996 index jobs queued. Both missed the last post. The changed runs had zero queued or waiting event tasks, one undispatched outbox event each and 139 and 161 queued index jobs. Both recipient probes found the last message and the observer saw nothing. This checks a single post at recovery and does not establish freshness for all originals.
+
+The single API repeated the 30/s stage at 29.00/s with all 360 issued, after an earlier 20.42/s with only 277 issued. Its repeated 200/s stage fell to 37.42/s. Send and push p95 reached 1,331 and 2,037 ms. Mean time for advisory lock statements rose to 2.96 ms. A separate dual run kept the embedded worker with the changed code and reached only 31.67/s. It saw a 422 ms send p95, a 15,024 ms push p95 and a 13,812 ms global search p95. The limit of 96 incomplete broadcasts accounted for 1,490 missed sends. It took another 10.73 seconds to drain. Its 0.48 ms mean for advisory lock statements alone cannot explain this stall. These short measurements do not isolate the worker's effect.
+
+### Increasing the rate
+
+In a separate dual split run with search on, each plateau lasted 20 seconds. Between stages the driver drained requests while the worker continued. The Windows hosts shared the same database budget. A second attempt to finish an expired lease in the same completion page now leaves an empty result for that owner. This safeguard was in place for the ramp and the subsequent runs.
+
+| Offered/s | Confirmed/s | Missed sends | Send p95 ms | Push p95 ms | Search p95 ms | Queued index jobs |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 | 29.70 | 0 | 447 | 316 | 774 | 135 |
+| 50 | 49.20 | 6 | 601 | 443 | 1,136 | 153 |
+| 75 | 57.35 | 321 | 785 | 517 | 1,288 | 164 |
+| 100 | 66.95 | 629 | 657 | 451 | 1,243 | 163 |
+| 200 | 72.25 | 2,525 | 640 | 490 | 1,364 | 147 |
+
+All 2,525 missed sends at 200/s hit the sender bound. At that concurrency, 200/s requires mean occupancy of at most 160 ms per send. The observed median from scheduled time was 419 ms. API A used 1.01 cores, API B 0.30 and the worker 0.60. Every send and mark still passed through A. Adding readers alone cannot distribute this write work. At recovery the last message was visible to its reader, with zero queued events and 160 index jobs still queued. The oldest was 2.66 seconds old.
+
+### Continuous mixed traffic
+
+The dual split placement held the highest ramp step with no missed arrivals, 30/s, for 1,800 seconds with search on. The run failed the no-misses gate. Use the following for the colocated equivalent with a disposable PostgreSQL fixture and `ENTERPRISE_TEST_REDIS` set. For the physical placement, supply both primary roles on the database host through `workdayTrial`.
+
+```sh
+node tests/perf/enterprise-load.mts --workday --seats 100000 --active 10000 --profile office --pool 12 --workerPool 4 --baseRate 48 --searchRate 8 --searchMode on --seconds 30 --rates 30 --soakSeconds 1800 --httpGateway --primaryWriter
+```
+
+| Measure | Result |
+| --- | --- |
+| Scheduled, issued, acknowledged at cutoff | 54,000, 52,656, 52,655 (29.25/s) |
+| Scheduled, expected for issued posts, received after drain | 965,400, 948,908, 948,908 |
+| Missing scheduled operations | 1,344 sends, 543 office operations, 92 global searches |
+| Send and push p95 / p99 | 782 / 1,562 ms and 805 / 1,822 ms |
+| Open, mark, ordinary and search p95 | 979, 1,352, 419 and 1,430 ms |
+| Database calls including drain | 7,815,132 across A, B and worker (3,213,965, 1,609,728 and 2,991,439) |
+| Application CPU and RSS | 1.54 cores on average, 2,275 to 3,655 MiB at minute boundaries |
+| Completed event tasks and index tasks | 63,389 and 96,432 |
+
+The 1,979 missed operations hit the total in-flight cap 984 times, sender cap 831 times and incomplete broadcast cap 164 times. After 857 ms of drain every issued send was acknowledged, opened and marked. No issued operation returned an error. No duplicate, misdelivery, reset or disconnect was observed. The first ten minutes averaged 29.91 confirmations/s and the last ten 27.99/s. The final minute measured 22.17/s. The cumulative push p95 increased from 413 ms at ten minutes to 805 ms at the end.
+
+Minute samples reached 226 pending event tasks and an oldest index age of 41.57 seconds. There were 135 queued index tasks at drain. After another 30 seconds of office traffic, one event was undispatched, no event tasks were waiting and 164 index tasks were queued. The oldest outstanding task was 5.36 seconds old. Neither queue recorded a terminal failure. A probe 32.09 seconds after the last admitted send found it for its reader alone.
+
+Across 1,763 PostgreSQL snapshots roughly one second apart, active connections waiting on WALWrite or WALSync contributed 2,422 observations and advisory locks 383. These are sampled connection counts. They cannot be converted into a fraction of end-to-end latency. During a 1,046-second portion of the mixed stage, statement statistics for the fixture reported 3,471 MiB of write-ahead log. Grouping statements by the tables they modify attributed roughly 53% to Knowledge, 20% to tasks, 9% to the outbox and 11% to Chat. Checkpoints and full-page images affect that split. Synchronous commit and fsync stayed enabled.
+
+Available physical memory on the Windows database host fell to about 304 MiB near the end while WSL also hosted PostgreSQL. A shrinking application working set under that pressure does not demonstrate a lower memory requirement. The next comparison needs reserved host memory and a separate load generator. Measure WAL per completed original and per admitted event, checkpoint activity and the write API's CPU before expanding the reader pool. Retain durable commit, per-lease recovery and final authorization in every comparison.
+
+## Concurrent editing, meetings and interactive agents (BP26, W7, W14, RT1)
+
+The carry out and review stages share the same accounts, database, authorization and queue workers as the workday above. The suite uses the authenticated capability endpoint. It is off by default. Enable it on a fresh test database with the optional applications installed.
+
+```sh
+node tests/perf/enterprise-load.mts --workday --seats 100000 --active 10000 --pool 24 --baseRate 48 --searchRate 8 --profile office --searchMode on --seconds 12 --rates 30,200 --suiteRate 6 --httpGateway --primaryWriter
+```
+
+Repeat with `--searchMode off` to omit Knowledge and its search requests. Drive name search stays enabled. Set `ENTERPRISE_TEST_REDIS` and use `--pool 12` to run two API processes with the same total connection budget. Two local processes do not establish physical scaling. The physical drill uses the same trial function with a remote primary and an isolated database clone for each case. Use one pool per invocation so each run starts from identical state.
+
+The six operations rotate on a separate open-loop clock in each mixed stage. A rate of six schedules one of each per second. The fixture creates the shared originals, publishes the form, activates the flow and warms the spreadsheet before measurement. The ordinary workday read stream remains active. The clock counts missed arrivals even when the same sheet or site is still being edited.
+
+| Job | Completion evidence |
+| --- | --- |
+| Office | Write two cells and read back the unique marker and sequence. One shared sheet has a single writer. |
+| Meet | Create a trusted meeting, join two members to the same call, submit a question and end the call. This measures signaling and persistence. Media, recording and transcoding require a separate drill. |
+| Calendar | Schedule a timed event with an attendee and read back its unique title. |
+| Flow | Execute a published two-step flow and check both completed steps and the returned marker. |
+| Sites | Update the actual draft and check that its version advances exactly once. |
+| Forms | Submit as an organization member and require both a response id and its backing table record id. |
+| Agent | Start an interactive run and poll for completion. Require exactly one successful read-only Drive file search. A model response alone does not pass. |
+
+### Optional external inference
+
+Add `--agentEvery 12` to schedule one interactive run at the start of each 12-second mixed stage. A longer stage schedules one every 12 seconds. This option may incur model charges. It requires a dedicated OpenAI-compatible test relay on the primary API's loopback, a synthetic test workspace and the Models and Copilot modules. Configure the test driver with `ENTERPRISE_TEST_AGENT_URL` (`http://127.0.0.1:<port>/v1`), `ENTERPRISE_TEST_AGENT_MODEL` and a disposable `ENTERPRISE_TEST_AGENT_TOKEN` issued by the relay. Keep the upstream credential at the relay. Restrict egress to the selected provider, the one read-only tool and synthetic prompts. Bound attempts, output length and runtime. Track per-call duration, status, tokens and cost separately. Never retain prompts, answers, credentials or tool data in performance logs.
+
+The model provider runs outside the application. The interactive API still needs a local queue worker. This trial rejects `--workerPool` for interactive runs. The suite uses the gateway's affinity hook to route interactive runs and requests for its single in-process editing host and backing table to API 0. Other reads retain normal routing. This test placement is specific to the fixture. A production deployment must provide compatible routing and document ownership. Direct WebSocket connections remain divided between the APIs.
+
+`operations` reports each business job including polling, reads and assertions. `suiteRequests` times the underlying HTTP requests, including failures. Do not sum their p95s. A single completed agent job is one observation. The driver records skipped arrivals, completion after the deadline, duplicate and unexpected deliveries, and the post-stage backlog independently. The last-message search probe is separate from socket drain. WAL counters cover the isolated PostgreSQL instance including drain and background workers. Resets invalidate a sample. A server without a sync counter reports null.
+
+### Physical drill with external inference, 2026-12-14
+
+The dataset had 100,000 employees, 10,000 online members and one observer. Machine A hosted PostgreSQL 15 in WSL, an API with an embedded worker and Redis for the two-host trials. Machine B hosted the driver, gateway, test relay and the second API when enabled. All APIs used native Node and the existing in-process editor runtime. The same 24 database slots were allocated as 24 or 12 + 12. The relay sent only synthetic requests to OpenRouter's `qwen/qwen3-30b-a3b-instruct-2507` and allowed one Drive search. The primary API reached the relay over SSH. No local inference or additional installation dependency was required.
+
+The trial used the command above plus `--agentEvery 12`. Each case ran one 12-second mixed stage at 30/s, then one at 200/s. The office distribution spans direct messages, teams, departments and a company broadcast. These are short overload observations. Machine B also ran the load generator. Neither a linear scaling factor nor stable capacity can be inferred. The first attempt at two hosts with search disabled failed during WebSocket setup and was repeated from a fresh clone. The first single-host warm-up acknowledged its message after the one-second cutoff.
+
+| APIs | Knowledge | Offered/s | Issued / planned | Acknowledged by cutoff/s | Send / push p95 ms | DB calls | API cores / RSS MiB | WAL MiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | on | 30 | 241 / 360 | 17.50 | 2281 / 5046 | 30514 | 1.01 / 1679 | 11.2 |
+| 1 | on | 200 | 327 / 2400 | 24.58 | 1814 / 3181 | 32303 | 1.05 / 2009 | 11.7 |
+| 2 | on | 30 | 311 / 360 | 24.58 | 1723 / 901 | 54592 | 1.46 / 3125 | 19.3 |
+| 2 | on | 200 | 487 / 2400 | 37.92 | 1266 / 949 | 46248 | 1.43 / 3169 | 15.4 |
+| 2 | off | 30 | 324 / 360 | 25.75 | 1477 / 930 | 39300 | 1.42 / 2659 | 13.2 |
+| 2 | off | 200 | 584 / 2400 | 46.00 | 1205 / 599 | 38003 | 1.34 / 2734 | 13.1 |
+| 1 | off | 30 | 350 / 360 | 27.92 | 1145 / 869 | 28559 | 1.07 / 1828 | 11.6 |
+| 1 | off | 200 | 548 / 2400 | 43.25 | 1241 / 2107 | 29148 | 1.04 / 2029 | 13.4 |
+
+All 3,172 admitted messages were acknowledged and read back after drain. All 125,662 expected socket deliveries arrived, without observed duplicates, wrong audiences, closed sockets or resets. The planned fan-out was 216,704. On two hosts with search on, 1,912 slots at 200/s hit the 32-sender limit. The last scheduled arrival missed the deadline. Database calls include the worker, background publishing and drain. CPU and RSS cover application processes only. PostgreSQL advisory lock statements accounted for 54.5% of cumulative SQL execution time in that stage. An independent half-second sample saw an average of 0.81 sessions waiting on those locks. These measurements are different from CPU or elapsed time shares.
+
+With search enabled, the single and dual trials still had 1,317 and 991 pending or running event tasks respectively after recovery, and 320 index tasks each. The final message was missing from authorized search at 18.6 and 16.9 seconds respectively. Neither outside observer found it. Disabling Knowledge removed the search traffic as well as its subscribers. Background work, cold starts and the small sample prevent attributing the entire difference to indexing.
+
+| Completed and checked | Office | Meet | Calendar | Flow | Sites | Forms | Agent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| All eight stages | 11/96 | 93/96 | 94/96 | 94/96 | 78/96 | 96/96 | 6/8 |
+
+No late arrival was silently rescheduled. The six regular jobs missed 110 scheduled starts, including 85 edits of one busy sheet. All sixteen upstream requests returned HTTP 200. Six complete agent jobs took 12.54–16.72 seconds, including 4.11–7.11 seconds in the external calls. The remaining 7.20–12.40 seconds include polling and network, queueing, model orchestration, authorization and tool execution. Both failed jobs had an unsuccessful tool step. An invalid first-page cursor was confirmed in one of them and again in the separate Forms trial. The trial kept the rejection. The usage fields for the sixteen requests summed to about USD 0.00336, excluding setup and exploratory trials.
+
+### Isolating the editor queue
+
+An earlier setup spent over a minute creating its flow before entering the mixed stage. The Drive contributor rebuilt the entire catalog index per file. Reusing the index within a measurement and reducing the catalog read on save allowed the drill to start. The PostgreSQL pooled total and seat count further reduced the observed single-host setup from 8.20 to 3.90 seconds with Knowledge enabled. Setup timings include the editor warm-up and are not a throughput comparison.
+
+A split worker with API-only hosts returned HTTP 503 on an interactive model run. Routing requests for one table to different in-process editing hosts also produced a write conflict. In the final comparison, one API with a worker owned the interactive runs and the editable objects. An additional `--splitForms` trial placed the synthetic table on API 1 behind a second local gateway listener. It kept one gateway hop and the ordinary session and authorization checks. It made no change to production routing or queue concurrency.
+
+Under 200/s with search enabled, this extra run acknowledged 48.75/s, with a 625 ms push p95, three verified sheet edits, twelve form submissions and one failed agent tool step. It skipped the 30/s stage and cannot establish a causal gain. The follow-up isolates the two placements with `--rates 200 --suiteRate 6`, no interactive agent, the same two APIs and fresh clones. The in-process Univer runtime serializes work through `withUniver`, and a form submission holds that turn through the collaboration read and record write. Compare time spent waiting for a turn with the database lock statements before changing either concurrency guarantee.
+
+| Forms host, agent disabled | Acknowledged/s | Push p95 ms | Sheet edits | Edit p95 ms | Forms | Submit p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| API 0 with the interactive editor | 53.67 | 2,396 | 3/12 | 4,362 | 10/12 | 2,509 |
+| API 1 with `--splitForms` | 71.17 | 787 | 4/12 | 3,119 | 12/12 | 7,999 |
+
+The split increased the number of completed operations and moved latency into Forms. Each placement was tested once and the percentiles omit missed arrivals. Keep this as a diagnostic option. Before promoting it, repeat in alternating order with reserved resources, more independent files, measured per-unit queue wait and a separate media load. A run with missed arrivals or a stale search probe fails the 200/s acceptance gate. The short runs did not qualify for another 30-minute soak.

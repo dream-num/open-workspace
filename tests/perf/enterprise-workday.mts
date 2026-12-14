@@ -13,7 +13,7 @@ export type SearchMode = "on" | "idle" | "off";
 export interface WorkdayOptions {
   seconds: number; baseRate: number; searchRate: number; rates: number[];
   workerPool?: number; soakSeconds?: number; suiteRate?: number; agentEvery?: number; splitForms?: boolean;
-  sendLimit?: number; searchEngine?: "database" | "tantivy"; visibilitySeconds?: number; probeEvery?: number;
+  sendLimit?: number; searchEngine?: "database" | "tantivy"; visibilitySeconds?: number; probeEvery?: number; warmSearchSeconds?: number;
   profile?: Profile; searchMode?: SearchMode; apiCount?: number; liveApi?: number; writers?: number; primaryWriter?: boolean; httpGateway?: boolean;
 }
 

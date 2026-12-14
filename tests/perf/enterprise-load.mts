@@ -36,6 +36,7 @@ const { values } = parseArgs({ options: {
   sendLimit: { type: "string", default: "32" },
   visibilitySeconds: { type: "string", default: "0" },
   probeEvery: { type: "string", default: "0" },
+  warmSearchSeconds: { type: "string", default: "0" },
   liveApi: { type: "string" },
   searchEngine: { type: "string", default: "database" },
   apiCount: { type: "string" },
@@ -414,6 +415,26 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
         ? await placement.primary(worker ? "embedded" : "api", connections, suite)
         : await startNode(url, join(directory, String(i)), connections, { worker, bus, suite, searchMode: options.searchMode, searchEngine: options.searchEngine }));
     }
+    const warm = options.warmSearchSeconds ?? 0;
+    assert(Number.isSafeInteger(warm) && warm >= 0 && warm <= 3600);
+    if (warm) {
+      assert(options.searchMode !== "off" && options.searchEngine === "tantivy");
+      const began = performance.now();
+      const until = began + warm * 1000;
+      for (;;) {
+        const status = await Promise.all(nodes.map(async node => {
+          const response = await fetch(node.address + "/workspace-api/health/ready", { signal: AbortSignal.timeout(10_000) });
+          assert(response.ok);
+          const { search } = await response.json() as { search?: { state: string; docs: number; lag: number } };
+          assert(search, "Missing native search status");
+          return { state: search.state, docs: search.docs, lag: search.lag };
+        }));
+        const current = status.every(item => item.state === "active" && item.docs > 0 && item.lag === 0);
+        console.log(JSON.stringify({ searchWarmMs: Math.round(performance.now() - began), current, status }));
+        if (current || performance.now() >= until) break;
+        await wait(Math.min(10_000, Math.max(0, until - performance.now())));
+      }
+    }
     if (options.agentEvery) {
       await configureAgent(url, placement.agent!, (cookie, op, input) => request(nodes[0], { cookie }, op, input));
     }
@@ -489,6 +510,7 @@ if (import.meta.main) {
       const extra = await seedWorkday(url, seats, data.sessions.slice(0, active).map(row => row.person));
       console.log(JSON.stringify({ counts: { ...data.counts, ...extra } }));
       const options: WorkdayOptions = { profile, seconds, searchMode, searchEngine, ...schedule,
+        warmSearchSeconds: Number(values.warmSearchSeconds),
         liveApi: values.liveApi === undefined ? undefined : Number(values.liveApi),
         sendLimit: Number(values.sendLimit), visibilitySeconds: Number(values.visibilitySeconds), probeEvery: Number(values.probeEvery), splitForms: values.splitForms,
         apiCount: values.apiCount === undefined ? undefined : Number(values.apiCount), writers: values.writers === undefined ? undefined : Number(values.writers),

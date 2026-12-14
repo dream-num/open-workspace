@@ -135,7 +135,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
+export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-ending-style", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-starting-style", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

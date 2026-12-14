@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover as Base } from "@base-ui/react/popover";
-import { Activity, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { Activity, Fragment, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { usePopoverPlacement } from "./placement";
 
 /*
@@ -47,6 +47,7 @@ export function PopoverMenu({
   align = "end", offset = 5, inset = 0, startOpen, retainContents,
 }: PopoverProps) {
   const [open, setOpen] = useState(Boolean(startOpen));
+  const [opening, setOpening] = useState(0);
   const placement = usePopoverPlacement();
   // Callback ref state ensures Base.Portal always mounts inside the `.popover` span even on initial `startOpen=true`
   // renders (before a mutable ref would be attached), keeping scoped `.popover.apps` / `.popover.account` skin rules intact.
@@ -57,6 +58,8 @@ export function PopoverMenu({
     if (startOpen) onOpenChangeRef.current?.(true);
   }, [startOpen]);
   const handleOpenChange = (next: boolean) => {
+    // A menu like Account must refresh even if it reopens before Base UI unmounts the fading panel.
+    if (next && !open && !retainContents) setOpening(value => value + 1);
     setOpen(next);
     onOpenChange?.(next);
   };
@@ -90,10 +93,21 @@ export function PopoverMenu({
           collisionPadding={8}
           collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
         >
-          <Base.Popup className="popover-items" aria-label={open ? label : undefined} onClick={(event) => {
-            // Choosing something closes the menu, whatever the entry does.
-            if ((event.target as HTMLElement).closest("button, a")) handleOpenChange(false);
-          }}>{retainContents ? <Activity mode={open ? "visible" : "hidden"}>{children}</Activity> : children}</Base.Popup>
+          <Base.Popup
+            className="popover-items"
+            aria-label={open ? label : undefined}
+            inert={!open}
+            onClick={(event) => {
+              // Choosing something closes the menu, whatever the entry does.
+              if ((event.target as HTMLElement).closest("button, a")) handleOpenChange(false);
+            }}
+            render={retainContents ? ({ children: content, ...props }, state) => (
+              // Keep the artwork in place until the panel finishes fading, then suspend its subscriptions.
+              <div {...props}>
+                <Activity mode={state.open || state.transitionStatus === "ending" ? "visible" : "hidden"}>{content}</Activity>
+              </div>
+            ) : undefined}
+          ><Fragment key={opening}>{children}</Fragment></Base.Popup>
         </Base.Positioner>
       </Base.Portal>}
     </span>

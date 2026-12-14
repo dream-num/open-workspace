@@ -4,6 +4,37 @@ import { startEmpty } from "./support/workspace";
 test.beforeEach(startEmpty);
 
 for (const pack of ["google", "slack"]) {
+  test(`${pack} fades the panel and highlights menu items without moving them`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 450 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(`/?pack=${pack}#/files`);
+    const apps = page.getByRole("button", { name: "Apps", exact: true });
+    await apps.click();
+    const popup = page.getByRole("dialog", { name: "Apps" });
+    await expect(popup).toHaveCSS("transition-property", "opacity");
+    await expect(popup).toHaveCSS("transition-duration", pack === "google" ? "0.15s" : "0.12s");
+    await expect(popup).toHaveCSS("opacity", "1");
+    const tile = popup.getByRole("link").first();
+    // The grid highlights the tile itself and the list highlights the row including its pin button.
+    const highlight = () => tile.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el.parentElement!).backgroundColor]);
+    const before = await highlight();
+    await tile.hover();
+    await expect(tile).toHaveCSS("transition-duration", "0s");
+    await expect(tile).toHaveCSS("transform", "none");
+    await expect(tile).toHaveCSS("box-shadow", "none");
+    expect(await highlight()).not.toEqual(before);
+    await page.mouse.wheel(0, 240);
+    await expect.poll(() => popup.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await expect(apps).toBeFocused();
+
+    await page.getByRole("button", { name: /^Account:/ }).click();
+    const account = page.getByRole("dialog", { name: /^Account:/ });
+    await expect(account.getByRole("link").first()).toHaveCSS("transition-duration", "0s");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(account).toHaveCSS("transition-duration", "0s");
+  });
+
   test(`${pack} reuses launcher artwork on reopen and restores keyboard focus`, async ({ page }) => {
     await page.goto(`/?pack=${pack}#/files`);
     const apps = page.getByRole("button", { name: "Apps", exact: true });

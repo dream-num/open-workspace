@@ -187,6 +187,10 @@ export default {
     label: "Prometheus 指标",
     description: "此进程在 /metrics 上响应 Prometheus 的位置：独立监听器的 host:port，例如 127.0.0.1:9464，入口不会到达它。默认关闭。",
   },
+  "workspace.modelProxies": {
+    label: "模型代理配置",
+    description: "批准的模型代理名称及对应 HTTP、HTTPS 或 SOCKS5 地址的 JSON 映射。凭据仅保留在服务器。",
+  },
   "workspace.metricsToken": {
     label: "指标令牌",
     description: "Prometheus 读取指标时作为 bearer 携带的令牌。未设置时，任何能访问该监听器的人都能读取。",

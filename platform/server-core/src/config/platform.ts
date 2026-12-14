@@ -64,6 +64,7 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   serviceLanHttpsSetting,
   deployment("gateway.tlsCertificate", "WORKSPACE_GATEWAY_TLS_CERT", "string", "Gateway certificate", "The PEM file of the certificate the gateway serves TLS with. Without it and its key, plain HTTP behind something that serves TLS."),
   deployment("gateway.tlsKey", "WORKSPACE_GATEWAY_TLS_KEY", "string", "Gateway key", "The PEM file of the gateway's private key."),
+  deployment("modelProxies", "WORKSPACE_MODEL_PROXIES", "secret", "Model proxy profiles", "JSON map of approved model proxy names to HTTP, HTTPS or SOCKS5 URLs. Credentials stay on the server."),
   deployment("trustedProxies", "WORKSPACE_TRUSTED_PROXIES", "list", "Trusted proxies", "IP addresses or CIDR ranges of reverse proxies whose X-Forwarded-Proto header this server trusts when checking encrypted connections, such as 127.0.0.1 or 10.0.0.0/8. Empty: forwarded headers are never trusted.", { default: [] }),
   deployment("workerInterval", "WORKSPACE_WORKER_INTERVAL", "integer", "Worker interval", "How often, in milliseconds, the worker looks for work nobody told it of.", { default: 1000, minimum: 50 }),
   deployment("journal", "WORKSPACE_JOURNAL", "string", "Journal of revocations", "Where every revocation and its audit record is also written as it happens, outside the machine: a directory on another volume, syslog://host:514, or s3://bucket/prefix. A restore applies again what it holds newer than the backup. Required for an enterprise deployment."),

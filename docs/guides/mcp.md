@@ -334,28 +334,28 @@ Use `identity.platform.link.list` to list your links in the current organization
 
 ## From a terminal
 
-The command line ([apps/cli](../../apps/cli/README.md)) is a program like any other: it signs in with a device code and calls the capabilities over HTTP with the person's token, under the same checks. In a copy of the repository:
+The command line ([apps/cli](../../apps/cli/README.md)) is a program like any other: it signs in with a device code and calls the capabilities over HTTP with the person's token, under the same checks. In a copy of the repository use `pnpm ows` (or `pnpm cli`):
 
 ```sh
-WORKSPACE_SERVER=https://workspace.example.com pnpm cli login  # shows a code to confirm at <address>/#/device
-pnpm cli drive file list --table                                    # each capability offered to the CLI has its own command
-pnpm cli drive folder create Plans --key plans-1                    # values fill required fields; --key is the Idempotency-Key
-pnpm cli drive file update <id> --name "Budget 2027" --starred      # flags are read by the capability's input schema
-pnpm cli drive folder create --help                                 # what it does and what it takes
-pnpm cli drive admin file search --query Budget --limit 50 --all    # administrators can read all matching pages
-pnpm cli office document export <id> --format pdf --wait           # output.id is the PDF in Drive
-pnpm cli files download <output.id> --to ./report.pdf
-pnpm cli files upload ./report.csv --folder <id>
-pnpm cli files download <id> --to ./report.csv
-pnpm cli call drive.folder.create '{"name":"Plans"}'                # the same, by id with JSON
-pnpm cli capabilities                                               # what may be called here, and whether it can run
-pnpm cli task <id> --wait
-pnpm cli request wait <id>                                          # wait until a request is decided
-pnpm cli events tail                                                # the organization's events as they happen (administrators)
-pnpm cli logout                                                     # takes the access back on the server
+WORKSPACE_SERVER=https://workspace.example.com pnpm ows login       # shows a code to confirm at <address>/#/device
+pnpm ows drive file list --table                                    # each capability offered to the CLI has its own command
+pnpm ows drive folder create Plans --key plans-1                    # values fill required fields; --key is the Idempotency-Key
+pnpm ows drive file update <id> --name "Budget 2027" --starred      # flags are read by the capability's input schema
+pnpm ows drive folder create --help                                 # what it does and what it takes
+pnpm ows drive admin file search --query Budget --limit 50 --all    # administrators can read all matching pages
+pnpm ows office document export <id> --format pdf --wait            # output.id is the PDF in Drive
+pnpm ows files download <output.id> --to ./report.pdf
+pnpm ows files upload ./report.csv --folder <id>
+pnpm ows files download <id> --to ./report.csv
+pnpm ows call drive.folder.create '{"name":"Plans"}'                # the same, by id with JSON
+pnpm ows capabilities                                               # what may be called here, and whether it can run
+pnpm ows task <id> --wait
+pnpm ows request wait <id>                                          # wait until a request is decided
+pnpm ows events tail                                                # the organization's events as they happen (administrators)
+pnpm ows logout                                                     # takes the access back on the server
 ```
 
-`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: without one, the commands call its HTTP API as the local person. Output is JSON unless `--table` is given, and the exit code says the kind of refusal (`pnpm cli help` lists them), so a script can tell "not allowed" from "not found".
+`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: without one, the commands call its HTTP API as the local person. Output is JSON unless `--table` is given, and the exit code says the kind of refusal (`pnpm ows help` lists them), so a script can tell "not allowed" from "not found".
 
 The command line is an app acting for its person, so an act a rule asks first about, by default one that cannot be undone or leaves the workspace, is refused with `approve_yourself` until the person approves it on the page (see [below](#when-a-call-is-asked-about-first)). Every change goes with an idempotency key, the command's own unless `--key` names one. The command prints that the person must approve, the page that decides it and the request's id:
 

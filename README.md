@@ -81,17 +81,20 @@ Open Workspace provides one consistent CLI command (`ows`) across two package ti
 The subcommands and flags are identical in a source checkout and after package installation — only the prefix changes:
 
 ```sh
-# From a source checkout (development)
-pnpm cli drive file list
+# From a source checkout (development; `pnpm cli` also works for workspace & host commands)
+pnpm ows drive file list
+pnpm ows --help
 
 # With @universpace/ows or @universpace/ows-cli installed
 ows drive file list
+ows --help
 ```
 
 ### Common `ows` commands
 
-- **Workspace client (remote HTTP API):** `ows login` / `logout` / `whoami`, `ows capabilities`, `ows <module> <noun> <verb>` (dynamically mapped from the server catalog), `ows call <id>`, `ows files [upload|download]`, `ows sites [push|publish]`, `ows task <id> [--wait]`, `ows request wait <id>`, `ows events tail`, `ows skills [list|get]`, `ows setup`.
-- **Host & server operations (on the server machine):** `ows start`, `ows install`, `ows service install`, `ows https init|renew|export|trust|enroll`, `ows firewall [rules|show|watch]`, `ows backup` / `backup verify` / `restore`, `ows upgrade [--check|--rollback|status]`, `ows license set`, `ows admin first <email>`, `ows add mail|chat|media|recorder|speech|llm`, and cluster commands (`ows cluster enable`, `ows init`, `ows token create`, `ows join`, `ows status`, `ows leave`, `ows node remove`, `ows lb nginx|haproxy`).
+- **Workspace client (remote HTTP API):** `ows login` / `logout` / `status` / `whoami`, `ows capabilities`, `ows <module> <noun> <verb>` (dynamically mapped from the server catalog), `ows call <id>`, `ows files [upload|download]`, `ows sites [push|publish]`, `ows task <id> [--wait]`, `ows request wait <id>`, `ows events tail`, `ows skills [list|get]`, `ows setup`.
+- **Host & server operations (on the server machine):** `ows start`, `ows install`, `ows service install`, `ows https init|renew|export|trust|enroll`, `ows firewall [rules|show|watch]`, `ows backup` / `backup verify` / `restore`, `ows upgrade [--check|--rollback|status]`, `ows license set`, `ows admin first <email>`, `ows account recover <email>`, `ows add mail|chat|media|recorder|speech|llm`, and cluster commands (`ows cluster enable`, `ows cluster status`, `ows init`, `ows token create`, `ows join`, `ows status`, `ows leave`, `ows node remove`, `ows lb nginx|haproxy`).
+- **Help & version:** Every command and subcommand supports `--help` / `-h` (or `ows help <command>`) and `ows --version` / `-v`.
 
 ### MCP endpoint for external agents
 

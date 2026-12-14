@@ -19,7 +19,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `pnpm cli <command>`; `ows` as the package's command
+- `pnpm ows <command>` (and `pnpm cli <command>`); `ows` as the package's command
 
 Administrators can use `pnpm cli drive admin file search --query Budget --limit 50 --all` to follow all pages, keeping the filters. Omit `--all` to read one page.
 

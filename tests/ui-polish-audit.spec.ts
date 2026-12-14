@@ -142,7 +142,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).locator(".product-icon > span")).toBeVisible();
       await expect(page.locator(".dr-logo .product-icon > span")).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(page.locator(".apps-card")).toHaveCount(0);
+      await expect(page.locator(".apps-card")).toBeHidden();
 
       // Opening the account popover at the far right of the header must not cause a horizontal scroll/resize flicker
       // or internal horizontal overflow of menu rows.

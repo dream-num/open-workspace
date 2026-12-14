@@ -150,9 +150,13 @@ export function HelpTrigger({ help }: { help?: { label: string; action: string; 
 /** The nine-dot apps launcher button and its grouped popover card. */
 export function AppsLauncherButton({ current }: { current: string }) {
   const t = useT();
+  const scope = sessionScope(useSession());
+  const [ready, setReady] = useState(false);
+  const prepare = () => setReady(true);
   return (
-    <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
-      <LauncherApps current={current}/>
+    <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}
+      retainContents={ready} onTriggerPointerEnter={prepare} onTriggerFocus={prepare} onOpenChange={prepare}>
+      <LauncherApps key={scope} current={current}/>
     </Popover>
   );
 }
@@ -193,7 +197,17 @@ export function useOfferedWorkspaceEntries(): LauncherEntry[] {
   useEffect(() => {
     let live = true;
     for (const app of apps()) {
-      if (app.offered) void app.offered().then((yes) => { if (live && yes) setOffered((known) => new Set(known).add(app.id)); }, () => {});
+      if (!app.offered) continue;
+      void app.offered().catch(() => false).then((yes) => {
+        if (!live) return;
+        setOffered((known) => {
+          if (known.has(app.id) === yes) return known;
+          const next = new Set(known);
+          if (yes) next.add(app.id);
+          else next.delete(app.id);
+          return next;
+        });
+      });
     }
     return () => { live = false; };
   }, []);

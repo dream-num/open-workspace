@@ -1,5 +1,5 @@
 import fastify from "fastify";
-import { COVER_CROP, coverServiceRoutes, coverUnits, type FormCoverContent } from "@open-workspace/core/api";
+import { COVER_CROP, coverServiceRoutes, coverUnits, printableUnits, type FormCoverContent } from "@open-workspace/core/api";
 import { drawFormCover, formCoverSchema } from "./form.ts";
 import { servePictures, type PictureOptions } from "./pictures.ts";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
@@ -87,6 +87,20 @@ export function serveCovers(options: { pageRoot: string; license?: string; pictu
       return reply.code(isContentError(error) ? 422 : 503).send({ message: "The PDF cover could not be drawn." });
     } finally { pending--; }
   });
+  for (const unit of printableUnits) {
+    app.post<{ Body: Record<string, unknown> }>("/" + coverServiceRoutes.printPdf(unit), {
+      schema: { body: { type: "object", required: ["id"], properties: { id: { type: "string", minLength: 1 } } } },
+    }, async (request, reply) => {
+      if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The renderer is busy." });
+      pending++;
+      try {
+        const bytes = await renderer.printPdf(unit, request.body);
+        return reply.type("application/pdf").header("cache-control", "no-store").send(Buffer.from(bytes));
+      } catch (error) {
+        return reply.code(isContentError(error) ? 422 : 503).send({ message: "The document could not be printed." });
+      } finally { pending--; }
+    });
+  }
   servePictures(app, options.pictures);
   app.addHook("onClose", () => renderer.close());
   return app;

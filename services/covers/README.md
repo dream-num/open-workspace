@@ -1,6 +1,6 @@
 # Cover service
 
-The optional service renders the first page of an Office snapshot or PDF file with headless Chromium. The workspace uses its own authenticated HTTP and MCP routes, persists rendered covers in `BLOB_STORAGE`, and sends only the snapshot, PDF or picture bytes to this service. A deployment can use any service implementing the protocol below.
+The optional service draws file covers and prints Office snapshots to PDF with headless Chromium. The workspace uses its own authenticated HTTP and MCP routes, persists rendered covers in `BLOB_STORAGE`, and sends only the snapshot, PDF or picture bytes to this service. A deployment can use any service implementing the protocol below.
 
 ## Bare-metal setup (no Docker required)
 
@@ -43,11 +43,14 @@ Start the workspace in another terminal with `WORKSPACE_COVERS_URL=http://127.0.
 | `GET /health/live` | 200 when the service is listening, including when only native Form covers are available |
 | `POST /cover/{unit}` with a JSON snapshot | 200 with PNG bytes and an optional `x-cover-crop` header containing left, top, width and height |
 | `POST /cover/pdf` with `application/pdf` bytes | 200 with crisp 960px page-1 image (`image/webp` when `Accept` prefers WebP, else `image/png`) rendered offline via `pdfjs-dist` inside headless Chromium |
+| `POST /print/{unit}` with a JSON snapshot of a sheet, doc, slide or board | 200 with all printed pages as `application/pdf` from Univer's native print runtime |
 | Unrenderable snapshot or PDF | 422 |
 | Queue full | 429 with `Retry-After: 1` |
 | Temporary renderer failure | 503 |
 
 The units are sheet, doc, slide, board and base. The deployment URL may end in a path prefix. The service accepts up to 64 MiB of JSON, handles one render at a time and permits one waiting render. The browser closes after 90 idle seconds. The main workspace always serves the file-kind icon while a saved file has no picture.
+
+PDF printing shares the browser queue with covers. It allows 60 seconds for the print operation and accepts a result of up to 1,000 pages and 50 MiB. Install the fonts needed for the document languages on the renderer. Upgrade the service and rebuild the render page together. Older services without the print route can still draw covers.
 
 The private `POST /cover/site` accepts `{ files: [{ path, type, content }] }` with base64 contents. It captures the saved `index.html` at 960 × 720 as WebP using the same browser as PDF covers. Each Site uses a fresh context with scripts disabled and network access restricted to the supplied assets.
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { UNIVER_LICENSE } from "@open-workspace/core/license";
 import { serveCovers } from "./server.ts";
 
@@ -18,10 +19,17 @@ test("renders a saved spreadsheet with the separate Chromium service", {
   context.after(() => service.close());
   assert.deepEqual((await service.inject("/health/ready")).json(), { ready: true });
   const sheet = { id: "sheet-one", name: "Budget", rowCount: 50, columnCount: 20, cellData: { 0: { 0: { v: "Travel", t: 1 } } } };
-  const image = await service.inject({ method: "POST", url: "/cover/sheet", payload: {
+  const book = {
     id: "book", name: "Budget", locale: "enUS", appVersion: "1.5.2", styles: {}, resources: [],
     sheetOrder: [sheet.id], sheets: { [sheet.id]: sheet },
-  } });
+  };
+  const printed = await service.inject({ method: "POST", url: "/print/sheet", payload: book });
+  assert.equal(printed.statusCode, 200, printed.statusCode === 200 ? undefined : printed.body);
+  assert.equal(printed.headers["content-type"], "application/pdf");
+  assert.equal(printed.headers["cache-control"], "no-store");
+  assert.equal(printed.rawPayload.subarray(0, 5).toString(), "%PDF-");
+  assert.equal((await service.inject({ method: "POST", url: "/print/base", payload: book })).statusCode, 404);
+  const image = await service.inject({ method: "POST", url: "/cover/sheet", payload: book });
   assert.equal(image.statusCode, 200, image.statusCode === 200 ? undefined : image.body);
   assert.equal(image.headers["content-type"], "image/png");
   assert.deepEqual([...image.rawPayload.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
@@ -34,6 +42,31 @@ test("renders a saved spreadsheet with the separate Chromium service", {
   } });
   assert.equal(full.statusCode, 200);
   assert.ok(full.rawPayload.readUInt32BE(16) >= 8 * 106 * 1.5, "the eighth column under the title is visible");
+});
+
+test("a slide stays visible after printing to PDF and reopening the result", {
+  skip: !process.env.WORKSPACE_RENDER_PAGE,
+}, async (context) => {
+  const service = serveCovers({ pageRoot: process.env.WORKSPACE_RENDER_PAGE!, license: UNIVER_LICENSE });
+  context.after(() => service.close());
+  const title = {
+    id: "title", type: "placeholder", placeholder: { id: "ph-title", type: "title" },
+    transform: { left: 48, top: 32, width: 864, height: 76, rotation: 0 }, text: "Quarterly results",
+  };
+  const page = { id: "one", name: "Results", pageType: "slide", elementOrder: [title.id], elements: { title } };
+  const printed = await service.inject({ method: "POST", url: "/print/slide", payload: {
+    id: "deck", name: "Report", locale: "enUS", appVersion: "1.7.0", defaultPageSize: { width: 960, height: 540 },
+    slideOrder: [page.id], activeSlideId: page.id, slides: { one: page }, resources: [],
+  } });
+  assert.equal(printed.statusCode, 200);
+  const cover = await service.inject({ method: "POST", url: "/cover/pdf",
+    headers: { "content-type": "application/pdf", accept: "image/png" }, payload: printed.rawPayload });
+  assert.equal(cover.statusCode, 200);
+  const image = await loadImage(cover.rawPayload);
+  const canvas = createCanvas(image.width, image.height).getContext("2d");
+  canvas.drawImage(image, 0, 0);
+  const pixels = canvas.getImageData(48, 32, 864, 76).data;
+  assert.ok(pixels.some((value, index) => index % 4 === 0 && value < 128), "the title should be visible");
 });
 
 /** Minimal valid single-page PDF with visible text, so the PDF cover test needs no external fixture. */

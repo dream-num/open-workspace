@@ -56,6 +56,7 @@ import { BASE_REPORTING_PORT } from "@open-workspace/server-core/approvals";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { documentMentions, findable, namesFor, officeMentionEvents, withCurrentNames } from "../mentions.ts";
+import { coverClient } from "../covers/client.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, placeDocImage, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
@@ -762,7 +763,7 @@ export const office: ServerModule = {
         return async () => { await registry.execute("drive.access.grant", input, context); };
       },
     }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit, currentNames), ...exportTools({
-      documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
+      documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, printPdf: coverClient(config.coversUrl).printPdf, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     const reportingBaseKind: UnitKind<Base> = {
       type: kinds.base,

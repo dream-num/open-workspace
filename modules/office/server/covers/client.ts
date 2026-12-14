@@ -1,4 +1,4 @@
-import { COVER_CROP, coverServiceRoutes, type FormCoverContent, type CoverUnit, type ModuleStatus } from "@open-workspace/core/api";
+import { COVER_CROP, coverServiceRoutes, type FormCoverContent, type CoverUnit, type PrintableUnit, type ModuleStatus } from "@open-workspace/core/api";
 import { WorkspaceError } from "@open-workspace/core/errors";
 
 const unavailable = () => new WorkspaceError("unavailable", "The cover service is unavailable. Try again after it recovers.");
@@ -14,6 +14,7 @@ export interface RenderedCover {
 export interface CoverClient {
   status(): Promise<ModuleStatus["covers"]>;
   render(unit: CoverUnit | "site" | "form", content: Record<string, unknown> | FormCoverContent): Promise<RenderedCover>;
+  printPdf(unit: PrintableUnit, snapshot: unknown): Promise<Buffer>;
   renderPdf(bytes: Uint8Array, options?: { preferWebp?: boolean }): Promise<RenderedCover>;
 }
 
@@ -112,5 +113,22 @@ export function coverClient(address?: string): CoverClient {
     }).catch(() => { throw unavailable(); });
     return readImageReply(reply);
   }
-  return { status, render, renderPdf };
+  async function printPdf(unit: PrintableUnit, snapshot: unknown): Promise<Buffer> {
+    if (!base) throw new WorkspaceError("not_configured", "Set WORKSPACE_COVERS_URL to a renderer with PDF printing enabled.");
+    const reply = await fetch(new URL(coverServiceRoutes.printPdf(unit), base), {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/pdf" },
+      body: JSON.stringify(snapshot), redirect: "error", signal: AbortSignal.timeout(125_000),
+    }).catch(() => { throw unavailable(); });
+    if (!reply.ok || reply.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/pdf") {
+      await reply.body?.cancel();
+      if (reply.status === 404) throw new WorkspaceError("not_configured", "Upgrade the cover service to enable PDF printing.");
+      if (reply.status === 413 || reply.status === 422) throw new WorkspaceError("invalid_input", "This document cannot be printed within the PDF renderer's limits.");
+      if (reply.status === 429) throw new WorkspaceError("rate_limited", "The PDF renderer is busy.", { retryable: true, retryAfter: 1 });
+      throw unavailable();
+    }
+    const bytes = await readBounded(reply, 50 * 1024 * 1024);
+    if (bytes.toString("ascii", 0, 5) !== "%PDF-" || !bytes.subarray(-1024).includes("%%EOF")) throw unavailable();
+    return bytes;
+  }
+  return { status, render, renderPdf, printPdf };
 }

@@ -7,6 +7,11 @@
       /* The render page draws into a fixed stage, as the render page of univer-workspace does. */
       html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
       #app { width: 1600px; height: 1000px; }
+      /* Chromium may print the transparent slide overlay as an opaque white rectangle. Rasterize that
+         layer separately, preserving both its contents and the slide underneath at full opacity. */
+      @media print {
+        .univer-slide-print-page > canvas { filter: opacity(1); }
+      }
     </style>
   </head>
   <body>

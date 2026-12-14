@@ -5,26 +5,27 @@ import { ToolInputError } from "./define.ts";
  * A document of the editors as an Office file, made by the SDK's converter (@univerjs-pro/exchange-node) from the
  * document's newest content, as the editors' File › Download does. The formats are the ones the converter writes for
  * each kind: a spreadsheet as Excel or CSV, a document as Word, a presentation or a whiteboard as PowerPoint, a smart
- * table as Excel or CSV.
+ * table as Excel or CSV. The browser renderer also prints all but smart tables to PDF.
  */
 
 export class ExportError extends ToolInputError {}
 
-export const formats = ["xlsx", "csv", "tsv", "docx", "pptx"] as const;
+export const formats = ["xlsx", "csv", "tsv", "docx", "pptx", "pdf"] as const;
 export type Format = (typeof formats)[number];
 
 /** The formats of each kind of file, the first being what it is exported as unless another is asked for. */
 const byKind: Record<string, Format[]> = {
-  sheet: ["xlsx", "csv", "tsv"],
-  doc: ["docx"],
-  smartdoc: ["docx"],
-  slide: ["pptx"],
-  board: ["pptx"],
+  sheet: ["xlsx", "csv", "tsv", "pdf"],
+  doc: ["docx", "pdf"],
+  smartdoc: ["docx", "pdf"],
+  slide: ["pptx", "pdf"],
+  board: ["pptx", "pdf"],
   base: ["xlsx", "csv", "tsv"],
 };
 export const exportable = Object.keys(byKind);
 
 export const mediaTypes: Record<Format, string> = {
+  pdf: "application/pdf",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   csv: "text/csv",
   tsv: "text/tab-separated-values",

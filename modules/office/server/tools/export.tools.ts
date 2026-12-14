@@ -6,6 +6,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema, UNIVER_RELEASE, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { printableUnits } from "@open-workspace/core/api";
+import type { CoverClient } from "../covers/client.ts";
 import type { DocumentExporter } from "../conversions.ts";
 import type { Collaboration } from "../collaboration.ts";
 import { productDefaults } from "@open-workspace/core/localization";
@@ -24,6 +26,7 @@ import { csvOptions, exportable, formatOf, formats, mediaTypes } from "./export.
 export interface ExportOptions {
   documents: Documents;
   collaboration: Collaboration | undefined;
+  printPdf: CoverClient["printPdf"];
   convert: DocumentExporter | undefined;
   fileOf(context: ExecutionContext, given: string, ...kinds: string[]): Promise<WorkspaceFile>;
   events?: Events;
@@ -46,16 +49,16 @@ export function exportTools(options: ExportOptions): Capability[] {
       uiLocale: localization.uiLocale, formatLocale: localization.formatLocale, timeZone: localization.timeZone,
       contentLanguage: settings.contentLanguage, calculationLocale: settings.calculationLocale, calculationTimeZone: settings.calculationTimeZone,
       dateSystem: settings.dateSystem, template: null,
-      converter: { name: "@univerjs-pro/exchange-node", version: UNIVER_RELEASE },
-      // Office files name their fonts and carry none; the server has no font provider of its own yet (Open in DESIGN.md).
-      fonts: { provider: "none", sets: [] },
+      converter: { name: format === "pdf" ? "@univer-cli/univer-render-runtime" : "@univerjs-pro/exchange-node", version: UNIVER_RELEASE },
+      // The printer uses fonts installed on the renderer. The SDK does not report individual font versions.
+      fonts: { provider: format === "pdf" ? "chromium" : "none", sets: [] },
       exportedBy: { id: context.actor.id, name: context.actor.name }, askedAt: new Date(asked ?? Date.now()).toISOString(),
     };
   }
   const exportCapability = capability<{ id: string; format?: string; name?: string; folder?: string | null; part?: string }>({
     ...command, execution: "task", id: "office.document.export", idempotent: false,
     acts: [{ act: "export", resource: "drive.file", target: "id", undo: "drive.file.trash" }],
-    description: `Exports a document of the editors to an Office file and keeps it in Drive: a spreadsheet or a smart table as xlsx, csv or tsv, a document or smart doc as docx, a presentation or a whiteboard as pptx. The file goes beside the document, or into folder, named after the document unless name says otherwise. A CSV holds one sheet or table: part names it, the first one unless given. Needs the right to take a copy out of the document. Returns a task. Its output is the new Drive file.`,
+    description: `Exports a document of the editors to a file in Drive: a spreadsheet or a smart table as xlsx, csv or tsv, a document or smart doc as docx, a presentation or a whiteboard as pptx. With the render service, all except smart tables can also print to pdf. The file goes beside the document, or into folder, named after the document unless name says otherwise. A CSV holds one sheet or table: part names it, the first one unless given. Needs the right to take a copy out of the document. Returns a task. Its output is the new Drive file.`,
     input: {
       type: "object", required: ["id"],
       properties: {
@@ -76,6 +79,10 @@ export function exportTools(options: ExportOptions): Capability[] {
       await documents.protect?.(caller, file.id, "export");
       throw new WorkspaceError("forbidden", `Exporting ${file.name} is not allowed to you by its settings.`);
     }
+    if (format === "pdf" && !await documents.allowed(caller, file.id, "print")) {
+      await documents.protect?.(caller, file.id, "download");
+      throw new WorkspaceError("forbidden", `Printing ${file.name} is not allowed to you by its settings.`);
+    }
     if (!collaboration || !convert) throw new WorkspaceError("not_configured", "The workspace needs the exchange module and its task queue to export a document.");
     const { type, revision } = await collaboration.open(caller, file.id);
     // The capability task can be leased again after a crash. A flow also names the step when its task runs several exports.
@@ -88,10 +95,21 @@ export function exportTools(options: ExportOptions): Capability[] {
     if (record && record.revision !== revision && !kept) {
       throw new WorkspaceError("conflict", `${file.name} changed since this export first ran at revision ${record.revision}. Ask for a new export to get the newest content.`, { retryable: false });
     }
-    const namedPart = present(part);
-    const exportOptions = format === "csv" || format === "tsv"
-      ? csvOptions(file.kind, (await collaboration.read(caller, file.id)).snapshot as Record<string, unknown>, namedPart) : undefined;
-    const bytes = await convert({ type, unitID: file.id, format, options: exportOptions }, context);
+    let bytes: Uint8Array;
+    if (format === "pdf") {
+      const unit = printableUnits.find(kind => kind === (file.kind === "smartdoc" ? "doc" : file.kind));
+      if (!unit) throw new WorkspaceError("invalid_input", "This file cannot be printed to PDF.");
+      const content = await collaboration.read(caller, file.id);
+      if (content.revision !== revision) throw new WorkspaceError("conflict", "The document changed before printing. Request a new export.");
+      bytes = await options.printPdf(unit, content.snapshot);
+      if (context.taskId && (await options.tasks?.get(context.taskId))?.cancelRequested) {
+        throw new WorkspaceError("conflict", "The export was cancelled.");
+      }
+    } else {
+      const exportOptions = format === "csv" || format === "tsv"
+        ? csvOptions(file.kind, (await collaboration.read(caller, file.id)).snapshot as Record<string, unknown>, present(part)) : undefined;
+      bytes = await convert({ type, unitID: file.id, format, options: exportOptions }, context);
+    }
     // Beside the document when the caller may add there, as a copy goes; at the top of their files otherwise.
     const parentId = folder !== undefined ? folder : file.parentId && await documents.allowed(caller, file.parentId, "create_child") ? file.parentId : null;
     const title = present(name)?.trim() ?? file.name;

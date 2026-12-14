@@ -5,9 +5,9 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createUnitScreenshot, isUnitScreenshotError, type UnitScreenshotInput } from "@univer-cli/unit-screenshot";
-import { createUniverRenderRuntime, isUniverRenderError, resolveUniverRenderBrowser } from "@univer-cli/univer-render-runtime";
+import { createUniverRenderRuntime, isUniverRenderError, resolveUniverRenderBrowser, type UniverPrintPdfInput } from "@univer-cli/univer-render-runtime";
 // The Unit types the screenshot SDK draws are the cover units of platform/core/src/api.ts. PDF Units are not among them.
-import type { CoverUnit } from "@open-workspace/core/api";
+import type { CoverUnit, PrintableUnit } from "@open-workspace/core/api";
 import { createPdfCoverRenderer, PdfContentError } from "./pdf.ts";
 import { launch, type Browser } from "puppeteer-core";
 import { captureSite, SiteCoverError } from "./site.ts";
@@ -159,11 +159,15 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
     return browser;
   }
 
-  async function render(kind: CoverUnit | "site", data: Snapshot): Promise<CoverImage> {
-    if (kind === "site") return captureSite(await getBrowser(), data, RENDER_TIMEOUT);
+  async function getRuntime() {
     if (browser) await stop();
     runtime ??= createUniverRenderRuntime({ renderPageRoot: pageRoot, ...(options.license ? { license: options.license } : {}) });
-    const screenshot = createUnitScreenshot({ runtime: await runtime, limits: { maxPages: 1, maxPixels: 12_000_000 } });
+    return runtime;
+  }
+
+  async function render(kind: CoverUnit | "site", data: Snapshot): Promise<CoverImage> {
+    if (kind === "site") return captureSite(await getBrowser(), data, RENDER_TIMEOUT);
+    const screenshot = createUnitScreenshot({ runtime: await getRuntime(), limits: { maxPages: 1, maxPixels: 12_000_000 } });
     let failure: unknown;
     for (const plan of plans(kind, data)) {
       try {
@@ -187,7 +191,7 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
     throw failure;
   }
 
-  function enqueue(work: () => Promise<CoverImage>) {
+  function enqueue<T>(work: () => Promise<T>) {
     const next = queue.then(async () => {
       clearTimeout(idle);
       try {
@@ -216,6 +220,18 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
     },
     renderPdf(bytes: Uint8Array, format: "png" | "webp" = "png") {
       return enqueue(() => pdf.render(bytes, format));
+    },
+    printPdf(kind: PrintableUnit, data: Snapshot) {
+      return enqueue(async () => {
+        const instance = await getRuntime();
+        const { bytes, pageCount } = await instance.printPdf({
+          unitType: kind, unitData: data, signal: AbortSignal.timeout(60_000),
+        } as unknown as UniverPrintPdfInput);
+        if (pageCount < 1 || pageCount > 1000 || bytes.byteLength > 50 * 1024 * 1024) {
+          throw new PdfContentError("The document exceeds the PDF print limits.");
+        }
+        return bytes;
+      });
     },
     close: stop,
   };

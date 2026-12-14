@@ -36,7 +36,7 @@ export const officeEvents = {
     "A program's tool changed what is in a document of the editors: a sheet's cells or shape, a document's text, a presentation's slides, a smart table's records or fields, a whiteboard's elements. `capability` names the tool, `revision` the content's new revision.",
     { id: { type: "string" }, kind: { type: "string" }, capability: { type: "string" }, revision: { type: "number" } }),
   exported: documentEvent("office.document.exported",
-    "A document of the editors was exported to an Office file kept in Drive. `file` is the new file's id, `format` its format.",
+    "A document of the editors was exported to an Office file or PDF in Drive. `file` is the new file's id, `format` its format.",
     { id: { type: "string" }, kind: { type: "string" }, format: { type: "string" }, file: { type: "string" } }),
   spoken: documentEvent("office.doc.spoken",
     "A spoken audio version of a document was created and kept in Drive beside it. `file` is the audio file's id, `revision` the document revision it reads, `sections` how many sections were read, and `mediaType` its audio format.",

@@ -14,6 +14,8 @@ The [acceptance and handoff](T1-acceptance.md) maps each design scenario to its 
 
 Can run beside: Anything.
 
+PDF export (G6) uses the optional render service for spreadsheets, documents, smart docs, slides and boards. The HTTP and MCP tests exercise the export task, and the renderer test reopens printed slides to check for visible content.
+
 ## T5: Optional covers and queued Office work
 
 The [cover service](../../services/covers/README.md) owns the browser and render page. The workspace keeps its authenticated HTTP and MCP routes and uses the configured provider. The Docker Compose profile is off by default. The worker runs permission-checked conversions and document tools on separate queues. A caller can submit an Office tool, track or cancel the task and retrieve its private result through their original grant. The [acceptance record](T5-acceptance.md) lists the local and hosted checks.
@@ -87,7 +89,7 @@ Needs: G2, G4, G5.
 3. CSV and TSV import with a preview, its questions and its choices kept (done)
 4. The export context, fixed on the first run of the export task (done)
 5. Univer's `region` and `direction` from the context, the content language on the editor, File › Settings (done; the dialog is not yet compared with Google's)
-6. The calculation time zone and clock, the calculation locale, right-to-left content and PDF on the server: on the Univer release that brings them ([DESIGN.md](DESIGN.md#open))
+6. The calculation time zone and clock, the calculation locale, right-to-left content: on the Univer release that brings them ([DESIGN.md](DESIGN.md#open))
 
 Proves: GAT-19 to GAT-22 in `apps/api/src/office-locale.test.ts` (HTTP and MCP, SQLite and PostgreSQL), `server/locale/csv.test.ts`, `server/locale/date-systems.test.ts`, `platform/database/src/office.test.ts` and `tests/office-locale.spec.ts`.
 

@@ -263,6 +263,10 @@ Follows Google Docs, Sheets and Slides entry by entry, measured; what the SDK ca
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+## Printing a PDF from a program (T1, G6)
+
+The queued export checks both export and print permission before sending the current revision to the private render service. Smart docs use the document printer. Base has no native print operation. The service runs Univer's browser print operation in the same queue as covers and returns the whole PDF. The workspace checks the media type, size and PDF delimiters before publishing it through the existing Drive upload, export event and task recovery path. No browser credential travels to the renderer. Other formats continue through Exchange.
+
 ## Open
 
 - **Where a program cannot write a mention yet (MN2).** `office.mention.create` writes in a document's body, not in a header or a footer, and not in a cell of a table on a slide; a mention there is read, listed and told all the same. A program is refused rather than asked when the person cannot read the document; sharing in the same call is OD4's.
@@ -310,7 +314,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **The calculation time zone and clock** (GLB-036, GAT-19). Univer 1.6.0, the release in use, still works out `NOW()` and `TODAY()` in the zone of the browser or the Node process, and takes no injected clock. The zone is kept per document from the start and handed over on the release that takes it (decision 0009).
 - **The calculation locale.** The 1.6.0 formula engine reads the locale of the instance, the reader's interface language, for function names and regional text functions. Values and formulas are stored canonically, so no result differs by reader today, but the locale a workbook keeps is not applied until Univer reads it from the workbook.
 - **Right-to-left content** (GLB-044). Univer 1.6.0 turns its interface with `direction: "rtl"` and lays content out left to right.
-- **PDF of sheets, documents and slides on the server** (GAT-22). The server converter of 1.6.0 writes PDF only from PDF documents; the editors print to PDF in the browser. A multilingual PDF export with a fixed context and the deployment's fonts waits for a server PDF writer, and for the server's font provider (`WORKSPACE_FONTS_PROVIDER`, design/globalization.md section 8), which is not built: an export records `fonts.provider: "none"` until then.
+- **PDF font inventory** (GAT-22). The export context identifies the renderer and Chromium font provider. The print API does not return individual font family versions. A reproducible font inventory still needs the deployment's font provider.
 - **CSV export by region.** `office.document.export` writes CSV as the converter does, comma-separated and with machine numbers. Whether a person's export should follow their region's delimiter and decimal separator, as Excel's does, or stay machine-readable, as Google Sheets' does, is not settled.
 - **A revision fixed when an export is asked.** The capability pipeline has no step that runs when a task is queued, so the revision is fixed when the task first runs, which is right after it is asked unless the queue is full.
 - **A document's content language from its content.** The knowledge index still takes a passage's language from the snapshot's `locale`; reading it from the document's settings is G10's or the knowledge module's.

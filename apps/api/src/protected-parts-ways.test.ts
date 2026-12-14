@@ -82,8 +82,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A manager of the file is kept from it as an editor is: managing a protection is not passing it.
     for (const who of [bob, cleo]) {
       await refused("a copy", capability("drive.file.copy", { id: sheet.id, name: "Mine" }, who));
-      await refused("an export", (async () => {
-        const queued = await capability("office.document.export", { id: sheet.id, format: "xlsx" }, who);
+      for (const format of ["xlsx", "pdf"]) await refused(`a ${format} export`, (async () => {
+        const queued = await capability("office.document.export", { id: sheet.id, format }, who);
         for (let tries = 0; tries < 300; tries++) {
           const task = (await capability("workspace.task.get", { id: queued.body.id }, who)).body;
           if (task.state === "failed") return { status: task.error.code === "forbidden" ? 403 : 500, body: task.error };

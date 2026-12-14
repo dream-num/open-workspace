@@ -6,6 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
 import type { TaskView } from "@open-workspace/core/task";
 import { test, type TestContext } from "node:test";
+import fastify from "fastify";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
@@ -449,8 +450,43 @@ scenario("a program exports a document to an Office file kept in Drive, over HTT
   const tsv = await http("office.document.export", { id: base, format: "tsv", part: "Table 1" });
   assert.match((await mcp("drive.file.read", { id: tsv.id })).output, /^record-id\tName\r?\n[^\t\r\n]+\tPaper\r?\n$/);
 
+  const disabled = await mcp("office.document.export", { id: book, format: "pdf" });
+  assert.equal(disabled.refused, true);
+  assert.match(disabled.output, /WORKSPACE_COVERS_URL/);
+  assert.match((await mcp("office.document.export", { id: base, format: "pdf" })).output, /xlsx or csv or tsv/);
+
   // A format the kind has not is refused with the ones it has.
   assert.match((await mcp("office.document.export", { id: deck, format: "docx" })).output, /A slide file is exported as pptx/);
+});
+
+scenario("PDF printing sends the latest snapshot to the renderer and saves its output through Drive (G6)", async (context, variables) => {
+  const provider = fastify();
+  context.after(() => provider.close());
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+  const snapshots: unknown[] = [];
+  provider.post("/private/print/sheet", (request, reply) => {
+    assert.equal(request.headers.authorization, undefined);
+    assert.equal(request.headers.cookie, undefined);
+    snapshots.push(request.body);
+    return reply.type("application/pdf").send(pdf);
+  });
+  provider.post("/private/print/doc", (_request, reply) => reply.type("application/pdf").send(Buffer.from("%PDF-")));
+  const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+  const { server, http, mcp, made } = await workspace(context, { ...variables, WORKSPACE_COVERS_URL: address + "/private" });
+  const book = await made("sheet", "Budget");
+  await http("office.sheet.write", { id: book, rows: [["Travel"]], cell: "A1" });
+  const result = await mcp("office.document.export", { id: book, format: "pdf", name: "Report.pdf" });
+  assert.equal(result.refused, false, JSON.stringify(result.output));
+  assert.deepEqual([result.output.name, result.output.mediaType], ["Report.pdf", "application/pdf"]);
+  assert.match(JSON.stringify(snapshots[0]), /Travel/);
+  const bytes = await server.app.inject({ method: "GET", url: `/workspace-api/files/${result.output.id}/content` });
+  assert.deepEqual(bytes.rawPayload, pdf);
+  assert.equal((await http("office.document.export", { id: book, format: "pdf" })).name, "Budget.pdf");
+  const doc = await made("doc", "Broken");
+  const bad = await mcp("office.document.export", { id: doc, format: "pdf" });
+  assert.equal(bad.refused, true);
+  assert.match(bad.output, /unavailable/);
+  assert.ok(!(await http("drive.file.list", {})).some((file: { name: string }) => file.name === "Broken.pdf"));
 });
 
 scenario("each change a tool makes is an event that names the file and the tool, and an export names the file it made (T1)", async (context, variables) => {

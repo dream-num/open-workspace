@@ -1,23 +1,37 @@
-import { useEffect, useMemo, useState } from "react";
-import { OWN_ACCOUNTS } from "@open-workspace/core/accounts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  accountCapabilities,
+  OWN_ACCOUNTS,
+  passwordReport,
+  type ActivationSummary,
+  type PasswordReportRow,
+} from "@open-workspace/core/accounts";
 import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
-import { MailPlus, PenLine, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { KeyRound, MailPlus, PenLine, RefreshCw, UserMinus } from "@open-workspace/client-core/ui/icons";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
+import type { MailSenderView } from "@open-workspace/core/notification";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
 import { FormerMembersPanel, OffboardDialog } from "./FormerMembers";
+import {
+  BatchActivationDialog,
+  MemberActivationDialog,
+  OUTBOUND_SETTINGS_HREF,
+  ShownLinkDialog,
+} from "./UserOnboardingDialogs";
 
 /**
- * Directory › Users: the organization's members, with their role and whether they are active, and the addresses
- * invited who have not signed in yet. Administrators invite, change roles, suspend and remove; owners alone make
- * owners. Everyone else in the organization sees the list.
+ * Directory › Users: the organization's members, with their role and whether they are active or pending
+ * activation, and the addresses invited who have not signed in yet. Administrators invite, regenerate or
+ * resend invitations, issue or revoke one-time activation codes, change roles, suspend and remove; owners
+ * alone make owners. Everyone else in the organization sees the list.
  */
 export default function Users() {
   const t = useT();
@@ -25,11 +39,17 @@ export default function Users() {
   const roleName = useRoleName();
   const reader = useReader();
   const refusal = useRefusal();
+  const session = useSession();
+  const own = Boolean(session?.methods.some((method) => method.id === OWN_ACCOUNTS));
+  const hasExternalProvider = Boolean(session?.methods.some((method) => Boolean(method.start)));
+  const organizationName = session?.principal?.workspace?.name ?? "";
+
   const members = useAnswer<Member[]>("organization.member.list");
   const departments = useAnswer<{ departments: Department[] }>("organization.department.list");
   const seats = useAnswer<SeatOverview>("organization.seats.get");
   const customAttrs = useAnswer<DirectoryAttributeDefinition[]>("organization.directory.attribute.list");
   const invitations = useAnswer<Invitation[]>(reader.administers ? "organization.invitation.list" : undefined);
+
   const [inviting, setInviting] = useState(false);
   const [tab, setTab] = useState<"active" | "former">("active");
   const [formerCount, setFormerCount] = useState<number>();
@@ -38,16 +58,89 @@ export default function Users() {
   const [reading, setReading] = useState<Member>();
   const [profiling, setProfiling] = useState<Member>();
   const [assigningManager, setAssigningManager] = useState<Member>();
-  const [managerFilter, setManagerFilter] = useState<"all" | "no_manager">("all");
+  const [activating, setActivating] = useState<Member>();
+  const [batchActivating, setBatchActivating] = useState(false);
+  const [memberFilter, setMemberFilter] = useState<"all" | "no_manager" | "pending_activation">("all");
+  const [search, setSearch] = useState("");
   const [failure, setFailure] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busyInvitationIds, setBusyInvitationIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [mailReady, setMailReady] = useState(false);
+  const [credentialRows, setCredentialRows] = useState<PasswordReportRow[]>([]);
+  const [activationRecords, setActivationRecords] = useState<ActivationSummary[]>([]);
+  const onboardingPass = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  // A link shown once: an invitation's, or a recovery link for a member who lost their way in (K7).
+  const [shown, setShown] = useState<{
+    title: string;
+    lead: string;
+    link: string;
+    email?: string;
+    kind: "invitation" | "recovery";
+  }>();
+
   useEffect(() => {
     if (!reader.administers) return;
     let active = true;
     capability<{ total: number }>("organization.member.former.list", { limit: 1 })
       .then((res) => { if (active) setFormerCount(res.total); })
       .catch(() => undefined);
+    capability<MailSenderView>("outbound.sender.get")
+      .then((view) => { if (active) setMailReady(view.state === "ready"); })
+      .catch(() => { if (active) setMailReady(false); });
     return () => { active = false; };
   }, [reader.administers]);
+
+  const reloadOnboarding = useCallback(() => {
+    const version = ++onboardingPass.current;
+    if (!reader.administers || !own) {
+      setCredentialRows([]);
+      setActivationRecords([]);
+      return;
+    }
+    capability<{ accounts: PasswordReportRow[] }>(passwordReport.id)
+      .then((res) => { if (mounted.current && onboardingPass.current === version) setCredentialRows(res.accounts ?? []); })
+      .catch(() => undefined);
+    capability<{ activations: ActivationSummary[] }>(accountCapabilities.listActivations.id)
+      .then((res) => { if (mounted.current && onboardingPass.current === version) setActivationRecords(res.activations ?? []); })
+      .catch(() => undefined);
+  }, [reader.administers, own]);
+
+  useEffect(() => {
+    reloadOnboarding();
+  }, [reloadOnboarding, members.answer]);
+
+  const unactivatedUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of credentialRows) {
+      if (!row.password && row.passkeys === 0) ids.add(row.userId);
+    }
+    return ids;
+  }, [credentialRows]);
+
+  const activationsByUser = useMemo(() => {
+    const grouped = new Map<string, ActivationSummary[]>();
+    for (const record of activationRecords) {
+      const list = grouped.get(record.userId);
+      if (list) list.push(record);
+      else grouped.set(record.userId, [record]);
+    }
+    return grouped;
+  }, [activationRecords]);
+
+  const pendingCodeUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const record of activationRecords) {
+      if (record.status === "pending") ids.add(record.userId);
+    }
+    return ids;
+  }, [activationRecords]);
+
   const activeDepartments = useMemo(
     () => (departments.answer?.departments ?? []).filter((d) => d.state === "active"),
     [departments.answer],
@@ -64,38 +157,112 @@ export default function Users() {
     () => (members.answer ?? []).filter((m) => m.state === "active" && m.role !== "guest" && !m.managerId),
     [members.answer],
   );
-  const visibleMembers = useMemo(
-    () => managerFilter === "no_manager" ? noManagerMembers : (members.answer ?? []),
-    [managerFilter, noManagerMembers, members.answer],
+  const pendingActivationMembers = useMemo(
+    () => (members.answer ?? []).filter((m) =>
+      own
+      && m.state === "active"
+      && unactivatedUserIds.has(m.userId)
+      && m.userId !== reader.id
+      && (reader.owner || m.role !== "owner")
+      && Boolean(m.email),
+    ),
+    [members.answer, own, unactivatedUserIds, reader.id, reader.owner],
   );
+
+  useEffect(() => {
+    if (memberFilter === "pending_activation" && pendingActivationMembers.length === 0) {
+      setMemberFilter("all");
+    }
+  }, [memberFilter, pendingActivationMembers.length]);
+
+  const visibleMembers = useMemo(() => {
+    const base = memberFilter === "no_manager"
+      ? noManagerMembers
+      : memberFilter === "pending_activation"
+        ? pendingActivationMembers
+        : (members.answer ?? []);
+    const q = search.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((member) =>
+      member.name.toLowerCase().includes(q)
+      || (member.email?.toLowerCase().includes(q) ?? false)
+      || (member.reading?.toLowerCase().includes(q) ?? false)
+      || (member.employeeId?.toLowerCase().includes(q) ?? false),
+    );
+  }, [memberFilter, noManagerMembers, pendingActivationMembers, members.answer, search]);
+
   const usersHref = "#/admin/p/organization.users";
   useEffect(() => provideAdminSurface({
     app: "admin",
     page: usersHref.slice("#/admin/p/".length),
     ...(profiling ? { selectedUserId: profiling.userId } : reading ? { selectedUserId: reading.userId } : removing ? { selectedUserId: removing.userId } : {}),
   }, usersHref, "editor"), [profiling, reading, removing]);
-  // A link shown once: an invitation's, or a recovery link for a member who lost their way in (K7).
-  const [shown, setShown] = useState<{ title: string; lead: string; link: string }>();
-  const own = Boolean(useSession()?.methods.some((method) => method.id === OWN_ACCOUNTS));
+
   const recover = (member: Member) => {
     setFailure("");
+    setNotice("");
     capability<{ link: string }>("identity.account.recoverylink", { userId: member.userId })
-      .then(({ link }) => setShown({ title: t("organization.users.recoveryTitle", { name: member.name }), lead: t("organization.users.recoveryLead"), link }))
+      .then(({ link }) => setShown({
+        title: t("organization.users.recoveryTitle", { name: member.name }),
+        lead: t("organization.users.recoveryLead"),
+        link,
+        kind: "recovery",
+      }))
       .catch((error: unknown) => setFailure(refusal(error)));
   };
   const pending = invitations.answer ?? [];
   // Owners make owners; an administrator offers the roles below it.
   const offered = workspaceRoles.filter((role) => reader.owner || role !== "owner");
 
-  const change = (member: Member, change: { role?: WorkspaceRole; state?: "active" | "suspended" }) => {
+  const change = (member: Member, patch: { role?: WorkspaceRole; state?: "active" | "suspended" }) => {
     setFailure("");
-    capability<Member>("organization.member.update", { userId: member.userId, ...change })
+    setNotice("");
+    capability<Member>("organization.member.update", { userId: member.userId, ...patch })
       .then(members.reload).catch((error: unknown) => setFailure(refusal(error)));
+  };
+  const setInvitationBusy = (id: string, busy: boolean) => {
+    setBusyInvitationIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   };
   const revoke = (invitation: Invitation) => {
     setFailure("");
+    setNotice("");
+    setInvitationBusy(invitation.id, true);
     capability<{ revoked: string }>("organization.invitation.revoke", { id: invitation.id })
-      .then(invitations.reload).catch((error: unknown) => setFailure(refusal(error)));
+      .then(() => invitations.reload())
+      .catch((error: unknown) => setFailure(refusal(error)))
+      .finally(() => setInvitationBusy(invitation.id, false));
+  };
+  const renewInvitation = (invitation: Invitation, asLink: boolean) => {
+    setFailure("");
+    setNotice("");
+    setInvitationBusy(invitation.id, true);
+    capability<{ link?: string }>("organization.invitation.create", {
+      email: invitation.email,
+      role: invitation.role,
+      ...(invitation.primaryDepartmentId ? { primaryDepartmentId: invitation.primaryDepartmentId } : {}),
+      ...(asLink ? { link: true } : {}),
+    })
+      .then((answer) => {
+        invitations.reload();
+        if (answer.link) {
+          setShown({
+            title: t("organization.users.inviteLinkTitle"),
+            lead: t("organization.users.inviteLinkRenewedLead"),
+            link: answer.link,
+            email: invitation.email,
+            kind: "invitation",
+          });
+        } else if (!asLink) {
+          setNotice(t("organization.invitations.resentNotice", { email: invitation.email }));
+        }
+      })
+      .catch((error: unknown) => setFailure(refusal(error)))
+      .finally(() => setInvitationBusy(invitation.id, false));
   };
 
   return <>
@@ -106,6 +273,7 @@ export default function Users() {
       </>}
     </Heading>
     <Failure text={members.failure || failure}/>
+    {notice && <p className="og-info-banner" role="status">{notice}</p>}
     {reader.administers && <div className="og-tabs" role="tablist" aria-label={t("organization.users.viewTabs")}>
       <button
         type="button"
@@ -131,6 +299,7 @@ export default function Users() {
       onRestored={() => {
         members.reload();
         seats.reload();
+        reloadOnboarding();
       }}
     /> : <>
     {seats.answer && <div className="og-seat-banner" role="region" aria-label={t("organization.seats.title")}>
@@ -140,14 +309,63 @@ export default function Users() {
         {reader.administers && <a href="#/admin/p/organization.account" className="ad-button">{t("organization.seats.manage")}</a>}
       </div>
     </div>}
+
+    {own && reader.administers && pendingActivationMembers.length > 0 && (
+      <div className="og-onboarding-banner" role="region" aria-label={t("organization.users.pendingBannerLabel")}>
+        <div className="og-onboarding-banner-text">
+          <strong>{t("organization.users.pendingBannerTitle", { count: pendingActivationMembers.length })}</strong>
+          <span>{t("organization.users.pendingBannerLead")}</span>
+        </div>
+        <div className="og-onboarding-banner-actions">
+          {memberFilter !== "pending_activation" && (
+            <button
+              type="button"
+              className="ad-button"
+              onClick={() => setMemberFilter("pending_activation")}
+            >
+              {t("organization.users.filterPendingShort")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ad-button primary"
+            onClick={() => setBatchActivating(true)}
+          >
+            <KeyRound size={16}/>
+            {t("organization.users.issueBatchActivation")}
+          </button>
+        </div>
+      </div>
+    )}
+
     {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-    {members.answer && <div className="og-inline" role="group" aria-label={t("organization.users.filterByManager")}>
-      <button type="button" className={`ad-button${managerFilter === "all" ? " primary" : ""}`} onClick={() => setManagerFilter("all")}>
-        {t("organization.users.filterAll", { count: members.answer.length })}
-      </button>
-      <button type="button" className={`ad-button${managerFilter === "no_manager" ? " primary" : ""}`} onClick={() => setManagerFilter("no_manager")}>
-        {t("organization.users.filterNoManager", { count: noManagerMembers.length })}
-      </button>
+    {members.answer && <div className="og-users-toolbar">
+      <div className="og-inline" role="group" aria-label={t("organization.users.filterByManager")}>
+        <button type="button" aria-pressed={memberFilter === "all"} className={`ad-button${memberFilter === "all" ? " primary" : ""}`} onClick={() => setMemberFilter("all")}>
+          {t("organization.users.filterAll", { count: members.answer.length })}
+        </button>
+        <button type="button" aria-pressed={memberFilter === "no_manager"} className={`ad-button${memberFilter === "no_manager" ? " primary" : ""}`} onClick={() => setMemberFilter("no_manager")}>
+          {t("organization.users.filterNoManager", { count: noManagerMembers.length })}
+        </button>
+        {own && reader.administers && pendingActivationMembers.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={memberFilter === "pending_activation"}
+            className={`ad-button${memberFilter === "pending_activation" ? " primary" : ""}`}
+            onClick={() => setMemberFilter("pending_activation")}
+          >
+            {t("organization.users.filterPendingActivation", { count: pendingActivationMembers.length })}
+          </button>
+        )}
+      </div>
+      <input
+        type="search"
+        className="ad-input og-users-search"
+        aria-label={t("organization.users.searchLabel")}
+        placeholder={t("organization.users.searchPlaceholder")}
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
     </div>}
     {members.answer && (visibleMembers.length === 0
       ? <p className="ad-message">{t("organization.users.noneMatching")}</p>
@@ -162,6 +380,11 @@ export default function Users() {
         // An administrator leaves owners to the owners.
         const locked = !reader.owner && member.role === "owner";
         const manager = member.managerId ? membersById.get(member.managerId) : undefined;
+        const isPendingActivation = own && member.state === "active" && unactivatedUserIds.has(member.userId);
+        const userActivations = activationsByUser.get(member.userId) ?? [];
+        const latestPendingCode = userActivations.find((entry) => entry.status === "pending");
+        const latestActivation = userActivations[0];
+
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
           <td className="ad-record-title"><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
@@ -183,9 +406,29 @@ export default function Users() {
                 ? "—"
                 : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}
           </td>
-          <td className="ad-record-status"><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
+          <td className="ad-record-status">
+            {isPendingActivation ? (
+              <div className="og-status-stack">
+                <span className="ad-status og-pending">{t("organization.users.statePendingActivation")}</span>
+                <small className="og-status-meta">
+                  {latestPendingCode
+                    ? t("organization.users.activationExpires", { date: date(latestPendingCode.expiresAt) })
+                    : latestActivation?.status === "expired"
+                      ? t("organization.users.activationExpired")
+                      : t("organization.users.activationNotIssued")}
+                </small>
+              </div>
+            ) : (
+              <span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span>
+            )}
+          </td>
           <td className="og-joined" data-label={t("organization.joined")}>{date(member.joinedAt)}</td>
           {reader.administers && <td className="og-row-actions"><div className="og-users-actions">
+            {own && isPendingActivation && !locked && !self && member.email && (
+              <button type="button" className="ad-button" onClick={() => setActivating(member)}>
+                <KeyRound size={15}/>{t("organization.users.activationCode")}
+              </button>
+            )}
             {member.state === "active" && member.role !== "guest" && !locked && (
               <button type="button" className="ad-button" onClick={() => setAssigningManager(member)}>
                 {t("organization.users.assignManager")}
@@ -197,7 +440,7 @@ export default function Users() {
               {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
             <button type="button" className="ad-button" onClick={() => setOffboarding(member)}>
               {t("organization.users.markDeparted")}</button>
-            {own && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
+            {own && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
               title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={18}/></button>
           </>}</div></td>}
@@ -206,32 +449,117 @@ export default function Users() {
     </table></div>)}
 
     {reader.administers && <section className="og-section">
-      <h2>{t("organization.invitations.title")}</h2>
+      <div className="og-section-head">
+        <h2>
+          {t("organization.invitations.title")}
+          {pending.length > 0 && <span className="og-count-pill">{pending.length}</span>}
+        </h2>
+      </div>
       <Failure text={invitations.failure}/>
       {pending.length === 0 ? <p className="ad-message">{t("organization.invitations.none")}</p>
-        : <table className="ad-table og-table" aria-label={t("organization.invitations.title")}>
+        : <div className="og-table-wrap"><table className="ad-table ad-records og-table" aria-label={t("organization.invitations.title")}>
           <thead><tr><th>{t("organization.email")}</th><th>{t("organization.role")}</th>{activeDepartments.length > 0 && <th>{t("organization.departments.primaryDepartment")}</th>}<th>{t("organization.invitations.sent")}</th>
             <th>{t("organization.invitations.ends")}</th><th><span className="og-hidden">{t("organization.actions")}</span></th></tr></thead>
-          <tbody>{pending.map((invitation) => <tr key={invitation.id}>
-            <td>{invitation.email}</td><td>{roleName(invitation.role)}</td>
-            {activeDepartments.length > 0 && <td>{invitation.primaryDepartmentId ? (departmentPaths.get(invitation.primaryDepartmentId) ?? invitation.primaryDepartmentId) : "—"}</td>}
-            <td>{date(invitation.createdAt)}</td><td>{date(invitation.expiresAt)}</td>
-            <td className="og-row-actions"><button type="button" className="ad-button" onClick={() => revoke(invitation)}>{t("organization.invitations.revoke")}</button></td>
-          </tr>)}</tbody>
-        </table>}
+          <tbody>{pending.map((invitation) => {
+            const busy = busyInvitationIds.has(invitation.id);
+            return <tr key={invitation.id}>
+              <td className="ad-record-title">{invitation.email}</td>
+              <td data-label={t("organization.role")}>{roleName(invitation.role)}</td>
+              {activeDepartments.length > 0 && (
+                <td data-label={t("organization.departments.primaryDepartment")}>
+                  {invitation.primaryDepartmentId ? (departmentPaths.get(invitation.primaryDepartmentId) ?? invitation.primaryDepartmentId) : "—"}
+                </td>
+              )}
+              <td data-label={t("organization.invitations.sent")}>{date(invitation.createdAt)}</td>
+              <td data-label={t("organization.invitations.ends")}>{date(invitation.expiresAt)}</td>
+              <td className="og-row-actions">
+                <div className="og-users-actions">
+                  {own && (
+                    <button
+                      type="button"
+                      className="ad-button"
+                      disabled={busy}
+                      onClick={() => renewInvitation(invitation, true)}
+                    >
+                      <RefreshCw size={14}/>{t("organization.invitations.newLink")}
+                    </button>
+                  )}
+                  {mailReady && (
+                    <button
+                      type="button"
+                      className="ad-button"
+                      disabled={busy}
+                      onClick={() => renewInvitation(invitation, false)}
+                    >
+                      {t("organization.invitations.resendEmail")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ad-button"
+                    disabled={busy}
+                    onClick={() => revoke(invitation)}
+                  >
+                    {t("organization.invitations.revoke")}
+                  </button>
+                </div>
+              </td>
+            </tr>;
+          })}</tbody>
+        </table></div>}
     </section>}
     </>}
 
-    {inviting && <Invite roles={offered} departments={activeDepartments} own={own} onClose={() => setInviting(false)} onDone={(link) => {
-      invitations.reload();
-      if (link) setShown({ title: t("organization.users.inviteLinkTitle"), lead: t("organization.users.inviteLinkLead"), link });
-    }}/>}
-    {shown && <FormDialog title={shown.title} action={t("organization.users.done")} onClose={() => setShown(undefined)} onSubmit={async () => undefined}>
-      <p>{shown.lead}</p>
-      <label className="og-field">{t("organization.users.link")}
-        <input readOnly value={shown.link} onFocus={(event) => event.target.select()}/></label>
-      <button type="button" className="text-button" onClick={() => void navigator.clipboard?.writeText(shown.link)}>{t("organization.users.copyLink")}</button>
-    </FormDialog>}
+    {inviting && <Invite
+      roles={offered}
+      departments={activeDepartments}
+      own={own}
+      mailReady={mailReady}
+      hasExternalProvider={hasExternalProvider}
+      onClose={() => setInviting(false)}
+      onDone={({ email, link }) => {
+        invitations.reload();
+        setNotice("");
+        if (link) {
+          setShown({
+            title: t("organization.users.inviteLinkTitle"),
+            lead: t("organization.users.inviteLinkLead"),
+            link,
+            email,
+            kind: "invitation",
+          });
+        } else {
+          setNotice(mailReady
+            ? t("organization.users.inviteSentEmailNotice", { email })
+            : t("organization.users.inviteCreatedNotice", { email }));
+        }
+      }}
+    />}
+    {shown && <ShownLinkDialog
+      title={shown.title}
+      lead={shown.lead}
+      link={shown.link}
+      email={shown.email}
+      organizationName={organizationName}
+      kind={shown.kind}
+      onClose={() => setShown(undefined)}
+    />}
+    {activating && <MemberActivationDialog
+      member={activating}
+      organizationName={organizationName}
+      existingActivations={activationsByUser.get(activating.userId) ?? []}
+      mailReady={mailReady}
+      onClose={() => setActivating(undefined)}
+      onChanged={reloadOnboarding}
+    />}
+    {batchActivating && <BatchActivationDialog
+      members={pendingActivationMembers}
+      pendingCodeUserIds={pendingCodeUserIds}
+      organizationName={organizationName}
+      mailReady={mailReady}
+      onClose={() => setBatchActivating(false)}
+      onChanged={reloadOnboarding}
+    />}
     {reading && <Reading member={reading} self={reading.userId === reader.id} onClose={() => setReading(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {assigningManager && <AssignManagerDialog member={assigningManager} members={members.answer ?? []} onClose={() => setAssigningManager(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {profiling && <DirectoryProfileDialog member={profiling} attributes={customAttrs.answer ?? []} onClose={() => setProfiling(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
@@ -239,9 +567,10 @@ export default function Users() {
       setOffboarding(undefined);
       members.reload();
       seats.reload();
+      reloadOnboarding();
       setFormerCount((prev) => (prev ?? 0) + 1);
     }}/>}
-    {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); }}/>}
+    {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); reloadOnboarding(); }}/>}
   </>;
 }
 
@@ -273,23 +602,51 @@ function AssignManagerDialog({ member, members, onClose, onDone }: { member: Mem
   </FormDialog>;
 }
 
-function Invite({ roles, departments, own, onClose, onDone }: { roles: readonly WorkspaceRole[]; departments: readonly Department[]; own: boolean; onClose: () => void; onDone: (link?: string) => void }) {
+function Invite({
+  roles,
+  departments,
+  own,
+  mailReady,
+  hasExternalProvider,
+  onClose,
+  onDone,
+}: {
+  roles: readonly WorkspaceRole[];
+  departments: readonly Department[];
+  own: boolean;
+  mailReady: boolean;
+  hasExternalProvider: boolean;
+  onClose: () => void;
+  onDone: (result: { email: string; link?: string }) => void;
+}) {
   const t = useT();
   const roleName = useRoleName();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("member");
   const [primaryDepartmentId, setPrimaryDepartmentId] = useState("");
-  // With accounts of the workspace's own the invited person makes their account from a link; without mail, it is shared by hand.
-  const [link, setLink] = useState(own);
+  // Default to a shareable link when own accounts are enabled and outbound mail is not ready;
+  // when Workspace mail is ready, default to sending an invitation email automatically.
+  const [link, setLink] = useState(own && !mailReady);
   const needsDepartment = role !== "guest" && departments.length > 0;
-  return <FormDialog title={t("organization.users.invite")} action={link ? t("organization.users.createLink") : t("organization.users.send")} disabled={!email.trim() || (needsDepartment && !primaryDepartmentId)} onClose={onClose}
-    onSubmit={() => capability<{ link?: string }>("organization.invitation.create", {
-      email: email.trim(),
-      role,
-      ...(needsDepartment && primaryDepartmentId ? { primaryDepartmentId } : {}),
-      ...(link ? { link: true } : {}),
-    }).then((answer) => onDone(answer.link))}>
-    <p>{t("organization.users.inviteLead")}</p>
+  const leadText = own
+    ? (link ? t("organization.users.inviteOwnLinkLead") : t("organization.users.inviteOwnEmailLead"))
+    : t("organization.users.inviteLead");
+
+  return <FormDialog
+    title={t("organization.users.invite")}
+    action={link ? t("organization.users.createLink") : t("organization.users.send")}
+    disabled={!email.trim() || (needsDepartment && !primaryDepartmentId)}
+    onClose={onClose}
+    onSubmit={() => {
+      const normalizedEmail = email.trim();
+      return capability<{ link?: string }>("organization.invitation.create", {
+        email: normalizedEmail,
+        role,
+        ...(needsDepartment && primaryDepartmentId ? { primaryDepartmentId } : {}),
+        ...(link ? { link: true } : {}),
+      }).then((answer) => onDone({ email: normalizedEmail, link: answer.link }));
+    }}>
+    <p>{leadText}</p>
     <label className="og-field">{t("organization.email")}
       <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus required/></label>
     <label className="og-field">{t("organization.role")}
@@ -305,7 +662,27 @@ function Invite({ roles, departments, own, onClose, onDone }: { roles: readonly 
         <option value="" disabled>{t("organization.users.chooseDepartment")}</option>
         {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? `/${dept.name}`}</option>)}
       </select></label>}
-    {own && <label className="og-check"><input type="checkbox" checked={link} onChange={(event) => setLink(event.target.checked)}/>{t("organization.users.inviteByLink")}</label>}
+    {own && <label className="og-check">
+      <input type="checkbox" checked={link} onChange={(event) => setLink(event.target.checked)}/>
+      <span>{t("organization.users.inviteByLink")}</span>
+    </label>}
+    {own && !link && mailReady && (
+      <p className="og-info-banner">{t("organization.users.inviteMailReady")}</p>
+    )}
+    {own && !link && !mailReady && (hasExternalProvider ? (
+      <p className="og-hint">{t("organization.users.inviteNoMailSso")}</p>
+    ) : (
+      <p className="og-lock-banner" role="alert">
+        {t("organization.users.inviteNoMailWarning")}{" "}
+        <a href={OUTBOUND_SETTINGS_HREF} className="og-link">{t("organization.users.workspaceMail")}</a>
+      </p>
+    ))}
+    {own && link && !mailReady && (
+      <p className="og-hint">
+        {t("organization.users.inviteMailSetupHint")}{" "}
+        <a href={OUTBOUND_SETTINGS_HREF} className="og-link">{t("organization.users.workspaceMail")}</a>
+      </p>
+    )}
   </FormDialog>;
 }
 

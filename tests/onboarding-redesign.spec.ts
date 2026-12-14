@@ -662,3 +662,160 @@ test("CSV bulk import and one-time account activation via 8-character code and d
     await server.stop();
   }
 });
+
+test("Admin Users & CSV onboarding UX: mail-aware invitations, link regeneration, per-member activation/revocation, batch activation from Users, and mobile layout", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  const server = await freshServer(`${CORE},files,drive,office,features`);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(server.link, { waitUntil: "domcontentloaded" });
+    await makeAdministrator(page);
+    await skipStarterPack(page);
+    await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
+
+    // 1. Admin › Directory › Users: mail-aware invite dialog + link regeneration invalidates prior link.
+    await page.goto(`${server.origin}/#/admin/p/organization.users`, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("table", { name: "Users" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Invite new user" }).click();
+    const inviteDialog = page.getByRole("dialog", { name: "Invite new user" });
+    await inviteDialog.getByLabel("Email", { exact: true }).fill("erin@example.com");
+    const linkToggle = inviteDialog.getByRole("checkbox", { name: "Create a link to share instead of sending an email" });
+    await expect(linkToggle).toBeChecked();
+    await linkToggle.uncheck();
+    await expect(inviteDialog.getByRole("alert")).toContainText("Workspace mail is not configured");
+    await linkToggle.check();
+    await inviteDialog.getByRole("button", { name: "Create link" }).click();
+
+    const firstShown = page.getByRole("dialog", { name: "Share this invitation link" });
+    const firstLink = await firstShown.getByLabel("Link", { exact: true }).inputValue();
+    expect(firstLink).toContain("#/join/");
+    await expect(firstShown.getByRole("button", { name: "Copy link" })).toBeVisible();
+    await expect(firstShown.getByRole("button", { name: "Copy message" })).toBeVisible();
+    await firstShown.getByRole("button", { name: "Done" }).click();
+
+    const invRow = page.getByRole("table", { name: "Invitations" }).getByRole("row", { name: /erin@example\.com/ });
+    await expect(invRow).toBeVisible();
+    await invRow.getByRole("button", { name: "New link" }).click();
+    const renewedShown = page.getByRole("dialog", { name: "Share this invitation link" });
+    const renewedLink = await renewedShown.getByLabel("Link", { exact: true }).inputValue();
+    expect(renewedLink).toContain("#/join/");
+    expect(renewedLink).not.toBe(firstLink);
+    await renewedShown.getByRole("button", { name: "Done" }).click();
+
+    // Old link is rejected; renewed link opens the join form cleanly.
+    const erinCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const erinPage = await erinCtx.newPage();
+    try {
+      await erinPage.goto(firstLink, { waitUntil: "domcontentloaded" });
+      await expect(erinPage.getByRole("heading", { name: "This link doesn't work" })).toBeVisible();
+      await erinPage.goto(renewedLink, { waitUntil: "domcontentloaded" });
+      await expect(erinPage.getByRole("heading", { name: /^Join / })).toBeVisible();
+    } finally {
+      await erinCtx.close();
+    }
+
+    // 2. Bulk CSV import with mixed employee_id rows + template download button + partial employee_id warning.
+    await page.goto(`${server.origin}/#/admin/p/organization.csvImport`, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("button", { name: "Download template CSV" })).toBeVisible();
+    const mixedCsv = [
+      "email,name,role,status,title,department,employee_id",
+      "fiona@example.com,Fiona Wu,member,active,Analyst,/Finance,EMP-77",
+      "george@example.com,George Li,member,active,Designer,/Design,",
+    ].join("\n");
+    await page.getByLabel("CSV content", { exact: true }).fill(mixedCsv);
+    await page.getByRole("button", { name: "Preview import (dry run)" }).click();
+    await expect(page.getByRole("status")).toContainText("2 to create");
+    await page.getByRole("button", { name: "Apply 2 change(s)" }).click();
+    await expect(page.getByRole("heading", { name: "Import applied" })).toBeVisible();
+
+    const csvActivationCard = page.getByRole("region", { name: "Activate newly imported members" });
+    await csvActivationCard.getByLabel("Require employee ID check during activation").check();
+    await expect(csvActivationCard).toContainText("1 of 2 selected member(s) have no employee ID");
+    await expect(csvActivationCard.getByLabel("Send activation emails automatically (when mail is configured)")).toBeDisabled();
+
+    // 3. Navigate away to Users WITHOUT generating codes on CSV page: Users shows Pending activation banner, badges, search, single-user issue/revoke, and batch issue.
+    await page.getByRole("link", { name: "Directory › Users" }).click();
+    const pendingBanner = page.getByRole("region", { name: "Accounts pending activation" });
+    await expect(pendingBanner).toContainText("2 members haven't activated their accounts yet");
+
+    const usersTable = page.getByRole("table", { name: "Users" });
+    const fionaRow = usersTable.getByRole("row", { name: /Fiona Wu/ });
+    const georgeRow = usersTable.getByRole("row", { name: /George Li/ });
+    await expect(fionaRow).toContainText("Pending activation");
+    await expect(fionaRow).toContainText("No code issued");
+    await expect(georgeRow).toContainText("Pending activation");
+
+    // Search narrows cleanly by employee ID and name.
+    const searchInput = page.getByLabel("Filter users by name or email");
+    await searchInput.fill("EMP-77");
+    await expect(fionaRow).toBeVisible();
+    await expect(georgeRow).toHaveCount(0);
+    await searchInput.fill("");
+    await expect(georgeRow).toBeVisible();
+
+    // Issue, revoke, and reissue Fiona's activation code directly from Users.
+    await fionaRow.getByRole("button", { name: "Activation code" }).click();
+    let fionaDialog = page.getByRole("dialog", { name: "Activation code for Fiona Wu" });
+    await expect(fionaDialog.getByLabel("Require employee ID check during activation")).toBeEnabled();
+    await fionaDialog.getByLabel("Activation link & code validity").selectOption("24");
+    await fionaDialog.getByRole("button", { name: "Generate activation code" }).click();
+    const revokedLink = await fionaDialog.getByLabel("Activation link", { exact: true }).inputValue();
+    expect(revokedLink).toContain("#/activate/");
+    await expect(fionaDialog.getByRole("button", { name: "Copy message" })).toBeVisible();
+    await fionaDialog.getByRole("button", { name: "Done" }).click();
+    await expect(fionaRow).toContainText("Code expires");
+
+    await fionaRow.getByRole("button", { name: "Activation code" }).click();
+    fionaDialog = page.getByRole("dialog", { name: "Activation code for Fiona Wu" });
+    await expect(fionaDialog).toContainText("1 pending activation code");
+    await fionaDialog.getByRole("button", { name: "Revoke" }).click();
+    await expect(fionaDialog).not.toContainText("1 pending activation code");
+    await fionaDialog.getByRole("button", { name: "Generate activation code" }).click();
+    const fionaFreshLink = await fionaDialog.getByLabel("Activation link", { exact: true }).inputValue();
+    await fionaDialog.getByRole("button", { name: "Done" }).click();
+
+    // Fiona's revoked link fails; her fresh link activates cleanly.
+    const fionaCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fionaPage = await fionaCtx.newPage();
+    try {
+      await fionaPage.goto(revokedLink, { waitUntil: "domcontentloaded" });
+      await expect(fionaPage.getByRole("alert")).toBeVisible();
+
+      await fionaPage.goto(fionaFreshLink, { waitUntil: "domcontentloaded" });
+      await expect(fionaPage.getByRole("heading", { name: "Activate Analytical Engines account" })).toBeVisible({ timeout: 20_000 });
+      const usePwd = fionaPage.getByRole("button", { name: "Use a password instead" });
+      if (await usePwd.isVisible()) await usePwd.click();
+      await fionaPage.getByLabel("Create a password").fill(MEMBER_PASSWORD);
+      await fionaPage.getByLabel("Confirm", { exact: true }).fill(MEMBER_PASSWORD);
+      await fionaPage.getByRole("button", { name: "Activate account" }).click();
+      await expect(fionaPage).toHaveURL(`${server.origin}/#/onboarding`, { timeout: 20_000 });
+    } finally {
+      await fionaCtx.close();
+    }
+
+    // Reload Users: Fiona is now Active with Recovery link; George remains pending and can be batch-issued from the banner.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(pendingBanner).toContainText("1 member hasn't activated their account yet");
+    await expect(fionaRow).toContainText("Active");
+    await expect(fionaRow.getByRole("button", { name: "Recovery link" })).toBeVisible();
+
+    await pendingBanner.getByRole("button", { name: "Issue activation codes" }).click();
+    const batchDialog = page.getByRole("dialog", { name: "Issue activation codes" });
+    await expect(batchDialog.getByLabel("Require employee ID check during activation")).toBeDisabled();
+    await batchDialog.getByRole("button", { name: "Generate for 1 member(s)" }).click();
+    await expect(batchDialog.getByRole("button", { name: "Download one-time distribution CSV" })).toBeVisible();
+    await batchDialog.getByRole("button", { name: "Done" }).click();
+
+    // 4. Mobile 390x844 viewport check: zero horizontal overflow on Users & Bulk CSV import.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const route of ["#/admin/p/organization.users", "#/admin/p/organization.csvImport"]) {
+      await page.goto(`${server.origin}/${route}`, { waitUntil: "domcontentloaded" });
+      await expect(page.locator(".ad-main h1")).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    await server.stop();
+  }
+});

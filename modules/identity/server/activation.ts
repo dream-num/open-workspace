@@ -5,6 +5,7 @@ import {
   accountEvents,
   ACTIVATION_CODE_LENGTH,
   activationStatuses,
+  type ActivationEmailDelivery,
   type ActivationStatus,
   type ActivationSummary,
   type IssueActivationBatchInput,
@@ -229,18 +230,30 @@ export function activationService(options: ActivationServiceOptions) {
         resource: { workspace: context.workspace, type: ACCOUNT_RESOURCE, id: context.workspace },
       });
 
-      if (input.sendEmail === true && mail && (await mail.ready?.(context.workspace) ?? true)) {
-        for (const entry of issued) {
-          await mail.send({
-            workspace: context.workspace,
-            to: entry.email,
-            subject: "Activate your Open Workspace account",
-            text: `Your organization prepared your Open Workspace account (${entry.email}).\n\nOpen this one-time activation link within ${expiresInHours} hours:\n${entry.link}\n\nOr open ${page.origin}, choose "Activate a new account", and enter your email with this one-time activation code:\n${entry.code}\n\nIf you did not expect this message, contact your organization's administrator.\n`,
-          }, { idempotencyKey: `activation:${entry.id}` }).catch(() => undefined);
+      let emailDelivery: ActivationEmailDelivery | undefined;
+      if (input.sendEmail === true) {
+        const mailConfigured = Boolean(mail) && (await mail!.ready?.(context.workspace).catch(() => false) ?? true);
+        let sent = 0;
+        let failed = 0;
+        if (mailConfigured && mail) {
+          for (const entry of issued) {
+            try {
+              await mail.send({
+                workspace: context.workspace,
+                to: entry.email,
+                subject: "Activate your Open Workspace account",
+                text: `Your organization prepared your Open Workspace account (${entry.email}).\n\nOpen this one-time activation link within ${expiresInHours} hours:\n${entry.link}\n\nOr open ${page.origin}, choose "Activate a new account", and enter your email with this one-time activation code:\n${entry.code}\n\nIf you did not expect this message, contact your organization's administrator.\n`,
+              }, { idempotencyKey: `activation:${entry.id}` });
+              sent += 1;
+            } catch {
+              failed += 1;
+            }
+          }
         }
+        emailDelivery = { requested: true, mailConfigured, sent, failed };
       }
 
-      return { issued } satisfies IssueActivationBatchOutput;
+      return { issued, ...(emailDelivery ? { emailDelivery } : {}) } satisfies IssueActivationBatchOutput;
     }),
 
     capability<{ userId?: string; status?: ActivationStatus }>(accountCapabilities.listActivations, async (input, context) => {

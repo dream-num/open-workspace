@@ -1,13 +1,22 @@
-import { useId, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useMemo, useState, type ChangeEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Download, Upload } from "@open-workspace/client-core/ui/icons";
 import {
-  accountCapabilities,
-  type IssueActivationBatchInput,
-  type IssueActivationBatchOutput,
+  type ActivationEmailDelivery,
   type IssuedActivationCode,
 } from "@open-workspace/core/accounts";
-import { memberCsvImportCapability, type MemberCsvImportResult } from "@open-workspace/core/csv-import";
+import { memberCsvImportCapability, parseCsvTable, type MemberCsvImportResult } from "@open-workspace/core/csv-import";
+import type { MailSenderView } from "@open-workspace/core/notification";
 import { capability, Failure, Heading, useDate, useReader, useRefusal } from "./shared";
+import {
+  ActivationEmailBanner,
+  downloadDistributionCsv,
+  EXPIRY_HOUR_OPTIONS,
+  issueActivationInChunks,
+  OUTBOUND_SETTINGS_HREF,
+  useCopyFeedback,
+} from "./UserOnboardingDialogs";
 
 /*
  * Directory › Bulk CSV import (BP31 + O3): two-step dry-run preview and apply wizard for onboarding and
@@ -16,15 +25,41 @@ import { capability, Failure, Heading, useDate, useReader, useRefusal } from "./
  */
 
 const SAMPLE_CSV = [
-  "email,name,role,status,title,department,groups,employee_id,cost_center",
-  "alice@example.com,Alice Chen,member,active,Staff Engineer,/Engineering/Platform,Platform;Security,E-1001,CC-ENG",
-  "bob@example.com,Bob Rivera,member,active,Product Designer,/Design,Design,E-1002,CC-DES",
+  "email,name,role,status,title,department,groups,employee_id,cost_center,manager_email",
+  "alice@example.com,Alice Chen,member,active,Staff Engineer,/Engineering/Platform,Platform;Security,E-1001,CC-ENG,",
+  "bob@example.com,Bob Rivera,member,active,Product Designer,/Design,Design,E-1002,CC-DES,alice@example.com",
 ].join("\n");
 
-/** Neutralizes spreadsheet formula prefixes (`=`, `+`, `-`, `@`, tab, CR) and quotes RFC 4180 CSV cells. */
-function safeDistributionCsvCell(value: string): string {
-  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(neutralized) ? `"${neutralized.replaceAll("\"", "\"\"")}"` : neutralized;
+function downloadTemplateCsv() {
+  const content = `\uFEFF${SAMPLE_CSV.replaceAll("\n", "\r\n")}\r\n`;
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "open-workspace-members-template.csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Finds normalized emails in the imported CSV that carry a non-empty `employee_id` / `employee_number`. */
+function emailsWithEmployeeIdFromCsv(csv: string): Set<string> {
+  const parsed = parseCsvTable(csv);
+  const out = new Set<string>();
+  if ("error" in parsed) return out;
+  const emailCol = ["email", "user_email", "username", "mail"].map((alias) => parsed.headers.indexOf(alias)).find((idx) => idx !== -1) ?? -1;
+  const empCol = ["employee_id", "employee_number"].map((alias) => parsed.headers.indexOf(alias)).find((idx) => idx !== -1) ?? -1;
+  if (emailCol === -1 || empCol === -1) return out;
+  const seen = new Set<string>();
+  for (const cells of parsed.rows) {
+    const email = (cells[emailCol] ?? "").trim().toLowerCase();
+    if (!email || seen.has(email)) continue;
+    seen.add(email);
+    const emp = (cells[empCol] ?? "").trim();
+    if (emp) out.add(email);
+  }
+  return out;
 }
 
 export default function CsvImport() {
@@ -33,27 +68,42 @@ export default function CsvImport() {
   const date = useDate();
   const reader = useReader();
   const refusal = useRefusal();
+  const session = useSession();
+  const organizationName = session?.principal?.workspace?.name ?? "";
+
   const [csv, setCsv] = useState("");
+  const [appliedCsv, setAppliedCsv] = useState("");
   const [createDepartments, setCreateDepartments] = useState(true);
   const [createGroups, setCreateGroups] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [result, setResult] = useState<MemberCsvImportResult>();
+  const [mailReady, setMailReady] = useState(false);
 
   // Post-import one-time batch activation state.
+  const [expiresInHours, setExpiresInHours] = useState<number>(72);
   const [requireEmployeeId, setRequireEmployeeId] = useState(false);
   const [sendEmail, setSendEmail] = useState(false);
   const [activationBusy, setActivationBusy] = useState(false);
   const [activationFailure, setActivationFailure] = useState("");
   const [issuedActivations, setIssuedActivations] = useState<IssuedActivationCode[]>([]);
-  const [emailRequestedOnIssue, setEmailRequestedOnIssue] = useState(false);
-  const [copiedKey, setCopiedKey] = useState("");
+  const [emailDelivery, setEmailDelivery] = useState<ActivationEmailDelivery>();
+  const { copiedKey, copy: copyValue, reset: resetCopy } = useCopyFeedback(setActivationFailure);
+
+  useEffect(() => {
+    if (!reader.administers) return;
+    let active = true;
+    capability<MailSenderView>("outbound.sender.get")
+      .then((view) => { if (active) setMailReady(view.state === "ready"); })
+      .catch(() => { if (active) setMailReady(false); });
+    return () => { active = false; };
+  }, [reader.administers]);
 
   function clearActivationState() {
     setIssuedActivations([]);
     setActivationFailure("");
-    setEmailRequestedOnIssue(false);
-    setCopiedKey("");
+    setEmailDelivery(undefined);
+    resetCopy();
   }
 
   async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
@@ -83,6 +133,10 @@ export default function CsvImport() {
         createGroups,
       });
       setResult(answer);
+      if (!dryRun) {
+        setAppliedCsv(csv);
+        setRequireEmployeeId(false);
+      }
     } catch (error) {
       setFailure(refusal(error));
     } finally {
@@ -97,6 +151,16 @@ export default function CsvImport() {
     [result],
   );
 
+  const createdEmailsWithEmployeeId = useMemo(
+    () => emailsWithEmployeeIdFromCsv(appliedCsv),
+    [appliedCsv],
+  );
+
+  const missingEmployeeIdCount = useMemo(
+    () => createdMembers.filter((row) => !createdEmailsWithEmployeeId.has(row.email.toLowerCase())).length,
+    [createdMembers, createdEmailsWithEmployeeId],
+  );
+
   const memberNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const row of createdMembers) {
@@ -109,62 +173,25 @@ export default function CsvImport() {
     if (!createdMembers.length) return;
     setActivationBusy(true);
     setActivationFailure("");
-    setCopiedKey("");
+    resetCopy();
     try {
-      const payload: IssueActivationBatchInput = {
+      const answer = await issueActivationInChunks({
         items: createdMembers.map((row) => ({
           userId: row.userId!,
           email: row.email,
-          requireEmployeeId,
+          requireEmployeeId: requireEmployeeId && createdEmailsWithEmployeeId.has(row.email.toLowerCase()),
         })),
-        requireEmployeeId,
-        sendEmail,
-      };
-      const answer = await capability<IssueActivationBatchOutput>(
-        accountCapabilities.issueActivationBatch.id,
-        payload,
-      );
-      setIssuedActivations(answer.issued ?? []);
-      setEmailRequestedOnIssue(sendEmail);
+        expiresInHours,
+        requireEmployeeId: false,
+        sendEmail: mailReady && sendEmail,
+      });
+      setIssuedActivations(answer.issued);
+      setEmailDelivery(answer.emailDelivery);
     } catch (error) {
       setActivationFailure(refusal(error));
     } finally {
       setActivationBusy(false);
     }
-  }
-
-  async function copyValue(key: string, value: string) {
-    try {
-      await navigator.clipboard?.writeText(value);
-      setCopiedKey(key);
-    } catch {
-      setActivationFailure(t("organization.csv.activation.copyError"));
-    }
-  }
-
-  function downloadDistributionCsv() {
-    if (!issuedActivations.length) return;
-    const header = "name,email,activation_code,activation_link,expires_at";
-    const lines = issuedActivations.map((entry) => {
-      const displayName = memberNameById.get(entry.userId) ?? entry.email;
-      return [
-        displayName,
-        entry.email,
-        entry.code,
-        entry.link,
-        new Date(entry.expiresAt).toISOString(),
-      ].map(safeDistributionCsvCell).join(",");
-    });
-    const content = `\uFEFF${[header, ...lines].join("\r\n")}\r\n`;
-    const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "activation-codes.csv";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
   }
 
   const actionableCount = result ? result.created + result.updated + result.suspended + result.reactivated : 0;
@@ -183,9 +210,14 @@ export default function CsvImport() {
 
       <div className="og-inline">
         <label className="ad-button" htmlFor={`${id}-file`}>
+          <Upload size={16}/>
           {t("organization.csv.uploadFile")}
           <input id={`${id}-file`} type="file" accept=".csv,text/csv" className="og-hidden" onChange={(event) => void onFileSelected(event)}/>
         </label>
+        <button type="button" className="ad-button" onClick={downloadTemplateCsv}>
+          <Download size={16}/>
+          {t("organization.csv.downloadTemplate")}
+        </button>
         <button type="button" className="ad-button" onClick={() => { setCsv(SAMPLE_CSV); setResult(undefined); setFailure(""); clearActivationState(); }}>
           {t("organization.csv.loadSample")}
         </button>
@@ -232,24 +264,64 @@ export default function CsvImport() {
         <p className="og-hint">{t("organization.csv.activation.lead", { count: createdMembers.length })}</p>
         <Failure text={activationFailure}/>
 
-        <label className="og-check">
-          <input
-            type="checkbox"
-            checked={requireEmployeeId}
-            disabled={activationBusy}
-            onChange={(event) => setRequireEmployeeId(event.target.checked)}
-          />
-          {t("organization.csv.activation.requireEmployeeId")}
-        </label>
-        <label className="og-check">
-          <input
-            type="checkbox"
-            checked={sendEmail}
-            disabled={activationBusy}
-            onChange={(event) => setSendEmail(event.target.checked)}
-          />
-          {t("organization.csv.activation.sendEmail")}
-        </label>
+        <div className="og-activation-controls">
+          <label className="og-field og-expiry-field" htmlFor={`${id}-expiry`}>
+            {t("organization.activation.expiryLabel")}
+            <select
+              id={`${id}-expiry`}
+              value={expiresInHours}
+              disabled={activationBusy}
+              onChange={(event) => setExpiresInHours(Number(event.target.value))}
+            >
+              {EXPIRY_HOUR_OPTIONS.map((option) => (
+                <option key={option.hours} value={option.hours}>{t(option.labelKey)}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="og-check-group">
+          <label className="og-check">
+            <input
+              type="checkbox"
+              checked={missingEmployeeIdCount < createdMembers.length && requireEmployeeId}
+              disabled={activationBusy || missingEmployeeIdCount === createdMembers.length}
+              aria-describedby={missingEmployeeIdCount === createdMembers.length ? `${id}-emp-hint` : undefined}
+              onChange={(event) => setRequireEmployeeId(event.target.checked)}
+            />
+            <span>{t("organization.csv.activation.requireEmployeeId")}</span>
+          </label>
+          {missingEmployeeIdCount === createdMembers.length && (
+            <p id={`${id}-emp-hint`} className="og-check-hint">{t("organization.activation.noneHaveEmployeeId")}</p>
+          )}
+        </div>
+        {requireEmployeeId && missingEmployeeIdCount > 0 && missingEmployeeIdCount < createdMembers.length && (
+          <p className="og-lock-banner" role="status">
+            {t("organization.activation.partialEmployeeIdWarning", {
+              missing: missingEmployeeIdCount,
+              total: createdMembers.length,
+            })}
+          </p>
+        )}
+
+        <div className="og-check-group">
+          <label className="og-check">
+            <input
+              type="checkbox"
+              checked={mailReady && sendEmail}
+              disabled={activationBusy || !mailReady}
+              aria-describedby={!mailReady ? `${id}-mail-hint` : undefined}
+              onChange={(event) => setSendEmail(event.target.checked)}
+            />
+            <span>{t("organization.csv.activation.sendEmail")}</span>
+          </label>
+          {!mailReady && (
+            <p id={`${id}-mail-hint`} className="og-check-hint">
+              {t("organization.activation.mailNotReadyHint")}{" "}
+              <a href={OUTBOUND_SETTINGS_HREF} className="og-link">{t("organization.users.workspaceMail")}</a>
+            </p>
+          )}
+        </div>
 
         <div className="og-csv-actions">
           <button
@@ -263,18 +335,26 @@ export default function CsvImport() {
               : t("organization.csv.activation.generateButton")}
           </button>
           {issuedActivations.length > 0 && (
-            <button type="button" className="ad-button" onClick={downloadDistributionCsv}>
+            <button
+              type="button"
+              className="ad-button"
+              onClick={() => downloadDistributionCsv(issuedActivations, (entry) => memberNameById.get(entry.userId) ?? entry.email)}
+            >
+              <Download size={16}/>
               {t("organization.csv.activation.downloadCsv")}
             </button>
           )}
         </div>
 
+        <p className="og-hint">
+          {t("organization.csv.activation.manageInUsersHint")}{" "}
+          <a href="#/admin/p/organization.users" className="og-link">{t("organization.csv.activation.openUsers")}</a>
+        </p>
+
         {issuedActivations.length > 0 && (
           <div className="og-activation-results">
             <p className="og-lock-banner" role="alert">{t("organization.csv.activation.securityWarning")}</p>
-            {emailRequestedOnIssue && (
-              <p className="og-hint" role="status">{t("organization.csv.activation.emailNote")}</p>
-            )}
+            <ActivationEmailBanner delivery={emailDelivery} />
             <div className="og-csv-scroll">
               <table className="ad-table og-table" aria-label={t("organization.csv.activation.title")}>
                 <thead><tr>
@@ -290,6 +370,14 @@ export default function CsvImport() {
                     const displayName = memberNameById.get(entry.userId) ?? entry.email;
                     const codeKey = `code:${entry.id}`;
                     const linkKey = `link:${entry.id}`;
+                    const msgKey = `msg:${entry.id}`;
+                    const shareMessage = t("organization.activation.copyMessageBody", {
+                      organization: organizationName || t("organization.users.thisOrganization"),
+                      email: entry.email,
+                      link: entry.link,
+                      code: entry.code,
+                      expires: date(entry.expiresAt),
+                    });
                     return (
                       <tr key={entry.id}>
                         <td>{displayName}</td>
@@ -298,24 +386,35 @@ export default function CsvImport() {
                         <td className="og-activation-link-cell"><code className="ad-code">{entry.link}</code></td>
                         <td>{date(entry.expiresAt)}</td>
                         <td className="og-row-actions">
-                          <button
-                            type="button"
-                            className="ad-button"
-                            onClick={() => void copyValue(codeKey, entry.code)}
-                          >
-                            {copiedKey === codeKey
-                              ? t("organization.csv.activation.copied")
-                              : t("organization.csv.activation.copyCode")}
-                          </button>
-                          <button
-                            type="button"
-                            className="ad-button"
-                            onClick={() => void copyValue(linkKey, entry.link)}
-                          >
-                            {copiedKey === linkKey
-                              ? t("organization.csv.activation.copied")
-                              : t("organization.csv.activation.copyLink")}
-                          </button>
+                          <div className="og-users-actions">
+                            <button
+                              type="button"
+                              className="ad-button"
+                              onClick={() => void copyValue(codeKey, entry.code)}
+                            >
+                              {copiedKey === codeKey
+                                ? t("organization.csv.activation.copied")
+                                : t("organization.csv.activation.copyCode")}
+                            </button>
+                            <button
+                              type="button"
+                              className="ad-button"
+                              onClick={() => void copyValue(linkKey, entry.link)}
+                            >
+                              {copiedKey === linkKey
+                                ? t("organization.csv.activation.copied")
+                                : t("organization.csv.activation.copyLink")}
+                            </button>
+                            <button
+                              type="button"
+                              className="ad-button"
+                              onClick={() => void copyValue(msgKey, shareMessage)}
+                            >
+                              {copiedKey === msgKey
+                                ? t("organization.csv.activation.copied")
+                                : t("organization.users.copyMessage")}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -340,6 +439,13 @@ export default function CsvImport() {
           errors: result.errors,
         })}
       </p>
+      <div className="og-csv-stats" aria-hidden="true">
+        {result.created > 0 && <span className="ad-status">{t("organization.csv.statCreated", { count: result.created })}</span>}
+        {result.updated > 0 && <span className="ad-status og-stat-neutral">{t("organization.csv.statUpdated", { count: result.updated })}</span>}
+        {result.suspended > 0 && <span className="ad-status og-suspended">{t("organization.csv.statSuspended", { count: result.suspended })}</span>}
+        {result.reactivated > 0 && <span className="ad-status">{t("organization.csv.statReactivated", { count: result.reactivated })}</span>}
+        {result.errors > 0 && <span className="ad-status og-suspended">{t("organization.csv.statErrors", { count: result.errors })}</span>}
+      </div>
       {(result.departmentsCreated.length > 0 || result.groupsCreated.length > 0) && <p className="og-hint">
         {result.departmentsCreated.length > 0 && <>{t("organization.csv.newDepartments", { list: result.departmentsCreated.join(", ") })} </>}
         {result.groupsCreated.length > 0 && <>{t("organization.csv.newGroups", { list: result.groupsCreated.join(", ") })}</>}

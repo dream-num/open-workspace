@@ -52,6 +52,7 @@ interface ActivationHarnessOptions {
   settings?: Record<string, Record<string, ConfigValue>>;
   sso?: Record<string, Partial<StoredSsoProvider>[]>;
   mailReady?: boolean;
+  failMailTo?: string[];
 }
 
 function makeActivationHarness(options: ActivationHarnessOptions = {}) {
@@ -261,9 +262,11 @@ function makeActivationHarness(options: ActivationHarnessOptions = {}) {
     },
   } as unknown as ConfigurationService;
 
+  const failMailTo = new Set((options.failMailTo ?? []).map((entry) => entry.toLowerCase()));
   const mail: OutboundMail = {
     ready: async () => options.mailReady ?? false,
     send: async (message) => {
+      if (failMailTo.has(message.to.toLowerCase())) throw new Error("SMTP relay rejected recipient");
       sentMail.push(message);
     },
   };
@@ -435,11 +438,67 @@ test("issueActivationBatch enforces org membership & admin boundaries, stores on
     requireEmployeeId: true,
   });
 
-  // Email delivered cleanly via OUTBOUND_MAIL.
+  // Email delivered cleanly via OUTBOUND_MAIL and reported accurately in emailDelivery.
   assert.equal(sentMail.length, 1);
   assert.equal(sentMail[0].to, "lin@acme.example");
   assert.ok(sentMail[0].text.includes(entry.code));
   assert.ok(sentMail[0].text.includes(entry.link));
+  assert.deepEqual(result.emailDelivery, {
+    requested: true,
+    mailConfigured: true,
+    sent: 1,
+    failed: 0,
+  });
+});
+
+test("issueActivationBatch reports unconfigured mail and partial email delivery failures accurately", async () => {
+  const unconfigured = makeActivationHarness({
+    memberships: { "u-a": [{ id: "org-a", name: "Acme", role: "member" }] },
+    mailReady: false,
+  });
+  await unconfigured.repository.putUser({ id: "u-a", name: "Alice", email: "alice@acme.example" }, NOW, false);
+  const unconfiguredRes = await unconfigured.call<IssueActivationBatchOutput>(
+    accountCapabilities.issueActivationBatch.id,
+    { items: [{ userId: "u-a", email: "alice@acme.example" }], sendEmail: true },
+    adminContext("org-a"),
+  );
+  assert.equal(unconfiguredRes.issued.length, 1);
+  assert.deepEqual(unconfiguredRes.emailDelivery, {
+    requested: true,
+    mailConfigured: false,
+    sent: 0,
+    failed: 0,
+  });
+
+  const partial = makeActivationHarness({
+    memberships: {
+      "u-a": [{ id: "org-a", name: "Acme", role: "member" }],
+      "u-b": [{ id: "org-a", name: "Acme", role: "member" }],
+    },
+    mailReady: true,
+    failMailTo: ["bob@acme.example"],
+  });
+  await partial.repository.putUser({ id: "u-a", name: "Alice", email: "alice@acme.example" }, NOW, false);
+  await partial.repository.putUser({ id: "u-b", name: "Bob", email: "bob@acme.example" }, NOW, false);
+  const partialRes = await partial.call<IssueActivationBatchOutput>(
+    accountCapabilities.issueActivationBatch.id,
+    {
+      items: [
+        { userId: "u-a", email: "alice@acme.example" },
+        { userId: "u-b", email: "bob@acme.example" },
+      ],
+      sendEmail: true,
+    },
+    adminContext("org-a"),
+  );
+  assert.equal(partialRes.issued.length, 2);
+  assert.equal(partial.sentMail.length, 1);
+  assert.deepEqual(partialRes.emailDelivery, {
+    requested: true,
+    mailConfigured: true,
+    sent: 1,
+    failed: 1,
+  });
 });
 
 test("activation HTTP routes verify email+code, employeeId, password policy, name policy, single-use claim, revocation, and rate limits", async (t) => {

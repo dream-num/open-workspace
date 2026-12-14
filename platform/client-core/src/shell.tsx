@@ -60,7 +60,7 @@ export function AppDisplayName({ app }: { app: AppManifest }) {
  */
 export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }) {
   const app = appFor(kind);
-  if (app?.Mark) return <span className="product-icon" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
+  if (app?.Mark) return <span className="product-icon bare" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
   const marks = currentPack()?.icons?.products;
   const color = marks && app && Object.hasOwn(marks.colors, app.id) ? marks.colors[app.id] : undefined;
   const Icon = app?.icon ?? File;

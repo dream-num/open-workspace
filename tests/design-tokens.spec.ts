@@ -46,6 +46,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+for (const pack of ["google", "slack"]) {
+  test(`the ${pack} launcher shows the personal agent without a tile`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/files`);
+    await page.getByRole("button", { name: "Apps", exact: true }).click();
+    const face = page.locator(".apps-card .product-icon .cp-face");
+    await expect(face).toBeVisible();
+    await expect(face).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(face).toHaveCSS("box-shadow", "none");
+  });
+}
+
 test("the launcher and product bar render the same app artwork in both themes", async ({ page }) => {
   await page.goto("/#/files");
   const driveMark = page.locator(".dr-logo use");

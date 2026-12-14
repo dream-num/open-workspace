@@ -228,6 +228,9 @@ export type AgentMeter = (typeof agentMeters)[number];
 
 /** Localized name and description of an AI feature, in one language. */
 export interface FeatureTranslation {
+  /** Optional wording for this feature in context. Only name and description appear in the Admin catalog. */
+  off?: string;
+  noModel?: string;
   name?: string;
   description?: string;
 }

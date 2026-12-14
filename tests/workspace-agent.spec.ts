@@ -73,7 +73,7 @@ async function openPanel(page: Page) {
 }
 
 test("Copilot offers the person's own agent; they rename it Mochi, change its face within the set, draw at random and reset, and it answers as Mochi (WAT-01)", async ({ page, request }) => {
-  const agent = (await capability(request, "copilot.agent.get")).body as { id: string; name: string; version: number; label: string; firstFace: { shape: string } };
+  const agent = (await capability(request, "copilot.agent.get")).body as { id: string; name: string; version: number; label: string; firstFace: { shape: string }; face: { color: string } };
   // Start from the name it was offered, so that the test can be run again.
   const listed = await openPanel(page);
   const chat = await page.context().newPage();
@@ -94,8 +94,6 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
   // The swatches are Open Bot Avatar's eleven colors, each read by its name.
   await expect(identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio")).toHaveCount(11);
-  await identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio", { name: "Red", exact: true }).click();
-  await identity.getByRole("radio", { name: "Light eyes" }).click();
   const preview = identity.getByRole("img").first();
   await expect(preview).toHaveAttribute("data-shape", "ghost");
   // A draw at random gives a face of the set, and a reset gives the first face back.
@@ -103,14 +101,26 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await identity.getByRole("button", { name: "Reset" }).click();
   await expect(preview).toHaveAttribute("data-shape", agent.firstFace.shape);
   await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
+  // Choose a different color even if the previous test run already saved a ghost.
+  const color = agent.face.color.toLowerCase() === "#f2384b" ? "Blue" : "Red";
+  await identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio", { name: color, exact: true }).click();
+  await identity.getByRole("radio", { name: "Light eyes" }).click();
   // Nothing can be uploaded: faces come from the set.
   await expect(settingsDialog.locator('input[type="file"]')).toHaveCount(0);
   await expect(identity.getByText("Faces come from the workspace's set of shapes. Pictures cannot be uploaded.")).toBeVisible();
+  const picture = page.waitForRequest(request => request.url().endsWith(`/ghost/${color === "Blue" ? "1f7cf2" : "f2384b"}/ffffff/idle.png`));
   await identity.getByRole("button", { name: "Save" }).click();
   await expect(identity.getByRole("status")).toHaveText("Saved.");
   await expect(identity.getByRole("heading", { name: /^Mochi · .+'s agent$/ })).toBeVisible();
   await settingsDialog.getByRole("button", { name: "Close" }).click();
   await expect(settingsDialog).toHaveCount(0);
+  // The saved appearance is already being fetched before either menu is opened.
+  const savedPicture = (await picture).url();
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const menuFace = page.getByRole("dialog", { name: "Apps" }).locator(".cp-face img").first();
+  await expect(menuFace).toHaveJSProperty("src", savedPicture);
+  await expect(menuFace).toHaveJSProperty("naturalWidth", 96);
+  await page.keyboard.press("Escape");
   const entry = page.getByRole("button", { name: "Ask Mochi", exact: true });
   await expect(entry.locator("img")).toBeVisible();
   await expect(entry.locator("canvas")).toHaveCount(0);

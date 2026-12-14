@@ -9,7 +9,8 @@
 .ct-nav .ct-home { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ct-nav-divider { height: 1px; background: var(--ow-color-outline-variant); margin: 6px 12px; }
 .ct-count-badge { margin-inline-start: auto; padding: 0 7px; height: 20px; border-radius: var(--ow-radius-12); background: var(--ow-color-error); color: var(--ow-color-on-primary); font-size: var(--ow-font-size-12); line-height: 20px; }
-.ct-labels-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
+.ct-labels-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
+.ct-nav .ct-labels-head button { padding-inline: 8px; color: var(--ow-color-primary); }
 .ct-icon-btn { display: inline-grid; place-items: center; width: 32px; height: var(--ow-control-height-32); padding: 0 !important; border-radius: var(--ow-radius-circle); flex: none; }
 .ct-icon-btn.small { width: 28px; height: var(--ow-control-height-28); }
 .ct-label-nav-row { display: flex; align-items: center; gap: 2px; min-width: 0; }

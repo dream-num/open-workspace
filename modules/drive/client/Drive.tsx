@@ -2,7 +2,7 @@ import type { FileSentRecord } from "@open-workspace/core/file-sending";
 import {
   Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
-  FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, Plus, RotateCcw, Search,
+  FolderOpen, FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, Plus, RotateCcw, Search,
   Settings, ShieldCheck, Sparkles, Star, Trash2, X,
   StarFilled,
   ArrowRight, Link, Lock, UserPlus, Users,
@@ -15,7 +15,7 @@ import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
 import { appById, appName, appOfKind, apps, describe, fileKinds, kindById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
@@ -62,7 +62,7 @@ import "./drive.css";
 const views = [
   { id: "view:home", page: "", icon: House },
   { id: "view:projects", page: "projects", icon: FolderKanban },
-  { id: "view:files", page: "files", icon: HardDrive },
+  { id: "view:files", page: "files", icon: FolderOpen },
   { id: "view:shared", page: "shared", icon: Users },
   { id: "view:recent", page: "recent", icon: Clock3 },
   { id: "view:starred", page: "starred", icon: Star },
@@ -210,6 +210,7 @@ function useStorageSummary(files: WorkspaceFile[]) {
 
 export function Drive({ app, route, files }: AppPageProps) {
   const t = useT();
+  const headerAction = useSidebarHeaderAction();
   const locale = useLocale();
   const session = useSession();
   const extensions = session?.extensions ?? [];
@@ -256,6 +257,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const [suggestions, setSuggestions] = useState(true);
   const [showAll, setShowAll] = useState(false);
   const { phone, view, setView } = useFileLayout();
+  useEffect(() => { setNavOpen(false); }, [phone, headerAction]);
   const navButton = useRef<HTMLButtonElement>(null);
   const { summary: storageSummary, estimate } = useStorageSummary(files);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1108,7 +1110,6 @@ export function Drive({ app, route, files }: AppPageProps) {
     setNavOpen(false);
     navButton.current?.focus();
   }
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   function showNew(event: ReactMouseEvent) {
     const box = event.currentTarget.getBoundingClientRect();
     setMenu({ x: box.left, y: headerAction && !phone ? box.bottom + 4 : box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });

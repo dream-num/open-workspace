@@ -5,7 +5,7 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
 import { Modal } from "@open-workspace/client-core/shell";
-import { BookOpen, Clock3, FileText, History as HistoryIcon, ListChecks, Menu, Plus, Search, Settings, SlidersHorizontal, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, Clock3, FileText, History as HistoryIcon, ListChecks, Menu, MessageSquarePlus, Search, Settings, SlidersHorizontal, Sparkles, X } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { WorkSummary } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
@@ -110,7 +110,7 @@ export default function Page({ app, route }: AppPageProps) {
     setMenuOpen(false);
   }
   const navigation = <>
-    <button type="button" className="cp-new" onClick={() => { showChat(); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
+    <button type="button" className="cp-new" onClick={() => { showChat(); startOver(); }}><MessageSquarePlus size={20}/>{t("copilot.newConversation")}</button>
     <div className="cp-tabs" role="tablist" aria-orientation="vertical" aria-label={t("copilot.nav.title")}>
       {tabs.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => selectTab(id)}>
         <Icon size={18} aria-hidden/>{t(label)}

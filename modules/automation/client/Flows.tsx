@@ -4,9 +4,9 @@ import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-co
 import { Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { BookOpen, CircleCheckBig, Compass, Globe, Plus, Workflow } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, CircleCheckBig, Compass, Globe, List, Plus, Workflow } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { FlowEditor } from "./Editor";
 import { ExternalReferenceView } from "./ExternalReferenceView";
@@ -23,6 +23,7 @@ import "./flows.css";
  */
 export default function Flows({ app, route }: AppPageProps) {
   const t = useT();
+  const headerAction = useSidebarHeaderAction();
   const session = useSession();
   const me = session?.principal?.user.id;
   const available = (id: string) => {
@@ -45,7 +46,7 @@ export default function Flows({ app, route }: AppPageProps) {
   const hasSkills = available("copilot") && session?.modelsConfigured;
   const links = [
     { href: "#/flows", label: "flows.nav.discover", Icon: Compass, current: !editor && page === "discover" },
-    { href: "#/flows/mine", label: "flows.nav.mine", Icon: Workflow, current: editor || library },
+    { href: "#/flows/mine", label: "flows.nav.mine", Icon: List, current: editor || library },
     ...(hasSkills ? [{ href: "#/copilot/skills", label: "flows.nav.skills", Icon: BookOpen, current: false }] : []),
     ...(available("approvals") ? [{ href: "#/approvals", label: "flows.nav.approvals", Icon: CircleCheckBig, current: false }] : []),
     { href: "#/flows/traces", label: "flows.nav.traces", Icon: Globe, current: !editor && page === "traces" },
@@ -53,7 +54,6 @@ export default function Flows({ app, route }: AppPageProps) {
   const traceParams = new URLSearchParams(rawQuery);
   const initialTraceId = place === "traces" ? (id || traceParams.get("trace") || undefined) : undefined;
   const initialCorrelationId = place === "traces" ? (traceParams.get("correlation") || undefined) : undefined;
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const createMenuItems = (
     <>
       <button type="button" disabled={creating} onClick={create}><Workflow size={18}/>{t("flows.nav.create")}</button>

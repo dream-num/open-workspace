@@ -445,7 +445,6 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
         </div>
         {canManage && !editing && (
           <button type="button" className="ap-primary ap-btn-inline" onClick={openNew}>
-            <Plus size={16} />
             {t("approvals.templates.create")}
           </button>
         )}

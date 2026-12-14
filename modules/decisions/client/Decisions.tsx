@@ -6,7 +6,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
@@ -22,6 +22,7 @@ import {
   History,
   Info,
   Link as LinkIcon,
+  ChartColumn,
   ListChecks,
   Lock,
   Pencil,
@@ -155,6 +156,7 @@ export default function Decisions(props: AppPageProps) {
 
 function DecisionsPage({ app, route }: AppPageProps) {
   const t = useT();
+  const headerAction = useSidebarHeaderAction();
   const locale = useLocale();
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
@@ -363,7 +365,6 @@ function DecisionsPage({ app, route }: AppPageProps) {
     </div>
   );
 
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const openNewDecision = () => {
     setDraftPrefill(undefined);
     setNewOpen(true);
@@ -395,7 +396,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
             className={!parsed.decisionId && section === "all" ? "dc-active" : undefined}
             onClick={() => { location.hash = sectionHref("all"); }}
           >
-            <ListChecks size={18} filled={!parsed.decisionId && section === "all"} aria-hidden />
+            <ChartColumn size={18} filled={!parsed.decisionId && section === "all"} aria-hidden />
             <span>{t("decisions.dashboard.title")}</span>
           </button>
           <button

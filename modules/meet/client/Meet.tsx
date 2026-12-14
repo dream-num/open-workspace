@@ -8,7 +8,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { keep, KeptPlace } from "@open-workspace/client-core/kept";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -87,13 +87,13 @@ function KeptRoom({ kind, id, answer, phone }: { kind: "meeting" | "call"; id: s
 
 function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; app: AppPageProps["app"] }) {
   const t = useT();
+  const wideSidebar = useSidebarHeaderAction();
   const locale = useLocale();
   const [code, setCode] = useState("");
   const [problem, setProblem] = useState<string>();
   // Where the organization turned calls off, meetings are still planned and nothing that holds one is offered (RAT-01).
   const off = Boolean(useSession()?.servicesOff?.includes(CALLS_SERVICE));
   const valid = meetingCodeOf(code);
-  const wideSidebar = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const join = (event: FormEvent) => {
     event.preventDefault();
     if (valid) go(valid);
@@ -117,7 +117,7 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
     sidebar={(
       <nav className={wideSidebar ? "mh-rail mh-rail-list" : "mh-rail"} aria-label={t("meet.home.rail")}>
         <a href="#/meet" className={tab === "meetings" ? "current" : ""} aria-current={tab === "meetings" ? "page" : undefined}>
-          <span className="mh-rail-pill" aria-hidden="true"><CalendarDays size={22} filled={tab === "meetings"}/></span>
+          <span className="mh-rail-pill" aria-hidden="true"><Video size={22} filled={tab === "meetings"}/></span>
           <span>{t("meet.home.meetings")}</span>
         </a>
         <a href="#/meet/calls" className={tab === "calls" ? "current" : ""} aria-current={tab === "calls" ? "page" : undefined}>
@@ -193,7 +193,7 @@ function NewMeeting({ compact = false, off = false }: { compact?: boolean; off?:
       setOpen(false); setLink(undefined); trigger.current?.focus();
     }
   }}>
-    <button type="button" ref={trigger} className={`mh-pill mh-pill-new ${compact ? "mh-pill-large" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><VideoCall size={20}/><span>{compact ? t("meet.home.new") : t("meet.home.newMeeting")}</span></button>
+    <button type="button" ref={trigger} className={`mh-pill mh-pill-new ${compact ? "mh-pill-large" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{!compact && <VideoCall size={20}/>}<span>{compact ? t("meet.home.new") : t("meet.home.newMeeting")}</span></button>
     {open && <div className="mh-menu" role="menu">
       <button type="button" role="menuitem" onClick={later}><Link size={20}/><span>{t("meet.home.forLater")}</span></button>
       <button type="button" role="menuitem" onClick={now} disabled={off} title={off ? t("meet.home.callsOff") : undefined}><Plus size={20}/><span>{t("meet.home.instant")}</span></button>

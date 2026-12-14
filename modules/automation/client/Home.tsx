@@ -11,7 +11,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Plus, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
+import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { FlowMarks } from "./FlowMarks";
 import { isTimed, scheduleLine } from "./Chart";
@@ -150,7 +150,7 @@ export function Discover({ compact }: { compact?: boolean }) {
       </section>}
     </div>
     <div className="fl-discover-actions">
-      <button type="button" className="fl-button" disabled={creating} onClick={create}><Plus size={18}/>{t("flows.discover.scratch")}</button>
+      <button type="button" className="fl-button" disabled={creating} onClick={create}>{t("flows.discover.scratch")}</button>
       {!compact && <button type="button" className="fl-button" onClick={() => setImporting(true)}><Upload size={18}/>{t("flows.import.button")}</button>}
     </div>
     {importing && <ImportModal onClose={() => setImporting(false)}/>}
@@ -222,7 +222,7 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
     } catch (error) { setProblem(errorText(error)); }
   };
   const createButton = <button type="button" className="fl-button" disabled={creating} onClick={create}>
-    <Plus size={18}/>{t("flows.discover.scratch")}
+    {t("flows.discover.scratch")}
   </button>;
   const importButton = <button type="button" className="fl-button" onClick={() => setImporting(true)}>
     <Upload size={18}/>{t("flows.import.button")}

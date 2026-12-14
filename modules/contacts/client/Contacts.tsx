@@ -6,7 +6,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal, Popover } from "@open-workspace/client-core/shell";
@@ -72,6 +72,7 @@ function sourceLabelKey(provider: Contact["sources"][number]["provider"]): strin
 
 export default function Contacts({ app, route }: AppPageProps) {
   const t = useT(), locale = useLocale();
+  const headerAction = useSidebarHeaderAction();
   const session = useSession();
   const isAdmin = session?.principal?.workspace?.role === "owner" || session?.principal?.workspace?.role === "admin";
 
@@ -436,7 +437,6 @@ export default function Contacts({ app, route }: AppPageProps) {
     : section === "external" ? t("contacts.external.title")
     : t("contacts.mergeFix.title");
 
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const renderNavigation = (includeCreateFab: boolean) => <nav className="ct-nav" aria-label={t("contacts.title")}>
         {includeCreateFab && <div className="ct-create-group"><button className="ct-create" onClick={() => open("create")}><Plus size={24}/>{t("contacts.create")}</button>
           <button className="ct-create-more" aria-label={t("contacts.createMany")} title={t("contacts.createMany")} onClick={() => open("createMany")}><ChevronDown size={18}/></button></div>}
@@ -465,9 +465,7 @@ export default function Contacts({ app, route }: AppPageProps) {
         <div className="ct-nav-divider" role="separator"/>
         <div className="ct-labels-head">
           <span>{t("contacts.labels.heading")}</span>
-          <button type="button" className="ct-icon-btn" aria-label={t("contacts.labels.create")} title={t("contacts.labels.create")} onClick={() => open("createLabel")}>
-            <Plus size={18}/>
-          </button>
+          <button type="button" onClick={() => open("createLabel")}>{t("contacts.labels.create")}</button>
         </div>
         {labels.map(label => <div key={label.id} className={`ct-label-nav-row${activeLabelId === label.id ? " active" : ""}`}>
           <button type="button" className={`ct-label-btn${activeLabelId === label.id ? " ct-home" : ""}`} onClick={() => switchSection("contacts", label.id)}>

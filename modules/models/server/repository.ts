@@ -48,6 +48,8 @@ export type ModelBudgetTotals = Record<"organization" | "person" | "line" | "pla
 export interface ModelRef { connection: string; model: string }
 
 export interface ConnectionLimits {
+  /** Non-secret deployment route name, persisted alongside the connection's network limits. */
+  route?: string;
   /** How many calls run at once, in one server. */
   concurrency: number;
   /** At most this many calls start in a minute, in one server. */

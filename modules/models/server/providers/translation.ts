@@ -95,7 +95,7 @@ const invalidResponse = () => new ProviderFailure("failed", "The provider return
 
 export async function deepLRequest(endpoint: Endpoint, path: string, signal: AbortSignal, body?: object) {
   const url = endpoint.address.replace(/\/+$/u, "") + "/" + path;
-  const response = await fetch(url, {
+  const response = await (endpoint.transport?.send ?? fetch)(url, {
     method: body ? "POST" : "GET", redirect: "error", signal,
     headers: { Authorization: "DeepL-Auth-Key " + (endpoint.key ?? ""), ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),

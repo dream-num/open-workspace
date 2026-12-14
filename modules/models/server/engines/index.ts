@@ -1,6 +1,7 @@
 import { transcriptMarks, type PassageEvidence } from "@open-workspace/core/call-artifacts";
 import type { TranscriptResult } from "@open-workspace/server-core/models";
 import { canonicalize } from "@open-workspace/intl/negotiate";
+import { transcriptionSocket } from "./live-socket.ts";
 import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_streamTranscribe as streamTranscribe, transcribe } from "ai";
 import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
@@ -124,8 +125,8 @@ function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>, model
 
 // OpenRouter can return timed segments with no Whisper scores or speaker. The OpenAI SDK
 // accepts those bounds in its diarized segment shape. An empty speaker stays unassigned.
-async function openRouterRecording(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, keep: (segments: Record<string, unknown>[]) => void): Promise<Response> {
-  const response = await fetch(input, init);
+async function openRouterRecording(send: typeof fetch, input: Parameters<typeof fetch>[0], init: RequestInit | undefined, keep: (segments: Record<string, unknown>[]) => void): Promise<Response> {
+  const response = await send(input, init);
   if (!response.ok) return response;
   const body = await response.json();
   if (body && typeof body === "object" && "segments" in body && Array.isArray(body.segments)) {
@@ -145,7 +146,10 @@ async function openRouterRecording(input: Parameters<typeof fetch>[0], init: Req
 
 export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
   const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible";
-  const model = (id: string, send?: typeof fetch) => createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "", fetch: send }).transcription(id);
+  const model = (id: string, send?: typeof fetch) => createOpenAI({
+    baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "", fetch: send ?? endpoint.transport?.send,
+    ...(endpoint.transport && { webSocket: transcriptionSocket(endpoint.transport) }),
+  }).transcription(id);
   const refuse = () => new ProviderFailure("refused", "This kind of connection offers no speech recognition the workspace can call: use an OpenAI or OpenAI-compatible one.");
 
   const scribe = (id: string) => endpoint.preset === "openrouter" && id === scribeRealtime;
@@ -163,7 +167,7 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
       const options = { ...(language ? { language } : {}), ...(request.hints?.length ? { prompt: request.hints.join(", ") } : {}),
         ...(openRouter && { responseFormat: live ? "json" as const : "verbose_json" as const }) };
       let original: Record<string, unknown>[] | undefined;
-      const send: typeof fetch | undefined = openRouter && !live ? (url, init) => openRouterRecording(url, init, segments => { original = segments; }) : undefined;
+      const send: typeof fetch | undefined = openRouter && !live ? (url, init) => openRouterRecording(endpoint.transport?.send ?? fetch, url, init, segments => { original = segments; }) : undefined;
       try {
         const answer = await transcribe({
           model: model(request.model, send), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,

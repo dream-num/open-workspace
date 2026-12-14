@@ -23,6 +23,7 @@ import { LIVE_MAX_SECONDS, MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
+import { modelNetwork, type ModelNetwork } from "./network.ts";
 import { failureOf, ProviderFailure, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import { translateBatches, translateWith } from "./providers/translation.ts";
 import type { ModelAllowanceLimit, ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsagePlace, UsageRecord, UseSetting } from "./repository.ts";
@@ -84,6 +85,7 @@ export function meterOf(use: Pick<DeclaredUse, "meter">, context: Pick<Execution
 }
 
 export interface CallsOptions {
+  network?: ModelNetwork;
   repository: ModelsRepository;
   secrets: SecretStore;
   tasks: Tasks;
@@ -341,6 +343,7 @@ export function hasConfiguredModel(
 
 export function createCalls(options: CallsOptions): Calls {
   const { repository, secrets, tasks, uses } = options;
+  const network = options.network ?? modelNetwork();
   const now = options.now ?? Date.now;
   const waitMs = options.waitMs ?? { interactive: 30_000, batch: 10 * 60_000 };
   const pollMs = options.pollMs ?? 250;
@@ -622,6 +625,17 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   /** Makes the call on the provider, in the slot the queue gave it. */
+  // A queued prompt or microphone may outlive an administrator's edit. Health
+  // checks also bump the version, so compare only the actual routing decisions.
+  async function checkConnection(connection: ModelConnection) {
+    const current = await repository.connection(connection.id);
+    if (!current?.enabled || current.address !== connection.address || current.preset !== connection.preset
+      || current.keyRef !== connection.keyRef || current.private !== connection.private || current.region !== connection.region
+      || current.limits.route !== connection.limits.route) {
+      throw new WorkspaceError("conflict", "The model connection changed before dispatch. Try again.");
+    }
+  }
+
   async function make(call: Call, candidate: Candidate, attempt: number, slot: AbortSignal): Promise<Attempted> {
     const started = now();
     // Source permissions and connection classification can change while the request waits in the queue.
@@ -667,9 +681,6 @@ export function createCalls(options: CallsOptions): Calls {
       await record(call, candidate, attempt, started, "failed", detail);
       return { ok: false, outcome: "failed", detail };
     }
-    const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-    const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
-    const base = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
     const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize ?? call.speak?.authorize ?? call.draw?.authorize;
     if (authorizeSource) {
@@ -679,6 +690,10 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: false, outcome: "cancelled", detail: "The operation stopped before contacting the provider.", denied };
       }
     }
+    await checkConnection(connection);
+    const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
+    const endpoint: Endpoint = { transport: network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
+    const base = providerFor(endpoint);
     const budget = await budgetFor(call, model, started, () => { call.dispatched = true; });
     const provider = budget ? budget.provider(base) : base;
     const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }, unbilled = false, outputText?: string) =>
@@ -1129,8 +1144,9 @@ export function createCalls(options: CallsOptions): Calls {
             throw error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
           }
         }
+        await checkConnection(connection);
         const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-        const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
+        const endpoint: Endpoint = { transport: network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
         const engine = synthesisFor(endpoint);
         if (!engine.speakStream) {
           held.release();
@@ -1261,7 +1277,7 @@ export function createCalls(options: CallsOptions): Calls {
     const address = candidate.connection.address ?? preset?.address;
     if (!preset || !address) throw new WorkspaceError("unavailable", `The connection ${candidate.connection.name} has no address.`);
     const key = candidate.connection.keyRef ? await secrets.read(candidate.connection.keyRef) : undefined;
-    return speechFor({ preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
+    return speechFor({ transport: network.transport(candidate.connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
   }
 
   /**
@@ -1317,8 +1333,6 @@ export function createCalls(options: CallsOptions): Calls {
     let last = "";
     let budgetRefusal: WorkspaceError | undefined;
     for (const [index, candidate] of list.entries()) {
-      const engine = await engineOf(candidate).catch((error: unknown) => { last = error instanceof Error ? error.message : String(error); return undefined; });
-      if (!engine) continue;
       input.signal.throwIfAborted();
       const wait = started + streamWaitMs - now();
       if (wait <= 0) break;
@@ -1335,6 +1349,8 @@ export function createCalls(options: CallsOptions): Calls {
       try {
         budget = await budgetFor({ context, use, priority: "interactive" }, candidate.model, dispatched);
         await budget?.reserveUnmetered();
+        await checkConnection(candidate.connection);
+        const engine = await engineOf(candidate);
         const remaining = Math.max(1, started + streamWaitMs - now());
         const setupTimeoutMs = index + 1 < list.length ? Math.ceil(remaining / 2) : remaining;
         const request = { model: candidate.model.model, signal, language: input.language, hints: input.hints, setupTimeoutMs };

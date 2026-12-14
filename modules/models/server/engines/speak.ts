@@ -221,7 +221,7 @@ async function googleStream(endpoint: Endpoint, request: SynthesisStreamRequest,
   return { format: "pcm", sampleRate: OPENAI_PCM_RATE, audio: geminiPcm(response, request.signal) };
 }
 
-export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetch): SynthesisEngine {
+export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = endpoint.transport?.send ?? fetch): SynthesisEngine {
   const google = endpoint.family === "google";
   const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible" || google;
   const isGeminiTts = (model: string) => endpoint.preset === "openrouter" && /^google\/gemini-.*-tts(?:[-:]|$)/.test(model);
@@ -244,7 +244,7 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
         // OpenRouter's Gemini speech models offer PCM and WAV. WAV carries the header a browser needs.
         const gemini = isGeminiTts(request.model);
         const answer = await generateSpeech({
-          model: createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "" }).speech(request.model),
+          model: createOpenAI({ fetch: send, baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "" }).speech(request.model),
           text: request.text, voice: request.voice ?? (gemini ? "Zephyr" : "alloy"), outputFormat: gemini ? "wav" : "mp3",
           maxRetries: 0, abortSignal: request.signal,
         });

@@ -1,5 +1,35 @@
 import { ProviderFailure, type Endpoint } from "../providers/index.ts";
 
+/** The transcription SDK uses a separate socket constructor, independent of its fetch hook. */
+export function transcriptionSocket(transport: NonNullable<Endpoint["transport"]>) {
+  return class {
+    readonly socket: WebSocket;
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    onclose: ((event: unknown) => void) | null = null;
+
+    constructor(url: string | URL, protocols?: string | string[], options?: { headers?: Record<string, string | undefined> }) {
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(options?.headers ?? {})) {
+        if (value !== undefined) headers.set(key, value);
+      }
+      const init = { headers, protocols: typeof protocols === "string" ? [protocols] : protocols };
+      Object.assign(init, { dispatcher: transport.dispatcher });
+      this.socket = new WebSocket(url, init);
+      this.socket.onopen = event => this.onopen?.(event);
+      this.socket.onmessage = event => this.onmessage?.(event);
+      this.socket.onerror = event => this.onerror?.(event);
+      this.socket.onclose = event => this.onclose?.(event);
+    }
+
+    get readyState() { return this.socket.readyState; }
+    get bufferedAmount() { return this.socket.bufferedAmount; }
+    send(data: string | Uint8Array | ArrayBuffer) { this.socket.send(data); }
+    close(code?: number, reason?: string) { this.socket.close(code, reason); }
+  };
+}
+
 /** Relay keys only go to the configured relay. Never put keys in URLs or diagnostics. */
 export function liveSocket(endpoint: Endpoint, model: string) {
   const url = new URL(endpoint.address);
@@ -21,7 +51,9 @@ export function liveSocket(endpoint: Endpoint, model: string) {
   } else {
     throw new ProviderFailure("refused", "Unsupported live speech connection.");
   }
-  const socket = new WebSocket(url, { headers });
+  const init = { headers };
+  if (endpoint.transport) Object.assign(init, { dispatcher: endpoint.transport.dispatcher });
+  const socket = new WebSocket(url, init);
   socket.binaryType = "arraybuffer";
   return socket;
 }

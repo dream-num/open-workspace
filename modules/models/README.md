@@ -21,6 +21,20 @@ For recorded meetings, the OpenRouter connection requests segment timestamps. Pr
 
 An administrator can set a monthly dollar limit per person for autonomous work and another for conversations in **AI models › Policies**. A zero pauses that line. Blank leaves it unlimited. An autonomous run must also fit the existing daily call count. Estimates are reserved at dispatch and settled against reported usage, including attempts made through an agent's tools. See [dispatch and settlement](DESIGN.md).
 
+## Per-connection network routes
+
+Deployment administrators can select **Network route** when adding or editing a connection in Admin → Apps → AI models → Connections. Save and test each route to compare the time to list models during the current visit. This measures catalog access, not generation or speech latency.
+
+**Server default** preserves the existing runtime behavior. **Direct connection** uses an isolated dispatcher even when Node was started with an environment proxy. **System proxy** uses the server's HTTPS proxy (falling back to its HTTP proxy) and honors NO_PROXY. It appears only when configured. The operator can also supply named routes to every API and worker process. For example, a local proxy on the server can be configured in the deployment's private environment.
+
+```sh
+WORKSPACE_MODEL_PROXIES='{"office":"http://127.0.0.1:7897"}'
+```
+
+Use a JSON object of HTTP, HTTPS or SOCKS5 URLs. Choose a unique name starting with an ASCII letter, using up to 40 letters, digits, underscores or hyphens. The names default, direct and system are reserved. Only trusted proxies should handle provider traffic. Prefer a local or encrypted connection to the proxy. In a container, loopback means the container itself. Restart all processes after a configuration change. Keep credentials out of names. Removing a selected profile blocks new requests on that connection until an administrator selects an available route.
+
+Explicit proxies require a non-private HTTPS provider. Dataset exports with pinned DNS require a direct route. Choosing a route does not give the provider additional model access, alter provider availability, or change the RTC path.
+
 ## Owns
 
 - `ModelConnection`, `ModelInfo`, `ModelUse`, `ModelPolicy`, `ModelUsage`

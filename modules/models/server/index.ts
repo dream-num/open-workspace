@@ -47,6 +47,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { SETUP, SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { deriveSteps, setupCapabilitiesOf, setupSteps } from "./setup.ts";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
+import { modelNetwork } from "./network.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { createFeatures, declaredFeatures, featureEvents, featureSettings } from "./features.ts";
 import { createLearningService } from "./learning.ts";
@@ -312,7 +313,9 @@ export const models: ServerModule = {
       ...(now ? { now } : {}),
     });
     services.provide(AI_DISCLOSURE_PORT, disclosure.port);
+    const network = modelNetwork(config.modelNetwork?.());
     const learning = createLearningService({
+      network,
       repository: learningRepo,
       modelsRepository: repository,
       secrets,
@@ -402,6 +405,7 @@ export const models: ServerModule = {
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
     let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
+      network,
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
       resolveBinding: (workspace, useId, caller, hints) => processOps.resolveBindingForCall(workspace, useId, caller, hints),
       rollout: (use, caller) => learning.resolveRollout(use, caller),
@@ -492,7 +496,7 @@ export const models: ServerModule = {
       .then(() => roles.introduce());
     return ready.then(() => ({
       capabilities: [
-        ...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf, roleModelForUse: roles.roleModelForUse, ...(now ? { now } : {}) }),
+        ...modelCapabilitiesOf({ network, repository, secrets, events, calls, uses, featureOf: features.featureOf, roleModelForUse: roles.roleModelForUse, ...(now ? { now } : {}) }),
         ...roles.capabilities,
         ...features.capabilities,
         ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}), ...(now ? { now } : {}) }),
@@ -511,6 +515,7 @@ export const models: ServerModule = {
       close: () => {
         if (guardrailTimer) clearInterval(guardrailTimer);
         voice.close();
+        return network.close();
       },
     }));
   },

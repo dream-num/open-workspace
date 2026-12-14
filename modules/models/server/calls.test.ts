@@ -106,6 +106,16 @@ test("a provider that hit its output limit did not deliver a complete structured
   assert.equal((await asked("gpt-4.1-mini")).length, 1);
 });
 
+test("a route change while authorizing a prompt stops dispatch to the old route", async () => {
+  const { service, repository } = await setUp();
+  const connection = (await repository.connection("c1"))!;
+  const authorize = async () => {
+    await repository.putConnection({ ...connection, limits: { ...connection.limits, route: "direct" } });
+  };
+  await assert.rejects(service.generate({ ...ask(), authorize }, context), /connection changed before dispatch/);
+  assert.equal((await asked("gpt-4.1")).length, 0);
+});
+
 test("a failed provider deadline read inside the slot releases the waiting caller", { timeout: 3000 }, async t => {
   const { service, repository } = await setUp();
   const before = (await asked("gpt-4.1")).length;

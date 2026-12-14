@@ -11,6 +11,7 @@ import { isReasoningEffort, modelAllowances, modelKinds, reasoningEfforts, type 
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
 import { presetOf, presets } from "./presets.ts";
+import { modelNetwork, type ModelNetwork } from "./network.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type FoundModel, type Provider } from "./providers/index.ts";
 import { modelCapabilities, modelMeters, type ModelMeter, type ConnectionLimits, type ModelConnection, type ModelEntry, type ModelRef, type ModelsRepository, type UseSetting } from "./repository.ts";
 
@@ -49,6 +50,10 @@ const base = { version: 1, module: "models", execution: "inline", channels: ["ht
 const look = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const change = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
 
+const routeSchema: JsonSchema = {
+  type: "string", pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,39}$",
+  description: "Network route from models.preset.list. Use default to inherit the server network or direct to bypass proxies.",
+};
 const limitsSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["concurrency", "timeoutMs"],
   properties: {
@@ -64,7 +69,7 @@ const connectionSchema: JsonSchema = {
     id: { type: "string" }, name: { type: "string" }, preset: { type: "string" }, address: { type: "string" },
     keySet: { type: "boolean", description: "Whether a key is kept for it. The key itself is never shown." },
     region: { type: "string" }, private: { type: "boolean", description: "It runs on the company's own machines: data sent through it does not leave the company." },
-    limits: limitsSchema, enabled: { type: "boolean" },
+    route: routeSchema, limits: limitsSchema, enabled: { type: "boolean" },
     health: { type: "object", properties: { at: { type: "number" }, ok: { type: "boolean" }, message: { type: "string" }, models: { type: "number" } } },
     version: { type: "integer" }, models: { type: "integer", description: "How many models it offers." },
   },
@@ -150,6 +155,7 @@ function publicFailure(message: string, connectionName: string | undefined): str
 }
 
 export interface AdminOptions {
+  network?: ModelNetwork;
   repository: ModelsRepository;
   secrets: SecretStore;
   events?: Events;
@@ -165,6 +171,7 @@ export interface AdminOptions {
 
 export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
   const { repository, secrets, events, calls, uses } = options;
+  const network = options.network ?? modelNetwork();
   const now = options.now ?? Date.now;
   const providerFor = options.providerFor ?? sdkProvider;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -172,12 +179,12 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     if (events) await events.publish(context, type, data, { subject });
   };
 
-  async function shownConnection(connection: ModelConnection) {
-    const { keyRef, health, ...rest } = connection;
+  async function shownConnection(connection: ModelConnection, showRoute = true) {
+    const { keyRef, health, limits: { route, ...limits }, ...rest } = connection;
     // A key whose secret cannot be opened, or was emptied, reads as not set.
     const keySet = Boolean(keyRef && await secrets.read(keyRef));
     return {
-      ...rest, keySet, models: (await repository.models(connection.id)).length,
+      ...rest, limits, ...(showRoute && route ? { route } : {}), keySet, models: (await repository.models(connection.id)).length,
       ...(health && { health: health.message ? { ...health, message: publicFailure(health.message, connection.name) } : health }),
     };
   }
@@ -265,6 +272,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
             name: { type: "string" },
             address: { type: "string" },
             private: { type: "boolean" },
+            routes: { type: "array", items: routeSchema },
             key: { enum: ["required", "optional"] },
             description: { type: "string" },
             speechModels: {
@@ -298,7 +306,8 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       },
     }, (_input, context) => {
       administering(context);
-      return presets.map(({ family: _family, ...preset }) => preset);
+      return presets.map(({ family: _family, ...preset }) => context.scopes.includes("admin")
+        ? { ...preset, routes: network.routes } : preset);
     }),
 
     capability({
@@ -308,10 +317,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       output: { type: "array", items: connectionSchema },
     }, async (_input, context) => {
       administering(context);
-      return Promise.all((await repository.connections()).map(shownConnection));
+      return Promise.all((await repository.connections()).map(connection => shownConnection(connection, context.scopes.includes("admin"))));
     }),
 
-    capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; limits?: ConnectionLimits; models?: string[] }>({
+    capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; route?: string; limits?: ConnectionLimits; models?: string[] }>({
       ...change, idempotent: false, id: "models.connection.create",
       acts: [{ act: "create", resource: "models.connection", undo: "models.connection.remove" }],
       description: "Adds a connection to a model provider from a preset, with its key, which is sealed and never shown again, or the address of a server of the company's own, plus optional model ids for servers that do not publish /v1/models. Test it next with models.connection.test, which fetches its models. For the deployment's administrators.",
@@ -322,7 +331,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           address: { type: "string", description: "The address of its API, such as http://models.example.internal/v1. Needed where the preset has none." },
           key: { type: "string", description: "The provider's key. Kept sealed; never shown again." },
           region: { type: "string", maxLength: 80, description: "Where the provider keeps and processes the data." },
-          private: { type: "boolean", description: "It runs on the company's own machines." }, limits: limitsSchema,
+          private: { type: "boolean", description: "It runs on the company's own machines." }, route: routeSchema, limits: limitsSchema,
           models: {
             type: "array", items: { type: "string", minLength: 1, maxLength: 160, pattern: "^[^\\s\\x00-\\x1f\\x7f?#\\\\]+$" }, maxItems: 100, uniqueItems: true,
             description: "Optional model ids offered by a model server of the company's own, for servers that do not publish /v1/models or before testing.",
@@ -338,6 +347,8 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       if (!address && !preset.address) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its address.`);
       if (address && !ADDRESS.test(address)) throw new WorkspaceError("invalid_input", "The address is an http or https URL, such as http://models.example.internal/v1.");
       if (preset.key === "required" && !input.key?.trim()) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
+      const isPrivate = input.private ?? preset.private ?? false;
+      network.validate(input.route ?? "default", address ?? preset.address!, isPrivate);
       const initialModels: string[] = [];
       if (input.models?.length) {
         if (preset.address) {
@@ -357,8 +368,11 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       const keyRef = await seal(input.key, undefined);
       const connection: ModelConnection = {
         id, name: input.name?.trim() || preset.name, preset: preset.id, ...(address && address !== preset.address ? { address } : {}), ...(keyRef ? { keyRef } : {}),
-        ...(input.region?.trim() ? { region: input.region.trim() } : {}), private: input.private ?? preset.private ?? false,
-        limits: checkedLimits(input.limits, { concurrency: 4, timeoutMs: 120_000 }), enabled: true, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
+        ...(input.region?.trim() ? { region: input.region.trim() } : {}), private: isPrivate,
+        limits: {
+          ...checkedLimits(input.limits, { concurrency: 4, timeoutMs: 120_000 }),
+          ...(input.route && input.route !== "default" ? { route: input.route } : {}),
+        }, enabled: true, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
       };
       await repository.atomically(async (store) => {
         await store.putConnection(connection);
@@ -369,7 +383,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return shownConnection(connection);
     }),
 
-    capability<{ id: string; expectedVersion: number; name?: string; address?: string | null; key?: string | null; region?: string | null; private?: boolean; limits?: ConnectionLimits; enabled?: boolean }>({
+    capability<{ id: string; expectedVersion: number; name?: string; address?: string | null; key?: string | null; region?: string | null; private?: boolean; route?: string; limits?: ConnectionLimits; enabled?: boolean }>({
       ...change, id: "models.connection.update", acts: [{ act: "edit", resource: "models.connection" }],
       description: "Changes a connection: its name, address, key (a new one is sealed; null removes it), region, whether it is private, its limits, or whether it is on. Against the version it was read at. For the deployment's administrators.",
       input: {
@@ -377,7 +391,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
         properties: {
           id: { type: "string" }, expectedVersion: { type: "integer", minimum: 1 }, name: { type: "string", minLength: 1, maxLength: 80 },
           address: { type: ["string", "null"] }, key: { type: ["string", "null"], description: "A new key, sealed and never shown; null removes the key." },
-          region: { type: ["string", "null"], maxLength: 80 }, private: { type: "boolean" }, limits: limitsSchema, enabled: { type: "boolean" },
+          region: { type: ["string", "null"], maxLength: 80 }, private: { type: "boolean" }, route: routeSchema, limits: limitsSchema, enabled: { type: "boolean" },
         },
       },
       output: connectionSchema,
@@ -417,7 +431,12 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           }
           if (fields.region !== undefined) { if (fields.region?.trim()) next.region = fields.region.trim(); else delete next.region; }
           if (fields.private !== undefined) next.private = fields.private;
-          if (fields.limits !== undefined) next.limits = checkedLimits(fields.limits, current.limits);
+          // Legacy clients can update numeric limits without resetting the selected route.
+          const route = fields.route ?? current.limits.route ?? "default";
+          network.validate(route, where(next)!, next.private);
+          next.limits = checkedLimits(fields.limits, current.limits);
+          if (route !== "default") next.limits.route = route;
+          if (where(next) !== where(current) || route !== (current.limits.route ?? "default") || fields.key !== undefined) delete next.health;
           if (fields.enabled !== undefined) next.enabled = fields.enabled;
           await store.putConnection(next);
           await announce(context, "models.connection.changed", { connection: id, change: "updated", fields: Object.keys(fields) }, id);
@@ -454,7 +473,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       acts: [{ act: "test_connection", resource: "models.connection", reaches: ["outside"] }],
       description: "Tests a connection: asks the provider for its list of models with the connection's key, keeps the models with what the module's catalog says they can do (an administrator's corrections stay), and records whether it worked. Answers ok, or why not (ADM-05). For the deployment's administrators.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
-      output: { type: "object", required: ["ok", "connection"], properties: { ok: { type: "boolean" }, message: { type: "string" }, models: { type: "integer" }, connection: connectionSchema } },
+      output: { type: "object", required: ["ok", "connection"], properties: { ok: { type: "boolean" }, message: { type: "string" }, models: { type: "integer" }, elapsedMs: { type: "number" }, connection: connectionSchema } },
     }, async ({ id }, context) => {
       deploymentOnly(context);
       const connection = await found(id);
@@ -464,17 +483,19 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       holdToConfirmed(context, reachOf(connection));
       let outcome: { ok: boolean; message?: string; models?: number };
       let listed: FoundModel[] = [];
+      const started = performance.now();
       const lengths = new Map((await repository.models(id)).map((model) => [model.model, model.contextLength]));
       if (!preset || !address) outcome = { ok: false, message: "The connection has no address." };
       else {
         try {
           const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-          listed = await providerFor({ preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
+          listed = await providerFor({ transport: network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
           outcome = { ok: true, models: listed.length };
         } catch (error) {
           outcome = { ok: false, message: failureOf(error).message };
         }
       }
+      const elapsedMs = Math.round(performance.now() - started);
       const tested = await repository.atomically(async (store) => {
         const current = await found(id, store);
         if (current.version !== connection.version) {
@@ -497,7 +518,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
         await announce(context, "models.connection.changed", { connection: id, change: "tested", fields: outcome.ok ? ["health", "models"] : ["health"] }, id);
         return next;
       });
-      return { ...outcome, connection: await shownConnection(tested) };
+      return { ...outcome, elapsedMs, connection: await shownConnection(tested) };
     })),
 
     capability<{ connection?: string }>({

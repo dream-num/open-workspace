@@ -22,7 +22,7 @@ import type { GenerateResult, Message, MessagePart, ReasoningEffort, ToolDefinit
 export type Family = "openai" | "anthropic" | "google" | "openai-compatible" | "deepl";
 
 /** How a connection is reached: its protocol, its address and its key, unsealed only for the call. */
-export interface Endpoint { family: Family; address: string; key?: string; preset?: string }
+export interface Endpoint { transport?: import("../network.ts").ModelTransport; family: Family; address: string; key?: string; preset?: string }
 
 interface ListedModel {
   id: string; display_name?: string; name?: string; context_length?: number;
@@ -105,11 +105,11 @@ function languageModel(endpoint: Endpoint, model: string) {
   const baseURL = trimmed(endpoint.address);
   switch (endpoint.family) {
     case "deepl": throw new ProviderFailure("refused", "DeepL serves translation only.");
-    case "openai": return createOpenAI({ baseURL, apiKey: endpoint.key ?? "" }).chat(model);
-    case "anthropic": return createAnthropic({ baseURL, apiKey: endpoint.key ?? "" }).languageModel(model);
-    case "google": return createGoogleGenerativeAI({ baseURL, apiKey: endpoint.key ?? "" }).languageModel(model);
+    case "openai": return createOpenAI({ baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key ?? "" }).chat(model);
+    case "anthropic": return createAnthropic({ baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key ?? "" }).languageModel(model);
+    case "google": return createGoogleGenerativeAI({ baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key ?? "" }).languageModel(model);
     case "openai-compatible":
-      return createOpenAICompatible({ name: "connection", baseURL, apiKey: endpoint.key, includeUsage: true, supportsStructuredOutputs: true }).chatModel(model);
+      return createOpenAICompatible({ name: "connection", baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key, includeUsage: true, supportsStructuredOutputs: true }).chatModel(model);
   }
 }
 
@@ -117,9 +117,9 @@ function embeddingModel(endpoint: Endpoint, model: string) {
   const baseURL = trimmed(endpoint.address);
   switch (endpoint.family) {
     case "deepl": throw new ProviderFailure("refused", "DeepL serves translation only.");
-    case "openai": return createOpenAI({ baseURL, apiKey: endpoint.key ?? "" }).embeddingModel(model);
-    case "google": return createGoogleGenerativeAI({ baseURL, apiKey: endpoint.key ?? "" }).embeddingModel(model);
-    case "openai-compatible": return createOpenAICompatible({ name: "connection", baseURL, apiKey: endpoint.key }).embeddingModel(model);
+    case "openai": return createOpenAI({ baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key ?? "" }).embeddingModel(model);
+    case "google": return createGoogleGenerativeAI({ baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key ?? "" }).embeddingModel(model);
+    case "openai-compatible": return createOpenAICompatible({ name: "connection", baseURL, fetch: endpoint.transport?.send, apiKey: endpoint.key }).embeddingModel(model);
     case "anthropic": throw new ProviderFailure("refused", "Anthropic offers no embedding models.");
   }
 }
@@ -178,7 +178,7 @@ export function providerFor(endpoint: Endpoint): Provider {
       const listUrl = `${base}/models${openRouter ? "?output_modalities=text,speech,transcription" : ""}`;
       let response: Response;
       try {
-        response = await fetch(listUrl, { headers, signal });
+        response = await (endpoint.transport?.send ?? fetch)(listUrl, { headers, signal });
       } catch (error) {
         if (signal.aborted) throw failureOf(error, signal);
         throw new ProviderFailure("failed", "The provider could not be reached.");

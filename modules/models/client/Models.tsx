@@ -25,10 +25,10 @@ const ReleasesTab = lazy(() => import("./ReleasesTab"));
  * A key is typed once and only ever said to be set or not.
  */
 
-interface Preset { private?: boolean; id: string; name: string; address?: string; key: "required" | "optional"; description: string }
+interface Preset { routes?: string[]; private?: boolean; id: string; name: string; address?: string; key: "required" | "optional"; description: string }
 interface Limits { concurrency: number; requestsPerMinute?: number; timeoutMs: number }
 interface Connection {
-  id: string; name: string; preset: string; address?: string; keySet: boolean; region?: string; private: boolean; limits: Limits; enabled: boolean;
+  id: string; name: string; preset: string; address?: string; keySet: boolean; region?: string; route?: string; private: boolean; limits: Limits; enabled: boolean;
   health?: { at: number; ok: boolean; message?: string; models?: number }; version: number; models: number;
 }
 interface Ref { connection: string; model: string }
@@ -554,6 +554,34 @@ function EditRoleDialog({ role, models, connections, enabledConnections, label, 
   </Modal>;
 }
 
+function useRouteLabel() {
+  const t = useT();
+  return (name: string) => {
+    if (name === "default") return t("models.network.default");
+    if (name === "direct") return t("models.network.direct");
+    if (name === "system") return t("models.network.system");
+    return t("models.network.profile", { name });
+  };
+}
+
+function NetworkRoute({ preset, route, value, own, address }: {
+  preset?: Preset; route: string; value: (route: string) => void; own: boolean; address: string;
+}) {
+  const t = useT();
+  const label = useRouteLabel();
+  const routes = preset?.routes ?? ["default", "direct"];
+  const proxyAllowed = !own && /^https:\/\//i.test(address.trim() || preset?.address || "");
+  return <>
+    <label className="md-field">{t("models.network.label")}
+      <select value={route} onChange={event => value(event.target.value)}>
+        {!routes.includes(route) && <option value={route} disabled>{t("models.network.missing")}</option>}
+        {routes.map(name => <option key={name} value={name} disabled={!proxyAllowed && name !== "default" && name !== "direct"}>{label(name)}</option>)}
+      </select>
+    </label>
+    <p className="md-hint">{t(proxyAllowed ? "models.network.help" : "models.network.private")}</p>
+  </>;
+}
+
 function ConnectionsTab({ deployment }: { deployment: boolean }) {
   const t = useT();
   const locale = useLocale();
@@ -565,6 +593,8 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
   const editing = connections.answer?.find(({ id }) => id === editingId);
   const [removing, setRemoving] = useState<Connection>();
   const [testing, setTesting] = useState<string>();
+  const routeLabel = useRouteLabel();
+  const [timings, setTimings] = useState<Record<string, Record<string, number>>>({});
   const [failure, setFailure] = useState("");
   const presetName = (id: string) => presets.answer?.find((preset) => preset.id === id)?.name ?? id;
   const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
@@ -572,7 +602,14 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
   async function test(connection: Connection) {
     setTesting(connection.id);
     setFailure("");
-    try { await capability("models.connection.test", { id: connection.id }); } catch (error) { setFailure(refusal(error)); }
+    try {
+      const result = await capability<{ ok: boolean; elapsedMs?: number; connection: Connection }>("models.connection.test", { id: connection.id });
+      const ms = result.elapsedMs;
+      if (result.ok && ms !== undefined) {
+        const target = JSON.stringify([connection.id, result.connection.address]);
+        setTimings(previous => ({ ...previous, [target]: { ...previous[target], [result.connection.route ?? "default"]: ms } }));
+      }
+    } catch (error) { setFailure(refusal(error)); }
     setTesting(undefined);
     reloadConnections();
   }
@@ -597,7 +634,11 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
         </tr></thead>
         <tbody>{connections.answer.map((connection) => <tr key={connection.id} className={connection.enabled ? undefined : "md-off"}>
           <td><strong>{connection.name}</strong>{connection.address && <span className="md-sub">{connection.address}</span>}</td>
-          <td>{presetName(connection.preset)}</td>
+          <td>{presetName(connection.preset)}
+            {deployment && <span className="md-sub">{routeLabel(connection.route ?? "default")}</span>}
+            {deployment && Object.entries(timings[JSON.stringify([connection.id, connection.address])] ?? {}).map(([route, ms]) =>
+              <span key={route} className="md-sub">{t("models.network.test", { route: routeLabel(route), ms })}</span>)}
+          </td>
           <td>{connection.region ?? "—"}</td>
           <td>{connection.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
           <td>{connection.keySet ? t("models.connections.keySet") : t("models.connections.keyNotSet")}</td>
@@ -633,19 +674,21 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
   const [region, setRegion] = useState("");
   const [modelsText, setModelsText] = useState("");
   const [own, setOwn] = useState(presets[0]?.private ?? false);
+  const [route, setRoute] = useState("default");
   const chosen = presets.find((each) => each.id === preset);
   const parsedModels = [...new Set(modelsText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean))];
   const missing = !chosen || (!chosen.address && !address.trim()) || (chosen.key === "required" && !key.trim());
   const addressHint = chosen?.address ?? (chosen?.id === "self-hosted" ? t("models.connections.selfHostedAddressHint") : t("models.connections.addressHint"));
   return <FormDialog title={t("models.connections.add")} action={t("models.connections.addAction")} disabled={missing} onClose={onClose}
     onSubmit={() => capability("models.connection.create", {
-      preset, ...(name.trim() ? { name: name.trim() } : {}), ...(address.trim() ? { address: address.trim() } : {}), ...(key.trim() ? { key: key.trim() } : {}),
+      preset, route, ...(name.trim() ? { name: name.trim() } : {}), ...(address.trim() ? { address: address.trim() } : {}), ...(key.trim() ? { key: key.trim() } : {}),
       ...(region.trim() ? { region: region.trim() } : {}), private: own, ...(parsedModels.length ? { models: parsedModels } : {}),
     }).then(onDone)}>
     <p>{t("models.connections.addLead")}</p>
     <label className="md-field">{t("models.connections.kind")}
       <select value={preset} onChange={(event) => {
         setPreset(event.target.value);
+        setRoute("default");
         setAddress("");
         setKey("");
         setRegion("");
@@ -659,6 +702,7 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
     <label className="md-field">{t("models.connections.key")}
       <input type="password" value={key} autoComplete="off" required={chosen?.key === "required"} onChange={(event) => setKey(event.target.value)}/></label>
     <p className="md-hint">{t("models.connections.keyHint")}</p>
+    <NetworkRoute preset={chosen} route={route} value={setRoute} own={own} address={address}/>
     {!chosen?.address && <>
       <label className="md-field">{t("models.connections.models")}
         <input value={modelsText} placeholder={t("models.connections.modelsPlaceholder")} onChange={(event) => setModelsText(event.target.value)}/></label>
@@ -676,6 +720,7 @@ function EditConnection({ connection, preset, onClose, onDone }: { connection: C
   const [key, setKey] = useState("");
   const [region, setRegion] = useState(connection.region ?? "");
   const [own, setOwn] = useState(connection.private);
+  const [route, setRoute] = useState(connection.route ?? "default");
   const [enabled, setEnabled] = useState(connection.enabled);
   const [concurrency, setConcurrency] = useState(String(connection.limits.concurrency));
   const [perMinute, setPerMinute] = useState(connection.limits.requestsPerMinute ? String(connection.limits.requestsPerMinute) : "");
@@ -683,12 +728,13 @@ function EditConnection({ connection, preset, onClose, onDone }: { connection: C
   return <FormDialog title={t("models.connections.editTitle", { name: connection.name })} action={t("models.save")} onClose={onClose} onReload={onDone}
     onSubmit={() => capability("models.connection.update", {
       id: connection.id, expectedVersion: connection.version, name: name.trim() || connection.name, address: address.trim() || null,
-      ...(key.trim() ? { key: key.trim() } : {}), region: region.trim() || null, private: own, enabled,
+      ...(key.trim() ? { key: key.trim() } : {}), region: region.trim() || null, private: own, enabled, route,
       limits: { concurrency: Number(concurrency) || 1, timeoutMs: (Number(seconds) || 60) * 1000, ...(Number(perMinute) ? { requestsPerMinute: Number(perMinute) } : {}) },
     }).then(onDone)}>
     <label className="md-field">{t("models.name")}<input value={name} onChange={(event) => setName(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.address")}<input type="url" value={address} placeholder={preset?.address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.newKey")}<input type="password" value={key} autoComplete="off" onChange={(event) => setKey(event.target.value)}/></label>
+    <NetworkRoute preset={preset} route={route} value={setRoute} own={own} address={address}/>
     <p className="md-hint">{connection.keySet ? t("models.connections.keyKept") : t("models.connections.keyNotSet")}</p>
     <label className="md-field">{t("models.connections.region")}<input value={region} onChange={(event) => setRegion(event.target.value)}/></label>
     <div className="md-fields">

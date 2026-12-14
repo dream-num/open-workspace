@@ -80,6 +80,7 @@ const EXTERNAL_UPLOAD_TIMEOUT_MS = 60_000;
 const MAX_INLINE_EVAL_SAMPLES = 25;
 
 export interface LearningServiceOptions {
+  network?: import("./network.ts").ModelNetwork;
   repository: LearningRepository;
   modelsRepository: ModelsRepository;
   secrets: SecretStore;
@@ -1044,6 +1045,10 @@ export function createLearningService(options: LearningServiceOptions): Learning
         const connection = await modelsRepository.connection(connectionId);
         if (!connection || !connection.enabled) throw notFound(`Model connection ${connectionId} is unavailable.`);
         const preset = presetOf(connection.preset);
+        // This uploader pins approved DNS results and cannot delegate resolution to a proxy.
+        if (connection.limits.route && connection.limits.route !== "direct") {
+          throw invalid("Provider dataset export requires a direct connection.");
+        }
         const baseRaw = (connection.address ?? preset?.address ?? "").replace(/\/+$/, "");
         if (!baseRaw) throw invalid(`Model connection ${connection.name} has no endpoint address.`);
         const baseUrl = await assertSafeUploadUrl(baseRaw, testing);
@@ -2672,7 +2677,8 @@ export function createLearningService(options: LearningServiceOptions): Learning
         const address = connection.address ?? preset?.address;
         if (!preset || !address) throw invalid(`Connection ${connection.name} has no address.`);
         const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-        const provider = providerFor({ preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
+        if (connection.limits.route && !options.network) throw invalid("The model network route is unavailable.");
+        const provider = providerFor({ transport: options.network?.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
         const ans = await provider.generate(ref.model, { messages, temperature: 0 }, signal);
         return ans.text;
       };

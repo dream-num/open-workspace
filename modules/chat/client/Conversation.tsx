@@ -98,9 +98,10 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
+function Timeline({ readingSummary, messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
   messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   highlight?: string; unreadFrom?: number; unreadExplicit?: boolean; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
+  readingSummary?: (active: boolean) => void;
   canReedit(message: ChatMessage): boolean; onReedit(message: ChatMessage): void;
   stanceTargets: ReadonlyMap<string, DecisionStanceProposalTarget>;
 }) {
@@ -121,7 +122,7 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
       marked = true;
       shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
       // A space whose agent makes summaries offers each reader a private catch-up here (AGH-240).
-      if (conversation.kind === "space" && conversation.agent?.summaries && !conversation.encrypted) shown.push(<CatchUpOffer key="catch-up" conversation={conversation}/>);
+      if (conversation.kind === "space" && conversation.agent?.summaries && !conversation.encrypted) shown.push(<CatchUpOffer key="catch-up" conversation={conversation} readingSummary={readingSummary}/>);
     }
     const compact = Boolean(previous?.sender.kind === "person" && message.sender.kind === "person" && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
     const replies = message.replies;
@@ -1246,7 +1247,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
-          <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
+          <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         {peerDeparted

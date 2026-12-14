@@ -5,6 +5,7 @@ import { Lock, Sparkles, X } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import { useEffect, useState } from "react";
 import { chatApi } from "./api";
+import { SUMMARY_CHOICE_MS } from "./arrivals";
 
 /*
  * A reader's catch-up on their unread messages (CA5; AGH-240, HAT-88), offered at the unread line of a space whose agent
@@ -13,7 +14,7 @@ import { chatApi } from "./api";
  * is off, the offer is shown disabled with the reason the server gives.
  */
 
-export function CatchUpOffer({ conversation }: { conversation: ConversationView }) {
+export function CatchUpOffer({ conversation, readingSummary }: { conversation: ConversationView; readingSummary?: (active: boolean) => void }) {
   const t = useT();
   const [availability, setAvailability] = useState<Availability | null>();
   const [busy, setBusy] = useState(false);
@@ -26,6 +27,19 @@ export function CatchUpOffer({ conversation }: { conversation: ConversationView 
   }, [conversation.id]);
   const ready = availability?.state === "ready";
   const reason = availability && availability.state !== "ready" ? availability.reason ?? t("chat.catchUp.unavailable") : availability === null ? t("chat.catchUp.unavailable") : undefined;
+
+  // A focused page can otherwise mark the input read before the reader can
+  // choose a summary. Leave room for the busy timeline's marker within CHAT-030.
+  const offered = ready || availability === undefined;
+  useEffect(() => {
+    if (!readingSummary || result || error || !offered) return;
+    readingSummary(true);
+    const timer = busy ? undefined : setTimeout(() => readingSummary(false), SUMMARY_CHOICE_MS);
+    return () => {
+      clearTimeout(timer);
+      readingSummary(false);
+    };
+  }, [readingSummary, busy, result, error, offered]);
 
   async function ask() {
     setBusy(true);

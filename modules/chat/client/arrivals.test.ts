@@ -57,6 +57,30 @@ test("an event burst before opening and during a read drains every page from the
   stream.stop();
 });
 
+test("a pending catch-up holds automatic reads, releases one current marker and respects rewinds", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const marks: string[] = [];
+  const stream = timelineArrivals({
+    list: async () => page([]), append: () => {},
+    mark: async id => { marks.push(id); }, canRead: () => true, retry: () => false, failed: assert.fail,
+  });
+  stream.start([message(2), message(3)], 1);
+  stream.rendered(message(2));
+  stream.readingSummary(true);
+  stream.rendered(message(3));
+  t.mock.timers.tick(3_000);
+  assert.equal(marks.length, 0);
+  stream.readingSummary(false);
+  t.mock.timers.tick(200);
+  assert.deepEqual([...marks], ["3"]);
+  stream.readingSummary(true);
+  await stream.markUnread(async () => { marks.push("rewind"); });
+  stream.readingSummary(false);
+  t.mock.timers.tick(1_000);
+  assert.deepEqual(marks, ["3", "rewind"]);
+  stream.stop();
+});
+
 test("read receipts stay inside the rendered page and coalesce while a previous marker is pending", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const pending = deferred<void>();

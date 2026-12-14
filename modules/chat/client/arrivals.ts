@@ -1,3 +1,6 @@
+const BUSY_RECEIPT_MS = 650;
+export const SUMMARY_CHOICE_MS = 2_000 - BUSY_RECEIPT_MS;
+
 /** A conversation or thread has its own authorized page cursor and read marker. */
 export function timelineArrivals<Message extends { id: string; position: number }>(options: {
   list(after: number): Promise<{ messages: Message[]; newer: boolean }>;
@@ -20,6 +23,7 @@ export function timelineArrivals<Message extends { id: string; position: number 
   let marking: Promise<void> | undefined;
   let manual: Promise<void> | undefined;
   let receiptRetry = 0;
+  let readingSummary = false;
   let lastArrival = -Infinity;
   let busyUntil = -Infinity;
 
@@ -64,13 +68,13 @@ export function timelineArrivals<Message extends { id: string; position: number 
   }
 
   function scheduleReceipt() {
-    if (!closed && !marking && !manual && !receiptTimer && receipt && receipt.position > acknowledged && options.canRead()) {
+    if (!closed && !readingSummary && !marking && !manual && !receiptTimer && receipt && receipt.position > acknowledged && options.canRead()) {
       receiptTimer = setTimeout(() => {
         marking = markLatest().finally(() => {
           marking = undefined;
           scheduleReceipt();
         });
-      }, receiptRetry || (performance.now() < busyUntil ? 650 : 200));
+      }, receiptRetry || (performance.now() < busyUntil ? BUSY_RECEIPT_MS : 200));
     }
   }
   async function markLatest() {
@@ -118,6 +122,17 @@ export function timelineArrivals<Message extends { id: string; position: number 
     changed() {
       dirty = true;
       schedulePage();
+    },
+    // The offer and its request use the server's unread cursor. Buffer the newest
+    // visible row while the reader chooses, without pausing arrivals or a manual rewind.
+    readingSummary(active: boolean) {
+      readingSummary = active;
+      if (active) {
+        clearTimeout(receiptTimer);
+        receiptTimer = undefined;
+      } else {
+        scheduleReceipt();
+      }
     },
     // An explicit rewind must run after the previous automatic mark. The
     // same rendered rows must not immediately advance the marker again.

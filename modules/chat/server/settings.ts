@@ -4,7 +4,8 @@ import {
   type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type HistoryToggleRole, type MessageEditDeletePolicy, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
-import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
+import type { ServerConfigDefinition as ConfigDefinition } from "@open-workspace/server-core/config/values";
+import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
 import type { MatrixSettings } from "./providers/matrix.ts";
 
@@ -131,7 +132,7 @@ export const chatSettings: ConfigDefinition[] = [
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
   // BP33: organization & department-scopable Chat policies (CHT-BP-001 to CHT-BP-010; BP57 ROL-BP-004).
-  setting({ key: "chat.readReceipts", type: "enum", options: ["personal", "on", "off"], default: "personal", label: "Read receipts",
+  setting({ key: "chat.readReceipts", retainResetVersion: true, type: "enum", options: ["personal", "on", "off"], default: "personal", label: "Read receipts",
     description: "Let each person choose whether to share read receipts, or require them on or off for the organization." }),
   setting({ key: "chat.historyDefault", scopes: [...policyScopes], type: "enum", options: [...historyDefaults], default: "on", label: "Default conversation history",
     description: "Whether history is turned on or off by default for new Chat spaces and conversations (CHT-BP-001)." }),

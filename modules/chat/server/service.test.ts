@@ -8,6 +8,10 @@ import { peopleCapabilities } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceResolver, SearchTokenResolver } from "@open-workspace/server-core/authorization";
 import { createBusNetwork } from "@open-workspace/server-core/bus";
+import { createConfiguration } from "@open-workspace/server-core/config/service";
+import { loadDeployment } from "@open-workspace/server-core/config/loader";
+import { memoryConfig } from "@open-workspace/server-core/config/memory";
+import { chatSettings } from "./settings.ts";
 import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 import { alertTells, raiseMentionAlert, systemContext } from "./projection.ts";
@@ -81,6 +85,30 @@ test("RT1: route to ordinary space members up to the bound and discard an incomp
   assert.equal((await send("At the bound"))?.length, 500);
   await setup.repository.putMember({ ...member, user: "extra" });
   assert.equal(await send("Beyond the bound"), undefined);
+});
+
+test("CHAT-174: deployment policy applies without an override and reset cannot revive earlier receipts", async () => {
+  const key = "chat.readReceipts";
+  const deployment = loadDeployment(chatSettings, {}, { [key]: "off" });
+  const configuration = createConfiguration({
+    definitions: chatSettings.map(definition => ({ ...definition, module: "chat" })),
+    deployment, repository: memoryConfig(), secrets: { write: async value => value, read: async ref => ref },
+  });
+  const setup = chatFor(homeserver.url, {}, { configuration });
+  const { id: conversation } = await space(setup, ["grace"]);
+  const { id: message } = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Policy" }, as("ada"));
+  const list = () => setup.call<{ readers: unknown[]; disabled: boolean }>("chat.receipt.list", { conversation, messages: [message] }, as("ada"));
+  const change = (expectedVersion: number, value?: string) =>
+    configuration.change(key, "organization", { organization: "acme" }, { value, expectedVersion, actor: "ada" });
+  assert.equal((await list()).disabled, true);
+  await change(0, "on");
+  await setup.call("chat.read.mark", { conversation, message }, as("grace"));
+  assert.equal((await list()).readers.length, 1);
+  const reset = await change(1);
+  assert.equal((await list()).disabled, true);
+  assert.equal(reset.version, 2);
+  await change(reset.version, "on");
+  assert.deepEqual((await list()).readers, []);
 });
 
 test("CHAT-174: group readers are visible to another member, with private opt-out and enforced policies", async () => {

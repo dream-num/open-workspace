@@ -449,7 +449,11 @@ export function createChat(deps: ChatDeps) {
 
   async function receiptPolicy(workspace: string) {
     const stored = await deps.configuration?.stored("chat.readReceipts", "organization", { organization: workspace });
-    const mode = stored ? stored.value ?? "personal" : await settings.value<string>(workspace, "chat.readReceipts");
+    // The deployment layer is immutable. Resolve below the organization so a concurrent
+    // policy change cannot pair a new mode with the version we just read.
+    const mode = stored && deps.configuration
+      ? stored.value ?? (await deps.configuration.resolve("chat.readReceipts", { organization: workspace }, "organization")).value
+      : await settings.value<string>(workspace, "chat.readReceipts");
     // A later return to personal choice must not expose reads made under a mandate.
     return { mode, key: `${mode}:${stored?.version ?? 0}` };
   }

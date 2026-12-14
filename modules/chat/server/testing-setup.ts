@@ -241,6 +241,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   let agents: ReturnType<typeof spaceAgents> | undefined;
   let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<BridgeRecallWarning[]>) | undefined;
   const chat = createChat({
+    configuration: options.configuration,
     registry, repository, provider, settings, memberships, bus: options.bus, documents: drive.documents, authorization: drive.authorization, events,
     ...(options.mentionDelaySeconds ? { mentionDelay: async () => options.mentionDelaySeconds! } : {}),
     ...(options.approvalCards ? { approvalCards: options.approvalCards } : {}),

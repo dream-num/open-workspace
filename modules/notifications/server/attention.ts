@@ -209,8 +209,8 @@ export interface AttentionEngine {
     request: NotificationRequest,
     created: { item: StoredAttentionItem; delegatedTo?: { userId: string; onBehalfOf: string } },
   ): Promise<void>;
-  /** Lists attention items for Bell (ordered by priority P0..P3, then newest time). */
-  list(context: ExecutionContext, input: { status?: "todo" | "done" | "all"; kind?: string; level?: AttentionLevel; limit?: number; before?: string }): Promise<{ items: AttentionItemView[]; unread: number; next?: string }>;
+  /** Only the to-do queue puts priority ahead of notification time. */
+  list(context: ExecutionContext, input: { status?: "todo" | "done" | "all" | "dismissed" | "unread"; kind?: string; level?: AttentionLevel; limit?: number; before?: string }): Promise<{ items: AttentionItemView[]; unread: number; next?: string }>;
   get(context: ExecutionContext, id: string): Promise<{ item: AttentionItemView; history: AttentionHistoryEntry[] }>;
   nextCard(context: ExecutionContext): Promise<AttentionNextCardResponse>;
   present(context: ExecutionContext, id: string): Promise<AttentionItemView>;
@@ -219,6 +219,7 @@ export interface AttentionEngine {
   act(context: ExecutionContext, input: { id: string; actionId: string; via: AttentionDecidedVia; note?: string; delegateUserId?: string }): Promise<{ item: AttentionItemView; result?: unknown }>;
   snooze(context: ExecutionContext, input: { id: string; until: number }): Promise<AttentionItemView>;
   dismiss(context: ExecutionContext, input: { id: string }): Promise<AttentionItemView>;
+  restore(context: ExecutionContext, input: { id: string }): Promise<AttentionItemView>;
   muteKind(context: ExecutionContext, input: { kind: string; itemId?: string }): Promise<AttentionPreferencesView>;
   preferences(context: ExecutionContext): Promise<AttentionPreferencesView>;
   updatePreferences(context: ExecutionContext, patch: Partial<{
@@ -884,18 +885,27 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const userId = personOf(context);
       const limit = Math.min(100, Math.max(1, input.limit ?? 30));
       const status = input.status ?? "all";
-      const states: AttentionState[] | undefined = status === "todo"
-        ? ["new", "presented", "seen", "snoozed"]
-        : status === "done"
-          ? ["decided", "dismissed", "expired"]
-          : undefined;
+      const todo: AttentionState[] = ["new", "presented", "seen", "snoozed"];
+      const done: AttentionState[] = ["decided", "expired"];
+      let states: AttentionState[];
+      if (status === "dismissed") states = ["dismissed"];
+      else if (status === "todo") states = todo;
+      else if (status === "done") states = done;
+      else states = [...todo, ...done];
       const stored = await repository.listAttentionItems(context.workspace, userId, {
-        ...(states ? { states } : {}),
+        states,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.level ? { level: input.level } : {}),
       });
-      const views = await hydrateItems(context.workspace, userId, stored, true);
-      views.sort(compareBellOrder);
+      // Ordinary notices can be unread or dismissed, but have no work to complete.
+      const selected = status === "todo" ? stored.filter(item => item.decision) : stored;
+      const items = await hydrateItems(context.workspace, userId, selected, true);
+      const views = status === "unread" ? items.filter(item => item.readAt === undefined) : items;
+      if (status === "todo") {
+        views.sort(compareBellOrder);
+      } else {
+        views.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+      }
       let slice = views;
       if (input.before) {
         const idx = views.findIndex((entry) => entry.id === input.before);
@@ -1412,6 +1422,29 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         await adjustKindReaction(store, context.workspace, userId, next.kind, "ignore", at);
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level });
         await publishInbox(context, "notifications.notification.read", userId, { notifications: [item.id], state: "read" });
+        return next;
+      });
+      return (await hydrateItems(context.workspace, userId, [updated]))[0];
+    },
+
+    async restore(context, input) {
+      const userId = humanPersonOf(context, "restore a dismissed attention item");
+      const at = now();
+      const updated = await repository.atomically(async (store) => {
+        const item = await store.getAttentionItem(context.workspace, input.id);
+        if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
+        const notification = await store.get(context.workspace, item.id);
+        if (!notification || notification.listed === false) throw new WorkspaceError("not_found", "No such notification.");
+        if (item.state !== "dismissed") throw new WorkspaceError("conflict", "Only dismissed items can be restored.");
+        // Return to the inbox without presenting the card again or reopening an expired decision.
+        const expired = notification.expiresAt !== undefined && notification.expiresAt <= at;
+        const next: StoredAttentionItem = { ...item, state: expired ? "expired" : "seen", snoozeUntil: undefined, updatedAt: at };
+        await store.putAttentionItem(next);
+        await store.addAttentionHistory({
+          workspaceId: next.workspaceId, id: randomUUID(), itemId: next.id, at, event: "restored",
+          actorId: context.actor.id, actorName: context.actor.name,
+        });
+        await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level });
         return next;
       });
       return (await hydrateItems(context.workspace, userId, [updated]))[0];
@@ -2129,13 +2162,13 @@ const p0CapAlertSchema: JsonSchema = {
 export function attentionCapabilities(engine: AttentionEngine): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({ definition, run }) as Capability;
   return [
-    define<{ status?: "todo" | "done" | "all"; kind?: string; level?: AttentionLevel; limit?: number; before?: string }>({
+    define<Parameters<AttentionEngine["list"]>[1]>({
       ...query,
       id: "notifications.attention.list",
       acts: [{ act: "read", resource: "notifications.attention" }],
-      description: "Lists the caller's unified attention items for the Bell panel and Notifications page, ordered by priority (P0 to P3) then time, with filters for to-do, done, kind, and level.",
+      description: "Lists the caller's attention items newest first. To do includes only pending decisions and tasks, ordered by priority (P0 to P3) then newest first. Supports status, kind and level filters.",
       input: obj({
-        status: { type: "string", enum: ["todo", "done", "all"], description: "Filter by pending to-do items, completed/done items, or all items." },
+        status: { type: "string", enum: ["todo", "done", "all", "unread", "dismissed"], description: "All (default), unread, to-do and done omit dismissed items. Use dismissed to list them separately." },
         kind: { type: "string", description: "Filter by declared attention kind id." },
         level: { type: "string", enum: [...attentionLevels], description: "Filter by priority level P0 through P3." },
         limit: { type: "integer", minimum: 1, maximum: 100, description: "Page size (default 30)." },
@@ -2266,6 +2299,16 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
       input: obj({ id: { type: "string", minLength: 1, description: "Attention item id." } }, ["id"]),
       output: attentionItemViewSchema,
     }, (input, ctx) => engine.dismiss(ctx, input)),
+
+    define<{ id: string }>({
+      ...command,
+      id: "notifications.attention.restore",
+      idempotent: true,
+      acts: [{ act: "edit", resource: "notifications.attention" }],
+      description: "Restores a dismissed item to the caller's inbox as read without presenting its card again. Expired items return to Done.",
+      input: obj({ id: { type: "string", minLength: 1, description: "Dismissed attention item id." } }, ["id"]),
+      output: attentionItemViewSchema,
+    }, (input, ctx) => engine.restore(ctx, input)),
 
     define<{ kind: string; itemId?: string }>({
       ...command,

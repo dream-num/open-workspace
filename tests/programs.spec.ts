@@ -273,7 +273,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // BP62 Part K: Unified Attention inbox, pacing card, detail panel, snooze/dismiss/mute, and digest (admin sweep/metrics/capalerts follow workspace.mcpAdministration).
     "notifications_attention_kinds", "notifications_attention_list", "notifications_attention_get", "notifications_attention_nextcard",
     "notifications_attention_present", "notifications_attention_open", "notifications_attention_collapse",
-    "notifications_attention_act", "notifications_attention_snooze", "notifications_attention_dismiss",
+    "notifications_attention_act", "notifications_attention_snooze", "notifications_attention_dismiss", "notifications_attention_restore",
     "notifications_attention_mutekind", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
     "notifications_attention_create", "notifications_attention_digest",
     "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_mention_remove", "notificationsfixture_push_point",

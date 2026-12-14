@@ -155,7 +155,7 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
     "notifications_attention_act", "notifications_attention_collapse", "notifications_attention_create", "notifications_attention_digest",
     "notifications_attention_dismiss", "notifications_attention_get", "notifications_attention_kinds", "notifications_attention_list", "notifications_attention_mutekind",
     "notifications_attention_nextcard", "notifications_attention_open", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
-    "notifications_attention_present", "notifications_attention_snooze",
+    "notifications_attention_present", "notifications_attention_restore", "notifications_attention_snooze",
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
     // A person's own held mentions, listed and undone by programs as by the page (MN1).
     "notifications_mention_pending", "notifications_mention_undo",
@@ -175,6 +175,13 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
   assert.deepEqual(await ok("notifications.notification.read", { ids: [ids[0]], read: false }, bob), { changed: [ids[0]], unread: 3 });
   assert.deepEqual(await ok("notifications.notification.remove", { ids: [ids[2]] }, bob), { removed: [ids[2]], unread: 2 });
   assert.equal((await ok<{ unread: number }>("notifications.notification.read", { all: true }, bob)).unread, 0);
+  await ok("notifications.attention.dismiss", { id: ids[0] }, bob);
+  const dismissed = await tool<{ items: { id: string }[] }>("notifications_attention_list", { status: "dismissed" }, assistant.headers);
+  assert.deepEqual(dismissed.value.items.map(item => item.id), [ids[0]]);
+  assert.equal((await capability("notifications.attention.restore", { id: ids[0] }, ada)).status, 404);
+  assert.equal((await tool<{ state: string }>("notifications_attention_restore", { id: ids[0] }, bob)).value.state, "seen");
+  await ok("notifications.attention.dismiss", { id: ids[0] }, bob);
+  assert.equal((await ok<{ state: string }>("notifications.attention.restore", { id: ids[0] }, bob)).state, "seen");
   // Naming none is refused with what is missing.
   const refused = await capability("notifications.notification.read", {}, bob);
   assert.deepEqual([refused.status, refused.body.code], [400, "invalid_input"]);

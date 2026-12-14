@@ -175,6 +175,54 @@ async function setup() {
   };
 }
 
+test("All and Done page by notification time while To do keeps priority within a kind", async () => {
+  const { engine, clock } = await setup();
+  const ada = as("ada");
+  const kind = "todos.task.due";
+  const [older] = (await engine.createItem(ada, { kind, title: "Older", level: "P1" })).items;
+  clock.now += 1000;
+  const [latest] = (await engine.createItem(ada, { kind, title: "Latest", level: "P2" })).items;
+  const first = await engine.list(ada, { status: "all", limit: 1 });
+  assert.deepEqual(first.items.map(item => item.id), [latest.id]);
+  assert.equal(first.next, latest.id);
+  const second = await engine.list(ada, { status: "all", limit: 1, before: first.next });
+  assert.deepEqual(second.items.map(item => item.id), [older.id]);
+  assert.equal(second.next, undefined);
+  assert.deepEqual((await engine.list(ada, { kind, status: "todo" })).items.map(item => item.id), [older.id, latest.id]);
+  await engine.act(ada, { id: latest.id, actionId: "ack", via: "bell" });
+  await engine.act(ada, { id: older.id, actionId: "ack", via: "bell" });
+  assert.deepEqual((await engine.list(ada, { kind, status: "done" })).items.map(item => item.id), [latest.id, older.id]);
+});
+
+test("dismissal is private, reversible and separate from completion and the card queue", async () => {
+  const { engine, clock } = await setup();
+  const ada = as("ada");
+  const [notice] = (await engine.createItem(ada, { kind: "notifications.notice", title: "Review", level: "P2" })).items;
+  const input = { id: notice.id };
+  assert.deepEqual((await engine.list(ada, { status: "todo" })).items, []);
+  assert.equal((await engine.list(ada, { status: "unread" })).items[0].id, notice.id);
+  await engine.dismiss(ada, input);
+  for (const status of ["todo", "done", "all", "unread"] as const) {
+    const page = await engine.list(ada, { status });
+    assert.deepEqual(page.items, []);
+    assert.equal(page.unread, 0);
+  }
+  assert.deepEqual((await engine.list(ada, { status: "dismissed" })).items.map(item => item.id), [notice.id]);
+  await assert.rejects(engine.restore(as("bob"), input), /No such attention item/);
+  const restored = await engine.restore(ada, input);
+  assert.equal(restored.state, "seen");
+  assert.equal(restored.at, notice.at);
+  assert.deepEqual((await engine.list(ada, { status: "todo" })).items, []);
+  assert.ok(restored.readAt);
+  assert.equal((await engine.nextCard(ada)).item, undefined);
+  assert.equal((await engine.list(ada, { status: "dismissed" })).items.length, 0);
+  await assert.rejects(engine.restore(ada, input), /Only dismissed/);
+  const [temporary] = (await engine.createItem(ada, { kind: "notifications.notice", title: "Temporary", expiresAt: clock.now + 100 })).items;
+  await engine.dismiss(ada, { id: temporary.id });
+  clock.now += 101;
+  assert.equal((await engine.restore(ada, { id: temporary.id })).state, "expired");
+});
+
 test("Scenario 1 & 2: P0 shows immediately in a meeting, P1s wait and appear one at a time, detail review gate & outside-org cap hold", async () => {
   const { engine, availabilityByUser } = await setup();
   const admin = as("admin", "admin");

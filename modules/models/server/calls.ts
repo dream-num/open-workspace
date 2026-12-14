@@ -6,7 +6,7 @@ import { readOggOpus } from "@open-workspace/core/ogg-opus";
 import { joinTranscript, speechExcerpt } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { appointmentPlace } from "@open-workspace/server-core/agent-delegations";
+import { appointmentMark, appointmentPlace } from "@open-workspace/server-core/agent-delegations";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import {
   spokenFormats, type AgentMeter, type DrawInput, type DrawnImage, type ImageShape, type ModelAllowance, type TranslateInput, type EmbedInput, type Embeddings, type GenerateInput, type GenerateResult,
@@ -822,7 +822,9 @@ export function createCalls(options: CallsOptions): Calls {
     try {
       let task;
       try {
-        task = await tasks.enqueue(kindOf(connection.id), { call: id, use: call.use.declaration.id, model: model.model }, call.context,
+        // The queue revalidates an internal service against the exact appointment that asked for the model slot.
+        const appointment = call.context.actor.kind === "service" ? appointmentMark(call.context) : undefined;
+        task = await tasks.enqueue(kindOf(connection.id), { call: id, use: call.use.declaration.id, model: model.model, ...(appointment && { appointment }) }, call.context,
           { priority: call.priority, maxAttempts: 1, ...(until && until > started ? { runAfter: until } : {}) });
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);

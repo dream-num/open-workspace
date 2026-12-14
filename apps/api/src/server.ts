@@ -143,6 +143,7 @@ import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
 import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -401,6 +402,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
         return { ...context, role: principal.workspace.role, scopes: task.scopes.filter((scope) => principal.scopes.includes(scope)), delegation: principal.via };
       }
       if (task.actor.kind === "service" && hasAccounts) {
+        // Only an in-process model slot may run for a credentialless agent. A replacement appointment cannot resume it.
+        const appointment = (task.input as { appointment?: unknown } | undefined)?.appointment;
+        if (typeof appointment === "string" && task.kind.startsWith("models.") && task.kind.endsWith(".call") && !task.scopes.includes("admin")) {
+          const active = await started?.find(AGENT_DELEGATIONS)?.of(task.workspace, task.actor.id);
+          if (active?.some(entry => entry.id === appointment && entry.agent.kind === "space")) return { ...context, role: "guest" };
+        }
         // Organization flows enqueue model work as the service account itself, without a person's membership or an app grant.
         const account = await started?.find(SERVICE_ACCOUNTS)?.of(task.actor.id);
         if (!account?.active || account.workspace !== task.workspace || !task.scopes.every(scope => scope !== "admin" && account.scopes?.includes(scope))) {

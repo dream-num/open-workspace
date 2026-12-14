@@ -35,6 +35,7 @@
     "test:baseline": "playwright test tests/interface-baseline.spec.ts",
     "test:e2e:browsers": "playwright test --project=chrome --project=msedge --project=firefox --project=webkit tests/browser-compat.spec.ts",
     "serve": "node scripts/modules.mjs --server && node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
+    "ows": "node scripts/ows.mjs",
     "cli": "node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/main.ts",
     "license:set": "node scripts/license.mjs set",
     "license:status": "node scripts/license.mjs status",

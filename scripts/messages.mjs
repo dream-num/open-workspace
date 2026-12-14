@@ -45,6 +45,24 @@ const inline = (name) => /^\w+\.(app|template|menu|sample|watermark)\./.test(nam
 // Texts that are the same in every language: the product's name.
 const brand = new Set(["Open"]);
 
+// Literal date options for instants need a zone. A device fallback after the shared formatter is intentional.
+for (const path of client) {
+  const text = readFileSync(path, "utf8");
+  if (isCatalog(path)) {
+    for (const [key, message] of Object.entries(read(path))) {
+      if (/\$\{\w+[},]/.test(message)) problems.push(`${relative(root, path)}: format the currency before passing it to ${key}`);
+    }
+    continue;
+  }
+  for (const match of text.matchAll(/new Intl\.DateTimeFormat\([^,()\n]+,\s*\{([^{}]*)\}\s*\)/g)) {
+    if (/\btimeZone\b|\.\.\./.test(match[1]) || /\?\?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index))) continue;
+    problems.push(`${where(path, text, match.index)}: use displayDate or supply an explicit time zone`);
+  }
+  for (const match of text.matchAll(/\.toLocale(?:Date|Time)String\(\)|\.toLocaleString\([^)]*style:\s*["']currency["']|\$\$\{/g)) {
+    problems.push(`${where(path, text, match.index)}: use the workspace date or money formatter`);
+  }
+}
+
 for (const path of client.filter((path) => !isCatalog(path))) {
   const text = readFileSync(path, "utf8");
   // A capability's id, such as admin.setting.list, looks like a message id and is not one. Pages name it to

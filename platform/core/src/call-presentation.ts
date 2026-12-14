@@ -105,6 +105,18 @@ export const presentationNarrationEnds = [
 export type PresentationNarrationEnd = (typeof presentationNarrationEnds)[number];
 
 /** Live spoken narration status carried on `CallPresentation.narration` (never contains private notes or speech text). */
+/** Match an explicit lecture request from a wake-name turn. A match only seeds the host's picker. */
+export function lectureFileTitle(prompt: string): string | undefined {
+  const words = prompt.normalize("NFKC").trim().replace(/[.!?\u3002]+$/u, "").trim();
+  if (!words || words.length > 320) return;
+  const match = /^(?:please\s+)?(?:open|present)\s+(.+?)\s+and\s+(?:start (?:the |an )?(?:ai )?lecture|give (?:the |a )?(?:ai )?presentation)$/iu.exec(words)
+    ?? /^(?:please\s+)?(?:start (?:the |an )?(?:ai )?lecture (?:on|from|with)|present)\s+(.+)$/iu.exec(words)
+    ?? /^(?:\u8bf7)?(?:\u5e2e\u6211)?(?:\u6253\u5f00|\u9009\u62e9)\s*(.+?)[, \u3001]*(?:\u5e76|\u7136\u540e)?(?:\u5f00\u59cb|\u8fdb\u884c)?\s*(?:ai\s*)?\u6f14\u8bb2$/iu.exec(words)
+    ?? /^(?:\u8bf7)?(?:\u5e2e\u6211)?(?:\u8bb2\u89e3|\u6f14\u793a)\s*(\u300a.+\u300b)$/u.exec(words);
+  const title = match?.[1].trim().replace(/^["\u201c\u300a]|["\u201d\u300b]$/gu, "").trim();
+  return title && title.length <= 256 ? title : undefined;
+}
+
 export interface PresentationNarrationState {
   active: boolean;
   /** Continuous presentation mode, with a server-side sentence checkpoint. */
@@ -677,6 +689,7 @@ export const presentationCapabilities = {
       properties: {
         call: callField,
         file: fileField,
+        resumeAfterQuestions: { type: "boolean", description: "When starting a lecture, continue after an interrupted page receives a complete spoken answer. Defaults off." },
         action: { type: "string", enum: ["narrate", "lecture", "pause", "resume", "stop"], description: "Narrate one page, start a continuous lecture, pause, resume from the last unfinished sentence or stop and forget the checkpoint." },
         pageId: { type: "string", minLength: 1, maxLength: 128, description: "Optional native slide, sheet, or PDF page id to navigate to and narrate; defaults to the active page." },
         pageNumber: { type: "integer", minimum: 1, maximum: 500, description: "Optional 1-based slide or page number to navigate to and narrate." },

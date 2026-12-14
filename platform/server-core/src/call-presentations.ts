@@ -37,6 +37,8 @@ export interface PresentationDocumentContent {
 }
 
 export interface CallPresentations {
+  /** Capture one interrupted lecture. Only its recorded host consent can continue it after a played answer. */
+  afterQuestion?(workspace: string, call: string, delegation: string): (() => void) | undefined;
   /** Active presentation of a running call, or undefined when nothing is presented. */
   get(workspace: string, call: string): CallPresentation | undefined;
   /**

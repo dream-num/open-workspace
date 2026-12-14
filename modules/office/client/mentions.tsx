@@ -1,4 +1,4 @@
-import { useEffect, useId, useSyncExternalStore } from "react";
+import { useLayoutEffect, useId, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   CommandType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, generateRandomId, ICommandService, IUniverInstanceService,
@@ -118,7 +118,8 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     const key = asking && `${asking.editorId}:${asking.segmentId}:${asking.query.start}`;
     const left = dismissed && asking && dismissed.editorId === asking.editorId && dismissed.segmentId === asking.segmentId && dismissed.at === asking.query.start;
     if (!asking || left) { close(); return; }
-    set({ asking, ...(state.asking?.query.search !== asking.query.search ? { active: 0 } : {}) });
+    const changed = attachedAt !== key || state.asking?.query.search !== asking.query.search;
+    set({ asking, ...(changed ? { active: 0, results: [] } : {}) });
     if (attachedAt === key) return;
     popup?.dispose();
     attachedAt = key;
@@ -138,9 +139,11 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   /** Writes the picked person in place of the question, if the question is still the one the list was for. */
   async function pick(entry: PickerEntry) {
     const asked = state.asking;
-    if (!asked || entry.kind !== "person" || !writableName(entry.name)) return;
+    if (!asked || !state.results.includes(entry) || entry.kind !== "person" || !writableName(entry.name)) return;
     const now = askingIn(asked.editorId);
     if (!now || now.query.start !== asked.query.start || now.segmentId !== asked.segmentId) { close(); return; }
+    // The editor can already contain another keystroke before the selection listener runs.
+    if (now.query.search !== asked.query.search) { look(now.editorId); return; }
     const inComment = host.isCommentEditor(now.editorId);
     const person = { id: entry.id, name: entry.name };
     const quiet = state.setting?.quiet ?? true;
@@ -208,23 +211,33 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   const keys: IDisposable[] = [commands.registerCommand({ id: KEY_COMMAND, type: CommandType.OPERATION, handler: (_accessor, params?: { key?: string }) => keyed(params?.key ?? "") }),
     ...([[KeyCode.ENTER, "Enter"], [KeyCode.TAB, "Tab"], [KeyCode.ARROW_UP, "ArrowUp"], [KeyCode.ARROW_DOWN, "ArrowDown"], [KeyCode.ESC, "Escape"], [MetaKeys.ALT | KeyCode.M, "Alt+M"]] as const).map(([binding, key]) =>
       shortcuts.registerShortcut({ id: KEY_COMMAND, binding, priority: 100_000, staticParameters: { key },
-        preconditions: () => Boolean(state.asking) && (key === "Escape" || key === "Alt+M" || key.startsWith("Arrow") ? true : Boolean(state.results[state.active])) }))];
+        // Enter and Tab must not fall through to the editor while a replacement search is pending.
+        preconditions: () => Boolean(state.asking) }))];
+
+  // A fresh list per query keeps the previous search's options out of both mouse and keyboard selection.
+  function Candidates({ search, active }: { search: string; active: number }) {
+    const t = useT();
+    const id = useId();
+    const found = usePeopleSearch(search, { kinds: ["person"] });
+    useLayoutEffect(() => {
+      if (state.asking?.query.search === search) set({ results: found.results });
+    }, [found.results, search]);
+    return <PeopleList id={id} label={t("workspace.people.mention")} results={found.results} active={active} loading={found.loading} failed={found.failed}
+      more={found.more} onPick={(entry) => void pick(entry)} onActive={(index) => set({ active: index })}/>;
+  }
 
   /** The panel, in the SDK's popup: the workspace's own list of people. */
   function Panel() {
     const t = useT();
     const id = useId();
     const shown = useSyncExternalStore(subscribe, () => state);
-    const found = usePeopleSearch(shown.asking?.query.search, { kinds: ["person"] });
-    const results = found.results.filter((entry) => entry.kind === "person");
-    useEffect(() => { set({ results, active: Math.min(state.active, Math.max(0, results.length - 1)) }); }, [found.results]); // eslint-disable-line react-hooks/exhaustive-deps
     if (!shown.asking) return null;
+    const { search } = shown.asking.query;
     const setting = shown.setting;
     const Icon = setting?.quiet ? BellOff : Bell;
     // The SDK's outside-click handler otherwise returns focus from the draft to its host editor after a mouse pick.
     return <div className="pp-popup office-mention-panel" data-testid="office-mention-panel" onClick={(event) => event.stopPropagation()}>
-      <PeopleList id={`${id}-people`} label={t("workspace.people.mention")} results={results} active={shown.active} loading={found.loading} failed={found.failed}
-        more={found.more} onPick={(entry) => void pick(entry)} onActive={(index) => set({ active: index })}/>
+      <Candidates key={search} search={search} active={shown.active}/>
       <button type="button" role="switch" className="office-mention-quiet" aria-checked={setting?.quiet ?? false}
         aria-labelledby={`${id}-quiet`} aria-describedby={`${id}-hint`} aria-keyshortcuts="Alt+M" disabled={!setting || setting.saving}
         onMouseDown={(event) => event.preventDefault()} onClick={() => void preference.toggle()}>

@@ -66,6 +66,7 @@ test("MAT-01: an administrator sees Mail not configured in Admin, and a member c
 });
 
 const SECRET = "mail-spec-secret";
+const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==";
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", SUPPORT = "support@openworkspace.test";
 let standIn: { address: string; child: ChildProcess } | undefined;
 test.afterAll(() => { standIn?.child.kill(); });
@@ -1103,7 +1104,6 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await setting(admin, "mail.native.secret", SECRET);
     await call(admin, "mail.admin.binding.set", { user: await sessionUserId(owner), address: ALICE, bound: true });
     await call(admin, "mail.admin.binding.set", { user: await sessionUserId(sender), address: BOB, bound: true });
-    const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==";
     // Exercise the available-cover state even when the optional renderer is absent from CI.
     await owner.route("**/workspace-api/server", async route => {
       const response = await route.fetch();
@@ -1352,6 +1352,180 @@ test("MAIL-020, RTC-057: use Meet from Mail without creating a room on hover", a
     await input.press("Enter");
     await expect(owner).toHaveURL(url);
     await expect(owner.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+  } finally {
+    await setting(admin, "mail.native.mode", "off");
+    await closeAccounts(accounts);
+  }
+});
+
+test("MAIL-020: switch between Mail, conversations and scheduled meetings on the Google rail", async ({ browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [admin, owner, grace] = accounts;
+  const capture = async (name: string) => testInfo.attach(name, { body: await owner.screenshot(), contentType: "image/png" });
+  try {
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
+    await call(admin, "mail.admin.binding.set", { user: await sessionUserId(owner), address: ALICE, bound: true });
+    const inbox = "#/mail/" + encodeURIComponent(ALICE) + "/inbox";
+    await visit(owner, inbox);
+    const rail = owner.getByRole("navigation", { name: "Communication apps" });
+    const messages = owner.getByRole("list", { name: "Messages" });
+    await expect(messages).toBeVisible();
+    if (process.env.WORKSPACE_E2E_PACK === "slack") {
+      const workspace = owner.getByRole("navigation", { name: "Workspace navigation" });
+      await expect(workspace).toBeVisible();
+      await expect(rail).toHaveCount(0);
+      await capture("Slack Mail");
+      await visit(owner, "#/chat");
+      await expect(owner.getByRole("navigation", { name: "Chat", exact: true })).toBeVisible();
+      await expect(workspace).toBeVisible();
+      await expect(rail).toHaveCount(0);
+      await capture("Slack Chat");
+      return;
+    }
+
+    const guest = await sessionUserId(grace);
+    const members = [guest, await sessionUserId(admin)];
+    const other = await call<{ id: string }>(owner, "chat.conversation.create", { kind: "direct", people: [members[1]] });
+    await call(owner, "chat.message.send", { conversation: other.id, text: "The review is on the calendar." });
+    const direct = await call<{ id: string }>(owner, "chat.conversation.create", { kind: "direct", people: [guest] });
+    const group = await call<{ id: string }>(owner, "chat.conversation.create", { kind: "group", people: members });
+    const room = await call<{ id: string }>(owner, "chat.conversation.create", { kind: "space", name: "Design studio", people: members });
+    await call(owner, "chat.message.send", { conversation: direct.id, text: "Can we review the designs together?" });
+    await call(owner, "chat.message.send", { conversation: group.id, text: "Let’s compare the two proposals." });
+    await call(owner, "chat.message.send", { conversation: room.id, text: "The latest review is ready." });
+    const start = Date.now() + 1_800_000;
+    const title = "Design review";
+    const { meeting } = await call<{ meeting: { code: string; calendarEventId: string } }>(owner, "meet.meeting.create", {
+      title, start, end: start + 2_700_000, invitees: members, access: "trusted",
+    });
+    const event = meeting.calendarEventId;
+    const { version } = await call<{ version: number }>(owner, "calendar.event.get", { event });
+    const description = "Review the two proposals and agree on the next prototype.";
+    await call(owner, "calendar.event.update", { event, expectedVersion: version, location: "Studio B", description });
+    const menu = owner.getByRole("button", { name: "Main menu" });
+    const chat = rail.getByRole("link", { name: "Chat", exact: true });
+    const mail = rail.getByRole("link", { name: "Mail", exact: true });
+    const meet = rail.getByRole("link", { name: "Meet", exact: true });
+    const preview = rail.getByRole("group", { name: "Chat" });
+    const composer = owner.getByRole("textbox", { name: "Message", exact: true });
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await capture("01 Folded Mail");
+    await chat.hover();
+    await expect(preview.getByRole("heading", { name: "Direct messages" })).toBeVisible();
+    await expect(preview.getByRole("heading", { name: "Group chats and spaces" })).toBeVisible();
+    const link = (id: string) => preview.locator(`a[href="#/chat/c/${id}"]`);
+    await expect(link(direct.id)).toContainText("Grace Hopper");
+    await expect(link(other.id)).toContainText("Hedy Lamarr");
+    await expect(link(group.id)).toContainText("Hedy Lamarr");
+    await expect(link(room.id)).toContainText("Design studio");
+    const avatar = (id: string) => link(id).getByTestId("conversation-avatar");
+    for (const id of [group.id, room.id]) {
+      await expect(avatar(id)).toHaveAttribute("data-mode", "collage");
+      await expect(avatar(id)).toHaveAttribute("data-collage-count", "3");
+      await expect(avatar(id)).toHaveCSS("width", "24px");
+      await expect(avatar(id)).toHaveCSS("display", /^(inline-)?flex$/);
+    }
+    await expect(avatar(direct.id)).toHaveCount(0);
+    await capture("02 Chat shortcuts");
+    await testInfo.attach("Chat avatar preview", { body: await preview.screenshot(), contentType: "image/png" });
+    await link(direct.id).click();
+    await expect(composer).toBeVisible();
+    await expect(chat).toHaveAttribute("aria-current", "page");
+    await expect(owner.getByRole("article").filter({ hasText: "Can we review the designs together?" })).toBeVisible();
+    await capture("03 Direct conversation");
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await chat.press("ArrowDown");
+    await expect(link(group.id)).toBeVisible();
+    await expect(avatar(group.id)).toHaveAttribute("data-mode", "collage");
+    await capture("04 Folded Chat");
+    await link(group.id).click();
+    await expect(owner).toHaveURL(PAGE + "/#/chat/c/" + group.id);
+    await expect(composer).toBeVisible();
+    await expect(owner.getByRole("article").filter({ hasText: "Let’s compare the two proposals." })).toBeVisible();
+    await capture("05 Group conversation");
+    await mail.hover();
+    await expect(rail.getByRole("link", { name: "Sent" })).toBeVisible();
+    await capture("06 Mail shortcuts in Chat");
+    await mail.click();
+    await expect(messages).toBeVisible();
+    await expect(mail).toHaveAttribute("aria-current", "page");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await capture("07 Back to Mail");
+    await chat.click();
+    await expect(owner.getByRole("navigation", { name: "Chat", exact: true })).toBeVisible();
+    await expect(chat).toHaveAttribute("aria-current", "page");
+    await expect(owner.getByRole("navigation", { name: "Chat", exact: true })).toContainText("Design studio");
+    await capture("08 Chat home");
+    await meet.hover();
+    const scheduled = rail.getByRole("button", { name: new RegExp(title) }).first();
+    await expect(scheduled).toBeVisible();
+    await capture("09 Meet shortcuts in Chat");
+    await scheduled.click();
+    const panel = owner.getByRole("main");
+    await expect(panel.getByRole("heading", { name: title })).toBeVisible();
+    await expect(panel).toContainText("45 min");
+    await expect(panel).toContainText("Ada Lovelace");
+    await expect(panel).toContainText("Grace Hopper");
+    await expect(panel).toContainText(meeting.code);
+    await expect(panel.getByRole("link", { name: "View in Calendar" })).toHaveAttribute("href", /^#\/calendar\/day\/.+\?event=/);
+    await expect(panel).toContainText(description);
+    await expect(panel).toContainText("Studio B");
+    await capture("10 Meeting details");
+    await panel.getByRole("link", { name: "View in Calendar" }).click();
+    await expect(owner.getByRole("dialog", { name: title, exact: true })).toBeVisible();
+    await capture("10a Calendar invitation");
+    await owner.goBack();
+    await expect(panel).toContainText(description);
+    await owner.setViewportSize({ width: 820, height: 900 });
+    await expect(panel.getByRole("button", { name: "Join now" })).toBeVisible();
+    expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await capture("10b Narrow meeting details");
+    await owner.setViewportSize({ width: 1440, height: 900 });
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await capture("11 Folded Meet");
+    await mail.click();
+    await expect(messages).toBeVisible();
+    await expect(mail).toHaveAttribute("aria-current", "page");
+    await capture("12 Meet to Mail");
+    await chat.hover();
+    await link(room.id).click();
+    await expect(owner.getByRole("article").filter({ hasText: "The latest review is ready." })).toBeVisible();
+    await capture("13 Space");
+    await meet.click();
+    await expect(meet).toHaveAttribute("aria-current", "page");
+    await expect(panel.getByRole("button", { name: "Join now" })).toBeVisible();
+    await expect(panel).toContainText(description);
+    await capture("14 Chat to Meet");
+    await mail.click();
+    await expect(messages).toBeVisible();
+    await capture("15 Back to inbox");
+    await chat.click();
+    await expect(chat).toHaveAttribute("aria-current", "page");
+    await mail.hover();
+    await rail.getByRole("link", { name: "Sent" }).click();
+    await expect(owner).toHaveURL(PAGE + "/" + inbox.replace("/inbox", "/sent"));
+    await expect(mail).toHaveAttribute("aria-current", "page");
+    await expect(owner.getByText("No sent messages.").or(messages)).toBeVisible();
+    await capture("16 Sent from Chat");
+
+    await call(owner, "chat.conversation.avatar.set", { conversation: room.id, content: png });
+    await chat.hover();
+    await expect(avatar(room.id)).toHaveAttribute("data-mode", "cover");
+    await expect.poll(() => avatar(room.id).locator("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect(avatar(group.id)).toHaveAttribute("data-mode", "collage");
+    await capture("17 Custom space cover");
+    await owner.keyboard.press("Escape");
+    await call(owner, "chat.conversation.avatar.clear", { conversation: room.id });
+    await mail.hover();
+    await chat.hover();
+    await expect(avatar(room.id)).toHaveAttribute("data-mode", "collage");
+    await capture("18 Restored collage");
   } finally {
     await setting(admin, "mail.native.mode", "off");
     await closeAccounts(accounts);

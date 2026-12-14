@@ -1,4 +1,5 @@
-import { useId, type ReactNode } from "react";
+import { Suspense, useId, type ReactNode } from "react";
+import { appById } from "@open-workspace/client-core/apps";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useBrand } from "@open-workspace/client-core/brand";
 import type { PageSurfaceProps } from "@open-workspace/client-core/frames/places";
@@ -41,6 +42,7 @@ export function PageSurface({
 
   const renderBar = chrome?.bar !== false && Boolean(app || chrome?.barClassName);
   const Tag = chrome?.as ?? "div";
+  const CompanionRail = app?.id === "chat" ? appById("mail")?.companionRail : undefined;
 
   if (!renderBar) {
     if (!className && !sidebar && !aside && !overlays && !rootRef && !style) {
@@ -159,6 +161,7 @@ export function PageSurface({
       {bar}
       {chrome?.bodyClassName ? (
         <div className={chrome.bodyClassName}>
+          {CompanionRail && <Suspense fallback={null}><CompanionRail/></Suspense>}
           {sidebar}
           {children}
           {aside}

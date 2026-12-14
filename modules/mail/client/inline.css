@@ -2,6 +2,13 @@
 .ml-rail { display: none; }
 .ml-inline .ml-range { white-space: nowrap; }
 @media (min-width: 721px) {
+  .ch:has(.ch-layout > .ml-rail) .ch-bar {
+    padding-inline-start: 10px;
+    background: linear-gradient(var(--ml-rail-direction, to right), var(--ow-color-surface-container) 68px, transparent 68px);
+  }
+  .ch:dir(rtl) .ch-bar { --ml-rail-direction: to left; }
+  .ch:has(.ch-layout > .ml-rail) .ch-bar-start { gap: 28px; }
+  .ch:has(.ch-layout > .ml-rail) .ch-bar-start .ch-icon-button { width: 48px; height: 48px; }
   .ml-inline .ml-bar { border: 0; padding-inline-start: 10px; }
   .ml-inline .ml-bar::before { width: 68px; inset-inline-end: auto; background: var(--ow-color-surface-container); backdrop-filter: none; }
   .ml-inline .ph-bar-start { gap: 28px; }
@@ -29,12 +36,15 @@
     max-height: calc(100% - var(--ml-top) - 16px); overflow: auto; padding-block: 8px 16px;
     background: var(--ow-color-page); border-radius: var(--ow-radius-lg); box-shadow: var(--ow-elevation-menu);
   }
-  .ml-rail-popup > h2 { margin: 8px 24px 12px; font: 500 18px/24px var(--ow-font-family-display); }
+  .ml-rail .ml-rail-popup > h2 { margin: 8px 24px 12px; font: 500 18px/24px var(--ow-font-family-display); }
   .ml-rail-popup > h3 { margin: 16px 24px 4px; font: 500 14px/20px var(--ow-font-family-display); }
   .ml-rail-popup > a { display: flex; align-items: center; gap: 16px; margin-inline: 8px; padding: 0 16px; min-height: 36px; color: inherit; text-decoration: none; border-radius: var(--ow-radius-pill); }
   .ml-rail-popup > a:hover { background: var(--ow-color-state-hover); }
   .ml-rail-popup > a svg { flex: none; }
-  .ml-rail-popup > a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ml-rail .ml-rail-popup > p { margin: 12px 24px; color: var(--ow-color-on-surface-variant); }
+  .ml-rail-popup > a > :first-child:not(svg) { flex: none; margin-inline: -2px; }
+  .ml-rail-popup > a strong { margin-inline-start: auto; }
+  .ml-rail-popup > a > span:last-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ml-rail a:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
   .ml-page.folded .ml-rail-popup .ml-nav { display: block; padding-block: 0; width: 100%; }
   .ml-inline.folded .ml-panel { margin-inline-start: 16px; }
@@ -110,10 +120,40 @@
 .ml-meet-event .ml-filled { position: absolute; inset-inline-end: 8px; inset-block-start: 10px; padding-inline: 14px; }
 .ml-meet-event:not(:hover, :focus-within) .ml-filled { display: none; }
 .ml-meet-event:is(:hover, :focus-within) > button:first-child { padding-inline-end: 104px; }
-.ml-meet-panel { padding: 32px; }
-.ml-meet-panel header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ml-meet-panel { container-type: inline-size; padding: clamp(20px, 4vw, 64px); }
+.ml-meeting {
+  width: min(100%, 840px); margin: auto; overflow-wrap: anywhere;
+  color: var(--ow-color-on-surface); font: 400 14px/20px var(--ow-font-family-body);
+}
+.ml-meeting header { display: flex; align-items: center; gap: 20px; padding-block-end: 28px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ml-meeting header a { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; color: var(--ow-color-primary); text-decoration: none; font-weight: 500; }
+.ml-meeting header a:hover { text-decoration: underline; }
+.ml-meeting-date { display: grid; justify-items: center; flex: none; min-width: 64px; overflow: hidden; border-radius: 14px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ml-meeting-date span { width: 100%; padding: 2px 8px; text-align: center; color: var(--ow-color-on-primary); background: var(--ow-color-primary); font-weight: 500; }
+.ml-meeting-date strong { padding: 4px 8px; font: 500 24px/32px var(--ow-font-family-display); }
+.ml-meeting-body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 36px; margin-top: 28px; }
+.ml-meeting-body aside { padding-inline-start: 32px; border-inline-start: 1px solid var(--ow-color-outline-variant); }
+.ml-meeting h2 { font: 500 14px/20px var(--ow-font-family-display); margin: 24px 0 8px; }
+.ml-meeting h2:first-child { margin-top: 0; }
+.ml-meeting strong { font-weight: 500; }
+.ml-meeting p { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); white-space: pre-wrap; }
+.ml-meeting-info, .ml-meeting-person, .ml-meeting-join > div:first-child { display: flex; gap: 12px; align-items: center; }
+.ml-meeting-person { padding-block: 6px; }
+.ml-meeting-person .avatar, .ml-meeting svg { flex: none; }
+.ml-meeting-info > svg { color: var(--ow-color-on-surface-variant); align-self: flex-start; }
+.ml-meeting-join { margin-block: 24px; padding: 16px; border-radius: 16px; background: var(--ow-color-surface-container); }
+.ml-meeting-join > div:first-child > svg { color: var(--ow-color-primary); }
+.ml-meeting-join button { flex: none; margin-inline-start: auto; }
+.ml-meeting-join .ml-meet-link { margin-top: 12px; max-width: none; background: var(--ow-color-content); }
+@container (max-width: 640px) {
+  .ml-meeting header { flex-wrap: wrap; gap: 12px; padding-bottom: 16px; }
+  .ml-meeting header > .ml-meeting-title { flex: 1 1 60%; }
+  .ml-meeting header a { margin-inline-start: 76px; }
+  .ml-meeting-body { grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 20px; }
+  .ml-meeting-body aside { padding: 16px 0 0; border: 0; border-top: 1px solid var(--ow-color-outline-variant); }
+  .ml-meeting-join > div:first-child { flex-wrap: wrap; }
+}
 .ml-meet-panel h1 { margin: 0; font: 400 26px/34px var(--ow-font-family-display); overflow-wrap: anywhere; }
-.ml-meet-panel header button { flex: none; }
 .ml-meet-home { margin: auto; display: grid; justify-items: center; gap: 24px; text-align: center; }
 .ml-meet-home > svg { color: var(--ow-color-primary); }
 .ml-meet-home .ml-meet-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 12px; }

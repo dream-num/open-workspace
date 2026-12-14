@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useSession } from "@open-workspace/client-core/account";
-import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
   hasDecisionEvidencePicker,
@@ -41,7 +41,7 @@ import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import { ListFiles } from "./ListFiles";
-import { MeetDialog, MeetPanel, useMeetDialog, type MeetView } from "./MailMeet";
+import { MeetDialog, MeetPanel, useMeetDialog, useSchedule } from "./MailMeet";
 import { MailSidebar } from "./MailSidebar";
 import { ListActions, rowActions, type ListAction } from "./ListActions";
 import AttachmentPreview, { type AttachmentTarget } from "./AttachmentPreview";
@@ -615,20 +615,40 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [anchorResolution, setAnchorResolution] = useState<{ key: string; result?: AnchorResolutionResult }>();
   const [typed, setTyped] = useState(place.view === "search" ? place.query : "");
   const [options, setOptions] = useState(false);
-  const [meet, setMeet] = useState<MeetView>();
+  const [mailPath, mailQuery] = splitRouteQuery(route);
+  const meetApp = inline && appById("meet");
+  const requested = meetApp && !turnedOff(meetApp, who?.servicesOff) && !window.matchMedia(PHONE_DRAWER).matches
+    ? new URLSearchParams(mailQuery).get("meet") || undefined : undefined;
+  const schedule = useSchedule(Boolean(requested));
+  const meet = requested === "home" ? schedule.meetings?.[0]?.code ?? "home" : requested;
+  function setMeet(code?: string) {
+    const next = new URLSearchParams(mailQuery);
+    if (code) next.set("meet", code);
+    else next.delete("meet");
+    location.hash = "#" + mailPath + (next.size ? "?" + next : "");
+  }
   const [meetExpanded, setMeetExpanded] = useState(true);
   const meeting = useMeetDialog();
-  useEffect(() => setMeet(undefined), [route]);
+  const foldKey = who ? `ow-mail.folded.${who.principal?.workspace?.id}.${me}` : undefined;
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || !window.matchMedia(PHONE_DRAWER).matches);
+  // The session resolves after the first render, including on return from Chat.
+  useEffect(() => {
+    if (inline && foldKey && !window.matchMedia(PHONE_DRAWER).matches) setDrawer(sessionStorage.getItem(foldKey) !== "true");
+  }, [inline, foldKey]);
+  function toggleMenu() {
+    if (meet) return setMeetExpanded(!meetExpanded);
+    if (inline && foldKey && !window.matchMedia(PHONE_DRAWER).matches) sessionStorage.setItem(foldKey, String(drawer));
+    setDrawer(!drawer);
+  }
   useEffect(() => {
     const phone = window.matchMedia(PHONE_DRAWER);
     const resizeDrawer = (event: MediaQueryListEvent) => {
-      setDrawer(!event.matches);
-      if (event.matches) setMeet(undefined);
+      setDrawer(!event.matches && (!inline || !foldKey || sessionStorage.getItem(foldKey) !== "true"));
+      if (event.matches && meet) setMeet();
     };
     phone.addEventListener("change", resizeDrawer);
     return () => phone.removeEventListener("change", resizeDrawer);
-  }, []);
+  }, [route, meet, foldKey, inline]);
   function closePhoneDrawer() {
     if (window.matchMedia(PHONE_DRAWER).matches) setDrawer(false);
   }
@@ -993,7 +1013,6 @@ export default function WebMail({ app, route }: AppPageProps) {
     void mailApi.original(address, message.id).then((file) => download(blobOf(file.content, file.type), file.name), (failure) => setNotice(errorText(failure)));
   };
   const search = (next: SearchQuery) => {
-    setMeet(undefined);
     setOptions(false);
     if (!address) return;
     const text = searchText(next, readerZone);
@@ -1085,7 +1104,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     mode: "workspace" as const,
     app,
     title: appName(app, locale),
-    barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={expanded} onClick={() => meet ? setMeetExpanded(!meetExpanded) : setDrawer(!drawer)}><Menu size={24}/></button>,
+    barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={expanded} onClick={toggleMenu}><Menu size={24}/></button>,
     barSearch: <div className="ml-search-place">
       <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed, readerZone)); }}>
         <button type="submit" className="ml-round" aria-label={t("mail.web.search")} title={t("mail.web.search")} disabled={!current}><Search size={22}/></button>
@@ -1211,7 +1230,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         onClick={() => compose()}
       />
     ) : undefined}
-    sidebar={<MailSidebar inline={inline} expanded={expanded} meet={meet} select={setMeet} act={meeting.act} unread={count("inbox")?.unread} inbox={routeOf({ mailbox: address, view: "inbox", query: "" })}>
+    sidebar={<MailSidebar inline={inline} expanded={expanded} meet={meet} schedule={schedule} select={setMeet} act={meeting.act} unread={count("inbox")?.unread} inbox={routeOf({ mailbox: address, view: "inbox", query: "" })}>
       <nav className="ml-nav" aria-label={t("mail.web.folders")}>
         {!headerAction && (
           <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
@@ -1339,7 +1358,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       {dialog}
     </>}
   >
-      {meet ? <MeetPanel view={meet} act={meeting.act}/> : <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
+      {meet ? <MeetPanel view={meet} act={meeting.act} schedule={schedule} zone={readerZone}/> : <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
         {said}
         {current?.state === "reconnect" && <div className="ml-reconnect" role="alert">
           <p>{t("mail.web.reconnectSays", { address: current.address })}</p>

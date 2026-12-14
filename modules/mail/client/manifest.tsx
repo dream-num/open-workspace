@@ -31,4 +31,5 @@ export const mail: AppManifest = {
   description: "Email for your organization: conversations, labels and search.",
   startPage: true,
   Page: lazy(() => import("./WebMail")),
+  companionRail: lazy(() => import("./MailSidebar")),
 };

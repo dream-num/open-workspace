@@ -20,6 +20,7 @@ import type { DecisionRecord } from "@open-workspace/core/decisions";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { buildOfficeCommentEvidenceTarget } from "./evidence-anchor";
+import { resolvePinnedFileRevision } from "./historical-snapshot";
 import type { EditorSession } from "./session";
 
 const STANCE_PROPOSED_EVENT = [["decisions", "stance", "proposed"].join(".")];
@@ -216,6 +217,7 @@ export function OfficeCommentStanceOverlay({
     setError("");
     try {
       const snippet = activeComment.text?.trim().slice(0, 240);
+      const liveRevision = await resolvePinnedFileRevision(fileId, getRevision?.() ?? "current");
       const anchor: PinnedAnchor = {
         resource: { workspace, type: FILE_RESOURCE_TYPE, id: fileId },
         anchor: {
@@ -225,7 +227,7 @@ export function OfficeCommentStanceOverlay({
           commentId: activeComment.commentId,
           ...(snippet ? { quote: { exact: snippet } } : {}),
         },
-        revision: "current",
+        revision: liveRevision,
       };
       const result = await callCapability<{
         proposal: {

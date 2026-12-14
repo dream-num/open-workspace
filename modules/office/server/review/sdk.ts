@@ -8,6 +8,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import { reviewedRevision, type Collaboration, type SessionPipeline } from "../collaboration.ts";
+import { collaborationAuthorId } from "../people.ts";
 import type { WorktreeEngine, WorktreeUnit } from "./engine.ts";
 import type { ReviewRepository } from "./records.ts";
 import { authorOf, mergeHidden, readsWorktree, seesMerge, worktreeHidden } from "./service.ts";
@@ -86,13 +87,14 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
       // The SDK treats (unitID, sid, reqId) as one submission, so a task's retried step is written once.
       const stable = change && "submissionId" in change ? change.submissionId : change && "operationId" in change ? change.operationId : undefined;
       const memberID = `program:${stable ?? randomUUID()}`;
+      const authorUserId = collaborationAuthorId(caller);
       const changeset = parseChangesetToProtocol({
-        unitID: at.unit, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID, sid: memberID, reqId: 1, mutations,
+        unitID: at.unit, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: authorUserId, memberID, sid: memberID, reqId: 1, mutations,
       });
       const call = context(caller);
       const expectedRevision = change && "expectedRevision" in change ? change.expectedRevision : undefined;
       const result = await asked(() => worktrees.submitChangeset({ worktreeID: at.worktree, changeset },
-        { ...call, memberID, customData: { ...call.customData, reviewedRevision: expectedRevision } }));
+        { ...call, userID: authorUserId, memberID, customData: { ...call.customData, reviewedRevision: expectedRevision } }));
       if (result.status === "rejected" || result.status === "retry") throw refusal(result.error);
       return result.changeset.revision;
     },
@@ -127,7 +129,7 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
       const mergeContext = context(caller);
       const { worktree } = await asked(() => worktrees.mergeWorktree({ worktreeID: at.worktree }, {
         ...mergeContext,
-        customData: { ...mergeContext.customData, syncExternalEdit: true },
+        customData: { ...mergeContext.customData, syncExternalEdit: true, historySegmentTag: `worktree-merge:${at.worktree}` },
         memberID: `program:merge-${at.worktree}`,
       }));
       const result = unitIn(worktree, at).mergeResult;

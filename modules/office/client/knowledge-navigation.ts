@@ -28,6 +28,13 @@ import { documentRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate, type Locale } from "@open-workspace/client-core/i18n";
 import { readCommentId, readCommentTarget } from "./link-target";
+import {
+  fetchHistoricalSnapshot,
+  mountHistoricalSnapshotOverlay,
+  type HistoricalSnapshotPayload,
+  type MountedHistoricalSnapshot,
+  type SnapshotFocusHint,
+} from "./historical-snapshot";
 import type { EditorSession } from "./session";
 
 const COMMENT_RESOURCES: Record<string, string> = {
@@ -39,7 +46,8 @@ const COMMENT_RESOURCES: Record<string, string> = {
   board: "BOARD_UNIVER_THREAD_COMMENT_PLUGIN",
 };
 
-const NATIVE_REVISION_RE = /^(\d+)(?::[0-9a-f]{64})?$/;
+const NATIVE_REVISION_RE = /^(?:collab:|rev:)?(\d+)(?::[0-9a-f]{64})?$/;
+const COLLAB_NOTE_RE = /\bcollab:(\d+)\b/;
 const A1_RANGE_RE = /^[A-Z]+\d+(?::[A-Z]+\d+)?$/i;
 const FULL_TEXT_EXACT_MATCH_BONUS = 1_000;
 
@@ -522,42 +530,79 @@ async function searchMovedQuoteTarget(
   return searchIndexedFilePassagesByQuote(file, kind, quote, snapshot, preferredKind);
 }
 
-async function isPinnedRevisionRetained(
+function parseNativeRevisionToken(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const match = NATIVE_REVISION_RE.exec(value.trim());
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed >= 1_000_000_000_000) return undefined;
+  return parsed;
+}
+
+async function resolveRetainedHistoricalSnapshot(
   file: string,
   pinnedRevision: string | undefined,
+  canRead: boolean,
   canReadHistory: boolean,
   hasHistoryViewer: boolean,
   docVersionParam?: string,
   nativeRevParam?: string,
   signal?: AbortSignal,
-): Promise<boolean> {
-  if (!pinnedRevision || !canReadHistory || !hasHistoryViewer) return false;
+): Promise<{ retained: boolean; snapshot?: HistoricalSnapshotPayload }> {
+  if (!canRead || !hasHistoryViewer || (!pinnedRevision && !docVersionParam && !nativeRevParam)) {
+    return { retained: false };
+  }
 
   let driveVersionMatched = false;
+  let resolvedDocVersion = docVersionParam && /^\d+$/.test(docVersionParam) ? Number(docVersionParam) : undefined;
+  let resolvedNative = parseNativeRevisionToken(nativeRevParam) ?? parseNativeRevisionToken(pinnedRevision);
+
   try {
-    const info = await callCapability<FileVersionsAndApprovals>("drive.approval.get", { id: file });
+    const info = await callCapability<FileVersionsAndApprovals>("drive.file.versions", { id: file });
     const versions = info?.versions ?? [];
     for (const version of versions) {
       const candidates = [version.id, String(version.versionNumber), String(version.contentRevision)];
-      if (candidates.includes(pinnedRevision) || (docVersionParam && candidates.includes(docVersionParam))) {
+      const noteRev = version.note ? COLLAB_NOTE_RE.exec(version.note)?.[1] : undefined;
+      if (noteRev) candidates.push(`collab:${noteRev}`, noteRev);
+      if (
+        (pinnedRevision && candidates.includes(pinnedRevision))
+        || (docVersionParam && candidates.includes(docVersionParam))
+        || (resolvedNative !== undefined && noteRev && Number(noteRev) === resolvedNative)
+      ) {
         driveVersionMatched = true;
+        resolvedDocVersion ??= version.versionNumber;
+        if (resolvedNative === undefined && noteRev) resolvedNative = Number(noteRev);
         break;
       }
     }
   } catch (error) {
     if (isDeniedError(error)) throw new ReadDeniedError();
-    // Approvals/version metadata may be absent in minimal module sets; fall back to Univer edit history.
+    // Approvals/version metadata may be absent in minimal module sets; fall back to snapshot/history checks.
   }
 
-  if (signal?.aborted) return false;
+  if (signal?.aborted) return { retained: false };
+
+  // Prefer the read-only snapshot materializer (works for live-authorized `viewer`s as well as editors, ADR 0117).
+  if (resolvedNative !== undefined || resolvedDocVersion !== undefined || driveVersionMatched) {
+    const snapshot = await fetchHistoricalSnapshot({
+      id: file,
+      ...(pinnedRevision ? { revision: pinnedRevision } : {}),
+      ...(resolvedNative !== undefined ? { nativeRevision: resolvedNative } : {}),
+      ...(resolvedDocVersion !== undefined ? { docVersion: resolvedDocVersion } : {}),
+    });
+    if (signal?.aborted) return { retained: false };
+    if (snapshot) return { retained: true, snapshot };
+  }
+
+  if (!canReadHistory) return { retained: false };
 
   try {
     const response = await fetch(
       `${window.location.origin}/universer-api/history/${encodeURIComponent(file)}/list?length=50`,
       { cache: "no-store", signal },
     );
-    if (response.status === 401 || response.status === 403) return false;
-    if (!response.ok) return false;
+    if (response.status === 401 || response.status === 403) return { retained: false };
+    if (!response.ok) return { retained: false };
     const body = await response.json().catch(() => undefined) as {
       entities?: {
         datas?: Record<string, { startRevision?: number; endRevision?: number; revision?: number }>;
@@ -575,22 +620,17 @@ async function isPinnedRevisionRetained(
         revisions.push(entry.revision);
       }
     }
-    if (!revisions.length) return false;
+    if (!revisions.length) return { retained: false };
 
     const minRev = Math.min(...revisions);
     const maxRev = Math.max(...revisions);
-    const nativeMatch = nativeRevParam && /^\d+$/.test(nativeRevParam)
-      ? Number(nativeRevParam)
-      : NATIVE_REVISION_RE.exec(pinnedRevision)?.[1]
-        ? Number(NATIVE_REVISION_RE.exec(pinnedRevision)![1])
-        : undefined;
-    if (nativeMatch !== undefined) {
+    if (resolvedNative !== undefined) {
       const lowerBound = minRev <= 2 ? 0 : minRev;
-      return revisions.includes(nativeMatch) || (nativeMatch >= lowerBound && nativeMatch <= maxRev);
+      return { retained: revisions.includes(resolvedNative) || (resolvedNative >= lowerBound && resolvedNative <= maxRev) };
     }
-    return driveVersionMatched;
+    return { retained: driveVersionMatched };
   } catch {
-    return false;
+    return { retained: false };
   }
 }
 
@@ -743,6 +783,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
   let ticket = 0;
   let disposed = false;
   let status: HTMLElement | undefined;
+  let activeSnapshot: MountedHistoricalSnapshot | undefined;
   let activeController: AbortController | undefined;
   const activeTimers = new Set<{ id: ReturnType<typeof setTimeout>; resolve: () => void }>();
 
@@ -779,6 +820,8 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     activeController = controller;
     status?.remove();
     status = undefined;
+    activeSnapshot?.dispose();
+    activeSnapshot = undefined;
     const [path, query = ""] = location.hash.slice(1).split("?", 2);
     const search = new URLSearchParams(query);
     if (path !== documentRoute(file)) return;
@@ -819,10 +862,29 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     const anchorKindHint = search.get("anchorKind") ?? undefined;
     const docVersionParam = search.get("docVersion") ?? undefined;
     const nativeRevParam = search.get("nativeRevision") ?? undefined;
+    const viewSnapshot = search.get("viewSnapshot") === "1";
 
     const comment = readCommentTarget(search);
     const commentId = readCommentId(search);
-    if (!comment && !commentId && (!id || !revision) && !rawQuote) return;
+    const parseIntParam = (key: string) => {
+      const raw = search.get(key);
+      return raw !== null && /^\d+$/.test(raw) ? Number(raw) : undefined;
+    };
+    const focusHint: SnapshotFocusHint = {
+      ...(search.get("sheet") ? { sheetId: search.get("sheet")! } : {}),
+      ...(parseIntParam("row") !== undefined ? { row: parseIntParam("row") } : {}),
+      ...(parseIntParam("col") !== undefined ? { column: parseIntParam("col") } : {}),
+      ...(parseIntParam("startRow") !== undefined ? { startRow: parseIntParam("startRow") } : {}),
+      ...(parseIntParam("endRow") !== undefined ? { endRow: parseIntParam("endRow") } : {}),
+      ...(parseIntParam("startCol") !== undefined ? { startColumn: parseIntParam("startCol") } : {}),
+      ...(parseIntParam("endCol") !== undefined ? { endColumn: parseIntParam("endCol") } : {}),
+      ...(parseIntParam("start") !== undefined ? { start: parseIntParam("start") } : {}),
+      ...(search.get("segment") ? { segmentId: search.get("segment")! } : {}),
+      ...(search.get("slide") ? { slideId: search.get("slide")! } : {}),
+      ...(rawQuote ? { quoteExact: rawQuote } : {}),
+    };
+
+    if (!comment && !commentId && !id && !revision && !rawQuote && !docVersionParam && !nativeRevParam && !viewSnapshot) return;
 
     const urlQuote = normalizeAnchorQuote(
       rawQuote ? { exact: rawQuote, ...(prefix ? { prefix } : {}), ...(suffix ? { suffix } : {}) } : undefined,
@@ -847,8 +909,46 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
       return;
     }
 
+    // Direct historical snapshot view (e.g. clicking "View version" in File Approvals or a pinned Goal/Report snapshot).
+    if (viewSnapshot && kind !== "pdf") {
+      const resolved = await resolveRetainedHistoricalSnapshot(
+        file,
+        revision,
+        rights.canRead,
+        rights.canReadHistory,
+        hasCollaboration,
+        docVersionParam,
+        nativeRevParam,
+        controller.signal,
+      );
+      if (!isAlive(request)) return;
+      if (resolved.snapshot) {
+        const openHistory = rights.canReadHistory
+          ? await waitForHistoryOpener(session, () => isAlive(request), scheduleDelay, 1_500)
+          : undefined;
+        if (!isAlive(request)) return;
+        try {
+          activeSnapshot = await mountHistoricalSnapshotOverlay({
+            container,
+            fileId: file,
+            kind,
+            locale,
+            payload: resolved.snapshot,
+            focus: focusHint,
+            ...(openHistory ? { onOpenEditHistory: () => { void Promise.resolve(openHistory()); } } : {}),
+          });
+          return;
+        } catch {
+          // Fall through to unavailable banner if read-only mount fails.
+        }
+      }
+      status = renderStatusBanner(container, locale, { status: "unavailable", reason: "version_not_retained" });
+      return;
+    }
+
     let fetchedPassage: KnowledgePassage | undefined;
     let movedTarget: MovedTarget | undefined;
+    let retainedSnapshot: HistoricalSnapshotPayload | undefined;
 
     const initialAnchor: PassageAnchor = anchorKindHint === "comment"
       ? { kind: "comment", subUnitId: file, threadId: id ?? "pinned", commentId: id ?? "pinned", ...(urlQuote ? { quote: urlQuote } : {}) }
@@ -924,22 +1024,24 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
           }
 
           // Step 3: not found in live revision -> check if pinned historical revision is retained for read-only view.
-          const retained = await isPinnedRevisionRetained(
+          const retention = await resolveRetainedHistoricalSnapshot(
             file,
             revision,
+            rights.canRead,
             rights.canReadHistory,
             hasCollaboration && kind !== "pdf",
             docVersionParam,
             nativeRevParam,
             controller.signal,
           );
+          retainedSnapshot = retention.snapshot;
           if (!isAlive(request)) return { exists: false, readable: true };
           return {
             exists: true,
             readable: true,
             ...(fetchedPassage?.revision ? { currentRevision: fetchedPassage.revision } : {}),
             structuralMatch: false,
-            pinnedRevisionRetained: retained,
+            pinnedRevisionRetained: retention.retained,
           };
         } catch (error) {
           if (error instanceof ReadDeniedError || isDeniedError(error)) {
@@ -975,22 +1077,41 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     }
 
     if (result.status === "changed_readonly") {
-      let openedHistory = false;
-      try {
-        const openHistory = await waitForHistoryOpener(session, () => isAlive(request), scheduleDelay);
-        if (!isAlive(request)) return;
-        if (openHistory) {
-          const outcome = await Promise.resolve(openHistory());
-          openedHistory = outcome !== false;
+      let openedHistorical = false;
+      const openHistory = rights.canReadHistory
+        ? await waitForHistoryOpener(session, () => isAlive(request), scheduleDelay, anchorKindHint === "comment" ? 4_000 : 1_500)
+        : undefined;
+      if (!isAlive(request)) return;
+      // For non-comment anchors or view-only readers without Edit History access, mount the exact materialized read-only snapshot directly.
+      if (retainedSnapshot && (anchorKindHint !== "comment" || !rights.canReadHistory)) {
+        try {
+          activeSnapshot = await mountHistoricalSnapshotOverlay({
+            container,
+            fileId: file,
+            kind,
+            locale,
+            payload: retainedSnapshot,
+            focus: focusHint,
+            ...(openHistory ? { onOpenEditHistory: () => { void Promise.resolve(openHistory()); } } : {}),
+          });
+          openedHistorical = true;
+        } catch {
+          openedHistorical = false;
         }
-      } catch {
-        openedHistory = false;
+      }
+      if (!openedHistorical && openHistory) {
+        try {
+          const outcome = await Promise.resolve(openHistory());
+          openedHistorical = outcome !== false;
+        } catch {
+          openedHistorical = false;
+        }
       }
       if (!isAlive(request)) return;
       status = renderStatusBanner(
         container,
         locale,
-        openedHistory ? result : { status: "unavailable", reason: "version_not_retained" },
+        openedHistorical ? result : { status: "unavailable", reason: "version_not_retained" },
       );
       return;
     }
@@ -1013,5 +1134,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     window.removeEventListener("hashchange", change);
     status?.remove();
     status = undefined;
+    activeSnapshot?.dispose();
+    activeSnapshot = undefined;
   };
 }

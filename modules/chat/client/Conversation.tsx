@@ -9,6 +9,7 @@ import {
   openDecisionEvidencePicker,
   subscribeDecisionEvidencePicker,
 } from "@open-workspace/client-core/decision-evidence-menu";
+import { useDecisionIdentity } from "@open-workspace/client-core/decision-identity";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
@@ -237,8 +238,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     subscribeDecisionEvidencePicker,
     hasDecisionEvidencePicker,
   );
-  const decisionsCoreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore);
-  const decisionsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const decisionIdentity = useDecisionIdentity({ type: ["chat", "conversation"].join("."), id });
+  const decisionsCoreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore) && decisionIdentity.mayShowDecisionButtons;
+  const decisionsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance) && decisionIdentity.mayShowDecisionButtons;
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
     if (!decisionsGovernanceEnabled) {

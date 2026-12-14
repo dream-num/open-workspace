@@ -26,7 +26,8 @@ import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations
 import { AWAY_DELEGATE_PORT, CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
-import { DECISION_RIGHTS_PORT } from "@open-workspace/server-core/decisions";
+import { DECISION_GOAL_CAPABILITIES, GOAL_INITIATION_POLICY_RESOURCE_TYPE } from "@open-workspace/core/decision-goals";
+import { DECISION_RIGHTS_PORT, GOAL_INITIATION_POLICY_PORT } from "@open-workspace/server-core/decisions";
 import { PART_CHANGED, partChanges } from "@open-workspace/core/parts";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { withinAudience } from "./audience.ts";
@@ -43,6 +44,8 @@ import {
   DECISION_RIGHTS_MANAGE_PRIVILEGE,
   DECISION_RIGHTS_RESOURCE,
 } from "./decision-rights-service.ts";
+import { GOAL_INITIATION_POLICY_REPOSITORY, memoryGoalInitiationPolicyRepository } from "./goal-policy-repository.ts";
+import { createGoalInitiationPolicyService, goalPolicyEvents } from "./goal-policy-service.ts";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAccessReview } from "./review.ts";
@@ -181,8 +184,8 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, DECISION_RIGHTS_REPOSITORY, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, { ...CALENDAR_OOO_PORT, lookup: "on-use" }, { ...AWAY_DELEGATE_PORT, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
-    provides: [AUTHORIZATION, AUDIENCES, DECISION_RIGHTS_PORT], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, DECISION_RIGHTS_REPOSITORY, GOAL_INITIATION_POLICY_REPOSITORY, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, { ...CALENDAR_OOO_PORT, lookup: "on-use" }, { ...AWAY_DELEGATE_PORT, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
+    provides: [AUTHORIZATION, AUDIENCES, DECISION_RIGHTS_PORT, GOAL_INITIATION_POLICY_PORT], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
         id: "authorization.grants.read",
@@ -206,8 +209,8 @@ export const authorization: ServerModule = {
         name: "Decision rights matrix",
         description: "Manages unified authorization decision-rights rules and CSV import/export. Department administrators stay within their assigned department scope and cannot enable agent decisions without review.",
         acts: ["read", "set_policy", "delete", "export", "import"],
-        resourceKinds: [DECISION_RIGHTS_RESOURCE],
-        capabilities: [...DECISION_RIGHTS_ADMIN_CAPABILITY_IDS],
+        resourceKinds: [DECISION_RIGHTS_RESOURCE, GOAL_INITIATION_POLICY_RESOURCE_TYPE],
+        capabilities: [...DECISION_RIGHTS_ADMIN_CAPABILITY_IDS, DECISION_GOAL_CAPABILITIES.policySet],
         departmentScopable: true,
       },
     ],
@@ -217,6 +220,7 @@ export const authorization: ServerModule = {
       { resourceKind: "authorization.protection", label: "Protected place rule", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "authorization.review", label: "Cross-app Access Review", roles: [{ role: "viewer", coreRole: "viewer" }] },
       { resourceKind: DECISION_RIGHTS_RESOURCE, label: "Decision rights matrix rule", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: GOAL_INITIATION_POLICY_RESOURCE_TYPE, label: "Decision Goal initiation policy", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -235,7 +239,7 @@ export const authorization: ServerModule = {
         kind: { type: "string", description: "What it is in its module's words, such as sheet.range or doc.section." },
         change: { enum: [...partChanges], description: "bound: the resource's content holds it, so it is in effect; unbound: its content does not hold it any more." }, version: { type: "integer" },
       } },
-    }, ...decisionRightsEvents],
+    }, ...decisionRightsEvents, ...goalPolicyEvents],
   },
   start(context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -300,6 +304,17 @@ export const authorization: ServerModule = {
             return ids.map((id) => ({ id }));
           },
           exists: (workspace, id) => memberships.audienceExists!(workspace, id),
+        });
+      }
+      // Organization departments (BP51 / ADR 0076 / ADR 0117): dynamic subject matching a member's department & ancestor chain.
+      if (memberships.departmentChain && memberships.departmentExists) {
+        service.registerSubjects?.({
+          kind: "organization.department",
+          async of(workspace, user) {
+            const ids = await memberships.departmentChain!(workspace, { user });
+            return ids.map((id) => ({ id }));
+          },
+          exists: (workspace, id) => memberships.departmentExists!(workspace, id),
         });
       }
     }
@@ -375,11 +390,19 @@ export const authorization: ServerModule = {
       now: context.now,
     });
     services.provide(DECISION_RIGHTS_PORT, decisionRights.port);
+    const goalPolicy = createGoalInitiationPolicyService({
+      repository: services.find(GOAL_INITIATION_POLICY_REPOSITORY) ?? memoryGoalInitiationPolicyRepository(),
+      memberships,
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      events,
+      now: context.now,
+    });
+    services.provide(GOAL_INITIATION_POLICY_PORT, goalPolicy.port);
     if (context.app) registerDecisionRightsRoutes(context, () => services.find(CAPABILITIES));
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],
-    }, ...protection.capabilities, ...review.capabilities, ...decisionRightsCapabilities(decisionRights)];
+    }, ...protection.capabilities, ...review.capabilities, ...decisionRightsCapabilities(decisionRights), ...goalPolicy.capabilities];
     return { capabilities, close: () => audiences.close() };
   },
 };

@@ -32,7 +32,8 @@ Open Workspace {{version}}. Use this when an administrator configures decision t
 3. **Delete a decision type:** confirm with the administrator, then call `capability:decisions.type.delete` with `id` (historical decisions referencing the type remain intact).
 4. **Place or release a legal hold:** remind the administrator that held decisions, rationale, evidence, and pinned material versions are preserved for litigation discovery past retention expiry. Call `capability:decisions.governance.hold.place` with `decisionId` or `projectId` and a documented `reason`. To release after legal clearance and confirmation, call `capability:decisions.governance.hold.release` with `holdRecordId`.
 5. **Check retention protection:** call `capability:decisions.governance.retention.check` with `decisionId` (and optional `materialResourceId`, `materialRevision`, and `asOf`) to verify whether an active hold or retention rule blocks policy deletion.
-6. **Review aggregate decision measures:** call `capability:decisions.measures.summary` filtered only by `decisionTypeId`, `departmentId`, `processId`, or date range (`from`, `to`). Report suppressed cohorts plainly without attempting to difference totals.
+6. **Configure manager read-only team visibility:** inspect `setting:decisions.managerVisibility` via `capability:admin.setting.list` and toggle via `capability:admin.setting.change` to control whether org-chart managers may view direct and indirect reports' Decision Goals and linked decisions in read-only mode (underlying Drive files and approvals always enforce live caller rights).
+7. **Review aggregate decision measures:** call `capability:decisions.measures.summary` filtered only by `decisionTypeId`, `departmentId`, `processId`, or date range (`from`, `to`). Report suppressed cohorts plainly without attempting to difference totals.
 
 ## Outside the workspace
 

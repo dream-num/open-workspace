@@ -25,7 +25,7 @@ import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { agentCall } from "@open-workspace/server-core/agents";
+import { agentCall, type AgentAccounts } from "@open-workspace/server-core/agents";
 import type { EmojiCatalog } from "@open-workspace/server-core/emoji";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
@@ -35,7 +35,7 @@ import type { CallPresentations, PresentationCollab, PresentationPageContent } f
 import { mergeBaseRecordLocks, type BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { collectJson1Leaves, type Json1Leaf } from "./base-operations.ts";
-import { peopleOf } from "./people.ts";
+import { collaborationAuthorId, parseDelegatedAuthorId, peopleOf } from "./people.ts";
 import { officeParts, paramsOf, REVERT, type OfficeParts } from "./parts.ts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -78,6 +78,11 @@ export interface Collaboration {
   open(caller: Caller, id: string, initial?: unknown): Promise<{ type: UniverType; revision: number }>;
   /** The newest content of a file, in the shape its editor saves, and its revision. Needs `read`. */
   read(caller: Caller, id: string): Promise<{ snapshot: unknown; revision: number; kind: string }>;
+  /**
+   * Reads a retained historical revision of a file read-only for any caller who currently holds live `read`
+   * permission (`viewer` included, ADR 0081 & ADR 0117). Never alters the live document.
+   */
+  readAtRevision?(caller: Caller, id: string, targetRevision: number): Promise<{ snapshot: unknown; revision: number; currentRevision: number; kind: string }>;
   /**
    * A change a program made, as the mutations it ran: submitted as one changeset by the caller, as any participant's
    * change is. The service transforms it over what others confirmed since `baseRevision`. Answers the new revision.
@@ -131,6 +136,8 @@ export interface CollaborationOptions {
   memberships: Memberships | undefined;
   /** Names a service account where one is in a document, marked as an app (people.ts). */
   serviceAccounts?: ServiceAccounts;
+  /** Resolves personal Workspace Agent accounts in Univer Edit History and comments (ADR 0117). */
+  agentAccounts?: () => AgentAccounts | undefined;
   runtime: ConstructorParameters<typeof UnitSnapshotMaterializer>[0];
   /** How long after the last change of a document its copy in Drive is written. */
   mirrorDelayMs?: number;
@@ -497,7 +504,7 @@ const presentationViewCapabilities: FileCapabilities = {
 
 export function setUpCollaboration(options: CollaborationOptions) {
   const { service, endpoint, history, comments, documents, memberships, log } = options;
-  const people = peopleOf(memberships, options.serviceAccounts);
+  const people = peopleOf(memberships, options.serviceAccounts, options.agentAccounts);
   const materializer = new UnitSnapshotMaterializer(options.runtime);
   const database = service.dbAdapter;
   const dbContext = (customData: CustomData = {}) => ({ userID: "workspace", customData, request: {} });
@@ -881,8 +888,18 @@ export function setUpCollaboration(options: CollaborationOptions) {
   comments.use("editComment", commenting);
   comments.use("setThreadSolved", commenting);
   comments.use("deleteComment", async (ctx, next) => {
-    // One's own comment, or anyone's for those who manage the document.
-    if (ctx.target.authorUserID !== ctx.userID) {
+    // One's own comment (or a comment left by one's own agent/delegated app), or anyone's for document managers.
+    const authorId = ctx.target.authorUserID;
+    let isOwn = authorId === ctx.userID;
+    if (!isOwn && parseDelegatedAuthorId(authorId)?.userId === ctx.userID) {
+      isOwn = true;
+    }
+    if (!isOwn) {
+      const context = contextIn(ctx.customData);
+      const agent = context ? await options.agentAccounts?.()?.of(context.workspace, authorId).catch(() => undefined) : undefined;
+      if (agent && agent.person === ctx.userID) isOwn = true;
+    }
+    if (!isOwn) {
       await require(ctx.customData, ctx.request.unitID, "manage_access", "Only its author or a manager can delete a comment.");
     } else await require(ctx.customData, ctx.request.unitID, "comment", "You cannot comment on this document.");
     await next();
@@ -992,6 +1009,35 @@ export function setUpCollaboration(options: CollaborationOptions) {
       const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 }, { userID: caller.user, customData: { context: caller.context, admitted: true } });
       return { snapshot: await dataOf(type, loaded), revision: loaded.targetRevision, kind: file.kind };
     },
+    async readAtRevision(caller, id, targetRevision) {
+      if (!Number.isInteger(targetRevision) || targetRevision < 1) {
+        throw new WorkspaceError("invalid_input", "Revision must be a positive integer.");
+      }
+      const file = await fileFor(caller, id);
+      if (file.protected) await protectedFor(caller, id, "collaborate");
+      const { type, revision: currentRevision } = await collaboration.open(caller, id);
+      if (targetRevision > currentRevision) {
+        throw new WorkspaceError("not_found", "The requested document revision does not exist.");
+      }
+      const loadContext = { userID: caller.user, customData: { context: caller.context, admitted: true } };
+      let loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: targetRevision }, loadContext);
+      if (loaded.targetRevision !== targetRevision && loaded.snapshot.rev <= targetRevision) {
+        loaded = {
+          ...loaded,
+          targetRevision,
+          changesets: loaded.changesets.filter((entry) => entry.revision <= targetRevision),
+        };
+      }
+      if (loaded.targetRevision !== targetRevision) {
+        throw new WorkspaceError("not_found", "The requested historical revision is no longer retained.");
+      }
+      return {
+        snapshot: await dataOf(type, loaded),
+        revision: loaded.targetRevision,
+        currentRevision,
+        kind: file.kind,
+      };
+    },
     async submit(caller, id, mutations, baseRevision, change) {
       if (!mutations.length) return baseRevision;
       if ((await fileFor(caller, id)).protected) await protectedFor(caller, id, "collaborate");
@@ -1003,8 +1049,9 @@ export function setUpCollaboration(options: CollaborationOptions) {
       // The SDK treats (unitID, sid, reqId) as one submission, including across process restarts.
       const operation = change && "operationId" in change ? change.operationId : undefined;
       const memberID = stable ?? notification?.sid ?? `program:${operation ?? randomUUID()}`;
+      const authorUserId = collaborationAuthorId(caller);
       const changeset = parseChangesetToProtocol({
-        unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
+        unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: authorUserId, memberID,
         sid: memberID, reqId: 1, mutations,
       });
       const commentOnly = isCommentOnlyChangeset(changeset);
@@ -1021,12 +1068,13 @@ export function setUpCollaboration(options: CollaborationOptions) {
       const expectedRevision = change && "expectedRevision" in change ? change.expectedRevision : undefined;
       const trustedReportingSync = Boolean(change && "trustedReportingSync" in change && change.trustedReportingSync);
       const result = await service.submitChangeset({ changeset }, {
-        userID: caller.user,
+        userID: authorUserId,
         memberID,
         customData: {
           context: caller.context,
           admitted: true,
           reviewedRevision: expectedRevision,
+          ...(authorUserId !== caller.user ? { historySegmentTag: `agent:${authorUserId}` } : {}),
           ...(!commentOnly ? { syncExternalEdit: true } : {}),
           ...(trustedReportingSync ? { trustedReportingSync: true } : {}),
         },
@@ -1251,6 +1299,9 @@ export function createMeetingHistoryWrapper(service: UniverCollabService, inner:
 } {
   const noteByRevision = new Map<string, string>();
   const noteBySegment = new Map<string, string | undefined>();
+  const segmentTagByRevision = new Map<string, string>();
+  const segmentTagBySegment = new Map<string, string | undefined>();
+  const authorBySegment = new Map<string, string | undefined>();
   const keyOf = (unitID: string, revision: number) => `${unitID}\u0000${revision}`;
 
   const remember = <V>(map: Map<string, V>, key: string, value: V) => {
@@ -1262,21 +1313,31 @@ export function createMeetingHistoryWrapper(service: UniverCollabService, inner:
   };
 
   service.on("changesetCommitted", ({ changeset, customData }) => {
+    if (isCommentOnlyChangeset(changeset)) return;
+    const revKey = keyOf(changeset.unitID, changeset.revision);
     const note = typeof customData?.meetingEditNote === "string" ? customData.meetingEditNote : undefined;
-    if (note && !isCommentOnlyChangeset(changeset)) {
-      remember(noteByRevision, keyOf(changeset.unitID, changeset.revision), note);
-    }
+    if (note) remember(noteByRevision, revKey, note);
+    const tag = typeof customData?.historySegmentTag === "string" ? customData.historySegmentTag : undefined;
+    if (tag) remember(segmentTagByRevision, revKey, tag);
   });
 
   const basePolicy = new DefaultHistoryPolicy();
   const policy: IHistoryPolicy = {
     evaluate(input) {
       const base = basePolicy.evaluate(input);
-      const nextNote = noteByRevision.get(keyOf(input.unitID, input.changeset.revision));
-      const prevNote = input.currentRecord
-        ? noteBySegment.get(keyOf(input.unitID, input.currentRecord.startRevision))
-        : undefined;
-      if (nextNote !== prevNote) {
+      const revKey = keyOf(input.unitID, input.changeset.revision);
+      const nextNote = noteByRevision.get(revKey);
+      const nextTag = segmentTagByRevision.get(revKey);
+      const nextAuthor = input.changeset.userID;
+      const segKey = input.currentRecord ? keyOf(input.unitID, input.currentRecord.startRevision) : undefined;
+      const prevNote = segKey ? noteBySegment.get(segKey) : undefined;
+      const prevTag = segKey ? segmentTagBySegment.get(segKey) : undefined;
+      const prevAuthor = segKey ? authorBySegment.get(segKey) : undefined;
+      if (
+        nextNote !== prevNote
+        || nextTag !== prevTag
+        || (prevAuthor !== undefined && prevAuthor !== nextAuthor)
+      ) {
         return { startsNewHistory: true, forceNextHistory: base.forceNextHistory };
       }
       return base;
@@ -1286,19 +1347,33 @@ export function createMeetingHistoryWrapper(service: UniverCollabService, inner:
   const dbAdapter: IHistoryDatabaseAdapter = {
     async getLatestRecord(context, unitID) {
       const latest = await inner.getLatestRecord(context, unitID);
-      if (latest) remember(noteBySegment, keyOf(unitID, latest.startRevision), latest.additionalFields);
+      if (latest) {
+        const segKey = keyOf(unitID, latest.startRevision);
+        remember(noteBySegment, segKey, latest.additionalFields);
+        if (latest.userID) {
+          remember(authorBySegment, segKey, latest.userID);
+        }
+      }
       return latest;
     },
     async appendRecord(context, record, options) {
       const revKey = keyOf(record.unitID, record.startRevision);
       const meetingNote = noteByRevision.get(revKey);
+      const segmentTag = segmentTagByRevision.get(revKey);
       const annotated: HistoryRecord = meetingNote && !record.additionalFields
         ? { ...record, additionalFields: meetingNote }
         : record;
       const result = await inner.appendRecord(context, annotated, options);
       if (result.status === "appended" || result.status === "already-exists") {
         remember(noteBySegment, revKey, annotated.additionalFields);
-        if (result.status === "appended") noteByRevision.delete(revKey);
+        remember(segmentTagBySegment, revKey, segmentTag);
+        if (annotated.userID) {
+          remember(authorBySegment, revKey, annotated.userID);
+        }
+        if (result.status === "appended") {
+          noteByRevision.delete(revKey);
+          segmentTagByRevision.delete(revKey);
+        }
       }
       return result;
     },

@@ -18,10 +18,21 @@
 }
 .dc-nav .dc-create {
   background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container);
-  align-self: flex-start; border-radius: var(--ow-radius-16); margin: 8px 0 16px;
+  align-self: flex-start; border-radius: var(--ow-radius-16); margin: 8px 0 8px;
   height: var(--ow-control-height-56); padding-inline: 20px; font-weight: var(--ow-font-weight-medium);
 }
 .dc-nav .dc-create:hover { background: var(--ow-color-secondary-container); box-shadow: var(--ow-elevation-control); }
+.dc-nav .dc-goal-cta {
+  align-self: flex-start; border-radius: var(--ow-radius-12); margin: 0 0 16px;
+  height: 38px; padding-inline: 16px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium);
+  border: 1px solid var(--ow-color-outline-variant) !important;
+  background: var(--ow-color-surface) !important;
+  color: var(--ow-color-primary) !important;
+}
+.dc-nav .dc-goal-cta:hover {
+  border-color: var(--ow-color-primary) !important;
+  background: var(--ow-color-surface-tonal) !important;
+}
 .dc-nav .dc-active { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .dc-badge-count {
   margin-inline-start: auto; padding: 0 8px; height: 20px; border-radius: var(--ow-radius-12);
@@ -553,3 +564,541 @@
 .dc-policy-pin-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ow-color-outline-variant); display: grid; gap: 8px; }
 .dc-policy-checkbox { display: inline-flex; align-items: center; gap: 8px; font-size: var(--ow-font-size-13); cursor: pointer; }
 .dc-policy-form-actions { display: flex; justify-content: flex-end; }
+
+/* ============================================================================
+ * Modern Decision Goal Workspace (ADR 0117)
+ * ============================================================================ */
+
+.dg-page,
+.dg-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+/* Executive Hero Card */
+.dg-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 24px 28px;
+  border-radius: var(--ow-radius-20, 20px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: linear-gradient(135deg, var(--ow-color-surface-tonal) 0%, var(--ow-color-surface) 70%);
+}
+.dg-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 360px;
+}
+.dg-back-link {
+  align-self: flex-start;
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px !important;
+  margin-inline-start: -6px;
+  border-radius: var(--ow-radius-8) !important;
+  font-size: var(--ow-font-size-13);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface-variant) !important;
+}
+.dg-back-link:hover {
+  color: var(--ow-color-primary) !important;
+  background: var(--ow-color-state-hover) !important;
+}
+.dg-hero-title {
+  margin: 0;
+  font-family: var(--ow-font-family-display);
+  font-size: clamp(22px, 2.2vw, 28px);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface);
+}
+.dg-hero-summary {
+  margin: 0;
+  max-width: 68ch;
+  font-size: var(--ow-font-size-14);
+  line-height: 1.55;
+  color: var(--ow-color-on-surface-variant);
+}
+.dg-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.dg-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px !important;
+  border-radius: var(--ow-radius-pill) !important;
+  font-size: var(--ow-font-size-13);
+  font-weight: var(--ow-font-weight-medium);
+  white-space: nowrap;
+}
+.dg-btn-sm {
+  height: 32px;
+  padding: 0 12px !important;
+  font-size: var(--ow-font-size-12);
+}
+.dg-btn-ghost {
+  border: 1px solid var(--ow-color-outline-variant) !important;
+  background: var(--ow-color-surface) !important;
+  color: var(--ow-color-on-surface) !important;
+}
+.dg-btn-ghost:hover:not(:disabled) {
+  border-color: var(--ow-color-outline) !important;
+  background: var(--ow-color-surface-tonal) !important;
+}
+
+/* KPI Summary Strip */
+.dg-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 960px) {
+  .dg-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.dg-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  border-radius: var(--ow-radius-16);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+}
+.dg-kpi-alert {
+  background: var(--ow-color-error-container);
+  border-color: transparent;
+}
+.dg-kpi-alert .dg-kpi-label,
+.dg-kpi-alert .dg-kpi-value,
+.dg-kpi-alert svg {
+  color: var(--ow-color-on-error-container);
+}
+.dg-kpi-warn {
+  background: var(--ow-color-warning-container);
+  border-color: transparent;
+}
+.dg-kpi-warn .dg-kpi-label,
+.dg-kpi-warn .dg-kpi-value,
+.dg-kpi-warn svg {
+  color: var(--ow-color-on-warning-container);
+}
+.dg-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface-variant);
+}
+.dg-kpi-value {
+  font-family: var(--ow-font-family-display);
+  font-size: 28px;
+  line-height: 1.1;
+  font-weight: var(--ow-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--ow-color-on-surface);
+}
+
+/* Two-Column Executive Workspace Grid */
+.dg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.95fr);
+  gap: 24px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .dg-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.dg-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* Modern Section Card */
+.dg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px;
+  border-radius: var(--ow-radius-16);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  min-width: 0;
+}
+.dg-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.dg-card-head > div:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.dg-card-head > :not(:first-child) {
+  flex-shrink: 0;
+}
+.dg-card-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 !important;
+  font-family: var(--ow-font-family-display);
+  font-size: 16px !important;
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface);
+}
+.dg-card-heading svg {
+  color: var(--ow-color-primary);
+  flex-shrink: 0;
+}
+.dg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Semantic Badges */
+.dg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--ow-radius-pill);
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.dg-badge-neutral {
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant);
+}
+.dg-badge-primary {
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+}
+.dg-badge-ok {
+  background: var(--ow-color-success-container);
+  color: var(--ow-color-on-success-container);
+}
+.dg-badge-warn {
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
+}
+.dg-badge-danger {
+  background: var(--ow-color-error-container);
+  color: var(--ow-color-on-error-container);
+}
+.dg-badge-ai {
+  background: color-mix(in srgb, var(--ow-color-primary) 12%, var(--ow-color-surface));
+  color: var(--ow-color-primary);
+  border: 1px solid color-mix(in srgb, var(--ow-color-primary) 28%, transparent);
+}
+.dg-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--ow-radius-pill);
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  background: var(--ow-color-surface-tonal);
+  border: 1px solid var(--ow-color-outline-variant);
+  color: var(--ow-color-primary);
+  text-decoration: none;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.dg-source-chip:hover {
+  background: var(--ow-color-primary-container);
+  border-color: var(--ow-color-primary);
+}
+
+/* Advisor Finding Item with Left Accent & Non-Wrapping Actions */
+.dg-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--ow-radius-12);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-inline-start-width: 4px;
+  background: var(--ow-color-surface);
+}
+.dg-finding-high { border-inline-start-color: var(--ow-color-error); }
+.dg-finding-warning { border-inline-start-color: var(--ow-color-warning, #e37400); }
+.dg-finding-info { border-inline-start-color: var(--ow-color-primary); }
+.dg-finding-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.dg-finding-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.dg-finding-title {
+  margin: 0;
+  font-size: var(--ow-font-size-14);
+  font-weight: var(--ow-font-weight-medium);
+  line-height: 1.4;
+  color: var(--ow-color-on-surface);
+}
+.dg-finding-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.dg-finding-body {
+  margin: 0;
+  font-size: var(--ow-font-size-13);
+  line-height: 1.5;
+  color: var(--ow-color-on-surface-variant);
+}
+
+/* Clean Sub-Items (Linked Decisions, Resources, Watches, Reports) */
+.dg-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--ow-radius-12);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), background-color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.dg-item:hover {
+  background: var(--ow-color-surface-tonal);
+}
+.dg-item-triggered {
+  border-inline-start: 4px solid var(--ow-color-error);
+}
+.dg-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dg-item-title {
+  font-size: var(--ow-font-size-14);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface);
+  text-decoration: none;
+  line-height: 1.4;
+  min-width: 0;
+}
+a.dg-item-title:hover {
+  color: var(--ow-color-primary);
+  text-decoration: underline;
+}
+.dg-item-meta {
+  font-size: var(--ow-font-size-12);
+  color: var(--ow-color-on-surface-variant);
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* Participants List in Rail */
+.dg-person-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-tonal);
+}
+.dg-person-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Clean Styled Inputs inside Decision Goal Forms */
+.dg-input-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .dg-input-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.dg-input,
+.dg-select {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: inherit;
+  font-size: var(--ow-font-size-13);
+  box-sizing: border-box;
+}
+.dg-input:focus,
+.dg-select:focus {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: -1px;
+  border-color: var(--ow-color-primary);
+}
+.dg-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-tonal);
+  border: 1px solid var(--ow-color-outline-variant);
+}
+.dg-inline-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dg-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Goals List Toolbar & Modern Card Grid */
+.dg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border-radius: var(--ow-radius-16);
+  background: var(--ow-color-surface-tonal);
+  border: 1px solid var(--ow-color-outline-variant);
+}
+.dg-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
+}
+.dg-segmented button {
+  height: 32px;
+  padding: 0 14px !important;
+  font-size: var(--ow-font-size-13);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface-variant) !important;
+  border-radius: var(--ow-radius-pill) !important;
+}
+.dg-segmented button.dg-seg-active {
+  background: var(--ow-color-primary-container) !important;
+  color: var(--ow-color-on-primary-container) !important;
+}
+.dg-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.dg-goals-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  gap: 16px;
+}
+.dg-goal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  border-radius: var(--ow-radius-16);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.dg-goal-card:hover {
+  border-color: var(--ow-color-primary);
+  box-shadow: var(--ow-elevation-control);
+}
+.dg-goal-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: auto;
+  border-top: 1px solid var(--ow-color-outline-variant);
+  font-size: var(--ow-font-size-12);
+  color: var(--ow-color-on-surface-variant);
+}
+
+/* Share Modal */
+.dg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.36);
+}
+.dg-modal {
+  width: min(540px, 100%);
+  max-height: min(86vh, 680px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 26px;
+  border-radius: var(--ow-radius-20, 20px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  box-shadow: var(--ow-elevation-popup);
+}
+.dg-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dg-modal-head h2 {
+  margin: 0 !important;
+  font-size: 18px;
+  font-weight: var(--ow-font-weight-medium);
+}
+.dg-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ow-color-outline-variant);
+}

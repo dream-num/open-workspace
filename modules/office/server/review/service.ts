@@ -512,6 +512,7 @@ export function documentReviews(options: ReviewOptions) {
     };
     return {
       open: main.open,
+      ...(main.readAtRevision ? { readAtRevision: main.readAtRevision } : {}),
       async read(caller, id) {
         const context = caller.context;
         // Where the organization offers no worktrees, a held agent reads the main document: only its writes are refused.

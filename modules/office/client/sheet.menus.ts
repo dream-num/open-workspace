@@ -7,6 +7,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
 import { translateEntry } from "./translation-entry";
 import { buildSheetCellEvidenceTarget } from "./evidence-anchor";
+import { resolvePinnedFileRevision } from "./historical-snapshot";
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   Baseline, Bold, ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter,
@@ -400,6 +401,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
         const account = await readAccountSession().catch(() => undefined);
         const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
         const singleCell = activeRange.getWidth() === 1 && activeRange.getHeight() === 1;
+        const pinnedRevision = await resolvePinnedFileRevision(file.id, String(contentRevision(file)));
         return openDecisionEvidencePicker(
           buildSheetCellEvidenceTarget({
             workspace,
@@ -411,7 +413,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
             column: activeRange.getColumn(),
             ...(singleCell ? { a1: activeRange.getA1Notation() } : {}),
             cellText,
-            revision: String(contentRevision(file)),
+            revision: pinnedRevision,
           }),
         );
       },

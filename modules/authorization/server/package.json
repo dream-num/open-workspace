@@ -9,6 +9,7 @@
     ".": "./index.ts",
     "./audiences": "./audiences.ts",
     "./decision-rights-repository": "./decision-rights-repository.ts",
+    "./goal-policy-repository": "./goal-policy-repository.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./service": "./service.ts",

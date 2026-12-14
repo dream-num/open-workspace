@@ -536,4 +536,10 @@ export default {
   "office.comments.open": "未解决",
   "office.comments.forYou": "与您相关",
   "office.comments.today": "今天 {time}",
+  "office.snapshot.viewingVersion": "历史快照 · 第 {version} 版（只读）",
+  "office.snapshot.viewingRevision": "历史快照 · 修订 #{revision}（只读）",
+  "office.snapshot.currentVersionNote": "当前最新文档已更新至修订 #{current}。",
+  "office.snapshot.viewLatest": "前往最新版",
+  "office.snapshot.openEditHistory": "编辑历史",
+  "office.snapshot.loading": "正在加载历史快照…",
 } satisfies Record<string, string>;

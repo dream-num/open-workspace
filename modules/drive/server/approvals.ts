@@ -19,6 +19,7 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { ApprovalRoleResolver, DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
+import type { DecisionIdentityPort, DecisionSourcePort } from "@open-workspace/server-core/decisions";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Requests } from "@open-workspace/server-core/requests";
 import type { FilesAccess } from "./access.ts";
@@ -87,6 +88,8 @@ export interface DriveApprovalsOptions {
   configuration: ConfigurationService;
   memberships?: Memberships;
   requests?: Requests;
+  decisionSource?: () => DecisionSourcePort | undefined;
+  decisionIdentity?: () => DecisionIdentityPort | undefined;
   now?: () => number;
 }
 
@@ -531,8 +534,17 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       const edit = await onFileEditedInTransaction(store, caller, file, { collabRevision, contentHash });
       return { file, ...edit };
     });
-    if (result && (result.resetRequestsToWithdraw.length || result.resetApprovalIds.length)) {
-      await syncAfterEditReset(caller, result.file, result.resetRequestsToWithdraw, result.resetApprovalIds);
+    if (result) {
+      if (result.resetRequestsToWithdraw.length || result.resetApprovalIds.length) {
+        await syncAfterEditReset(caller, result.file, result.resetRequestsToWithdraw, result.resetApprovalIds);
+      }
+      await options.decisionIdentity?.()?.onResourceChanged(workspace, fileRef(workspace, fileId), {
+        versionNumber: result.version.versionNumber,
+        nativeRevision: collabRevision,
+        actorId: caller.user,
+        eventType: "drive.file.version.created",
+        summary: `File "${result.file.name}" was edited to version ${result.version.versionNumber} (revision ${collabRevision}).`,
+      }).catch(() => undefined);
     }
   }
 
@@ -1108,6 +1120,48 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     });
 
     await issueRequestsForActiveSteps(workspace, context, approval, file.name, steps);
+    // Sync Drive file approval into the Decision Layer & any bound active Decision Goals (ADR 0117).
+    const sourcePort = options.decisionSource?.();
+    const identityPort = options.decisionIdentity?.();
+    if (sourcePort) {
+      try {
+        const latestVer = await repository.fileVersions(workspace, file.id)
+          .then((list) => list.find((v) => v.versionNumber === approval.versionNumber));
+        const collabRevMatch = latestVer?.note?.match(/\bcollab:(\d+)\b/);
+        const pinnedRev = collabRevMatch ? `collab:${collabRevMatch[1]}` : String(approval.contentRevision);
+        const approverUserIds = [...new Set(steps.flatMap((s) => s.resolvedUserIds).filter((uid) => !uid.startsWith("external:")))];
+        const proposed = await sourcePort.propose(context, {
+          sourceKind: "approval",
+          sourceModule: "files",
+          sourceRef: { workspace, type: "drive.approval", id: approval.id },
+          sourcePath: "structured",
+          question: message ? `Approve "${file.name}" (v${approval.versionNumber}): ${message}` : `Approve "${file.name}" (v${approval.versionNumber})`,
+          ownerId: user,
+          deciderIds: approverUserIds,
+          materials: [{
+            kind: "document",
+            title: `${file.name} (v${approval.versionNumber})`,
+            pinned: {
+              resource: fileRef(workspace, file.id),
+              revision: pinnedRev,
+              anchor: {
+                kind: "source",
+                href: `#/file/${encodeURIComponent(file.id)}?viewSnapshot=1&docVersion=${approval.versionNumber}${collabRevMatch ? `&nativeRevision=${collabRevMatch[1]}` : ""}`,
+              },
+            },
+            stale: false,
+          }],
+        });
+        if (identityPort) {
+          const boundGoals = await identityPort.goalsForResource(context, fileRef(workspace, file.id)).catch(() => []);
+          for (const g of boundGoals) {
+            await identityPort.linkDecisionToGoal(context, g.id, proposed.id).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Decision-layer sync is best-effort and never blocks Drive approval creation.
+      }
+    }
     const email = await callerEmailOf(workspace, user);
     const fresh = (await repository.fileApproval(workspace, approval.id)) ?? approval;
     const [view] = await hydrateApprovals(workspace, [fresh], { userId: user, email, canManageFileIds: new Set([file.id]) }, new Map([[file.id, { name: file.name, kind: file.kind }]]));
@@ -1599,6 +1653,16 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     if (outcome.approval.status === "pending" && outcome.fileName) {
       await issueRequestsForActiveSteps(workspace, context, outcome.approval, outcome.fileName, outcome.steps);
     }
+    if (outcome.approval.status === "approved" || outcome.approval.status === "declined") {
+      await options.decisionSource?.()?.syncResolution(context, {
+        sourceKind: "approval",
+        sourceRef: { workspace, type: "drive.approval", id: outcome.approval.id },
+        state: outcome.approval.status === "approved" ? "decided" : "withdrawn",
+        decidedBy: user,
+        decidedByKind: "person",
+        rationale: comment ?? outcome.approval.approvalSummary ?? (outcome.approval.status === "approved" ? "Approved file version" : "Declined file version"),
+      }).catch(() => undefined);
+    }
 
     const canManage = await access.may(caller, outcome.approval.fileId, "edit");
     const fresh = (await repository.fileApproval(workspace, outcome.approval.id)) ?? outcome.approval;
@@ -1771,6 +1835,15 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       resource: fileRef(workspace, fileId),
       ending: unlockReason ?? (previousApprovalId ? `unlocked_after_approval:${previousApprovalId}` : "unlocked"),
     });
+    if (previousApprovalId) {
+      await options.decisionIdentity?.()?.onResourceChanged(workspace, fileRef(workspace, fileId), {
+        actorId: user,
+        eventType: "drive.file.unlocked",
+        summary: unlockReason
+          ? `Approved file "${file.name}" was unlocked: ${unlockReason}`
+          : `Approved file "${file.name}" was unlocked for further edits.`,
+      }).catch(() => undefined);
+    }
     return lockStateOf(workspace, fileId);
   }
 
@@ -2305,6 +2378,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     get: (context, id) => getApproval(context, id),
     decide: (context, input) => decideApproval(context, input),
     cancel: (context, id, reason) => cancelApproval(context, id, reason),
+    versions: (context, fileId) => fileVersionsAndApprovals(context, fileId),
     registerRoleResolver(resolver) { roleResolver = resolver; },
   };
 

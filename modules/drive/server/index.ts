@@ -52,6 +52,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, IMAGE_RESULT, FIRST_DAY_FILES, MINUTES_DOCUMENTS, PARTS_IN_USE, type Caller } from "@open-workspace/server-core/documents";
 import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
+import { DECISION_IDENTITY_PORT, DECISION_SOURCE_PORT } from "@open-workspace/server-core/decisions";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
@@ -218,7 +219,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [{ ...IMAGE_RESULT, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT, PARTS_IN_USE],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [{ ...IMAGE_RESULT, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_IDENTITY_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT, PARTS_IN_USE],
     resourceLinks: [driveResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
@@ -355,7 +356,16 @@ export const files: ServerModule = {
     const handing = handovers();
     services.provide(HANDOVERS, handing);
     const access = filesAccess(repository, authorization, memberships, (file) => mountRefusal(file, sources.nameOf(file.source!.provider)), services.find(SERVICE_ACCOUNTS));
-    const approvals = createDriveApprovals({ repository, access, announce, configuration, memberships, requests: services.find(REQUESTS) });
+    const approvals = createDriveApprovals({
+      repository,
+      access,
+      announce,
+      configuration,
+      memberships,
+      requests: services.find(REQUESTS),
+      decisionSource: () => services.find(DECISION_SOURCE_PORT),
+      decisionIdentity: () => services.find(DECISION_IDENTITY_PORT),
+    });
     // BP57B -> BP55a integration: resolve `{ kind: "role", roleId }` approver targets through `ORGANIZATION_ROLES`
     // with Workday-style department inheritance (`direct` -> nearest ancestor `department_and_below` -> root default).
     approvals.port.registerRoleResolver({

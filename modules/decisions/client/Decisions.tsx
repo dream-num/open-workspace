@@ -2,6 +2,7 @@ import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { useDecisionIdentity } from "@open-workspace/client-core/decision-identity";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
@@ -19,6 +20,7 @@ import {
   ChevronRight,
   CircleCheckBig,
   FileText,
+  Flag,
   History,
   Info,
   Link as LinkIcon,
@@ -30,10 +32,13 @@ import {
   RotateCw,
   ShieldCheck,
   Sparkles,
+  Target,
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { passageAnchorHref } from "@open-workspace/core/anchors";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
   AWAITING_DECISION_STATES,
   DECIDED_STATES,
@@ -71,6 +76,7 @@ import { DecisionReviewPanel } from "./DecisionReviewPanel";
 import { MyPoliciesView } from "./MyPoliciesView";
 import { PolicyPinSection } from "./PolicyPinSection";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
+import { CreateGoalModal, GoalDashboard, GoalsListView } from "./GoalDashboard";
 import { decisionBriefApi, type DecisionRationaleVersionView } from "./brief-api";
 import {
   decisionAnchorHref,
@@ -80,7 +86,7 @@ import {
 } from "./knowledge-navigation";
 import "./decisions.css";
 
-type NavSection = "all" | "list" | "carrying-out" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents" | "policies";
+type NavSection = "all" | "goals" | "list" | "carrying-out" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents" | "policies";
 
 interface ChatDraftPrefill {
   sourceKind: string;
@@ -94,6 +100,7 @@ interface ChatDraftPrefill {
 
 function parseRoute(route: string): {
   decisionId?: string;
+  goalId?: string;
   policyId?: string;
   anchorTarget?: DecisionAnchorTarget;
   section?: NavSection;
@@ -120,6 +127,10 @@ function parseRoute(route: string): {
     };
   }
 
+  if (parts[1] === "goals") {
+    if (parts[2]) return { goalId: decodeURIComponent(parts[2]), section: "goals", openNew: false };
+    return { section: "goals", openNew: false };
+  }
   if (parts[1] === "waiting" || parts[1] === "decided" || parts[1] === "list" || parts[1] === "carrying-out") {
     return { section: parts[1], openNew, prefill };
   }
@@ -166,6 +177,8 @@ function DecisionsPage({ app, route }: AppPageProps) {
   const showInferredTab = governanceEnabled || extractionEnabled;
   const workspaceId = session?.principal?.workspace?.id ?? "default";
   const currentUserId = session?.principal?.user?.id;
+  const decisionIdentity = useDecisionIdentity();
+  const [goalModalOpen, setGoalModalOpen] = useState(false);
 
   const parsed = useMemo(() => parseRoute(route), [route]);
   let section = parsed.section ?? "all";
@@ -391,6 +404,29 @@ function DecisionsPage({ app, route }: AppPageProps) {
               <span>{t("decisions.nav.new")}</span>
             </button>
           )}
+          {decisionIdentity.canInitiateGoal && (
+            <button
+              type="button"
+              className="dc-goal-cta dc-btn-inline"
+              data-testid="decisions-set-goal-nav-btn"
+              onClick={() => setGoalModalOpen(true)}
+            >
+              <Flag size={16} aria-hidden />
+              <span>{t("decisions.goals.setGoalButton")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "goals" ? "dc-active" : undefined}
+            data-testid="decisions-goals-tab"
+            onClick={() => { location.hash = sectionHref("goals"); }}
+          >
+            <Target size={18} filled={!parsed.decisionId && section === "goals"} aria-hidden />
+            <span>{t("decisions.nav.goals")}</span>
+            {decisionIdentity.activeGoals.length > 0 && (
+              <span className="dc-badge-count">{decisionIdentity.activeGoals.length}</span>
+            )}
+          </button>
           <button
             type="button"
             className={!parsed.decisionId && section === "all" ? "dc-active" : undefined}
@@ -473,9 +509,31 @@ function DecisionsPage({ app, route }: AppPageProps) {
       )}
     >
         <main className="dc-panel">
-          {!modelsConfigured && (parsed.decisionId || section !== "all") && modelNotice}
+          {goalModalOpen && (
+            <CreateGoalModal
+              workspaceId={workspaceId}
+              onClose={() => setGoalModalOpen(false)}
+              onCreated={(created) => {
+                setGoalModalOpen(false);
+                void decisionIdentity.refresh();
+                location.hash = `#/decisions/goals/${encodeURIComponent(created.id)}`;
+              }}
+            />
+          )}
+          {!modelsConfigured && (parsed.decisionId || parsed.goalId || section !== "all") && modelNotice}
 
-          {parsed.decisionId ? (
+          {parsed.goalId ? (
+            <GoalDashboard
+              key={parsed.goalId}
+              goalId={parsed.goalId}
+              workspaceId={workspaceId}
+              currentUserId={currentUserId}
+              locale={locale}
+              onBack={() => { location.hash = "#/decisions/goals"; }}
+            />
+          ) : section === "goals" ? (
+            <GoalsListView locale={locale} workspaceId={workspaceId} currentUserId={currentUserId} />
+          ) : parsed.decisionId ? (
             <DecisionDetailView
               key={parsed.decisionId}
               typeNames={typeNames}
@@ -2063,6 +2121,13 @@ function DecisionDetailView({
             ) : (
               decision.materials.map((mat) => {
                 const restricted = mat.title === "Restricted material" && !mat.pinned;
+                const matHref = !restricted
+                  ? (mat.pinned
+                    ? passageAnchorHref(mat.pinned.resource, mat.pinned.anchor, mat.pinned.revision ? { revision: mat.pinned.revision } : undefined)
+                    : (mat.externalRecord?.href ?? (mat.sourceResourceType === FILE_RESOURCE_TYPE && mat.sourceResourceId
+                      ? "#/file/" + encodeURIComponent(mat.sourceResourceId)
+                      : undefined)))
+                  : undefined;
                 return (
                   <div
                     key={mat.id}
@@ -2072,8 +2137,13 @@ function DecisionDetailView({
                     <div className="dc-card-top">
                       <div className="dc-chip-row">
                         {restricted ? <Lock size={16} aria-hidden /> : <LinkIcon size={16} aria-hidden />}
-                        <strong>{restricted ? t("decisions.detail.materialRestricted") : mat.sourceResourceType === FILE_RESOURCE_TYPE && mat.sourceResourceId
-                          ? <a href={"#/file/" + encodeURIComponent(mat.sourceResourceId)}>{mat.title}</a> : mat.title}</strong>
+                        {matHref ? (
+                          <a href={matHref} style={{ fontWeight: 600 }} data-testid={`decision-material-link-${mat.id}`}>
+                            {mat.title}
+                          </a>
+                        ) : (
+                          <strong>{restricted ? t("decisions.detail.materialRestricted") : mat.title}</strong>
+                        )}
                         <span className="dc-pill">{t(`decisions.detail.materialKind.${mat.kind}`)}</span>
                         {mat.stale && <span className="dc-pill dc-state-carrying_out">{t("decisions.detail.materialStale")}</span>}
                       </div>

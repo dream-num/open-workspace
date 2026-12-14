@@ -70,11 +70,18 @@ export const isAgentFace = (value: unknown): value is AgentFace => {
 
 export const agentArtworkPath = "/workspace-api/agent-faces/v1";
 
+/** A same-origin still shared across sizes and accounts with the same appearance. */
+export function agentArtworkSrc(face: AgentFace, state: FaceState): string | undefined {
+  if (!isAgentFace(face)) return;
+  return `${agentArtworkPath}/${face.shape}/${face.color.slice(1).toLowerCase()}/${face.eyes.slice(1).toLowerCase()}/${state}.png`;
+}
+
 /** An image service can fetch this still without receiving anyone's name, account, organization or access token. */
 export function agentArtworkUrl(origin: string | undefined, face: AgentFace, state: FaceState): string | undefined {
   const base = origin && URL.parse(origin);
-  if (!base || base.protocol !== "https:" || base.username || base.password || !isAgentFace(face)) return;
-  return new URL(`${agentArtworkPath}/${face.shape}/${face.color.slice(1).toLowerCase()}/${face.eyes.slice(1).toLowerCase()}/${state}.png`, base.origin).href;
+  if (!base || base.protocol !== "https:" || base.username || base.password) return;
+  const src = agentArtworkSrc(face, state);
+  if (src) return new URL(src, base.origin).href;
 }
 
 /** The personas the workspace ships: each a tone of writing, told to the model, which grants nothing (COP-06). */

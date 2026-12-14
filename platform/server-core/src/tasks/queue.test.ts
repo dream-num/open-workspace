@@ -27,6 +27,31 @@ function setup(change: Partial<QueueDefinition> = {}, contextOf?: (task: { actor
 }
 const kind = (run: TaskKind["run"], change: Partial<TaskKind> = {}): TaskKind => ({ kind: "test.thing.do", queue: "work", description: "Does a thing.", run, ...change });
 
+test("database pressure reduces only shared queue leases and recovers on the next pass", async () => {
+  const pool = { max: 8, open: 8, idle: 0, waiting: 1 };
+  const tasks = createTasks({ repository: memoryTasks(), databasePool: () => pool });
+  const ran: string[] = [];
+  tasks.defineQueue(queue({ concurrency: 4, sharesDatabase: true }));
+  tasks.defineQueue(queue({ name: "other" }));
+  tasks.define(kind(async () => { ran.push("shared"); }));
+  tasks.define(kind(async () => { ran.push("other"); }, { kind: "test.other.do", queue: "other" }));
+  for (let i = 0; i < 6; i++) await tasks.enqueue("test.thing.do", {}, ada);
+  for (let i = 0; i < 2; i++) await tasks.enqueue("test.other.do", {}, ada);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(ran.filter(name => name === "shared").length, 1);
+  assert.equal(ran.filter(name => name === "other").length, 2);
+  pool.waiting = 0;
+  pool.idle = 4;
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(ran.length, 5);
+  pool.idle = 8;
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(ran.length, 8);
+});
+
 test("a burst fills the free slots, then yields to interactive work before taking another batch", async () => {
   const { tasks, ended } = setup({ concurrency: 2 });
   tasks.define(kind(async () => {}));

@@ -5,7 +5,7 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import {
@@ -44,6 +44,7 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
   app: AppManifest; barNavigation?: ReactNode; footer?: ReactNode; me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; calendarHref: string; onOpenItem: (id?: string) => void;
 }) {
   const t = useT();
+  const headerAction = useSidebarHeaderAction();
   const [lists, setLists] = useState<TodoList[]>([]);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [view, setView] = useState<TodoView>("all");
@@ -206,7 +207,6 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
   const filtered = [...shownTop, ...todos.filter((todo) => todo.parent && view !== "pending" && matches(todo) && !shownTop.some((parent) => parent.id === todo.parent))];
   const multiColumn = view === "all" && shownLists.length > 1;
 
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const sidebar = (
     <aside className="cal-side cal-tasks-side" aria-label={t("calendar.tasks.sidePanel")}>
       <a href={calendarHref} className="cal-back-link">
@@ -249,7 +249,7 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
             <span className="cal-count">{counts(list.id)}</span>
           </li>)}</ul>
           {newList === undefined
-            ? <button type="button" className="cal-text-button cal-new-list" onClick={() => setNewList("")}><Plus size={18}/>{t("calendar.tasks.createList")}</button>
+            ? <button type="button" className="cal-text-button cal-new-list" onClick={() => setNewList("")}>{t("calendar.tasks.createList")}</button>
             : <input className="cal-new-list-field" aria-label={t("calendar.tasks.listName")} placeholder={t("calendar.tasks.listName")} autoFocus value={newList}
               onChange={(change) => setNewList(change.target.value)} onBlur={() => setNewList(undefined)}
               onKeyDown={(key) => {
@@ -636,7 +636,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
 
     {list && writable && (
       <button type="button" className={`cal-add-task ${adding ? "active" : ""}`} onClick={() => { setAdding(true); window.setTimeout(() => addTitleRef.current?.focus(), 0); }}>
-        <Plus size={20}/>{t("calendar.tasks.addTask")}
+        {t("calendar.tasks.addTask")}
       </button>
     )}
 

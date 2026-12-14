@@ -8,7 +8,7 @@ import { BookingManagement } from "./BookingManagement";
 import { useSession } from "@open-workspace/client-core/account";
 import { Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -125,6 +125,7 @@ export default function Calendar(props: AppPageProps) {
 
 function CalendarGrid({ app, route }: AppPageProps) {
   const t = useT();
+  const headerAction = useSidebarHeaderAction();
   const locale = useLocale();
   const who = useSession();
   const me = who?.principal?.user.id ?? "";
@@ -641,7 +642,6 @@ function CalendarGrid({ app, route }: AppPageProps) {
 
   const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;
 
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const createMenuItems = (
     <>
       <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date } }); }}>{t("calendar.createEvent")}</button>
@@ -897,7 +897,7 @@ function TimeGrid({ days, today, occurrences, highlightedOccurrenceId, todos, lo
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 7 * HOUR; }, []);
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 7 * HOUR - HOUR / 2; }, []);
 
   // Drag-to-select multi-time state
   const [timeDrag, setTimeDrag] = useState<{ day: PlainDate; anchorMin: number; currentMin: number; moved: boolean }>();

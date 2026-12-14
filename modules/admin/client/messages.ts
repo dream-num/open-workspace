@@ -776,7 +776,7 @@ export default {
   "admin.cluster.token.revoked": "Revoked",
   "admin.cluster.revoke": "Revoke",
   "admin.cluster.revokeNamed": "Revoke the token for {roles}",
-  "admin.cluster.needsShared": "Needs PostgreSQL and an object store shared by every machine",
+  "admin.cluster.needsShared": "Requires shared PostgreSQL, object storage and Redis",
   "admin.cluster.madeNotice": "Run this on the new machine. The token is shown only now: copy it before you close this dialog.",
   "admin.cluster.joinCommand": "Command to join",
   "admin.cluster.copy": "Copy",

@@ -5,7 +5,7 @@ import { SERVER } from "./support/workspace";
 
 /*
  * Account › Cluster in Admin (N2; docs/design/cluster.md, sections 8 and 9). The person of a workspace of one's own
- * administers the deployment. Its database and object store determine whether a machine that holds them can join.
+ * administers the deployment. Its database, object store and bus determine whether a machine that holds them can join.
  * A token can be made for an optional service with either storage configuration.
  * Machines joining, being refused and removed are apps/api/src/cluster.test.ts's, on both databases.
  */
@@ -27,8 +27,8 @@ test.afterEach(clean);
 
 test("an administrator sees the cluster, makes a token for a media machine that is shown once, and revokes it", async ({ page, request }) => {
   const cluster = await call<ClusterView>(request, "workspace.cluster.get");
-  const shared = cluster.stores.database === "postgres" && cluster.stores.objects === "s3";
-  expect(cluster.stores.shared).toBe(shared);
+  const shared = cluster.stores.shared;
+  if (shared) expect([cluster.stores.database, cluster.stores.objects]).toEqual(["postgres", "s3"]);
   await page.goto("/#/admin");
   await openAdminPage(page, "Account", "Cluster");
   await expect(page.getByRole("heading", { name: "Cluster", exact: true, level: 1 })).toBeVisible();
@@ -47,7 +47,7 @@ test("an administrator sees the cluster, makes a token for a media machine that 
   const dialog = page.getByRole("dialog", { name: "Make a join token" });
   const storeRoles = ["api", "collab", "worker", "search", "live"];
   for (const role of storeRoles) await expect(dialog.getByRole("checkbox", { name: role, exact: true })).toBeEnabled({ enabled: shared });
-  await expect(dialog.getByText("Needs PostgreSQL and an object store shared by every machine")).toHaveCount(shared ? 0 : storeRoles.length);
+  await expect(dialog.getByText("Requires shared PostgreSQL, object storage and Redis")).toHaveCount(shared ? 0 : storeRoles.length);
   await expect(dialog.getByRole("button", { name: "Make token" })).toBeDisabled();
   await dialog.getByRole("checkbox", { name: "media", exact: true }).check();
   await dialog.getByRole("textbox", { name: "Note" }).fill("The media machine");

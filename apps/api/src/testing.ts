@@ -23,6 +23,15 @@ const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export type Headers = Record<string, string>;
 export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
 
+/** Supply a real Redis endpoint for an isolated qualification run, or use the RESP fixture. */
+export async function clusterBus(context: TestContext) {
+  if (process.env.WORKSPACE_TEST_REDIS_URL) return process.env.WORKSPACE_TEST_REDIS_URL;
+  const { startRespServer } = await import(new URL("../../../tests/support/resp-server.mjs", import.meta.url).href);
+  const bus = await startRespServer();
+  context.after(() => bus.close());
+  return bus.url as string;
+}
+
 /** Call at file scope when tests open several servers that must close before their data is removed. */
 export function suiteDirectories(prefix: string) {
   const root = mkdtempSync(join(tmpdir(), prefix));

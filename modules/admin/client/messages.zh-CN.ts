@@ -804,7 +804,7 @@ export default {
   "admin.cluster.token.revoked": "已吊销",
   "admin.cluster.revoke": "吊销",
   "admin.cluster.revokeNamed": "吊销用于 {roles} 的令牌",
-  "admin.cluster.needsShared": "需要所有机器共享的 PostgreSQL 和对象存储",
+  "admin.cluster.needsShared": "需要共享的 PostgreSQL、对象存储和 Redis",
   "admin.cluster.madeNotice": "请在新机器上运行此命令。令牌只在此时显示：关闭此对话框前请复制。",
   "admin.cluster.joinCommand": "加入命令",
   "admin.cluster.copy": "复制",

@@ -135,7 +135,8 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
       await assertNoOverflowOrRawKeys(page, "Drive 1440x900");
 
-      await page.getByLabel("Apps").click();
+      const launcher = page.getByRole("button", { name: "Apps", exact: true });
+      await launcher.click();
       await expect(page.locator(".apps-card")).toBeVisible();
       await expect(page.locator(".apps-card .apps-group").first()).toBeVisible();
       // Drive uses the same unified soft-tile ProductIcon style as the other apps (both in launcher and top-left header).
@@ -197,7 +198,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       // Tasks is in the Apps menu by default (not top-right) and can be pinned to the top bar as a 40x40 target
       await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
-      await page.getByLabel("Apps").click();
+      await launcher.click();
       await page.locator('button[data-panel-pin="calendar"]').click();
       await page.keyboard.press("Escape");
       const tasksToggle = page.locator('button[data-panel="calendar"]');
@@ -208,7 +209,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.getByTestId("tasks-side-panel")).toBeVisible({ timeout: 10_000 });
       await tasksToggle.click();
       await expect(page.locator(".side-panel")).toHaveCount(0);
-      await page.getByLabel("Apps").click();
+      await launcher.click();
       await page.locator('button[data-panel-pin="calendar"]').click();
       await page.keyboard.press("Escape");
 

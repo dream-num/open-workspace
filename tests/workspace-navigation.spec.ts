@@ -45,6 +45,7 @@ for (const pack of ["google", "slack"]) {
       expect(await search.boundingBox()).toEqual(before);
       expect(await progress.boundingBox()).toEqual({ x: 0, y: 0, width: 1440, height: 2 });
       await expect(progress).toHaveCSS("pointer-events", "none");
+      await expect(progress).toHaveCSS("transition-delay", "0.25s, 0.25s");
       await page.emulateMedia({ reducedMotion: "reduce" });
       for (const palette of pack === "slack" ? ["blue", "slate", "emerald", "plum"] : ["default"]) {
         for (const theme of ["light", "dark"]) {
@@ -74,17 +75,24 @@ for (const pack of ["google", "slack"]) {
 }
 
 test("back supersedes an unfinished route even when its script arrives later", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const load = Promise.withResolvers<void>();
   await page.route("**/Calendar-*.js", async route => {
     await load.promise;
     await route.continue();
   });
   await page.goto("/#/files");
-  const drive = page.getByRole("searchbox", { name: "Search in Drive" });
+  const drive = page.getByText("Team handbook", { exact: true }).first();
   const progress = page.getByRole("progressbar", { name: "Loading page…" });
   await expect(drive).toBeVisible();
-  await page.evaluate(() => { location.hash = "/calendar"; });
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl";
+    location.hash = "/calendar";
+  });
   await expect(progress).toBeVisible();
+  await expect(drive).toBeVisible();
+  await expect(progress).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
+  expect(await progress.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 2 });
   await page.goBack();
   await expect(progress).toBeHidden();
   const response = page.waitForResponse("**/Calendar-*.js");
@@ -92,4 +100,16 @@ test("back supersedes an unfinished route even when its script arrives later", a
   await response;
   await expect(drive).toBeVisible();
   await expect(page).toHaveURL(/#\/files$/);
+});
+
+test("a failed page offers reload and still allows back navigation", async ({ page }) => {
+  await page.route("**/Calendar-*.js", route => route.abort());
+  await page.goto("/#/files");
+  const drive = page.getByRole("searchbox", { name: "Search in Drive" });
+  await expect(drive).toBeVisible();
+  await page.evaluate(() => { location.hash = "/calendar"; });
+  await expect(page.getByRole("alert").getByRole("button", { name: "Reload now" })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "Loading page…" })).toBeHidden();
+  await page.goBack();
+  await expect(drive).toBeVisible();
 });

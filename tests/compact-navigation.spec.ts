@@ -27,6 +27,8 @@ test("phone notification filters and the last launcher row have separate hit are
   }
 
   await page.goto("/#/");
+  // The previous page keeps its own Apps button until Drive has loaded.
+  await expect(page.getByRole("heading", { name: "欢迎使用云端硬盘" })).toBeVisible();
   await page.getByRole("button", { name: "应用", exact: true }).click();
   await expect(page.getByRole("link", { name: "群组", exact: true })).toBeVisible();
   // The floating New button used to cover the caption below the icon.

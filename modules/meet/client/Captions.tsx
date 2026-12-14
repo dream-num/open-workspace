@@ -317,7 +317,10 @@ export function CaptionTranslationControl({ captions, open, onOpenChange }: {
 
   // The hover preview uses the existing snapshot. Refresh only on explicit open.
   useEffect(() => {
-    if (open) void captions.refreshTranslation();
+    if (!open) return;
+    // The caption band's language chip is outside this group. Enter its tab order without stealing hover focus.
+    if (!wrap.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true });
+    void captions.refreshTranslation();
   }, [open, captions.refreshTranslation]);
 
   const state = captions.translation;
@@ -338,7 +341,6 @@ export function CaptionTranslationControl({ captions, open, onOpenChange }: {
 
   const active = captions.on || captions.interpretation;
   const buttonLabel = t("meet.translation.button");
-
   const toggleLabel = t(captions.on ? "meet.captions.turnOff" : "meet.captions.turnOn");
   const why = captions.on ? undefined : captions.why;
   return <div className="mc-translation-wrap" ref={wrap}

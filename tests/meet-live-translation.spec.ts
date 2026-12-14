@@ -287,6 +287,16 @@ test("each listener chooses a caption language and optional spoken interpretatio
     await expect(hostBand.getByTestId("caption-language-chip")).toHaveCount(0);
     await expect(hostBand.getByTestId("machine-interpretation-badge")).toHaveCount(0);
 
+    // The language chip opens the same panel. Tab reaches its controls before leaving the group.
+    const chip = memberBand.getByTestId("caption-language-chip");
+    await chip.press("Enter");
+    await expect(member.getByTestId("caption-translation-button")).toBeFocused();
+    await member.keyboard.press("Tab");
+    await expect(popover.getByRole("button", { name: "Close" })).toBeFocused();
+    await member.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+    await expect(member.getByTestId("caption-translation-button")).toBeFocused();
+
     // Hard invariant (AGH-197): the kept live transcript stores ONLY the original English words.
     const found = await call<{ transcript?: string }>(host, server.origin, "transcription.transcript.find", { call: syntheticJoin.call.id });
     expect(found.transcript).toBeTruthy();

@@ -46,7 +46,7 @@ import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 import { MeetingAgent } from "./MeetingAgent";
-import { CaptionBand, CaptionsButton, CaptionTranslationControl, useCallCaptions } from "./Captions";
+import { CaptionBand, CaptionTranslationControl, useCallCaptions } from "./Captions";
 import { LIVE_TRANSLATION_BOUNDS } from "@open-workspace/core/call-translation";
 import { ActivitiesPanel, BreakoutBanner, ReactionsButton, ReactionsOverlay, useCallBreakout, useCallReactions } from "./Interaction";
 import { PresentationStage, PresentFileDialog, usePresentedFile } from "./Presentation";
@@ -82,7 +82,7 @@ function HangUp({ mayEnd, leave }: { mayEnd: boolean; leave(everyone?: boolean):
   const label = t("meet.control.leave");
   return <>
     <button type="button" className="mc-leave" aria-label={label} aria-haspopup={mayEnd ? "dialog" : undefined}
-      disabled={busy} onClick={() => mayEnd ? setChoosing(true) : void finish(false)}><PhoneOff size={22}/></button>
+      disabled={busy} onClick={() => mayEnd ? setChoosing(true) : void finish(false)}><PhoneOff size={24}/></button>
     {choosing && mayEnd && <Modal className="mc-hangup" labelledBy={title} onClose={close}>
       <header>
         <h2 id={title}>{t("meet.hangup.title")}</h2>
@@ -428,7 +428,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const hint = name === "sources" || name === "activities" ? t(`meet.hint.${name}`) : label;
     return <button type="button" data-tooltip={hint} aria-label={label} aria-description={name === "people" ? count : undefined} aria-pressed={panel === name}
       onClick={() => setPanel(panel === name ? undefined : name)}>
-      <Icon size={22}/>
+      <Icon size={name === "info" || name === "people" ? 20 : 24} filled={panel === name}/>
       {name === "people" && <span>{count}</span>}
     </button>;
   }
@@ -483,7 +483,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const why = whyNot(source === "microphone" ? "media.publishAudio" : "media.publishVideo");
     const label = t(source === "microphone" ? (on ? "meet.control.micOff" : "meet.control.micOn") : (on ? "meet.control.cameraOff" : "meet.control.cameraOn"));
     return <button type="button" className={`mc-button ${on ? "" : "off"}`} aria-label={label} aria-pressed={!on} disabled={!!why || own.busy.includes(source)} title={why ?? label} onClick={() => void local.toggle(source)}>
-      {source === "microphone" ? (on ? <Mic size={22}/> : <MicOff size={22} filled/>) : (on ? <Video size={22}/> : <VideoOff size={22} filled/>)}
+      {source === "microphone" ? (on ? <Mic size={24}/> : <MicOff size={24} filled/>) : (on ? <Video size={24}/> : <VideoOff size={24} filled/>)}
     </button>;
   };
   const sharing = own.screen === "on";
@@ -547,6 +547,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>
       {panelButton("info")}
       {panelButton("people")}
+      {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
     </div>
     <div className="mc-stage-pills">
       <RecordingPill status={recording.status}/>
@@ -717,23 +718,21 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       </div>
       <div className="mc-controls">
         {control("microphone")}
-        {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
         {control("camera")}
         {phone && own.camera === "on" && <button type="button" className="mc-round" aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}
-          disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={22}/></button>}
+          disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={24}/></button>}
         {!phone && <button type="button" className={`mc-button ${sharing ? "on" : ""}`} aria-label={presentLabel} aria-pressed={sharing} disabled={!!whyNoScreen || own.busy.includes("screen")}
-          title={whyNoScreen ?? presentLabel} onClick={() => void local.share()}><ScreenShare size={22}/></button>}
+          title={whyNoScreen ?? presentLabel} onClick={() => void local.share()}><ScreenShare size={24}/></button>}
         <button type="button" className={`mc-button ${isPresentingFile ? "on" : ""}`} aria-label={presentFileLabel} aria-pressed={isPresentingFile} disabled={!!whyNoFilePresent}
           title={whyNoFilePresent ?? presentFileLabel} data-testid="present-file-button" onClick={() => {
             if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
             else setPresentDialog(true);
-          }}><PresentationIcon size={22} filled={isPresentingFile}/></button>
+          }}><PresentationIcon size={24} filled={isPresentingFile}/></button>
         <ReactionsButton reactions={reactions}/>
-        <CaptionsButton captions={captions}/>
         <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
-          onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22} filled={Boolean(self?.hand)}/></button>
-        <Popover className="mc-more" label={t("meet.float.more")} icon={<EllipsisVertical size={22}/>} align="center">
+          onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={24} filled={Boolean(self?.hand)}/></button>
+        <Popover className="mc-more" label={t("meet.float.more")} icon={<EllipsisVertical size={24}/>} align="center">
           <button type="button" disabled={!canFloat() || Boolean(floating)} title={canFloat() ? undefined : t("meet.float.unsupported")} onClick={() => void openFloat()}>
             <PictureInPicture size={20}/>{t("meet.float.open")}
           </button>

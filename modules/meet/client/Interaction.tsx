@@ -153,7 +153,7 @@ export function ReactionsButton({ reactions }: { reactions: CallReactionsState }
       data-testid="reactions-button"
       onClick={() => reactions.setPickerOpen(!reactions.pickerOpen)}
     >
-      <Smile size={22}/>
+      <Smile size={24} filled={reactions.pickerOpen}/>
     </button>
     {reactions.pickerOpen && reactions.enabled && <div className="mc-reaction-strip" role="toolbar" aria-label={t("meet.interaction.sendReaction")} data-testid="reactions-strip">
       {REACTION_EMOJIS.map((emoji) => <button

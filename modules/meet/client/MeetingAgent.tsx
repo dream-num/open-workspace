@@ -3,7 +3,8 @@ import { appById, type AppIdentity, type AppMarkProps } from "@open-workspace/cl
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
-import { Search } from "@open-workspace/client-core/ui/icons";
+import { Popover } from "@open-workspace/client-core/ui/Popover";
+import { ChevronDown, Mic, MicOff, Search } from "@open-workspace/client-core/ui/icons";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { listen } from "@open-workspace/client-core/voice";
@@ -26,6 +27,7 @@ export function MeetingAgent(props: Microphone) {
 function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
   const t = useT(), session = useSession();
   const workspace = session?.principal?.workspace?.id;
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("off");
   const name = identity?.name;
@@ -97,17 +99,31 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
   if (name && waiting) status = t("meet.agent.awaiting", { name });
   else if (phase === "transcribing") status = t("workspace.voice.transcribing");
   else if (name && phase === "listening") status = t("meet.agent.listening", { name });
-  const hint = track ? action : t("meet.agent.micNeeded");
-  return <div className="mc-agent">
-    <button type="button" className={`mc-button${enabled ? " on" : ""}`} aria-label={action} aria-pressed={enabled}
-      aria-description={t("meet.agent.disclosure")}
-      title={hint} disabled={!track || !identity?.active} onClick={() => enabled ? stop() : void start()}><Mark size={22} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/></button>
-    {name && identity?.active && workspace && <><button type="button" className="mc-button" aria-label={t("workspace.search.meetingAction", { name })} title={t("workspace.search.meetingAction", { name })}
-      onClick={() => setSearchOpen(true)}><Search size={20}/></button>
-      {searchOpen && <WorkspaceSearch key={workspace + call + identity.id} scope={{ place: { workspace, type: "rtc.call", id: call }, label: t("workspace.search.meeting") }}
-        newTab close={() => setSearchOpen(false)}/>}</>}
-    {(enabled || problem || submitted) && <div className="mc-agent-status">
-      {enabled && <span role="status">{status}</span>}
+  const label = name ? t("meet.agent.tools", { name }) : t("meet.agent.unavailable");
+  const hint = !identity?.active ? t("meet.agent.unavailable") : track ? undefined : t("meet.agent.micNeeded");
+  const disclosure = t("meet.agent.disclosure");
+  const face = <Mark size={22} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/>;
+  return <div className="mc-private">
+    <Popover open={toolsOpen} onOpenChange={setToolsOpen} triggerLabel={label} triggerClassName={enabled ? "mc-listening" : ""}
+      trigger={<>{face}<span>{name}</span><ChevronDown size={18}/></>} className="mc-private-tools">
+      {name && identity?.active && workspace && <button type="button" onClick={() => { setToolsOpen(false); setSearchOpen(true); }}>
+        <Search size={20}/>{t("workspace.search.meetingAction", { name })}
+      </button>}
+      <button type="button" aria-pressed={enabled} disabled={!!hint} aria-description={disclosure} onClick={() => {
+        setToolsOpen(false);
+        if (enabled) stop();
+        else void start();
+      }}>
+        {enabled ? <MicOff size={20}/> : <Mic size={20}/>}{action}
+      </button>
+      <p>{hint ?? disclosure}</p>
+    </Popover>
+    {searchOpen && workspace && identity?.active && <WorkspaceSearch key={workspace + call + identity.id}
+      scope={{ place: { workspace, type: "rtc.call", id: call }, label: t("workspace.search.meeting") }}
+      newTab close={() => setSearchOpen(false)}/>}
+    {(enabled || problem || submitted) && <div className="mc-agent-status" hidden={toolsOpen || searchOpen}>
+      {enabled && <><span role="status">{status}</span>
+        <button type="button" className="mc-agent-disclosure" aria-label={action} onClick={stop}>{t("meet.agent.stopNow")}</button></>}
       {problem && <span role="alert">{problem}</span>}
       {submitted && <MeetingAgentReply key={submitted.id} task={submitted} forget={forget}/>}
     </div>}

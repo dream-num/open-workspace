@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { AiReportProblemMenu } from "@open-workspace/client-core/AiReportProblemItem";
 import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -33,12 +33,17 @@ const TRANSLATION_SET = capability("meet.translation.set");
 const TRANSLATION_CAPTIONS = capability("meet.translation.captions");
 
 /** Whether the person may turn captions on now, and why not, as the capability's own availability says. */
-async function captionsAvailability(): Promise<string | undefined> {
+async function captionsAvailability() {
   const response = await fetch(routes.capabilities, { cache: "no-store" });
   if (!response.ok) return undefined;
   const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === CAPTIONS_SET);
-  if (!entry) return "";
-  return entry.availability.state === "ready" ? undefined : entry.availability.reason ?? "";
+  // The catalog's free-form diagnostic can be in a different language from this call.
+  switch (entry?.availability.state) {
+    case "ready": return undefined;
+    case "not_enabled": return "meet.captions.off";
+    case "not_configured": return "meet.captions.setup";
+    default: return "meet.captions.unavailable";
+  }
 }
 
 const languageLabel = (tag?: string) => {
@@ -156,7 +161,7 @@ export function useCallCaptions(call: string | undefined, onProblem?: (message: 
       return;
     }
     let active = true;
-    void captionsAvailability().then((reason) => { if (active) setWhy(reason === undefined ? undefined : reason || tRef.current("meet.captions.unavailable")); }, () => undefined);
+    void captionsAvailability().then((reason) => { if (active) setWhy(reason === undefined ? undefined : tRef.current(reason)); }, () => undefined);
     void refreshTranslation();
     return () => { active = false; };
   }, [call, refreshTranslation, stopAudio]);
@@ -271,78 +276,104 @@ export function useCallCaptions(call: string | undefined, onProblem?: (message: 
   };
 }
 
-/** The button in the call's controls: 56×48, on as `#a8c7fa` with `#062e6f` (docs/ui/meet.md, Control bar). */
-export function CaptionsButton({ captions, disabled }: { captions: CallCaptions; disabled?: string }) {
-  const t = useT();
-  const label = t(captions.on ? "meet.captions.turnOff" : "meet.captions.turnOn");
-  const why = disabled ?? (captions.on ? undefined : captions.why);
-  return <button type="button" className={`mc-button ${captions.on ? "on" : ""}`} aria-label={label} aria-pressed={captions.on}
-    disabled={!!why || captions.busy} title={why || label} onClick={() => void captions.toggle()}>
-    <ClosedCaption size={22} filled={captions.on}/>
-  </button>;
-}
-
-/**
- * Caption translation and private spoken interpretation popover control in `.mc-controls` (MA11; AGH-195 to AGH-197):
- * lets each participant independently select their translated caption language and toggle spoken interpretation,
- * showing the exact reason when no translator or speech model is configured (HAT-70).
- */
-export function CaptionTranslationControl({ captions, open: controlledOpen, onOpenChange }: {
+/** Preview the language controls on hover. Click, keyboard and touch keep them open for editing. */
+export function CaptionTranslationControl({ captions, open, onOpenChange }: {
   captions: CallCaptions;
-  open?: boolean;
-  onOpenChange?(open: boolean): void;
+  open: boolean;
+  onOpenChange(open: boolean): void;
 }) {
   const t = useT();
-  const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
-  const setOpen = onOpenChange ?? setInternalOpen;
+  const id = useId();
+  const [preview, setPreview] = useState(false);
+  const timer = useRef<number>(undefined);
   const wrap = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const visible = open || preview;
+  const close = useCallback((restoreFocus: boolean) => {
+    window.clearTimeout(timer.current);
+    setPreview(false);
+    onOpenChange(false);
+    if (restoreFocus) trigger.current?.focus();
+  }, [onOpenChange]);
 
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   useEffect(() => {
-    if (!open) return;
-    void captions.refreshTranslation();
-    const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !wrap.current?.contains(event.target as Node)) setOpen(false);
+    if (!visible) return;
+    const outside = (event: Event) => {
+      if (!wrap.current?.contains(event.target as Node)) close(false);
     };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", close);
-    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close(Boolean(wrap.current?.contains(document.activeElement)));
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [visible, close]);
+
+  // The hover preview uses the existing snapshot. Refresh only on explicit open.
+  useEffect(() => {
+    if (open) void captions.refreshTranslation();
+  }, [open, captions.refreshTranslation]);
 
   const state = captions.translation;
   const translatorReady = state?.translation.state === "ready";
-  const translatorReason = state && !translatorReady ? (state.translation.reason || t("meet.translation.unavailable")) : undefined;
   const speechReady = state?.spokenInterpretation.state === "ready";
-  const speechReason = state && !speechReady
-    ? (state.spokenInterpretation.reason || t("meet.translation.interpretationUnavailable"))
-    : !captions.language
-      ? t("meet.translation.chooseLanguageFirst")
-      : undefined;
+  let translatorReason: string | undefined;
+  if (state && !translatorReady) {
+    if (state.translation.state === "not_enabled") translatorReason = t("meet.translation.off");
+    else if (state.translation.state === "not_configured") translatorReason = t("meet.translation.unavailable");
+    else translatorReason = t("meet.translation.unavailableNow");
+  }
+  let speechReason: string | undefined;
+  if (translatorReason) speechReason = t("meet.translation.required");
+  else if (state && !speechReady) {
+    speechReason = t(state.spokenInterpretation.state === "not_enabled"
+      ? "meet.translation.speechOff" : "meet.translation.interpretationUnavailable");
+  } else if (!captions.language) speechReason = t("meet.translation.chooseLanguageFirst");
 
-  const active = Boolean(captions.language || captions.interpretation);
+  const active = captions.on || captions.interpretation;
   const buttonLabel = t("meet.translation.button");
 
-  return <div className="mc-translation-wrap" ref={wrap}>
-    <button
-      type="button"
-      className={`mc-button ${active ? "on" : ""}`}
-      aria-label={buttonLabel}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      title={buttonLabel}
-      data-testid="caption-translation-button"
-      onClick={() => setOpen(!open)}
-    >
-      <Globe size={22}/>
+  const toggleLabel = t(captions.on ? "meet.captions.turnOff" : "meet.captions.turnOn");
+  const why = captions.on ? undefined : captions.why;
+  return <div className="mc-translation-wrap" ref={wrap}
+    onPointerEnter={event => {
+      if (event.pointerType !== "mouse" || open) return;
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setPreview(true), 200);
+    }}
+    onPointerLeave={() => {
+      window.clearTimeout(timer.current);
+      if (!open) setPreview(false);
+    }}>
+    <button type="button" ref={trigger} className={`mc-button ${active ? "on" : ""}`}
+      aria-label={buttonLabel} aria-haspopup="dialog" aria-expanded={visible} aria-controls={visible ? id : undefined}
+      data-testid="caption-translation-button" data-ow-custom-tooltip=""
+      onClick={() => {
+        window.clearTimeout(timer.current);
+        setPreview(false);
+        onOpenChange(!open);
+      }}>
+      <ClosedCaption size={24} filled={active}/>
     </button>
-    {open && <div className="mc-translation-popover" role="dialog" aria-label={t("meet.translation.title")} data-testid="caption-translation-popover">
+    {visible && <div className="mc-translation-popover" id={id} role="dialog" aria-label={t("meet.translation.title")}
+      data-testid="caption-translation-popover" onPointerDown={() => onOpenChange(true)}>
       <div className="mc-translation-head">
         <h3>{t("meet.translation.title")}</h3>
-        <button type="button" className="mc-translation-close" aria-label={t("meet.close")} onClick={() => setOpen(false)}>
-          <X size={18}/>
+        <button type="button" className="mc-translation-close" aria-label={t("meet.close")} onClick={() => close(true)}>
+          <X size={20}/>
         </button>
       </div>
+      <button type="button" className="mc-caption-toggle" aria-pressed={captions.on} disabled={!!why || captions.busy}
+        aria-description={why} onClick={() => { void captions.toggle(); close(true); }}>
+        <ClosedCaption size={20} filled={captions.on}/>{toggleLabel}
+      </button>
+      {why && <p className="mc-translation-hint">{why}</p>}
       <div className="mc-translation-field">
         <label htmlFor="mc-translation-select">{t("meet.translation.targetLanguage")}</label>
         <select

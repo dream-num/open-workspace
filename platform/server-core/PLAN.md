@@ -48,6 +48,8 @@ Already there: the manifest's `events`, checked at start by `manifest.ts` and li
 1. The outbox written in the handler's transaction; the envelope built from the definition and the `ExecutionContext`
 2. Delivery in the worker with retries, backoff, a failed state and replay
 3. Correlation and causation ids; suppression of loops
+4. Verify that concurrent dispatchers claim a committed page once, roll back at quota and preserve every event fact. Group only reads of the same current state in one workspace. Keep SQLite and subscribers with multiple effects on normal delivery.
+5. Bound the number of pages per worker turn and share the foreground database reserve across the event and index queues. Exercise both a slow outbox and saturated pools. Compare the [enterprise workday](../../tests/perf/enterprise-workday.md) with and without search, including missed starts and backlog.
 
 Proves: AT-21, AT-34.
 

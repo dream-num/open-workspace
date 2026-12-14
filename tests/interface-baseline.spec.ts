@@ -224,7 +224,8 @@ test.describe("U5: Google interface pack baseline", () => {
 
     // 9. Notifications desktop (1440x900)
     await page.goto("/#/notifications");
-    await expect(page.locator(".ph-bar")).toBeVisible();
+    // Contacts keeps its header visible until Notifications finishes loading.
+    await expect(page.getByRole("navigation", { name: "Notifications", exact: true })).toBeVisible();
     await stabilize(page);
     measured["notifications-desktop"] = await probeElements(page, {
       bar: ".ph-bar",

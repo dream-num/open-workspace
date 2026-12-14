@@ -877,7 +877,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover-positioner { z-index: 90; }
 .popover-items { box-sizing: border-box; min-width: 184px; padding: 6px 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-menu); text-align: start; }
 :root[data-theme="dark"] .popover-items { background: var(--ow-color-surface-container-high); border-color: var(--ow-color-outline-variant); }
-.popover-items button, .popover-items a { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: start; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover-items button, .popover-items a { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: start; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .popover-items button:hover:not(:disabled), .popover-items a:hover { background: var(--ow-color-state-hover); }
 .popover-items button:focus-visible, .popover-items a:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
 .popover-items button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
@@ -1184,6 +1184,6 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .ow-tooltip { position: fixed; z-index: 1100; pointer-events: none; max-width: 280px; padding: 4px 8px; border-radius: var(--ow-radius-sm); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-control); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form, .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile, .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .popover > .popover-trigger, .popover-items button, .popover-items a { transition: none; }
+  .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form, .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile, .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .popover > .popover-trigger { transition: none; }
 }
 }

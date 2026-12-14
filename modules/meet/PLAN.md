@@ -15,7 +15,7 @@ Needs: R1 (the contracts and the actions of `modules/rtc`), W4, W5; with R3 for 
 3. Hosts and co-hosts, and their controls through `rtc.participant.*`
 4. The interface that follows Google Meet, measured in [ui/meet.md](../../docs/ui/meet.md), and its phone part
 
-The [call layout test](../../tests/meet.spec.ts) covers the two-person self-view, three-person stage, People search and keyboard menu, panel hints, desktop resizing, phone controls and the host's hang-up choices (RAT-33, RTC-012).
+The [call layout test](../../tests/meet.spec.ts) covers the two-person self-view, three-person stage, People search and keyboard menu, panel hints, desktop resizing, phone controls, the participant count, solo exit and the host's hang-up choices (RAT-33, RTC-012).
 
 The phone lobby reports paused or ended preview tracks. Each device is opened independently, so switching cameras leaves the microphone alone. Browser coverage exercises ending and restarting a generated capture track, rotating a phone viewport, and returning from a frozen page to the same call endpoint. Physical device and live-media behavior remain part of RAT-34.
 

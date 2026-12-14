@@ -87,7 +87,6 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await presentation.evaluate((element: HTMLVideoElement) => element.play());
     await expect.poll(() => presentation.evaluate((element: HTMLVideoElement) => element.videoWidth)).toBeGreaterThan(0);
     await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
 
     // It is in her My Drive, in Meet Recordings, and opens with its player.
     await visit(host, "#/files");
@@ -186,7 +185,6 @@ test("a recording started while its meeting's Calendar event is on is attached t
     await panel.getByRole("button", { name: "Stop recording" }).click();
     await host.getByRole("dialog", { name: "Stop recording?" }).getByRole("button", { name: "Stop recording", exact: true }).click();
     await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     let file = "";
     await expect.poll(async () => {
       file = (await call<{ recordings: { drive?: { file: string } }[] }>(host, "recording.recording.list", { origin: { type: "meet.meeting", id: meeting.id } })).recordings[0]?.drive?.file ?? "";

@@ -205,7 +205,6 @@ test("two people see and hear each other, share a screen, and devices open only 
     await expect(host.getByTestId("tile")).toHaveCount(1);
     await expect(host.locator("audio")).toHaveCount(0);
     await control(host, "Leave call").click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect.poll(() => open(host)).toEqual(["audio ended", "audio ended", "video ended", "video ended"]);
   } finally { await closeAccounts(pages); }
@@ -306,13 +305,12 @@ test("what a host stopped is silent for everyone, comes back only by the person'
     // The forged session took the device's place, so the page's own session is over, and says so.
     await expect(member.locator(".mc-media-notice")).toHaveText("Audio and video ended for this device. Leave and join again to continue.");
 
-    // Leaving and ending for everyone stay two acts.
+    // The last participant leaves directly.
     await control(member, "Leave call").click();
     await expect(member.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect(host.getByTestId("tile")).toHaveCount(1);
     await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "End the call for everyone" }).click();
-    await expect(host.getByRole("heading", { name: "The call has ended" })).toBeVisible();
+    await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
 

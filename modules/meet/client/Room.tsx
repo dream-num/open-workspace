@@ -24,7 +24,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
 import { audioConstraints, canShareScreen, capture, captureSource, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
 import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaState } from "./call/local";
-import { createRosterRefresh, stageTiles } from "./call/roster";
+import { createRosterRefresh, participantCount, stageTiles } from "./call/roster";
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { CALL_SLOT, keptCall } from "./call/kept";
 import { MiniCall } from "./MiniCall";
@@ -118,7 +118,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const account = useSession();
   const [meeting, setMeeting] = useState<MeetingView>();
   const [joined, setJoined] = useState<JoinAnswer>();
-  const [snapshot, setSnapshot] = useState<CallSnapshot>();
+  const [snapshot, setSnapshot] = useState<CallSnapshot & { stage: boolean }>();
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const [joining, setJoining] = useState(false);
@@ -196,7 +196,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       else if (own?.admission === "removed") setEnded("meet.ended.removed");
       else if (own?.admission === "denied") setEnded("meet.ended.denied");
       else if (joined?.admission.outcome === "wait" && own?.admission === "admitted") await enter();
-      setSnapshot(next);
+      setSnapshot({ ...next, stage });
       setLiveListening(undefined);
       setLiveAgentStates({});
       setRevision(next.call.revision);
@@ -417,16 +417,20 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
 
   const may = (action: CallAction) => snapshot.you.actions.includes(action);
   const host = may("call.admit");
-  const mayEnd = may("call.end");
   const people = snapshot.participants.filter((person) => person.admission === "admitted");
   const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
+  const mayEnd = may("call.end") && (people.length > 1 || waiting.length > 0);
   const self = people.find((person) => person.id === snapshot.you.participant);
+  const count = participantCount(people.length, snapshot.stage);
   function panelButton(name: keyof typeof panelIcons) {
     const Icon = panelIcons[name];
     const label = t(`meet.panel.${name}`);
     const hint = name === "sources" || name === "activities" ? t(`meet.hint.${name}`) : label;
-    return <button type="button" data-tooltip={hint} aria-label={label} aria-pressed={panel === name}
-      onClick={() => setPanel(panel === name ? undefined : name)}><Icon size={22}/></button>;
+    return <button type="button" data-tooltip={hint} aria-label={label} aria-description={name === "people" ? count : undefined} aria-pressed={panel === name}
+      onClick={() => setPanel(panel === name ? undefined : name)}>
+      <Icon size={22}/>
+      {name === "people" && <span>{count}</span>}
+    </button>;
   }
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
@@ -539,6 +543,11 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   return <>
     {placed && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
     <div className={placed ? "mc" : "mc mc-away"}>
+    <div className="mc-top">
+      <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>
+      {panelButton("info")}
+      {panelButton("people")}
+    </div>
     <div className="mc-stage-pills">
       <RecordingPill status={recording.status}/>
       {own.camera === "on" && panel !== "effects" && <BackgroundStatus effects={effects}/>}
@@ -701,7 +710,6 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     />}
     <footer className="mc-bar">
       <div className="mc-bar-start">
-        {!phone && <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
         {panelButton("effects")}
         {kind === "meeting" && panelButton("assistant")}
         {kind === "meeting" && panelButton("agenda")}
@@ -734,8 +742,6 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         <HangUp key={String(mayEnd)} mayEnd={mayEnd} leave={leave}/>
       </div>
       <nav className="mc-bar-end">
-        {panelButton("info")}
-        {panelButton("people")}
         {panelButton("chat")}
         {panelButton("activities")}
         {host && panelButton("host")}

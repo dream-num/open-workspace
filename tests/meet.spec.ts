@@ -71,8 +71,9 @@ test("a call without a media service says so and keeps the microphone, the camer
     });
     const { join } = await call<{ join: { media: { state: string }; grant?: string; signaling?: string; call: { mediaEpoch: number } } }>(host, "meet.session.join", { code: meeting.code, endpoint: stored.endpoint });
     expect([join.media.state, join.grant, join.signaling, join.call.mediaEpoch]).toEqual(["not_configured", undefined, undefined, 0]);
+    await expect(host.locator(".mc-top").getByRole("button", { name: "People", exact: true })).toHaveText("1");
+    await expect(host.getByRole("button", { name: "Leave call" })).not.toHaveAttribute("aria-haspopup");
     await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
@@ -116,6 +117,9 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     await expect.poll(async () => (await layout()).rows).toBe(1);
     await info.attach("three-person-call", { body: await host.screenshot(), contentType: "image/png" });
     const bar = host.locator(".mc-bar");
+    const top = host.locator(".mc-top");
+    await expect(top.getByRole("button", { name: "People", exact: true })).toHaveText("3");
+    await expect(top.getByRole("button", { name: "Meeting details" })).toBeVisible();
     await expect(bar.getByRole("button", { name: "End the call for everyone" })).toHaveCount(0);
     const hangUp = bar.getByRole("button", { name: "Leave call" });
     const choice = host.getByRole("dialog", { name: "Leave or end the call?" });
@@ -136,7 +140,7 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     ] as const;
     const tip = host.getByRole("tooltip");
     for (const [label, hint] of hints) {
-      const button = bar.getByRole("button", { name: label, exact: true });
+      const button = host.locator(".mc-bar, .mc-top").getByRole("button", { name: label, exact: true });
       await button.hover();
       await expect(tip).toHaveText(hint);
       await expect(tip).toBeInViewport();
@@ -245,7 +249,6 @@ test("a phone opens a device-free lobby, rotates and returns to the same call en
     expect(state.participants).toHaveLength(1);
     expect(state.participants[0].endpoints.map(item => item.id)).toEqual([endpoint.endpoint]);
     await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     expect(await host.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally { await closeAccounts(pages); }
@@ -294,8 +297,8 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     await expect(member.getByRole("button", { name: "Raise hand" })).toHaveCount(0);
 
     await expect(host.getByTestId("tile")).toHaveCount(1);
-    await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "End the call for everyone" }).click();
+    await expect(host.getByRole("button", { name: "People", exact: true })).toHaveText("1");
+    await call(host, "rtc.call.end", { call: first.id });
     await expect(host.getByRole("heading", { name: "The call has ended" })).toBeVisible();
     const next = await call<{ join: { call: { id: string } } }>(host, "meet.session.join", { code: meeting.code });
     expect(next.join.call.id).not.toBe(first.id);

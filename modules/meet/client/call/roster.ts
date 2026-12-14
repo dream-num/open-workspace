@@ -1,5 +1,10 @@
 import { CALL_DEFAULTS, type ParticipantView } from "@open-workspace/core/call";
 
+/** The stage query reads one extra seat and active speakers. Only the full roster gives a large room's total. */
+export function participantCount(admitted: number, stage: boolean) {
+  return stage && admitted > CALL_DEFAULTS.participants ? `${CALL_DEFAULTS.participants}+` : String(admitted);
+}
+
 /** The People panel keeps the complete list. Focus the grid on playing cameras and local controls. */
 export function stageTiles<T extends Pick<ParticipantView, "id" | "kind" | "hand">>(people: T[], self: string, cameras: string[]): T[] {
   const limit = CALL_DEFAULTS.participants;

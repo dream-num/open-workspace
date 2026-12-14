@@ -93,7 +93,11 @@ test("video calls, protected waiting room admission, host delegation, raised han
     // Host sees the waiting participant in People panel and admits them.
     await host.getByRole("button", { name: "People", exact: true }).click();
     await expect(host.getByRole("button", { name: "Admit" }).first()).toBeVisible({ timeout: 8000 });
+    const count = host.getByRole("button", { name: "People", exact: true });
+    await expect(count).toHaveText("1");
+    await expect(host.getByRole("button", { name: "Leave call" })).toHaveAttribute("aria-haspopup", "dialog");
     await host.getByRole("button", { name: "Admit" }).first().click();
+    await expect(count).toHaveText("2");
     await expect(member.getByRole("button", { name: "Leave call" })).toBeVisible({ timeout: 8000 });
     await expect(host.getByTestId("tile")).toHaveCount(2, { timeout: 8000 });
 

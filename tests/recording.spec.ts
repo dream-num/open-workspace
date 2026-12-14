@@ -38,9 +38,8 @@ test("a host sees why a meeting cannot be recorded, and nobody is shown a record
     expect([status.start, status.encryption, status.recording]).toEqual([{ allowed: false, reason }, "transport", undefined]);
 
     // The meeting's details list the recordings one may open: none here.
-    await host.locator(".mc-bar-end").getByRole("button", { name: "Meeting details", exact: true }).click();
+    await host.locator(".mc-top").getByRole("button", { name: "Meeting details", exact: true }).click();
     await expect(host.getByRole("region", { name: "Recordings" })).toContainText("No recordings you can open.");
     await host.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("dialog", { name: "Leave or end the call?" }).getByRole("button", { name: "Just leave" }).click();
   } finally { await closeAccounts(pages); }
 });

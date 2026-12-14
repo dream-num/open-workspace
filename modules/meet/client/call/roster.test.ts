@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRosterRefresh, stageTiles } from "./roster.ts";
+import { createRosterRefresh, participantCount, stageTiles } from "./roster.ts";
+
+test("the count distinguishes a bounded stage from a complete roster", () => {
+  assert.equal(participantCount(1, true), "1");
+  assert.equal(participantCount(16, true), "16");
+  assert.equal(participantCount(17, true), "16+");
+  assert.equal(participantCount(22, true), "16+");
+  assert.equal(participantCount(2000, false), "2000");
+});
 
 test("a large stage keeps the local tile, late cameras, agents and hands without drawing the audience", () => {
   const people = Array.from({ length: 2000 }, (_, i) => ({ id: String(i), ...(i === 90 && { hand: 1 }), ...(i === 91 && { kind: "agent" as const }) }));

@@ -115,9 +115,13 @@ With two people the self-view sits 16px from the lower trailing corner if at lea
 
 The media controls are centered between workspace tools and call panels. Panel buttons have distinct symbols, translated titles and accessible names. Below 1340px the desktop layout reserves a 32px gap between rows for the 24px panel hints and their 6px offset. On a phone they use 44px targets. Recording and listening status have space above the stage.
 
-### Hang-up and panel hints (RTC-012)
+### Call header and hang-up (RTC-012)
 
-[Google Meet's host flow](https://support.google.com/meet/answer/9303164?hl=en) starts from the single phone button. The full bar keeps that button at 72×48 on desktop and 56×44 on a phone. With `call.end`, it opens a choice between leaving this device and ending the call for everyone. Close or Escape dismisses it. Without that permission the button leaves directly. The compact dock and floating window retain their leave-only controls.
+In a solo Google Meet in Chrome at 1440×900 on 2026-12-15, Meeting details was at the upper left (29×29), People at the upper right (57×36 with a count of one). The dark People panel began at y=64 and was about 368px wide. Chat, meeting tools and host controls used 48px targets at the lower right. The 72×48 hang-up button left immediately.
+
+The workspace uses a 56px header with 36px buttons and an 8px gap before the stage. On phones the header is 48px with 44px targets. The People count excludes waiting participants. Above the stage limit the count shows a lower bound until a complete roster arrives. Workspace tools including Agenda, Sources and Recording remain accessible from the bottom bar.
+
+[Google Meet's host flow](https://support.google.com/meet/answer/9303164?hl=en) starts from the single phone button. The full bar keeps that button at 72×48 on desktop and 56×44 on a phone. With `call.end` and others in the call or waiting, it opens a choice between leaving this device and ending the call for everyone. Close or Escape dismisses it. Members and solo hosts leave directly. The compact dock and floating window retain their leave-only controls.
 
 The dark dialog has a local maximum width of 440px. Its actions are at least 44px high and stack on phones. All ten panel buttons and the phone button use the shared tooltip on hover and keyboard focus. Backgrounds uses a landscape, Activities a chart. The Sources and Activities hints explain what each panel contains.
 
@@ -125,7 +129,7 @@ The dark dialog has a local maximum width of 440px. Its actions are at least 44p
 
 The People panel uses the call's dark palette, a 20px radius and the existing 360px width. The 48px search field filters the admitted roster by name. It leaves waiting and raised hands in their original order. Rows use a 32px avatar, 14px name and 12px role. The name truncates before the controls. Microphone moderation stays on the row. The [participant actions menu](https://support.google.com/meet/answer/9303164?hl=en) offers removal and the host actions available for that participant. Its label includes the person's name. Escape returns focus to that row.
 
-Add people expands the existing external guest form. The invitation field shrinks beside the send button. The list remains flat and the other panel themes are unchanged. The time and code at the upper left remain absent.
+Add people expands the existing external guest form. The invitation field shrinks beside the send button. The list remains flat and the other panel themes are unchanged. The upper left shows the meeting title or code next to Meeting details.
 
 ### Personal agent on the meeting microphone
 

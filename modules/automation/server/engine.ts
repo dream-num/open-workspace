@@ -89,7 +89,11 @@ export function startEngine(options: { repository: AutomationRepository; events:
   events.subscribe({
     name: "automation.flows", types: ["*"],
     // Only an event some flow starts on is handed to the engine.
-    wants: async (event) => !specializedStarter(event.type) && (await repository.starting(event.workspace, event.type)).some((flow) => matches(flow, event)),
+    async select(workspace, type) {
+      if (specializedStarter(type)) return () => false;
+      const flows = await repository.starting(workspace, type);
+      return event => flows.some(flow => matches(flow, event));
+    },
     async handle(event) {
       // A delivery queued before upgrade still names this subscriber. The document run's (flow, event) key
       // handles a redelivery from either subscription, including runs already recorded by W7.

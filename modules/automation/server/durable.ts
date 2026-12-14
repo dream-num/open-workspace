@@ -117,17 +117,24 @@ export function startDurable(options: DurableOptions) {
   });
 
   /** The pending waits an event ends: of its type, made before it happened, whose filter takes it. */
-  async function waitingFor(event: EventEnvelope) {
-    if (personalMentionEvent(event.type) || event.type === calendarOccurrenceDue.type) return [];
+  async function pending(workspace: string, type: string) {
+    if (personalMentionEvent(type) || type === calendarOccurrenceDue.type) return [];
+    return repository.waits(workspace, { kind: "event", state: "pending", eventType: type, limit: 200 });
+  }
+  function ends(wait: RunWait, event: EventEnvelope) {
     const at = Date.parse(event.time);
-    return (await repository.waits(event.workspace, { kind: "event", state: "pending", eventType: event.type, limit: 200 }))
-      .filter((wait) => (!Number.isFinite(at) || at >= wait.createdAt - 1000) && matchesFilter({ type: event.type, ...wait.filter }, event));
+    return (!Number.isFinite(at) || at >= wait.createdAt - 1000) && matchesFilter({ type: event.type, ...wait.filter }, event);
   }
   events.subscribe({
     name: "automation.listens", types: ["*"],
-    wants: async (event) => !event.type.startsWith("automation.") && (await waitingFor(event)).length > 0,
+    async select(workspace, type) {
+      if (type.startsWith("automation.")) return () => false;
+      const waits = await pending(workspace, type);
+      return event => waits.some(wait => ends(wait, event));
+    },
     async handle(event) {
-      for (const wait of await waitingFor(event)) {
+      for (const wait of await pending(event.workspace, event.type)) {
+        if (!ends(wait, event)) continue;
         const run = await repository.documentRun(wait.workspace, wait.run);
         if (!run || !await runner.readableEvent(runner.runContext(run), event)) continue;
         await settle(wait, "received", runner.runContext(run, event.id), event);

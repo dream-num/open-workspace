@@ -665,15 +665,16 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // Events start the runs of the flows kept as files whose active revision they match.
     events.subscribe({
       name: "automation.documents", types: ["*"],
-      async wants(event) {
+      async select(workspace, type) {
         // A table's record starts its flow through the table's watch, which publishes this event itself (tables.ts).
-        if (event.type === tableEvents.recordAdded.type || event.type === calendarOccurrenceDue.type) return false;
-        for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
+        if (type === tableEvents.recordAdded.type || type === calendarOccurrenceDue.type) return () => false;
+        const filters: Record<string, unknown>[] = [];
+        for (const flow of await repository.startingDocuments(workspace, type)) {
           const revision = flow.activeRevision !== undefined ? await repository.revision(flow.workspace, flow.id, flow.activeRevision) : undefined;
           const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
-          if (filter && matchesFilter(filter, event)) return true;
+          if (filter) filters.push(filter);
         }
-        return false;
+        return event => filters.some(filter => matchesFilter(filter, event));
       },
       handle: (event) => runner.starting(event),
     });

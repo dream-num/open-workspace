@@ -210,15 +210,21 @@ export function startJudgments(options: JudgmentOptions) {
     });
   }
 
-  const watching = async (event: EventEnvelope) => {
+  async function watches(workspace: string, type: string) {
     // What the agent starter itself says, and the agents' own work, are not changes the agent watches.
-    if (event.type === calendarOccurrenceDue.type || personalMentionEvent(event.type) || event.type === judgmentEvents.judged.type || event.type.startsWith("copilot.")) return [];
-    return (await repository.agentWatches(event.workspace)).filter((watch) => watch.filters.some((filter) => matchesFilter(filter, event)));
-  };
+    if (type === calendarOccurrenceDue.type || personalMentionEvent(type) || type === judgmentEvents.judged.type || type.startsWith("copilot.")) return [];
+    return repository.agentWatches(workspace);
+  }
+  const matches = (watch: AgentWatch, event: EventEnvelope) => watch.filters.some(filter => matchesFilter(filter, event));
   events.subscribe({
     name: "automation.judgments", types: ["*"],
-    wants: async (event) => (await watching(event)).length > 0,
-    async handle(event) { for (const watch of await watching(event)) await noted(watch, event); },
+    async select(workspace, type) {
+      const candidates = await watches(workspace, type);
+      return event => candidates.some(watch => matches(watch, event));
+    },
+    async handle(event) {
+      for (const watch of await watches(event.workspace, event.type)) if (matches(watch, event)) await noted(watch, event);
+    },
   });
 
   tasks.define({

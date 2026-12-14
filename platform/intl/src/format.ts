@@ -108,3 +108,13 @@ export function formatters(context: LocalizationContext): Formatters {
   if (cache.size > LIMIT) cache.delete(cache.keys().next().value!);
   return made;
 }
+
+/** Format the original currency, including its minor units. Keep unrecognized legacy input visible without guessing a currency. */
+export function formatMoney(
+  display: Pick<Formatters, "number">, amount: number, currency: string,
+  precision: Pick<Intl.NumberFormatOptions, "minimumFractionDigits" | "maximumFractionDigits"> = {},
+) {
+  const code = currency.trim();
+  if (!/^[a-zA-Z]{3}$/.test(code)) return [display.number(amount, precision), code].filter(Boolean).join(" ");
+  return display.number(amount, { ...precision, style: "currency", currency: code.toUpperCase() });
+}

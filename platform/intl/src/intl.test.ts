@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { FALLBACK_LANGUAGE, interfaceLanguages, localizationContextSchema } from "@open-workspace/core/localization";
 import { deriveContext, directionOf, isTimeZone } from "./context.ts";
-import { formatters } from "./format.ts";
+import { formatMoney, formatters } from "./format.ts";
 import { acceptedLanguages, canonicalize, fallbackChain, negotiate } from "./negotiate.ts";
 
 /* Choosing a language, working out a context, and showing values by it (GLB-007, GLB-008, GLB-021; GAT-04, GAT-10). */
@@ -148,4 +148,15 @@ test("a translation may put a noun in either of its forms", async () => {
   assert.deepEqual(nounParams("Spreadsheet"), { noun: "Spreadsheet", lowerNoun: "spreadsheet" });
   assert.deepEqual(nounParams("PDF"), { noun: "PDF", lowerNoun: "PDF" });
   assert.deepEqual(await compareCatalogs({ "workspace.blankKind": "Blank {lowerNoun}" }, { "workspace.blankKind": "空白{noun}" }), []);
+});
+
+test("GLB-039: currency and precision stay independent of language and format region", () => {
+  const display = formatters(deriveContext({ uiLocale: "zh-CN", formatLocale: "de-DE", timeZone: "Asia/Tokyo" }).context);
+  for (const currency of ["USD", "CNY", "JPY", "KWD"]) {
+    const expected = new Intl.NumberFormat("de-DE", { style: "currency", currency });
+    assert.equal(formatMoney(display, -1234.567, currency.toLowerCase()), expected.format(-1234.567));
+  }
+  assert.equal(formatMoney(display, 0.000015, "USD", { maximumFractionDigits: 6 }), display.number(0.000015, { style: "currency", currency: "USD", maximumFractionDigits: 6 }));
+  assert.equal(formatMoney(display, 1000, "legacy"), "1.000 legacy");
+  assert.equal(formatMoney(display, 0, ""), "0");
 });

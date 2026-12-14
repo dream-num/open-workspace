@@ -56,10 +56,13 @@ test("embedded event and index queues share one foreground reserve and both make
   const pool = { max: 8, open: 8, idle: 8, waiting: 0 };
   const tasks = createTasks({ repository: memoryTasks(), databasePool: () => pool });
   const running: string[] = [];
-  const gate = Promise.withResolvers<void>();
+  let hold = true;
   for (const name of ["events-test", "index-test"]) {
     tasks.defineQueue(queue({ name, concurrency: 4, sharesDatabase: true }));
-    tasks.define(kind(async () => { running.push(name); await gate.promise; }, { kind: "test." + name, queue: name }));
+    tasks.define(kind(async () => {
+      running.push(name);
+      while (hold) await nextTurn();
+    }, { kind: "test." + name, queue: name }));
     for (let i = 0; i < 4; i++) await tasks.enqueue("test." + name, {}, ada);
   }
   try {
@@ -70,7 +73,7 @@ test("embedded event and index queues share one foreground reserve and both make
     await tasks.tick();
     assert.equal(running.length, 4);
   } finally {
-    gate.resolve();
+    hold = false;
     await tasks.idle();
   }
   await tasks.tick();

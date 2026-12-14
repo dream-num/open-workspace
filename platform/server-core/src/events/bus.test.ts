@@ -36,6 +36,41 @@ test("a subscriber whose module an organization turned off is not handed that or
   assert.deepEqual(handed, ["globex"]);
 });
 
+test("dispatch reuses candidates only for one subscriber, workspace, type and pass", async () => {
+  const tasks = createTasks({ repository: memoryTasks() });
+  const events = createEvents({ outbox: memoryOutbox(), tasks });
+  events.declare("notes", ["added", "removed"].map(action => ({
+    type: `notes.note.${action}`, version: 1, description: "A note changed.", data: { type: "object" },
+  })));
+  const selections: string[] = [];
+  const handed: string[] = [];
+  let enabled = true;
+  for (const name of ["first", "second"]) events.subscribe({
+    name, types: ["notes.*"],
+    async select(workspace, type) {
+      selections.push(`${name}:${workspace}:${type}`);
+      const current = enabled && name === "first" && workspace === "acme" && type === "notes.note.added";
+      return event => current && event.subject === "visible";
+    },
+    async handle(event) { handed.push(event.id); },
+  });
+  const publish = (workspace: string, action: string, subject = "visible") =>
+    events.publish(ada(workspace), `notes.note.${action}`, {}, { subject });
+  await publish("acme", "added", "hidden");
+  const visible = await publish("acme", "added");
+  await publish("acme", "removed");
+  await publish("globex", "added");
+  await events.dispatch();
+  assert.equal(selections.length, 6);
+  enabled = false;
+  await publish("acme", "added");
+  await events.dispatch();
+  assert.equal(selections.length, 8);
+  await tasks.tick();
+  await tasks.idle();
+  assert.deepEqual(handed, [visible.id]);
+});
+
 test("batch publication validates every subject, preserves order and drops a failed transaction", async () => {
   const outbox = memoryOutbox();
   const sizes: number[] = [];
@@ -149,6 +184,7 @@ for (const resumed of [false, true]) test(`RT1: a failed publication retries the
   let now = 100;
   const bus = createBusNetwork().connect();
   let resume!: (since: number) => void;
+  let didResume = false;
   const notices: number[] = [];
   const events = createEvents({
     outbox: memoryOutbox(), tasks: createTasks({ repository: memoryTasks() }), now: () => now,
@@ -158,7 +194,10 @@ for (const resumed of [false, true]) test(`RT1: a failed publication retries the
       async publish(_channel, text) {
         const { replaySince } = JSON.parse(text);
         if (replaySince === undefined) {
-          if (resumed && now === 100) resume(90);
+          if (resumed && !didResume) {
+            resume(90);
+            didResume = true;
+          }
           return false;
         }
         notices.push(replaySince);
@@ -171,6 +210,7 @@ for (const resumed of [false, true]) test(`RT1: a failed publication retries the
   now = 200;
   await events.publish(ada("acme"), "notes.note.added", {});
   await flush();
+  assert.equal(didResume, resumed);
   t.mock.timers.tick(250);
   await flush();
   assert.deepEqual(notices, [100]);

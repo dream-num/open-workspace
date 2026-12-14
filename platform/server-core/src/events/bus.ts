@@ -30,8 +30,8 @@ export interface Subscriber {
   types: string[];
   /** Whether it wants this event after all, asked before a delivery is made: a flow's starters, say. Default: yes. */
   wants?(event: EventEnvelope): boolean | Promise<boolean>;
-  /** Optional prefilter for one workspace in one dispatch. Delivery must still check current access. */
-  select?(workspace: string): Promise<(event: EventEnvelope) => boolean>;
+  /** Optional prefilter for one workspace and event type in one dispatch. Delivery must still check current access. */
+  select?(workspace: string, type: string): Promise<(event: EventEnvelope) => boolean>;
   handle(event: EventEnvelope): Promise<void>;
 }
 
@@ -476,10 +476,11 @@ export function createEvents(options: {
           if (subscriber.select) {
             let workspaces = filters.get(subscriber);
             if (!workspaces) filters.set(subscriber, workspaces = new Map());
-            let selected = workspaces.get(event.workspace);
+            const key = JSON.stringify([event.workspace, event.type]);
+            let selected = workspaces.get(key);
             if (!selected) {
-              selected = await subscriber.select(event.workspace);
-              workspaces.set(event.workspace, selected);
+              selected = await subscriber.select(event.workspace, event.type);
+              workspaces.set(key, selected);
             }
             if (!selected(event)) continue;
           }

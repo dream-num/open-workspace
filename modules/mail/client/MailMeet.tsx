@@ -11,13 +11,10 @@ import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { CalendarDays, Check, Clock3, Copy, Keyboard, ShieldCheck, Video, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import { createTimeService, dateOf, instant } from "@open-workspace/intl/time";
+import { meetingGuests, type EventDetails } from "./meeting-guests.ts";
 
 const time = createTimeService();
 interface Person { id: string; name: string; picture?: string }
-interface EventDetails {
-  description?: string; location?: string; attendees: Person[];
-  occurrences?: { recurrenceId: string; attendees: Person[]; excluded?: string[] }[];
-}
 interface Meeting {
   host: Person; access: "open" | "trusted" | "restricted"; recurrence?: string;
   code: string; title?: string; calendarEventId?: string; start?: number; end?: number;
@@ -139,11 +136,7 @@ function MeetingDetails({ meeting, zone }: { meeting: Scheduled; zone: string })
   const clock = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   const calendar = new URLSearchParams({ event: calendarEventId });
   if (meeting.recurrence && occurrence) calendar.set("start", occurrence.start);
-  const exception = event?.occurrences?.find(item => item.recurrenceId === occurrence?.start || item.recurrenceId === occurrence?.local);
-  const guests = new Map(event?.attendees.map(person => [person.id, person]));
-  for (const id of exception?.excluded ?? []) guests.delete(id);
-  for (const person of exception?.attendees ?? []) guests.set(person.id, person);
-  guests.delete(host.id);
+  const guests = meetingGuests(time, event, host.id, occurrence);
 
   return <article className="ml-meeting">
     <header>
@@ -173,10 +166,10 @@ function MeetingDetails({ meeting, zone }: { meeting: Scheduled; zone: string })
       <aside>
         <h2>{t("mail.meet.organizer")}</h2>
         <div className="ml-meeting-person"><Avatar user={host} size={36}/><strong>{host.name}</strong></div>
-        {guests.size > 0 && <>
-          <h2>{t("mail.meet.invited", { count: guests.size })}</h2>
-          {[...guests.values()].map(person => <div key={person.id} className="ml-meeting-person">
-            <Avatar user={person} size={32}/><span>{person.name || person.id}</span>
+        {guests.length > 0 && <>
+          <h2>{t("mail.meet.invited", { count: guests.length })}</h2>
+          {guests.map(person => <div key={person.id} className="ml-meeting-person">
+            <Avatar user={person} size={32}/><span>{person.name}</span>
           </div>)}
         </>}
       </aside>

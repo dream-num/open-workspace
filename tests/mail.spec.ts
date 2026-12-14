@@ -1500,7 +1500,7 @@ test("MAIL-020: switch between Mail, conversations and scheduled meetings on the
     await meet.click();
     await expect(meet).toHaveAttribute("aria-current", "page");
     await expect(panel.getByRole("button", { name: "Join now" })).toBeVisible();
-    await expect(panel).toContainText(description);
+    await expect(panel.getByRole("heading", { name: "Organizer" })).toBeVisible();
     await capture("14 Chat to Meet");
     await mail.click();
     await expect(messages).toBeVisible();

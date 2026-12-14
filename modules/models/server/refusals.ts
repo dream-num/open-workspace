@@ -8,13 +8,12 @@ import chinese from "./messages.zh-CN.ts";
 
 export const refusalMessages = moduleMessages(english, { "zh-CN": chinese });
 
-export function featureName(feature: ModelFeatureDeclaration, context: ExecutionContext, fallback = feature.name) {
+export function featureTranslation(feature: ModelFeatureDeclaration, context: ExecutionContext) {
   const locale = context.localization?.uiLocale ?? FALLBACK_LANGUAGE;
   if (feature.translations && locale !== FALLBACK_LANGUAGE) {
     for (const tag of fallbackChain(locale, Object.keys(feature.translations), FALLBACK_LANGUAGE)) {
-      const name = feature.translations[tag]?.name;
-      if (name) return name;
+      const entry = feature.translations[tag];
+      if (entry) return entry;
     }
   }
-  return fallback;
 }

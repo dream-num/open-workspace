@@ -1,4 +1,4 @@
-import { featureName } from "./refusals.ts";
+import { featureTranslation } from "./refusals.ts";
 import { allowanceCapabilitiesOf, allowanceLimitFor } from "./allowances.ts";
 import { budgetOf, combinedPolicy, limitsForCall, monthStart, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
@@ -420,9 +420,9 @@ export const models: ServerModule = {
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
       reading: (caller) => readingChoices(configuration, caller), feature: (use, context) => featureRefusal(use, context),
-      useName(use, context) {
+      translation(use, context) {
         const feature = featureOf(use.declaration.id);
-        return feature ? featureName(feature.declaration, context, use.declaration.label) : use.declaration.label;
+        return feature && featureTranslation(feature.declaration, context);
       },
       liveMaxSeconds: async () => await configuration.value<number>(voiceKeys.liveMaxSeconds) ?? LIVE_MAX_SECONDS,
       async personal(context) {

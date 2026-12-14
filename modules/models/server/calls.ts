@@ -10,7 +10,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { appointmentMark, appointmentPlace } from "@open-workspace/server-core/agent-delegations";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import {
-  spokenFormats, type AgentMeter, type DrawInput, type DrawnImage, type ImageShape, type ModelAllowance, type TranslateInput, type EmbedInput, type Embeddings, type GenerateInput, type GenerateResult,
+  spokenFormats, type FeatureTranslation, type AgentMeter, type DrawInput, type DrawnImage, type ImageShape, type ModelAllowance, type TranslateInput, type EmbedInput, type Embeddings, type GenerateInput, type GenerateResult,
   type ModelNeed, type ModelService, type ModelUseDeclaration, type ReasoningEffort, type ResolvedModelBinding, type SpeakInput, type SpeakStreamInput, type SpokenAudio, type SpokenStream, type TranscribeInput, type TranscriptResult, type TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
@@ -120,7 +120,7 @@ export interface CallsOptions {
    */
   feature?(use: DeclaredUse, context: ExecutionContext): Promise<string | undefined>;
   /** A translated feature name when the use itself only has an English label. */
-  useName?(use: DeclaredUse, context: ExecutionContext): string;
+  translation?(use: DeclaredUse, context: ExecutionContext): FeatureTranslation | undefined;
   /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
   streamWaitMs?: number;
   /**
@@ -471,9 +471,10 @@ export function createCalls(options: CallsOptions): Calls {
     const disabled = setting && !setting.enabled;
     if (!disabled && found && (options.runsQueues || durable)) return undefined;
     const t = await refusalMessages(context);
-    const name = options.useName?.(use, context) ?? use.declaration.label;
+    const translation = options.translation?.(use, context);
+    const name = translation?.name ?? use.declaration.label;
     if (disabled) return { state: "not_enabled", reason: t("models.feature.off", { name }) };
-    if (!found) return { state: "not_configured", reason: t("models.feature.noModel", { name }) };
+    if (!found) return { state: "not_configured", reason: translation?.noModel ?? t("models.feature.noModel", { name }) };
     return { state: "unavailable", reason: t("models.feature.queues") };
   }
 

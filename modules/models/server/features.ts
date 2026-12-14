@@ -1,4 +1,4 @@
-import { featureName, refusalMessages } from "./refusals.ts";
+import { featureTranslation, refusalMessages } from "./refusals.ts";
 import { administrationLeftOut, type Availability, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -220,8 +220,9 @@ export function createFeatures(options: FeatureOptions) {
     const hidden = (await withheld(context.workspace)).has(id);
     if (!hidden && (await repository.feature(context.workspace, id))?.enabled) return undefined;
     const t = await refusalMessages(context);
-    const name = featureName(feature.declaration, context);
-    return hidden ? t("models.feature.withheld", { name, id, setting: FEATURES_WITHHELD }) : t("models.feature.off", { name });
+    const translation = featureTranslation(feature.declaration, context);
+    const name = translation?.name ?? feature.declaration.name;
+    return hidden ? t("models.feature.withheld", { name, id, setting: FEATURES_WITHHELD }) : translation?.off ?? t("models.feature.off", { name });
   }
 
   /** The model of a kind that can serve the use now, or none. */
@@ -329,7 +330,7 @@ export function createFeatures(options: FeatureOptions) {
     // The feature serves as its first use that is on does; one whose uses are all off is off.
     const live = shownUses.filter((use) => use.enabled);
     const availability: Availability = live.find((use) => use.availability.state !== "ready")?.availability ?? live[0]?.availability
-      ?? { state: "not_enabled", reason: (await refusalMessages(context))("models.feature.allOff", { name: featureName(declaration, context) }) };
+      ?? { state: "not_enabled", reason: (await refusalMessages(context))("models.feature.allOff", { name: featureTranslation(declaration, context)?.name ?? declaration.name }) };
     let issue = await setupIssue(context, declaration.id);
     if (!issue && !setting?.enabled && !extra.withheld.has(declaration.id)) {
       for (const use of live) {
@@ -341,7 +342,9 @@ export function createFeatures(options: FeatureOptions) {
     return {
       ...(issue ? { setupIssue: issue } : {}),
       id: declaration.id, module: declared.module, name: declaration.name, description: declaration.description,
-      ...(declaration.translations ? { translations: declaration.translations } : {}),
+      ...(declaration.translations ? {
+        translations: Object.fromEntries(Object.entries(declaration.translations).map(([tag, { name, description }]) => [tag, { name, description }])),
+      } : {}),
       sends: sendsOf(declaration), runs: declaration.runs,
       proposed: Boolean(declaration.proposed) && declaration.runs !== "itself", enabled: setting?.enabled ?? false, version: setting?.version ?? 0,
       new: Boolean(extra.arrivals.get(declaration.id)?.announced) && !setting?.noticed, withheld: extra.withheld.has(declaration.id),
@@ -497,7 +500,7 @@ export function createFeatures(options: FeatureOptions) {
         confirmed.push({ use: id, model: overrideModel });
       }
     }
-    if (via === "setup" && !confirmed.length) throw new WorkspaceError("not_enabled", (await refusalMessages(context))("models.feature.allOff", { name: featureName(declaration, context) }));
+    if (via === "setup" && !confirmed.length) throw new WorkspaceError("not_enabled", (await refusalMessages(context))("models.feature.allOff", { name: featureTranslation(declaration, context)?.name ?? declaration.name }));
     await store.putFeature({ workspace: context.workspace, feature: declaration.id, enabled: true, noticed: true, version: (current?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id });
     await announce(context, { feature: declaration.id, change: "enabled", via, uses: confirmed });
     return confirmed;

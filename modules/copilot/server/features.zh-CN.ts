@@ -3,6 +3,8 @@ import type { FeatureTranslation } from "@open-workspace/server-core/models";
 
 export default {
   "copilot.agentWork": {
+    off: "组织尚未启用自主任务。管理员可在“AI 模型与策略”的“功能”中启用。",
+    noModel: "组织尚未为自主任务选择模型。管理员可在“AI 模型与策略”的“功能”中选择模型。",
     name: "工作区智能体自主运行",
     description: "智能体在工作时间按计划执行任务，也会在与用户相关的事项发生时处理变更和工具返回的内容。",
   },
@@ -11,6 +13,8 @@ export default {
     description: "在用户要求时使用语音模型朗读 Copilot 的回答，会发送回答的文字。",
   },
   "copilot.assistant": {
+    off: "组织尚未启用智能助手。管理员可前往“管理控制台 › 应用 › AI 与知识 › AI 模型与策略 › 功能”启用。",
+    noModel: "组织尚未为智能助手选择模型。管理员可在“AI 模型与策略”的“功能”中选择模型。",
     name: "Copilot",
     description: "侧边栏中的助手：回答用户并代其操作，会发送用户的请求以及工作区工具为其返回的内容。",
   },

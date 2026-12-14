@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { translate, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { UserText } from "@open-workspace/client-core/text";
 import { Clock3, ExternalLink, Play, Plus, StopCircle, Trash2 } from "@open-workspace/client-core/ui/icons";
@@ -81,7 +81,7 @@ export function ScheduledActions() {
     void load();
     void callCapability<{ zones: string[] }>("calendar.timezone.list")
       .then((result) => setZonesList(result.zones), () => undefined);
-  }, [load]);
+  }, [load, locale]);
 
   const zones = useMemo(() => {
     const set = new Set<string>([defaultZone(), ...(zonesList?.length ? zonesList : fallbackZones())]);
@@ -183,7 +183,6 @@ export function ScheduledActions() {
     }
   };
 
-  const notice = ["copilot.scheduled.featureOff", "copilot.scheduled.noModel"].find(key => data?.availability.reason === translate(key, "en-US"));
   return <section className="ag-section ag-scheduled" aria-labelledby="ag-scheduled-heading">
     <div className="ag-scheduled-head">
       <div>
@@ -199,7 +198,7 @@ export function ScheduledActions() {
     </div>
 
     {data && !ready && <p className="ag-scheduled-disabled" role="status">
-      {notice ? t(notice) : data.availability.reason ?? t("copilot.scheduled.unavailable")}
+      {data.availability.reason ?? t("copilot.scheduled.unavailable")}
     </p>}
     {atLimit && ready && <p className="ag-detail" role="note">{t("copilot.scheduled.limitReached", { limit: String(data!.limit) })}</p>}
     {problem && <p className="cp-error" role="alert">{problem}</p>}

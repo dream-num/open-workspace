@@ -9,7 +9,7 @@ import { requestPage } from "@open-workspace/core/request";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
-import { translate, useT } from "@open-workspace/client-core/i18n";
+import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { createFile } from "@open-workspace/client-core/storage";
@@ -412,7 +412,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const who = useSession();
   const conversation = useConversation();
   const available = useAvailability();
-  const notice = ["copilot.chatOff", "copilot.chatNoModel"].find(key => available === translate(key, "en-US"));
+  const setupNeeded = available?.state === "not_enabled" || available?.state === "not_configured";
   const active = useActiveContext(!setupStore && !privateThread);
   // A presentation from instructions (BP19), in a presentation: offered where the person may edit it and it is saved on
   // the collaboration service, and shown disabled with the reason otherwise. The form, once open, keeps the
@@ -582,7 +582,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   useEffect(() => { if (!privateThread || atEnd.current) end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length, privateThread?.notices.at(-1)?.id]);
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
   const driveSelection = active.provider === providerId("drive", "documents");
-  const blocked = typeof available === "string" || (!going && driveSelection && !hasDriveDocuments(active.resolved));
+  const blocked = Boolean(available) || (!going && driveSelection && !hasDriveDocuments(active.resolved));
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const attachmentsRef = useRef<PendingAttachment[]>(attachments);
   attachmentsRef.current = attachments;
@@ -1169,8 +1169,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       </div>}
       <div ref={end}/>
     </div>
-    {typeof available === "string" && <p className="cp-unavailable" role="alert" data-off={notice ? true : undefined}>
-      <strong>{t("copilot.unavailable")}</strong> {notice ? t(notice) : available}
+    {available && <p className="cp-unavailable" role="alert" data-off={setupNeeded || undefined}>
+      <strong>{t("copilot.unavailable")}</strong> {available.reason}
     </p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}

@@ -1,3 +1,4 @@
+import { useLocale } from "@open-workspace/client-core/i18n";
 import { useEffect, useState } from "react";
 import { capabilityCatalog } from "@open-workspace/client-core/capabilities";
 import type { CatalogEntry } from "@open-workspace/core/capability";
@@ -7,12 +8,13 @@ export const capability = (id: string) => id;
 
 /** The availability of one capability: `undefined` while it is asked, `null` where the catalog has none such. */
 function useEntry(id: string) {
+  const locale = useLocale();
   const [entry, setEntry] = useState<CatalogEntry | null | "failed">();
   useEffect(() => {
     let live = true;
     void capabilityCatalog().then((all) => { if (live) setEntry(all.find((each) => each.id === id) ?? null); }, () => { if (live) setEntry("failed"); });
     return () => { live = false; };
-  }, [id]);
+  }, [id, locale]);
   return entry;
 }
 
@@ -30,6 +32,6 @@ export function useOffered(id: string) {
 export function useAvailability() {
   const entry = useEntry(capability("copilot.run.start"));
   if (entry === undefined) return undefined;
-  if (entry === null || entry === "failed") return "";
-  return entry.availability.state === "ready" ? null : entry.availability.reason ?? "";
+  if (entry === null || entry === "failed") return { state: "unavailable" as const, reason: "" };
+  return entry.availability.state === "ready" ? null : entry.availability;
 }

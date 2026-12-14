@@ -84,7 +84,7 @@ export function delegationCapabilities(options: DelegationCapabilitiesOptions): 
       run: async (_input, context) => {
         const person = personOnly(context, "see which appointments their agents hold");
         const listed = await repository.listed(context.workspace, person, now() - ENDED_LISTED_DAYS * 86_400_000, LISTED);
-        return { appointments: await Promise.all(listed.map((each) => view(each, context))) };
+        return { appointments: await Promise.all(listed.filter((each) => each.agent.kind !== "space").map((each) => view(each, context))) };
       },
     },
     {

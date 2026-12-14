@@ -8,6 +8,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import { grantEnd, type GrantDuration } from "@open-workspace/core/grant";
+import { spaceAgentId } from "@open-workspace/server-core/space-agents";
 import { administers } from "@open-workspace/core/organization";
 import { MANAGED_DEFAULTS } from "@open-workspace/core/space-agent";
 import { delegationRuling, type AgentDelegations, type Appointing, type DelegationPlaceRules, type DelegationPolicy, type HostActs, type NewDelegation } from "@open-workspace/server-core/agent-delegations";
@@ -201,6 +202,12 @@ export function agentDelegations(options: DelegationsOptions) {
       if (account.pausedAt !== undefined) throw new WorkspaceError("conflict", "This agent is paused. Resume it in My agents before appointing it.", { hint: "Resume the agent with identity.agent.resume.", hintCapabilities: ["identity.agent.resume"], retryable: false });
       return;
     }
+    if (agent.kind === "space") {
+      if (given.place.type !== "chat.conversation" || given.role !== "spaceAgent" || agent.person !== undefined || agent.id !== spaceAgentId(workspace, given.place.id)) {
+        throw new WorkspaceError("forbidden", "A space agent belongs to exactly one space.");
+      }
+      return;
+    }
     const account = await options.serviceAccounts.of(agent.id);
     if (!account || account.workspace !== workspace || !account.active || agent.person !== undefined) {
       throw new WorkspaceError("forbidden", "Only an active agent of this organization is appointed here.", { retryable: false });
@@ -300,11 +307,14 @@ export function agentDelegations(options: DelegationsOptions) {
       if (!personInPerson(context)) throw inPerson("changes an appointment");
       const current = await repository.get(delegation);
       if (!current || current.workspace !== context.workspace) throw unknown();
-      if (current.appointedBy !== context.actor.id) throw new WorkspaceError("forbidden", "Only whoever appointed the agent changes its appointment.", { retryable: false });
+      const managesSpace = current.agent.kind === "space" && await places.get(current.place.type)?.mayStop(context, current);
+      if (current.agent.kind === "space" ? !managesSpace : current.appointedBy !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "Only the appointer or a manager of a space-owned agent changes its appointment.", { retryable: false });
+      }
       const at = now();
       if (!delegationInForce(current, at) && current.startsAt <= at) throw new WorkspaceError("conflict", "This appointment has ended. Appoint the agent anew.", { retryable: false });
       const lists = listsOf(current.role, { free: change.free ?? current.free, ask: change.ask ?? current.ask, never: change.never ?? current.never });
-      await checkPolicyLists(current.workspace, current.appointedBy, current.role, lists);
+      await checkPolicyLists(current.workspace, current.agent.kind === "space" ? context.actor.id : current.appointedBy, current.role, lists);
       const expiresAt = change.expiresAt === undefined ? current.expiresAt : await endOf(current.workspace, current.place.type, current.startsAt, at, change.expiresAt);
       if (expiresAt !== undefined && expiresAt <= at) throw new WorkspaceError("invalid_input", "An appointment's end is in the future. To end it now, stop it.");
       const { expiresAt: _before, ...rest } = current;
@@ -329,7 +339,7 @@ export function agentDelegations(options: DelegationsOptions) {
       if (!workspaces) {
         if (namesAgent(context)) throw new WorkspaceError("forbidden", "An agent ends no appointment: a person who may stop it does.", { retryable: false });
         if (!personInPerson(context)) throw inPerson("revokes an appointment");
-        const may = current.appointedBy === context.actor.id || current.agent.person === context.actor.id || administers(context.role) || context.scopes.includes("admin")
+        const may = (current.agent.kind !== "space" && current.appointedBy === context.actor.id) || current.agent.person === context.actor.id || administers(context.role) || context.scopes.includes("admin")
           || await places.get(current.place.type)?.mayStop(context, current).catch(() => false);
         if (!may) throw new WorkspaceError("forbidden", "Only whoever appointed the agent, the agent's person, an administrator, or someone the place lets stop it ends this appointment.", { retryable: false });
       }
@@ -365,7 +375,16 @@ export function agentDelegations(options: DelegationsOptions) {
 
     async of(workspace, agent) {
       const time = now();
-      return (await repository.ofAgent(workspace, agent)).filter((each) => delegationInForce(each, time));
+      const active = (await repository.ofAgent(workspace, agent)).filter((each) => delegationInForce(each, time));
+      const available: AgentDelegation[] = [];
+      for (const each of active) {
+        if (each.agent.kind === "space") {
+          const rules = places.get(each.place.type);
+          if (!rules?.held || await rules.held(each) || await rules.ended(each)) continue;
+        }
+        available.push(each);
+      }
+      return available;
     },
 
     async mayAppoint(context, role) {
@@ -411,10 +430,10 @@ export function agentDelegations(options: DelegationsOptions) {
     const data = (happened.data ?? {}) as Record<string, unknown>;
     // A member suspended, departed, removed or made a guest may appoint no longer (AGH-002, AGH-004, OFF1).
     if (happened.type === "organization.member.departed" && typeof data.userId === "string") {
-      return endAll(await repository.ofPerson(happened.workspace, data.userId), "appointer_left");
+      return endAll((await repository.ofPerson(happened.workspace, data.userId)).filter((entry) => entry.agent.kind !== "space"), "appointer_left");
     }
     if (happened.type === "organization.member.changed" && typeof data.userId === "string" && (data.removed === true || data.state === "suspended" || data.state === "departed" || data.role === "guest")) {
-      return endAll(await repository.ofPerson(happened.workspace, data.userId), "appointer_left");
+      return endAll((await repository.ofPerson(happened.workspace, data.userId)).filter((entry) => entry.agent.kind !== "space"), "appointer_left");
     }
     if (happened.type === "identity.agent.paused" && typeof data.agent === "string") return endAll(await repository.ofAgent(happened.workspace, data.agent), "agent_paused");
     if (happened.type.startsWith("identity.serviceaccount.") && happened.subject) {
@@ -462,7 +481,7 @@ export function agentDelegations(options: DelegationsOptions) {
   async function mayReadPlace(delegation: AgentDelegation, reader: ExecutionContext): Promise<boolean> {
     if (reader.actor.kind !== "person" || reader.actor.agent || reader.delegation) return false;
     if (delegation.workspace !== reader.workspace) return false;
-    if (delegation.appointedBy === reader.actor.id || delegation.agent.person === reader.actor.id) return true;
+    if ((delegation.agent.kind !== "space" && delegation.appointedBy === reader.actor.id) || delegation.agent.person === reader.actor.id) return true;
     if (administers(reader.role) || reader.scopes.includes("admin")) return true;
     const placeRules = places.get(delegation.place.type);
     if (!placeRules) return false;

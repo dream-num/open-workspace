@@ -215,7 +215,17 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const ceilings = new Map<string, Role>();
     if (context.actor.kind === "system") return { subjects: [], ceilings };
     // A service account has what it was given by name and nothing else: no group, no set of people, not "members".
-    if (context.actor.kind === "service") return { subjects: [{ kind: "user", id: context.actor.id }], ceilings };
+    if (context.actor.kind === "service") {
+      const subjects: Subject[] = [{ kind: "user", id: context.actor.id }];
+      for (const provider of subjectProviders.values()) {
+        if (!provider.appointedReader || (kinds && !kinds.has(provider.kind))) continue;
+        const id = await provider.appointedReader(context);
+        if (!id) continue;
+        subjects.push({ kind: provider.kind, id });
+        ceilings.set(`${provider.kind}:${id}`, "viewer");
+      }
+      return { subjects, ceilings };
+    }
     let groups: string[] = [];
     if (!kinds || kinds.has("group")) {
       const lookup = options.groupsOf(context.workspace, context.actor.id);

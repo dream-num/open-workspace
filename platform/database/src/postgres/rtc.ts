@@ -193,7 +193,13 @@ const postgresHearing = {
     return (await on.query<VoiceUtteranceRow>("SELECT * FROM rtc_voice_utterances WHERE workspace_id = $1 AND call_id = $2 AND state = 'queued' ORDER BY created_at, id", [workspace, call])).rows.map(voiceUtteranceRow);
   },
   async forgetHearing(on: Queryable, workspace: string, call: string) {
-    for (const table of ["rtc_caption_translations", "rtc_caption_preferences", "rtc_captions", "rtc_caption_readers", "rtc_listening", "rtc_voice_utterances"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND call_id = $2`, [workspace, call]);
+    // End the call's hearing in one snapshot. A reader must never see only part of the cleanup.
+    await on.query(`WITH translations AS (DELETE FROM rtc_caption_translations WHERE workspace_id = $1 AND call_id = $2),
+      preferences AS (DELETE FROM rtc_caption_preferences WHERE workspace_id = $1 AND call_id = $2),
+      captions AS (DELETE FROM rtc_captions WHERE workspace_id = $1 AND call_id = $2),
+      readers AS (DELETE FROM rtc_caption_readers WHERE workspace_id = $1 AND call_id = $2),
+      listening AS (DELETE FROM rtc_listening WHERE workspace_id = $1 AND call_id = $2)
+      DELETE FROM rtc_voice_utterances WHERE workspace_id = $1 AND call_id = $2`, [workspace, call]);
   },
   async heardCallsOver(on: Queryable, limit: number) {
     return (await on.query<{ workspace_id: string; call_id: string }>(`SELECT DISTINCT h.workspace_id, h.call_id FROM (

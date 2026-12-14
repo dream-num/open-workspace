@@ -21,6 +21,12 @@ async function callAt<T = any>(page: Page, origin: string, id: string, input: ob
   return await response.json() as T;
 }
 
+async function openFilePicker(page: Page) {
+  await page.getByRole("button", { name: "Share screen or present a file" }).click();
+  await page.getByRole("menuitem", { name: "Present a file" }).click();
+  await expect(page.getByRole("dialog", { name: "Present a workspace file" })).toBeVisible();
+}
+
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
@@ -62,8 +68,7 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     await expect(ada.getByTestId("tile")).toHaveCount(2);
 
     // Hedy opens the workspace file picker and presents "Q3 Roadmap".
-    await hedy.getByTestId("present-file-button").click();
-    await expect(hedy.getByTestId("present-file-dialog")).toBeVisible();
+    await openFilePicker(hedy);
     await hedy.locator(`[data-file-id="${deckId}"]`).click();
 
     // Presenter sees the embedded Univer slide editor with in-call controls and private speaker notes (AGH-134).
@@ -138,7 +143,8 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     expect((await grace.request.get(api(`files/${deckId}`))).status()).toBe(404);
 
     // Hedy stops presenting -> stage closes immediately for everyone and temporary access is revoked (AGH-131).
-    await hedy.getByTestId("presentation-stop").click();
+    await hedy.getByRole("button", { name: "Presentation options" }).click();
+    await hedy.getByRole("menuitem", { name: "Stop presenting file" }).click();
     await expect(hedyStage).toHaveCount(0, { timeout: 15_000 });
     await expect(adaStage).toHaveCount(0, { timeout: 15_000 });
     await expect(graceStage).toHaveCount(0, { timeout: 15_000 });
@@ -187,8 +193,7 @@ test("MP1 (AGH-136, AGH-137, AGH-138): follower with own Drive editor rights ope
     await expect(ada.getByTestId("tile")).toHaveCount(2);
 
     // Hedy presents normally (own rights enabled).
-    await hedy.getByTestId("present-file-button").click();
-    await expect(hedy.getByTestId("present-file-dialog")).toBeVisible();
+    await openFilePicker(hedy);
     await expect(hedy.getByTestId("present-view-only-checkbox")).not.toBeChecked();
     await hedy.locator(`[data-file-id="${deckId}"]`).click();
 
@@ -220,8 +225,7 @@ test("MP1 (AGH-136, AGH-137, AGH-138): follower with own Drive editor rights ope
     expect((await ada.request.get(api(`files/${deckId}`))).status()).toBe(200);
 
     // Hedy presents again with "View only for this presentation" checked -> Ada mounts view-only with reason shown.
-    await hedy.getByTestId("present-file-button").click();
-    await expect(hedy.getByTestId("present-file-dialog")).toBeVisible();
+    await openFilePicker(hedy);
     await hedy.getByTestId("present-view-only-checkbox").check();
     await hedy.locator(`[data-file-id="${deckId}"]`).click();
 
@@ -303,8 +307,7 @@ test("presenting with an appointed hosting agent shows spoken narration controls
     await page.getByRole("button", { name: "Join now" }).click();
 
     // Start presenting "Q4 Launch Brief".
-    await page.getByTestId("present-file-button").click();
-    await expect(page.getByTestId("present-file-dialog")).toBeVisible();
+    await openFilePicker(page);
     await page.getByLabel("Start an AI lecture when I choose a file").check();
     await expect(page.getByLabel("Let the agent listen to the meeting for voice controls")).not.toBeChecked();
     const search = page.getByRole("searchbox", { name: "Search files by name" });

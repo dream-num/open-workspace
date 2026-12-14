@@ -31,7 +31,7 @@ Needs: R3's signaling in `modules/rtc`.
 2. The room opens the session with the join's grant, says what the media is doing, and has the microphone and camera controls of the call
 3. `client/call/device.ts`, the media device on mediasoup-client 3.26.0, fetched with `import()` when a call with media starts, tested on the library's own stand-in for a browser ([device.test.ts](client/call/device.test.ts))
 4. `client/call/local.ts`, what the device captures and when it stops, tested without a browser ([local.test.ts](client/call/local.test.ts)): devices opened only by the person's act, a muted microphone paused, a camera closed, a host's stop, the browser's suspension, a phone's other camera
-5. The controls of the call enabled where a media service answers: microphone, camera, the phone's camera switch and Present, with the shared screen on the stage; the stage and the bar by the values of [ui/meet.md](../../docs/ui/meet.md)
+5. The controls of the call enabled where a media service answers: microphone, camera, the phone's camera switch and the screen option in Present, with the shared screen on the stage; the stage and the bar by the values of [ui/meet.md](../../docs/ui/meet.md)
 6. The scenarios with real media as browser tests for two browser contexts, Chrome's stand-in devices and the real media service ([meet-media.spec.ts](../../tests/meet-media.spec.ts)): the forged unmute of RAT-07, the running call of RAT-33, the phone of RAT-34. They skip unless `WORKSPACE_TEST_EXPECT_MEDIA=ready` says the service is there
 
 `meet.session.join` answers a one-use join grant and keeps no copy of it.
@@ -117,6 +117,8 @@ Needs: MA1 (the call's voice session), V1, R6; the design is [the agent as a cal
 ## MA4: Sharing and explaining a file
 
 Requirements AGH-130 to AGH-135; acceptance scenarios HAT-38 to HAT-41.
+
+- [x] During discussion, offer screen sharing and file presentation in one menu. Test choosing and cancelling before capture, file presentation without media and stopping either source.
 
 - [x] Presentation contracts (`platform/core/src/call-presentation.ts`), ports (`CALL_PRESENTATIONS`, `PRESENTATION_COLLAB`), `meet.present.{start,stop,view,get}` over HTTP/MCP/CLI/flows, whitelisted Univer `OPERATION` validation, `liveshare.operation` broadcast, immediate AGH-131 temporary viewer eviction, and Meet in-call presentation stage with presenter-only deck controls and private speaker notes (`client/Presentation.tsx`). Done; proven in [`meet-present.test.ts`](../../apps/api/src/meet-present.test.ts) and [`tests/meet-present.spec.ts`](../../tests/meet-present.spec.ts).
 - [x] Spoken slide/page narration (`meet.present.narrate`, `meet.presentation.narrated`, `CALL_ROLE_ACTS.host` presentation acts, `PRESENTATION_COLLAB.readPages`, `CallAgentAnswers.draftNarration`, `call-loop.ts` presentation context) explaining speaker notes first or drafted slide content through `meet.agent.say`, yielding immediately on barge-in, hold, slide switch, explicit stop or presentation stop, degrading gracefully without speech synthesis, and Meet narration indicator & host controls. Done; proven on SQLite and PostgreSQL over HTTP and MCP in [`meet-present.test.ts`](../../apps/api/src/meet-present.test.ts) and in Chrome desktop/phone in [`tests/meet-present.spec.ts`](../../tests/meet-present.spec.ts).

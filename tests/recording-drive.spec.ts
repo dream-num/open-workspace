@@ -64,7 +64,8 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await expect(panel).toContainText("Microphones, cameras and shared screens are being recorded");
     await joinWithMicrophone(ada, meeting.code, 2);
     await ada.getByRole("button", { name: "Turn on camera", exact: true }).click();
-    await host.getByRole("button", { name: "Present", exact: true }).click();
+    await host.getByRole("button", { name: "Share screen or present a file", exact: true }).click();
+    await host.getByRole("menuitem", { name: "Share screen", exact: true }).click();
     await expect.poll(async () => {
       const { recordings } = await call<{ recordings: RecordingView[] }>(host, "recording.recording.list", { origin: { type: "meet.meeting", id: meeting.id } });
       return recordings[0]?.tracks.filter(track => track.state === "receiving" && track.offsetMs !== undefined).map(track => track.source).sort();

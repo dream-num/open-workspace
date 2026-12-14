@@ -124,7 +124,6 @@
 }
 .mh-dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: var(--ow-color-scrim); }
 .mh-dialog { width: min(368px, calc(100vw - 32px)); padding: 20px 24px 24px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-dialog); text-align: start; }
-.mh-dialog.mc-present-dialog { position: fixed; z-index: 40; top: 50%; left: 50%; width: min(480px, 92vw); transform: translate(-50%, -50%); background: var(--ow-color-surface); }
 .mh-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .mh-dialog h2 { margin: 0 !important; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .mh-dialog-close { display: inline-grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); margin-inline-end: -8px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
@@ -425,7 +424,7 @@
 .mc-dot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--ow-palette-primary-200); }
 
 /* The roster and its portaled action menu share the dark call surface in either workspace theme. */
-.mc-panel:has(> .mc-panel-body > .mp), .mp-actions, .app-dialog.mc-hangup, .mc-private-tools, .mc-translation-popover {
+.mc-panel:has(> .mc-panel-body > .mp), .mp-actions, .app-dialog.mc-hangup, .mc-private-tools, .mc-present-menu, .mc-translation-popover {
   color-scheme: dark;
   --ow-color-surface: var(--ow-color-preview-stage);
   --ow-color-surface-tonal: var(--ow-color-preview-group);
@@ -449,6 +448,10 @@
 .mp-search input::placeholder { color: var(--ow-color-on-preview-stage-variant); }
 .mp .mp-roster h3 { padding-inline: 8px; font-size: 11px; }
 .mp-identity > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ow-ui-menu.mc-present-menu { box-sizing: border-box; width: min(280px, calc(100vw - 24px)); max-height: var(--available-height); overflow-y: auto; padding: 6px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
+.mc-present-menu [role="menuitem"] { box-sizing: border-box; min-height: 48px; gap: 12px; padding: 8px 12px; border-radius: var(--ow-radius-12); white-space: normal; overflow-wrap: anywhere; }
+.mc-present-menu [role="menuitem"][data-disabled] { opacity: .7; }
+.mc-present-menu small { display: block; margin-top: 2px; font: 400 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .mp-actions { max-width: min(320px, 90vw); overflow-wrap: anywhere; }
 .mp-actions [role="menuitem"] { min-height: 44px; white-space: normal; }
 .mp-mic { display: grid; place-items: center; width: 40px; color: var(--ow-color-on-preview-stage-variant); }
@@ -712,10 +715,10 @@ audio.mr-player { background: transparent; }
 .mc-deck-toggle { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--ow-color-preview-control); color: var(--ow-color-on-preview-stage); font-size: 13px; cursor: pointer; }
 .mc-deck-toggle.on { background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); font-weight: 500; }
 .mc-present-search { flex: none; width: 100%; box-sizing: border-box; border: 1px solid var(--ow-color-outline); border-radius: 20px; padding: 10px 16px; margin-bottom: 8px; font: inherit; color: inherit; background: var(--ow-color-page); }
-.mc-present-dialog { width: min(480px, 94vw); max-height: min(680px, 90dvh); overflow-y: auto; display: flex; flex-direction: column; color: var(--ow-color-on-surface); }
+.app-dialog.mc-present-dialog { width: min(480px, 92vw); background: var(--ow-color-surface); max-height: min(680px, 90dvh); overflow-y: auto; display: flex; flex-direction: column; color: var(--ow-color-on-surface); }
 .mc-present-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .mc-present-dialog-head h2 { margin: 0 !important; }
-.mc-present-dialog-head button { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.mc-present-dialog-head button { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .mc-present-dialog-note { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: var(--ow-color-surface-hover); color: var(--ow-palette-primary-700); font-size: 13px; }
 .mc-present-ai { margin: 0 0 12px; padding: 12px; border-radius: 12px; background: var(--ow-color-page); display: grid; gap: 8px; font-size: 14px; }
 .mc-present-ai label { display: flex; align-items: center; gap: 8px; cursor: pointer; }

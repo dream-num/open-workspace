@@ -160,7 +160,7 @@ test("two people see and hear each other, share a screen, and devices open only 
     const right = (await mute.boundingBox())!;
     expect(left.x + left.width).toBe(right.x);
     expect(await style(control(member, "Audio settings"), "background-color")).toBe("rgb(40, 42, 44)");
-    expect(await box(control(member, "Present"))).toEqual([56, 48]);
+    expect(await box(control(member, "Share screen or present a file"))).toEqual([56, 48]);
     expect(await box(control(member, "Leave call"))).toEqual([72, 48]);
     expect(await style(control(member, "Leave call"), "background-color")).toBe("rgb(219, 55, 45)");
     expect(await style(control(member, "Raise hand"), "background-color")).toBe("rgb(51, 53, 55)");
@@ -191,15 +191,17 @@ test("two people see and hear each other, share a screen, and devices open only 
     await expect.poll(() => open(member)).toEqual(["audio live", "video ended"]);
 
     // The host presents: the screen takes the stage on both sides, and the people stand beside it.
-    await control(host, "Present").click();
+    await control(host, "Share screen or present a file").click();
+    await expect(host.getByRole("menuitem", { name: "Present a file" })).toBeVisible();
+    await expect(host.locator("html")).not.toHaveAttribute("data-shared", "live");
+    await host.getByRole("menuitem", { name: "Share screen", exact: true }).click();
     await expect(host.locator(".mc-sharing")).toContainText("You are presenting");
     const screen = member.getByTestId("screen");
     await expect(screen).toContainText("Hedy Lamarr (presentation)");
     await plays(screen.locator("video"));
     await expect(member.locator(".mc-strip").getByTestId("tile")).toHaveCount(2);
     expect(await style(screen, "border-radius")).toBe("8px");
-    await expect(control(host, "Stop presenting")).toHaveAttribute("aria-pressed", "true");
-    expect(await style(control(host, "Stop presenting"), "background-color")).toBe("rgb(168, 199, 250)");
+    expect(await style(control(host, "Presentation options"), "background-color")).toBe("rgb(168, 199, 250)");
     await host.locator(".mc-sharing").getByRole("button", { name: "Stop presenting" }).click();
     await expect(member.getByTestId("screen")).toHaveCount(0);
     await expect(host.getByTestId("screen")).toHaveCount(0);
@@ -425,7 +427,8 @@ test("a slow main camera yields secondary tiles while speech and presentation ke
     await plays(primary);
     await control(second, "Turn on camera").click();
     await plays(secondary);
-    await control(host, "Present").click();
+    await control(host, "Share screen or present a file").click();
+    await host.getByRole("menuitem", { name: "Share screen", exact: true }).click();
     const screen = viewer.getByTestId("screen").locator("video");
     await plays(screen);
     // Keep the input HD. Chrome may downscale the delivered video under CPU pressure.

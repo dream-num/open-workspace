@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { editorFor, kindById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -6,7 +6,7 @@ import type { EditorSession, PresentationBridge, PresentationDeckState } from "@
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { errorText } from "@open-workspace/client-core/shell";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ChevronLeft, ChevronRight, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
@@ -65,6 +65,7 @@ const iconForKind = (kind: PresentableKind) =>
 /** Modal picker that lets an admitted participant choose a workspace file to present in the call. */
 export function PresentFileDialog({ initialTitle, call, presenting, host, agent, me, listening, onError, onStarted, onClose }: PresentDialogProps) {
   const t = useT();
+  const title = useId();
   const locale = useLocale(), zone = useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
   const modified = new Intl.DateTimeFormat(locale, { timeZone: zone, dateStyle: "short", timeStyle: "short" });
   const [files, setFiles] = useState<WorkspaceFile[]>();
@@ -153,9 +154,9 @@ export function PresentFileDialog({ initialTitle, call, presenting, host, agent,
     }
   };
 
-  return <div className="mh-dialog mc-present-dialog" role="dialog" aria-modal="true" aria-label={t("meet.present.pickTitle")} data-testid="present-file-dialog">
+  return <Modal className="mh-dialog mc-present-dialog" labelledBy={title} onClose={() => { if (!starting) onClose(); }}>
     <header className="mc-present-dialog-head">
-      <h2>{t("meet.present.pickTitle")}</h2>
+      <h2 id={title}>{t("meet.present.pickTitle")}</h2>
       <button type="button" onClick={onClose} disabled={!!starting} aria-label={t("meet.close")}><X size={20}/></button>
     </header>
     {presenting && host && <p className="mc-present-dialog-note">{t("meet.present.takeoverNote", { name: presenting.presenter.name })}</p>}
@@ -211,7 +212,7 @@ export function PresentFileDialog({ initialTitle, call, presenting, host, agent,
         </button>
       </li>)}
     </ul>}
-  </div>;
+  </Modal>;
 }
 
 interface HostingAgentPresentationInfo {

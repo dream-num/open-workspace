@@ -57,11 +57,23 @@ test("a call without a media service says so and keeps the microphone, the camer
     // This server has no media service (rtc.mediaUrl): the person is in the call, and is told what it cannot carry.
     const reason = "Audio, video and screen sharing are unavailable for this call.";
     await expect(host.locator(".mc-media-notice")).toHaveText(reason);
-    for (const name of ["Turn on microphone", "Turn on camera", "Present"]) {
+    for (const name of ["Turn on microphone", "Turn on camera"]) {
       const control = host.locator(".mc-controls").getByRole("button", { name, exact: true });
       await expect(control).toBeDisabled();
       await expect(control).toHaveAttribute("title", reason);
     }
+    const present = host.getByRole("button", { name: "Share screen or present a file" });
+    await expect(present.locator("svg")).toHaveCount(1);
+    await expect(host.getByRole("button", { name: "Present a file", exact: true })).toHaveCount(0);
+    await present.focus();
+    await host.keyboard.press("Enter");
+    await expect(host.getByRole("menuitem", { name: /Share screen/ })).toBeDisabled();
+    await expect(host.getByRole("menu")).toContainText(reason);
+    await expect(host.getByRole("menuitem", { name: "Present a file" })).toBeEnabled();
+    await expect(host.getByRole("dialog", { name: "Present a workspace file" })).toHaveCount(0);
+    await host.keyboard.press("Escape");
+    await expect(present).toBeFocused();
+    await expect(host.getByRole("menu")).toBeHidden();
     const microphone = host.locator(".mc-controls").getByRole("button", { name: "Turn on microphone", exact: true });
     await microphone.hover();
     await expect(host.getByRole("tooltip")).toHaveText(reason);
@@ -233,6 +245,21 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
         }
       }
     }
+    const present = media.getByRole("button", { name: "Share screen or present a file" });
+    await present.click();
+    const menu = host.getByRole("menu");
+    await expect(menu.getByRole("menuitem")).toHaveCount(2);
+    expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    const bounds = (await menu.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual((await present.boundingBox())!.y);
+    await menu.getByRole("menuitem", { name: "Present a file" }).click();
+    const picker = host.getByRole("dialog", { name: "Present a workspace file" });
+    await expect(picker).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(present).toBeFocused();
     await hangUp.click();
     await expect(choice).toBeVisible();
     expect(await choice.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);

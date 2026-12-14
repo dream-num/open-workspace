@@ -125,11 +125,13 @@ test("picture-in-picture opens from More options, acts on the call, and closing 
     if (media) {
       // Sharing a screen opens it by itself, with what is presented first.
       const opened = own.waitForEvent("page");
-      await host.locator(".mc-controls").getByRole("button", { name: "Present", exact: true }).click();
+      await host.locator(".mc-controls").getByRole("button", { name: "Share screen or present a file", exact: true }).click();
+      await host.getByRole("menuitem", { name: "Share screen", exact: true }).click();
       floating = await opened;
       await expect(floating.getByTestId("floating-call").locator(".mc-float-tile.presenting video")).toBeVisible({ timeout: 30_000 });
       await floating.getByRole("button", { name: "Back to tab" }).click();
-      await host.locator(".mc-controls").getByRole("button", { name: /Stop presenting/ }).click();
+      await host.locator(".mc-controls").getByRole("button", { name: "Presentation options" }).click();
+      await host.getByRole("menuitem", { name: "Stop sharing screen" }).click();
     }
 
     // The choice is kept in this browser, and "Never" opens nothing on sharing.

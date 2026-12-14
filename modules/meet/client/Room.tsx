@@ -17,7 +17,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Assistant, BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Assistant, BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -525,12 +525,29 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const sharing = own.screen === "on";
   const isPresentingFile = Boolean(presenting && presenting.presenter.participant === snapshot.you.participant);
   const mayPresentFile = may("media.publishScreen") && !self?.stopped.screen;
-  const whyNoFilePresent = !mayPresentFile ? t("meet.call.publishNotAllowed")
-    : presenting && !isPresentingFile && !host ? t("meet.present.alreadyPresenting", { name: presenting.presenter.name })
+  const whyNoFilePresent = isPresentingFile ? undefined
+    : !mayPresentFile ? t("meet.call.publishNotAllowed")
+    : presenting && !host ? t("meet.present.alreadyPresenting", { name: presenting.presenter.name })
     : undefined;
-  const presentFileLabel = t(isPresentingFile ? "meet.control.stopPresenting" : "meet.present.button");
-  const whyNoScreen = whyNot("media.publishScreen") ?? (canShareScreen() ? undefined : t("meet.call.screenUnsupported"));
-  const presentLabel = t(sharing ? "meet.control.stopPresenting" : "meet.control.present");
+  const presentingNow = sharing || isPresentingFile;
+  const whyNoScreen = sharing ? undefined : whyNot("media.publishScreen") ?? (canShareScreen() ? undefined : t("meet.call.screenUnsupported"));
+  const presentationActions: MenuEntry[] = [
+    {
+      id: "screen", icon: Monitor,
+      label: <>{t(sharing ? "meet.control.stopScreen" : "meet.control.shareScreen")}{whyNoScreen && <small>{whyNoScreen}</small>}</>,
+      disabled: !!whyNoScreen || own.busy.includes("screen"),
+      onSelect: () => void local.share(),
+    },
+    {
+      id: "file", icon: FileText,
+      label: <>{t(isPresentingFile ? "meet.control.stopFile" : "meet.present.button")}{whyNoFilePresent && <small>{whyNoFilePresent}</small>}</>,
+      disabled: !!whyNoFilePresent,
+      onSelect: () => {
+        if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
+        else setPresentDialog(true);
+      },
+    },
+  ];
   const cameraOf = (participant: string) => state?.remote.find((entry) => entry.producer.participant === participant && entry.producer.source === "camera");
   const speaks = (participant: string) => !!state?.producers.some((entry) => entry.participant === participant && entry.source === "microphone" && !entry.paused);
   const known = !!state && state.phase !== "connecting" && state.phase !== "ended";
@@ -763,13 +780,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         {control("camera")}
         {phone && own.camera === "on" && <button type="button" className="mc-round" aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}
           disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={24}/></button>}
-        {!phone && <button type="button" className={`mc-button ${sharing ? "on" : ""}`} aria-label={presentLabel} aria-pressed={sharing} disabled={!!whyNoScreen || own.busy.includes("screen")}
-          title={whyNoScreen ?? presentLabel} onClick={() => void local.share()}><ScreenShare size={24}/></button>}
-        <button type="button" className={`mc-button ${isPresentingFile ? "on" : ""}`} aria-label={presentFileLabel} aria-pressed={isPresentingFile} disabled={!!whyNoFilePresent}
-          title={whyNoFilePresent ?? presentFileLabel} data-testid="present-file-button" onClick={() => {
-            if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
-            else setPresentDialog(true);
-          }}><PresentationIcon size={24} filled={isPresentingFile}/></button>
+        <Menu trigger={<ScreenShare size={24} filled={presentingNow}/>} triggerLabel={t(presentingNow ? "meet.control.presentationOptions" : "meet.control.present")}
+          triggerClassName={presentingNow ? "mc-button on" : "mc-button"} side="top" align="center" sideOffset={8}
+          className="mc-present-menu" entries={presentationActions}/>
         <ReactionsButton reactions={reactions}/>
         <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}

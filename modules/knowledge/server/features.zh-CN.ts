@@ -2,6 +2,10 @@
 import type { FeatureTranslation } from "@open-workspace/server-core/models";
 
 export default {
+  "knowledge.meetingFacts": {
+    name: "会议和共享聊天中的事实",
+    description: "从组织在知识设置中单独启用的来源提取带引用的事实。",
+  },
   "knowledge.answers": {
     name: "来自工作区的回答",
     description: "根据用户可以阅读的段落回答其问题，会发送问题和这些段落。",

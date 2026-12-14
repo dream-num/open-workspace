@@ -404,7 +404,7 @@ export const models: ServerModule = {
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
     const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region, ...(now ? { now } : {}) })), configuration);
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
-    let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
+    let featureRefusal: ReturnType<typeof createFeatures>["refusal"] = async () => undefined;
     const calls = createCalls({
       network,
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
@@ -417,7 +417,7 @@ export const models: ServerModule = {
       onTextGenerated: (generated) => disclosure.onModelTextGenerated(generated),
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
-      reading: (caller) => readingChoices(configuration, caller), feature: (use, workspace) => featureRefusal(use, workspace),
+      reading: (caller) => readingChoices(configuration, caller), feature: (use, context) => featureRefusal(use, context),
       liveMaxSeconds: async () => await configuration.value<number>(voiceKeys.liveMaxSeconds) ?? LIVE_MAX_SECONDS,
       async personal(context) {
         const ref = refOfKey(await configuration.value<string>(policyKeys.personalModel, placesOf(context.workspace, context.actor.id)) ?? "");

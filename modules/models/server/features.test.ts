@@ -1,3 +1,4 @@
+import { productLocalization } from "@open-workspace/server-core/localization";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
@@ -32,8 +33,8 @@ const later = { id: "sites", models: [use("sites.generate", "chat")], aiFeatures
 async function setUp(repository: ModelsRepository, manifests: { id: string; models: ModelUseDeclaration[]; aiFeatures: ModelFeatureDeclaration[] }[], withheld: string[] = []) {
   const uses = new Map<string, DeclaredUse>(manifests.flatMap((manifest) => manifest.models.map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
   const configuration = { value: async () => withheld } as unknown as ConfigurationService;
-  let gate: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
-  const calls = createCalls({ repository, secrets: sealedSecrets(memoryConfig(), randomBytes(32)), tasks: createTasks({ repository: memoryTasks() }), uses, runsQueues: true, feature: (entry, workspace) => gate(entry, workspace) });
+  let gate: ReturnType<typeof createFeatures>["refusal"] = async () => undefined;
+  const calls = createCalls({ repository, secrets: sealedSecrets(memoryConfig(), randomBytes(32)), tasks: createTasks({ repository: memoryTasks() }), uses, runsQueues: true, feature: (entry, context) => gate(entry, context) });
   const features = createFeatures({ repository, uses, features: declaredFeatures(manifests), configuration, calls, audit: memoryAudit(), now: () => 1000 });
   gate = features.refusal;
   return { features, calls, uses };
@@ -131,7 +132,14 @@ test("a new module carries its own AI feature translations into models.feature.l
       { "zh-CN": { "widgets.assistant": { name: "组件助手", description: "起草组件文案。" } } },
     ),
   };
-  const { features } = await setUp(repository, [widgets]);
+  const { features, calls } = await setUp(repository, [widgets]);
+  const reader = { ...context, localization: { ...productLocalization, uiLocale: "zh-CN" } };
+  const [zh, en] = await Promise.all([calls.service.available("widgets.draft", reader), calls.service.available("widgets.draft", context)]);
+  assert.equal(zh.state, "not_enabled");
+  assert.match(zh.reason!, /尚未开启“组件助手”.*管理控制台/);
+  assert.match(en.reason!, /^Widget assistant is turned off/);
+  const withheld = await setUp(repository, [widgets], ["widgets.assistant"]);
+  assert.match((await withheld.calls.service.available("widgets.draft", reader)).reason!, /未提供“组件助手”.*models.features.withheld/);
   const list = features.capabilities.find((entry) => entry.definition.id === "models.feature.list")!;
   const answer = await list.run({}, context) as { features: { id: string; translations?: Record<string, { name?: string; description?: string }> }[] };
   assert.deepEqual(answer.features.find((entry) => entry.id === "widgets.assistant")?.translations, {

@@ -25,9 +25,14 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
   useEffect(() => {
     let live = true;
     void chatApi.digest(conversation.id).then((found) => { if (live) setView(found); }, (failure) => { if (live) setError(errorText(failure)); });
-    if (manages) void chatApi.digestAvailability().then((found) => { if (live) setUsable(found ?? null); }, () => { if (live) setUsable(null); });
     return () => { live = false; };
   }, [conversation.id, manages, conversation.agent?.mode]);
+  useEffect(() => {
+    let live = true;
+    setUsable(undefined);
+    if (manages) void chatApi.digestAvailability().then((found) => { if (live) setUsable(found ?? null); }, () => { if (live) setUsable(null); });
+    return () => { live = false; };
+  }, [conversation.id, manages, locale]);
 
   async function act(change: () => Promise<DigestView>, optimistic?: Partial<DigestView>) {
     const previous = view;

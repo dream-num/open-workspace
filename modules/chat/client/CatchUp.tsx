@@ -1,5 +1,5 @@
 import { chatRoute, type CatchUp, type ConversationView } from "@open-workspace/chat-contracts";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, Sparkles, X } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
@@ -15,15 +15,17 @@ import { chatApi } from "./api";
 
 export function CatchUpOffer({ conversation }: { conversation: ConversationView }) {
   const t = useT();
+  const locale = useLocale();
   const [availability, setAvailability] = useState<Availability | null>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CatchUp>();
   const [error, setError] = useState<string>();
   useEffect(() => {
     let live = true;
+    setAvailability(undefined);
     void chatApi.catchUpAvailability().then((found) => { if (live) setAvailability(found ?? null); }, () => { if (live) setAvailability(null); });
     return () => { live = false; };
-  }, [conversation.id]);
+  }, [conversation.id, locale]);
   const ready = availability?.state === "ready";
   const reason = availability && availability.state !== "ready" ? availability.reason ?? t("chat.catchUp.unavailable") : availability === null ? t("chat.catchUp.unavailable") : undefined;
 

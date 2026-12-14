@@ -2,6 +2,10 @@
 import type { FeatureTranslation } from "@open-workspace/server-core/models";
 
 export default {
+  "copilot.agentWork": {
+    name: "工作区智能体自主运行",
+    description: "智能体在工作时间按计划执行任务，也会在与用户相关的事项发生时处理变更和工具返回的内容。",
+  },
   "copilot.answersAloud": {
     name: "朗读 Copilot 的回答",
     description: "在用户要求时使用语音模型朗读 Copilot 的回答，会发送回答的文字。",

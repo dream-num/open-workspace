@@ -1,3 +1,4 @@
+import { featureName, refusalMessages } from "./refusals.ts";
 import { administrationLeftOut, type Availability, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -65,7 +66,6 @@ export function declaredFeatures(manifests: readonly Pick<ModuleManifest, "id" |
 
 /** Who changed a feature in the step that introduced features. */
 export const UPGRADE = "upgrade";
-const PAGE = "Admin › Apps › AI models and policies › Features";
 /** The usage a feature shows: its calls of the last 30 days, the period Google's Gemini reports count by default. */
 const USAGE_DAYS = 30;
 
@@ -213,13 +213,15 @@ export function createFeatures(options: FeatureOptions) {
   const withheld = async (workspace: string) => new Set(await configuration.value<string[]>(FEATURES_WITHHELD, placesOf(workspace)) ?? []);
 
   /** Why the use's feature does not serve the organization now, or nothing. What `calls.ts` asks first. */
-  async function refusal(use: DeclaredUse, workspace: string): Promise<string | undefined> {
+  async function refusal(use: DeclaredUse, context: ExecutionContext): Promise<string | undefined> {
     const feature = byUse.get(use.declaration.id);
     if (!feature) return undefined;
-    const { id, name } = feature.declaration;
-    if ((await withheld(workspace)).has(id)) return `${name} is not offered by this deployment. Its administrators offer it by removing ${id} from ${FEATURES_WITHHELD}.`;
-    if (!(await repository.feature(workspace, id))?.enabled) return `${name} is turned off for your organization. An administrator can turn it on in ${PAGE}.`;
-    return undefined;
+    const { id } = feature.declaration;
+    const hidden = (await withheld(context.workspace)).has(id);
+    if (!hidden && (await repository.feature(context.workspace, id))?.enabled) return undefined;
+    const t = await refusalMessages(context);
+    const name = featureName(feature.declaration, context);
+    return hidden ? t("models.feature.withheld", { name, id, setting: FEATURES_WITHHELD }) : t("models.feature.off", { name });
   }
 
   /** The model of a kind that can serve the use now, or none. */
@@ -327,7 +329,7 @@ export function createFeatures(options: FeatureOptions) {
     // The feature serves as its first use that is on does; one whose uses are all off is off.
     const live = shownUses.filter((use) => use.enabled);
     const availability: Availability = live.find((use) => use.availability.state !== "ready")?.availability ?? live[0]?.availability
-      ?? { state: "not_enabled", reason: `Every use of ${declaration.name} is turned off.` };
+      ?? { state: "not_enabled", reason: (await refusalMessages(context))("models.feature.allOff", { name: featureName(declaration, context) }) };
     let issue = await setupIssue(context, declaration.id);
     if (!issue && !setting?.enabled && !extra.withheld.has(declaration.id)) {
       for (const use of live) {
@@ -495,7 +497,7 @@ export function createFeatures(options: FeatureOptions) {
         confirmed.push({ use: id, model: overrideModel });
       }
     }
-    if (via === "setup" && !confirmed.length) throw new WorkspaceError("not_enabled", `Every use of ${declaration.name} is turned off.`);
+    if (via === "setup" && !confirmed.length) throw new WorkspaceError("not_enabled", (await refusalMessages(context))("models.feature.allOff", { name: featureName(declaration, context) }));
     await store.putFeature({ workspace: context.workspace, feature: declaration.id, enabled: true, noticed: true, version: (current?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id });
     await announce(context, { feature: declaration.id, change: "enabled", via, uses: confirmed });
     return confirmed;

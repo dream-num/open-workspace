@@ -1,3 +1,4 @@
+import { refusalMessages } from "./refusals.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import type { Availability } from "@open-workspace/core/capability";
@@ -117,7 +118,7 @@ export interface CallsOptions {
    * Why the use's feature does not serve the organization now: off, or not offered by the deployment (decision 0054).
    * Asked before anything else; without it, every use is served as far as its own switch and model allow.
    */
-  feature?(use: DeclaredUse, workspace: string): Promise<string | undefined>;
+  feature?(use: DeclaredUse, context: ExecutionContext): Promise<string | undefined>;
   /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
   streamWaitMs?: number;
   /**
@@ -226,7 +227,6 @@ interface Call {
   signal?: AbortSignal;
 }
 
-const ON_A_PAGE = "Admin › Apps › AI models and policies › Features";
 /** The audit log's name for a call of a model refused before it was queued (A2). */
 export const CALL_AUDIT = "models.call";
 const nameOf = (use: DeclaredUse) => `${use.declaration.label} (${use.declaration.id})`;
@@ -465,17 +465,14 @@ export function createCalls(options: CallsOptions): Calls {
     };
   }
 
-  function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number, durable = false): Availability | undefined {
-    const { declaration } = use;
-    if (setting && !setting.enabled) return { state: "not_enabled", reason: `${declaration.label} is turned off for your organization. An administrator can turn it on in ${ON_A_PAGE}.` };
-    if (!found) {
-      return {
-        state: "not_configured",
-        reason: `No model that can serve ${declaration.label} is chosen for it. An administrator chooses one in ${ON_A_PAGE}.`,
-      };
-    }
-    if (!options.runsQueues && !durable) return { state: "unavailable", reason: "This server does not run the queues (WORKSPACE_WORKER is off), and models are called from them." };
-    return undefined;
+  async function unavailable(context: ExecutionContext, use: DeclaredUse, setting: UseSetting | undefined, found: number, durable = false): Promise<Availability | undefined> {
+    const disabled = setting && !setting.enabled;
+    if (!disabled && found && (options.runsQueues || durable)) return undefined;
+    const t = await refusalMessages(context);
+    const name = use.declaration.label;
+    if (disabled) return { state: "not_enabled", reason: t("models.feature.off", { name }) };
+    if (!found) return { state: "not_configured", reason: t("models.feature.noModel", { name }) };
+    return { state: "unavailable", reason: t("models.feature.queues") };
   }
 
   const refusedAs: Record<string, Refused> = { not_enabled: "off", not_configured: "no_engine", unavailable: "unavailable", unsupported: "unsupported" };
@@ -492,13 +489,13 @@ export function createCalls(options: CallsOptions): Calls {
   ) {
     const { use, setting, list, notice, reasoningEffort, releaseId, taskId, minConfidence, constraintReason } = await resolve(id, context, needs, how.hints);
     // The feature's switch first (A6, decision 0054), then the use's own, then task constraints, then the policy for every model it could try (A2).
-    const off = await options.feature?.(use, context.workspace);
+    const off = await options.feature?.(use, context);
     if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
     if (!list.length && constraintReason) {
       if (how.check) await refusal(context, use, "forbidden", "policy");
       throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${constraintReason}`, { detail: { state: "policy" } });
     }
-    const refused = unavailable(use, setting, list.length, how.durable);
+    const refused = await unavailable(context, use, setting, list.length, how.durable);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
     const notices = notice ? [notice] : [];
     if (!options.policy) {

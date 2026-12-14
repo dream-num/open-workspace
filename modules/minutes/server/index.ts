@@ -20,7 +20,8 @@ import { meetingActionEvidence } from "./knowledge-actions.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { MODELS } from "@open-workspace/server-core/models";
+import featuresZhCN from "./features.zh-CN.ts";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -43,7 +44,7 @@ export const minutes: ServerModule = {
     knowledge: { types: [{ id: confirmedSpeechType, description: "A statement cited in meeting minutes with a human-confirmed transcript speaker." }],
       relations: [{ id: speakerRelation, description: "The person was confirmed as the speaker of the cited meeting statement.", from: ["Person"], to: [confirmedSpeechType] }] },
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch", roleFallback: true }],
-    aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes on request or when the organization enables notes for a meeting organizer’s automatic transcript.", uses: [use], runs: "itself" }],
+    aiFeatures: translateFeatures([{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes on request or when the organization enables notes for a meeting organizer’s automatic transcript.", uses: [use], runs: "itself" }], { "zh-CN": featuresZhCN }),
     events: [{ type: "minutes.actions.available", version: 1, resource: "minutes.summary", description: "A minutes revision contains new or edited action items for an authorized personal flow.", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) },
       { type: "minutes.recording.requested", version: 1, resource: "recording.recording", description: "The organizer requested private notes for one active recording.", data: object({ recording: id, call: id, task: id }) }, ...["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 }, ...(state === "ready" && { recording: id }) }, ["summary", "revision"]) }))] ,

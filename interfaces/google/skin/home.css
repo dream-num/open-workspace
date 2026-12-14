@@ -272,6 +272,11 @@
   .ph-bar-navigation, .ph-search { grid-column: 1 / -1; grid-row: 2; }
   .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
 }
+/* Keep the labelled product icon when the other actions leave less than a word beside it. */
+:root[data-form-factor="mobile"] .ph-file-home .ph-bar-start { container-type: inline-size; }
+@container (max-width: 136px) {
+  :root[data-form-factor="mobile"] .ph-file-home .ph-logo > span:last-child { display: none; }
+}
 :root[data-form-factor="mobile"] .ph-menu-button { flex-shrink: 0; margin: 0; }
 :root[data-form-factor="mobile"] .ph-drawer { position: static; width: 100%; visibility: visible; transform: none; transition: none; box-shadow: none; }
 :root[data-form-factor="mobile"] .ph-drawer > :is(a, button) { min-height: var(--ow-control-height-44); }

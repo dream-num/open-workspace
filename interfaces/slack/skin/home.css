@@ -264,6 +264,14 @@
   .ph-owner { margin-inline-end: 8px; }
   .ph-card { width: calc(50% - 8px); margin-inline-end: 8px; }
 }
+@media (max-width: 480px) {
+  .ph-recent-head > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; height: auto; padding-block: 6px; }
+  .ph-recent-head h2 { grid-column: 1 / -1; margin: 0; }
+  .ph-recent-head .ph-owner { margin: 0; justify-content: flex-start; }
+  .ph-list-row > a { padding-inline-start: 4px; gap: 10px; }
+  .ph-list-row > time { flex: none; margin-inline-start: 8px; font-size: var(--ow-font-size-12); }
+  .ph-list-more { flex-basis: 44px; padding: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ph-drawer, .ph-icon-button, .ph-language { transition: none; }
 }

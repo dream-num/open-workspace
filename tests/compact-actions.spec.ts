@@ -4,6 +4,18 @@ import { startEmpty } from "./support/workspace";
 test.beforeEach(startEmpty);
 
 for (const pack of ["google", "slack"]) {
+  test(`${pack} leaves room for recent files and their names on phones`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 760 });
+    await page.goto("/?pack=" + pack + "#/sheet");
+    const title = page.getByRole("heading", { name: "Recent spreadsheets" });
+    await expect(title).toBeVisible();
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const file = page.getByRole("link", { name: "Open Budget tracker", exact: true });
+    await expect(file).toBeVisible();
+    expect(await file.locator("span").filter({ hasText: "Budget tracker" }).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.getByRole("link", { name: /^Sheets( home)?$/ }).click({ trial: true });
+  });
+
   test(`${pack} keeps date headings aligned with the week grid across New Year`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await page.goto("/?pack=" + pack + "#/calendar/week/2026-12-31");

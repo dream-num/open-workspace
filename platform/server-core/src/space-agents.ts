@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AgentDelegation, DelegatedAgent } from "@open-workspace/core/agent-delegation";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -24,6 +25,11 @@ import { token } from "./module.ts";
  * - Without a provider, or where the provider says the agent cannot run, appointing is refused with the reason
  *   (AGH-034): a space has no agent that cannot act.
  */
+
+/** Chat and Identity independently derive the same principal. No client id, secret or membership is issued. */
+export function spaceAgentId(workspace: string, conversation: string): string {
+  return "space-agent-" + createHash("sha256").update(JSON.stringify([workspace, conversation])).digest("hex").slice(0, 48);
+}
 
 /** Why Chat wakes the agent: a member's message mentions it, or managed mode's rules let it act by itself. */
 export const spaceAgentWakeReasons = ["mentioned", "managed"] as const;

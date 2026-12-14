@@ -351,7 +351,7 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
     // outside its role's acts (never votes in polls/quizzes, never accepts to-dos/commitments, never mutates anything).
     if (under !== undefined && definition.effect !== "none") {
       const delegation = await reads.delegation(context.workspace, under);
-      if (delegation && delegation.role === "attendee" && agent !== undefined && delegation.agent.id === agent && delegation.workspace === context.workspace) {
+      if (delegation && (delegation.role === "attendee" || delegation.agent.kind === "space") && agent !== undefined && delegation.agent.id === agent && delegation.workspace === context.workspace) {
         return { ruling: "never", delegation, because: "unappointed" };
       }
     }
@@ -364,6 +364,7 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   // A binding is taken only for the delegation's own agent: another agent's run by that id is not the appointment's.
   if (mark === undefined && (!delegation || agent === undefined || delegation.agent.id !== agent)) return otherwise;
   if (!delegation || agent === undefined || delegation.agent.id !== agent || delegation.workspace !== context.workspace) return unappointed();
+  if (delegation.agent.kind === "space" && (context.actor.kind !== "service" || context.actor.id !== delegation.agent.id)) return unappointed();
   // A personal agent delegation is bound to its appointer: another person's actor never acts under it (AGH-002).
   if (delegation.agent.kind === "personal" && context.actor.id !== delegation.appointedBy) return unappointed();
   // An approved act runs under the appointment it was asked under, and under no other.

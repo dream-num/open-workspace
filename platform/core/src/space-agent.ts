@@ -119,7 +119,7 @@ export interface SpaceAgentActView {
 export interface SpaceAgentView {
   conversation: string;
   /** The appointing manager's own agent, by its agent account, or the organization's, by its service account. */
-  agent: { kind: "personal" | "organization"; id: string; name: string; person?: string; face?: AgentFace; owner?: AgentOwnerBadge };
+  agent: { kind: "personal" | "organization" | "space"; id: string; name: string; person?: string; face?: AgentFace; owner?: AgentOwnerBadge };
   mode: SpaceAgentMode;
   /** The duties turned on. */
   duties: SpaceAgentDuty[];
@@ -288,7 +288,7 @@ export const spaceAgentViewSchema = {
     conversation,
     agent: {
       type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { enum: ["personal", "organization"], description: "personal: the appointing manager's own agent; organization: the organization's agent." }, id, name: id, person: id, face: agentFaceSchema },
+      properties: { kind: { enum: ["personal", "organization", "space"], description: "personal: the appointing manager's own agent; organization: the organization's agent. space: this space's own agent." }, id, name: id, person: id, face: agentFaceSchema },
     },
     mode: { enum: [...spaceAgentModes], description: "mentioned: it acts only when mentioned. managed: it also answers and does its duties by itself." },
     duties, sources, tone, skill: activitySkillRefSchema, skillId: { type: "string", maxLength: 100 }, instructions: instructionsInput,
@@ -305,6 +305,7 @@ export const spaceAgentViewSchema = {
  * account is ever named.
  */
 export interface SpaceAgentOffers {
+  space?: { id: string; name: string };
   own?: { id: string; name: string; face?: AgentFace };
   organization: { id: string; name: string; face?: AgentFace }[];
 }
@@ -313,6 +314,7 @@ export const spaceAgentOffersSchema = {
   type: "object", required: ["organization"], additionalProperties: false,
   description: "For a manager who may appoint: the agents this space can be given. Absent for everyone else.",
   properties: {
+    space: { ...offeredAgent, description: "A dedicated agent for this space with no external credentials." },
     own: { ...offeredAgent, description: "Your own Workspace Agent, where you have one that is not paused." },
     organization: { type: "array", items: offeredAgent, description: "The organization's agents its administrators gave this space, each by its service account id." },
   },
@@ -337,11 +339,11 @@ const revision = { type: "integer", minimum: 1, description: "The appointment's 
 export const spaceAgentCapabilities = {
   appoint: {
     ...all, ...inPerson, id: "chat.agent.appoint", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "enable", resource: "copilot.agent" }],
-    description: "Appoints an agent to a Chat space, as a manager of the space: your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent: appointing is refused while another's appointment is in force, and for a caller that names an agent. Answers the space agent and its delegation." + inPersonSentence,
+    description: "Appoints an agent to a Chat space, as a manager of the space: a dedicated agent for this space, your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent: appointing is refused while another's appointment is in force, and for a caller that names an agent. Answers the space agent and its delegation." + inPersonSentence,
     input: {
       type: "object", required: ["conversation"], additionalProperties: false,
       properties: {
-        conversation, agent: { ...id, description: "The organization's agent, by its service account id; your own agent when left out." },
+        conversation, agent: { ...id, description: "The id from offers.space or offers.organization. Omit for your own agent." },
         duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "How long it lasts: 90 days when left out, until revoked only where the organization allows it." },
         duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules,
       },

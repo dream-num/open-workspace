@@ -36,8 +36,8 @@ export interface DelegationPlace { type: DelegationPlaceType; id: string }
 export const delegationRoles = ["host", "attendee", "spaceAgent"] as const;
 export type DelegationRole = (typeof delegationRoles)[number];
 
-/** A person's own Workspace Agent, by its agent account, or an organization's agent, by its service account. */
-export const delegatedAgentKinds = ["personal", "organization"] as const;
+/** A person's own Workspace Agent, by its agent account, an organization's service account, or a credentialless identity belonging to one space. */
+export const delegatedAgentKinds = ["personal", "organization", "space"] as const;
 export interface DelegatedAgent {
   kind: (typeof delegatedAgentKinds)[number];
   /** The agent account's id, or the service account's. */
@@ -253,7 +253,7 @@ export const delegationPlaceSchema = {
 export const delegatedAgentSchema = {
   type: "object", required: ["kind", "id", "name"], additionalProperties: false,
   properties: {
-    kind: { enum: [...delegatedAgentKinds], description: "personal: a person's own Workspace Agent; organization: an organization's agent, a service account." },
+    kind: { enum: [...delegatedAgentKinds], description: "personal: a person's own Workspace Agent; organization: an organization's agent, a service account. space: an internal identity bound to one Chat space." },
     id, name: id, person: { ...id, description: "The person a personal agent acts for." },
   },
 } as const satisfies JsonSchema;

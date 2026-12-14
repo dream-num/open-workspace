@@ -17,6 +17,8 @@ const SERVER = "http://workspace.test";
 
 const catalog = [
   { id: "drive.file.list", kind: "query", description: "Lists the caller's files.", input: { type: "object" }, channels: ["http", "cli", "mcp"], availability: { state: "ready" } },
+  { id: "drive.admin.file.search", kind: "query", description: "Searches files.", channels: ["http", "cli"], availability: { state: "ready" },
+    input: { type: "object", properties: { query: { type: "string" }, after: { type: "string" }, limit: { type: "integer" } } } },
   { id: "chat.message.send", kind: "command", description: "Sends a message.", input: { type: "object" }, channels: ["http", "cli"], availability: { state: "not_enabled", reason: "Your organization has turned chat off." } },
   {
     id: "drive.folder.create", kind: "command", description: "Makes a folder.", channels: ["http", "cli", "mcp"], availability: { state: "ready" },
@@ -88,6 +90,13 @@ function fakeServer() {
         if (url.pathname === "/workspace-api/capabilities/identity.connection.get") {
           return answer(200, { app: "cli-1", name: "Open Workspace CLI", grant: "g-1", person: { id: "grace", name: "Grace", email: "grace@example.com" },
             workspace: { id: "default", name: "Acme" }, scopes: ["read", "write"], ...(trusted ? { trustedUntil: trusted } : {}) });
+        }
+        if (url.pathname === "/workspace-api/capabilities/drive.admin.file.search") {
+          const { query, after, limit } = JSON.parse(String(init.body));
+          assert.equal(limit, 1);
+          if (query === "loop") return answer(200, [{ id: "f1" }]);
+          assert.equal(query, "Budget");
+          return answer(200, after === "f2" ? [] : [{ id: after === "f1" ? "f2" : "f1" }]);
         }
         if (url.pathname === "/workspace-api/capabilities/drive.file.list") return answer(200, [{ id: "f1", kind: "sheet", name: "Budget" }]);
         if (url.pathname === "/workspace-api/capabilities/drive.folder.create") {
@@ -253,6 +262,17 @@ async function signedIn(context: TestContext) {
   assert.equal(await run("login", "--authorization-details", grantDetails), 0);
   return { server, run, ...used };
 }
+
+test("admin file search follows its cursor with the same filters and stops on a repeated id", async (context) => {
+  const { run, out, err } = await signedIn(context);
+  const search = ["drive", "admin", "file", "search", "--all", "--limit", "1", "--query"];
+  assert.equal(await run(...search, "Budget"), 0);
+  assert.deepEqual(JSON.parse(out.pop()!), [{ id: "f1" }, { id: "f2" }]);
+  assert.equal(await run(...search, "Budget", "--after", "f1", "--table"), 0);
+  assert.equal(out.pop(), "f2");
+  assert.equal(await run(...search, "loop"), exitCodes.failed);
+  assert.match(err.pop()!, /repeated cursor/);
+});
 
 test("every HTTP capability offered to the CLI is a command, its flags read by its input schema (X2, AGF-006)", async (context) => {
   const { run, out, err, server } = await signedIn(context);

@@ -17,7 +17,7 @@ Proves: signing in without a pasted token, and AT-13's refusal once the access i
 Needs: W9.
 
 1. The catalog read for every command: an HTTP capability offered to the CLI is `<module> <noun> <verb>`, its plain values filling the required fields in order and its flags read by its input schema (strings, numbers, true or false, null, lists, JSON for objects; `--no-<flag>`; `--data` and `--input` for the whole input); `--help` from the description and the schema — done
-2. JSON out by default, `--table` for people; exit codes by the kind of refusal; `--wait` for capabilities that run as tasks — done
+2. Follow the last file id with `drive admin file search --all`. JSON out by default, `--table` for people; exit codes by the kind of refusal; `--wait` for capabilities that run as tasks — done
 3. `files upload` and `files download` over the routes the page uses; `events tail`, reading the organization's events until subscriptions (X1) carry them — done
 4. A workspace of one's own: without a sign-in the commands call the server as the local person, and a server with accounts answers "not signed in" — done
 5. `sites push`, `sites publish` and `mail send` come with their modules (S1, E2): they are the generated commands until a terminal needs more than one call

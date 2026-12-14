@@ -761,6 +761,28 @@ async function inputOf(terminal: Terminal, entry: CatalogEntry, args: string[]) 
   return input;
 }
 
+// This search defines the last file id as its cursor. Other lists can use opaque cursors or an input named all.
+function canPage(entry: CatalogEntry) {
+  const fields = (entry.input?.properties ?? {}) as Record<string, Schema>;
+  return entry.kind === "query" && entry.id === "drive.admin.file.search" && !fields.all
+    && types(fields.after).has("string") && types(fields.limit).has("integer");
+}
+
+async function allFiles(terminal: Terminal, session: Session, id: string, input: Record<string, unknown>) {
+  const files: unknown[] = [];
+  const cursors = new Set([input.after]);
+  let after = input.after;
+  for (;;) {
+    const page = await run(terminal, session, id, { ...input, after });
+    if (!Array.isArray(page)) throw new CliError("Expected a list of files from " + id);
+    files.push(...page);
+    if (!page.length || (typeof input.limit === "number" && page.length < input.limit)) return files;
+    after = page.at(-1)?.id;
+    if (typeof after !== "string" || !after || cursors.has(after)) throw new CliError("The file search returned a missing or repeated cursor.");
+    cursors.add(after);
+  }
+}
+
 function describe(terminal: Terminal, entry: CatalogEntry) {
   const properties = (entry.input?.properties ?? {}) as Record<string, Schema>;
   const required = new Set(Array.isArray(entry.input?.required) ? entry.input.required.map(String) : []);
@@ -768,6 +790,7 @@ function describe(terminal: Terminal, entry: CatalogEntry) {
   terminal.out("");
   terminal.out(entry.description);
   if (entry.availability.state !== "ready") terminal.out(`\nNot ready here: ${entry.availability.reason ?? entry.availability.state}`);
+  if (canPage(entry)) terminal.out("  --all  Follow the last file id until the search ends. --limit sets each page size.");
   const names = Object.keys(properties);
   if (!names.length) return;
   terminal.out("");
@@ -810,9 +833,13 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
   const command = entry.kind === "command";
   const key = argument(rest, "--key") ?? (command && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
   const asTable = flag(rest, "--table");
+  const all = canPage(entry) && flag(rest, "--all");
   const waiting = waitOptions(rest);
   const input = await inputOf(terminal, entry, rest);
-  let answer = command ? await perform(terminal, session, entry.id, input, key, approvalOf(terminal, waiting, json)) : await run(terminal, session, entry.id, input, key);
+  let answer: unknown;
+  if (command) answer = await perform(terminal, session, entry.id, input, key, approvalOf(terminal, waiting, json));
+  else if (all) answer = await allFiles(terminal, session, entry.id, input);
+  else answer = await run(terminal, session, entry.id, input, key);
   let code: number = exitCodes.ok;
   if (waiting.given && entry.execution === "task" && answer && typeof answer === "object" && "id" in answer && "state" in answer) {
     answer = await follow(terminal, session, String((answer as { id: string }).id));

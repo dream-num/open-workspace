@@ -56,5 +56,5 @@ The first-start questions, feature descriptions, selection errors and confirmati
 
 - **The recommended set** of the installer's list is every built feature, as `pnpm install` proposes in a checkout: `module.json` has no field that marks a feature as recommended, and adding one to every module is outside FR1. A module that should be left out unless chosen would say so there (FR1).
 - **N0's installation console.** `openworkspace start` now starts with accounts of the workspace's own; the console link that signs in a local administrator without an account is started only with `WORKSPACE_AUTH=local` (and `--login-link`). Whether it is removed, with `apps/api/src/installation.ts` and its tests, is the owner's to say (FR1).
-- Paging, once capabilities answer in pages with a cursor (`--all` to follow them).
+- General paging beyond `drive admin file search --all`. Only this search uses the last file id as the documented continuation for this command.
 - Nested inputs beyond JSON for an object field.

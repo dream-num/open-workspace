@@ -1,0 +1,160 @@
+import { chatRoute, type ChatMessage, type ConversationView, type ThreadFilters } from "@open-workspace/chat-contracts";
+import { snippet } from "@open-workspace/chat-contracts/text";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { displayDate } from "@open-workspace/client-core/model";
+import { errorText } from "@open-workspace/client-core/shell";
+import { ChevronDown, ChevronRight, MessageSquare, Search, Star, X } from "@open-workspace/client-core/ui/icons";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { chatApi } from "./api";
+import { Dialog } from "./Dialogs";
+import { AuthorName, Avatar } from "./Message";
+
+const titleOf = (root: ChatMessage, t: ReturnType<typeof useT>) =>
+  root.removed ? t("chat.messageRemoved") : snippet(root.text, 120) || root.files[0]?.name || t("chat.thread");
+
+const visibilityEvents = ["message.removed", "message.edited", "conversation.cleared", "membership.changed", "thread.resolved"].map(type => "chat." + type);
+
+function useThreadRevision(conversation: string, enabled: boolean) {
+  const [revision, setRevision] = useState(0);
+  const reset = () => setRevision(value => value + 1);
+  useLiveEvents(enabled ? visibilityEvents : [], event => {
+    if ((event.data as { conversation?: string }).conversation === conversation) reset();
+  }, reset);
+  return revision;
+}
+
+const threadLink = (root: ChatMessage) => "#" + chatRoute({ conversation: root.conversation, thread: root.id, message: root.threadMatch?.id });
+
+export function FollowedStar() {
+  const t = useT();
+  return <span className="ch-thread-star" role="img" title={t("chat.thread.followed")} aria-label={t("chat.thread.followed")}><Star size={15} filled/></span>;
+}
+
+export function ThreadBranch({ view, name, active, children, onBrowse, onNavigate }: {
+  view: ConversationView; name: string; active?: string; children: ReactNode; onBrowse(): void; onNavigate(): void;
+}) {
+  const t = useT();
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const revision = useThreadRevision(view.id, expanded);
+  const [preview, setPreview] = useState<ChatMessage[]>();
+  const [error, setError] = useState("");
+  useEffect(() => { setPreview(undefined); setError(""); }, [expanded, revision]);
+  useEffect(() => {
+    if (!expanded) return;
+    let current = true;
+    void chatApi.threads({ conversation: view.id, resolution: "open", followedFirst: true, limit: 5 }).then(rows => {
+      if (current) { setPreview(rows); setError(""); }
+    }, failure => { if (current) setError(errorText(failure)); });
+    return () => { current = false; };
+  }, [view, expanded, revision]);
+
+  return <div className="ch-thread-branch">
+    <button type="button" className="ch-thread-toggle" aria-label={t("chat.thread.inRoom", { name })} aria-expanded={expanded}
+      aria-controls={expanded ? id : undefined} onClick={() => setExpanded(value => !value)}>
+      {expanded ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
+    </button>
+    {children}
+    {expanded && <div className="ch-thread-tree" id={id}>
+      {error ? <span role="alert">{error}</span> : !preview ? <span role="status">{t("chat.loading")}</span>
+        : !preview.length ? <span>{t("chat.thread.noOpen")}</span> : preview.map(root =>
+          <a key={root.id} href={threadLink(root)} onClick={onNavigate} aria-current={active === root.id ? "page" : undefined} title={titleOf(root, t)}>
+            {root.replies?.following ? <FollowedStar/> : <MessageSquare size={14}/>}
+            <span className="ch-nav-name">{titleOf(root, t)}</span>
+            {!!root.replies?.unread && <span className="ch-badge" aria-label={t("chat.unreadCount", { count: root.replies.unread })}>{root.replies.unread}</span>}
+          </a>)}
+      <button type="button" onClick={onBrowse}><Search size={15}/>{t("chat.thread.viewAll")}</button>
+    </div>}
+  </div>;
+}
+
+export function ThreadBrowser({ conversation, name, onClose, onNavigate }: { conversation: string; name: string; onClose(): void; onNavigate?(): void }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [resolution, setResolution] = useState<ThreadFilters["resolution"]>();
+  const [followedOnly, setFollowedOnly] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const revision = useThreadRevision(conversation, true);
+  const filters = { conversation, query: query.trim(), resolution, followedOnly, unreadOnly };
+  return <Dialog wide className="ch-thread-browser" title={t("chat.thread.inRoom", { name })} onClose={onClose}>
+    <button type="button" className="ch-icon-button ch-thread-dismiss" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button>
+    <label className="ch-thread-query"><Search size={20}/>
+      <input type="search" autoFocus aria-label={t("chat.thread.search")} placeholder={t("chat.thread.search")} value={query} onChange={event => setQuery(event.target.value)}/>
+    </label>
+    <div className="ch-thread-options" role="group" aria-label={t("chat.threadFilter")}>
+      <div className="ch-filters">
+        {([undefined, "open", "resolved"] as const).map(state => <button type="button" key={state ?? "all"} aria-pressed={resolution === state}
+          onClick={() => setResolution(state)}>{t(state === "open" ? "chat.thread.open" : state ? "chat.thread.resolved" : "chat.threadFilter.all")}</button>)}
+      </div>
+      <button type="button" className="ch-search-chip" aria-pressed={followedOnly} onClick={() => setFollowedOnly(!followedOnly)}>
+        <Star size={16} filled={followedOnly}/>{t("chat.following")}
+      </button>
+      <button type="button" className="ch-search-chip" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}>{t("chat.unreadOnly")}</button>
+    </div>
+    <ThreadResults key={JSON.stringify([filters, revision])} {...filters} onClose={() => { onClose(); onNavigate?.(); }}/>
+  </Dialog>;
+}
+
+// The search service pages matches, while the room list pages roots. A reply on another
+// page can belong to a thread already shown. Keep the first match and its destination.
+const PAGE = 30;
+function ThreadResults({ conversation, query, resolution, followedOnly, unreadOnly, onClose }: ThreadFilters & {
+  conversation: string; query: string; onClose(): void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const [results, setResults] = useState<ChatMessage[]>([]);
+  const [next, setNext] = useState<string | number>();
+  const [page, setPage] = useState<string | number>();
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    const filters = { conversation, resolution, followedOnly, unreadOnly };
+    async function load() {
+      let roots: ChatMessage[];
+      let more: string | number | undefined;
+      if (query) {
+        const found = await chatApi.search({ ...filters, query, groupBy: "thread", cursor: typeof page === "string" ? page : undefined, limit: PAGE });
+        roots = found.results;
+        more = found.cursor;
+      } else {
+        const found = await chatApi.threads({ ...filters, before: typeof page === "number" ? page : undefined, limit: PAGE + 1 });
+        roots = found.slice(0, PAGE);
+        if (found.length > PAGE) more = roots.at(-1)?.replies?.lastPosition;
+      }
+      if (!current) return;
+      setResults(previous => {
+        const seen = new Set(previous.map(root => root.id));
+        return previous.concat(roots.filter(root => !seen.has(root.id)));
+      });
+      setNext(more);
+      setBusy(false);
+    }
+    const timer = setTimeout(() => void load().catch(failure => {
+      if (current) { setBusy(false); setError(errorText(failure)); }
+    }), query && !page ? 200 : 0);
+    return () => { current = false; clearTimeout(timer); };
+  }, [conversation, query, resolution, followedOnly, unreadOnly, page]);
+
+  return <div className="ch-thread-results" aria-busy={busy}>
+    {results.map(root => <a key={root.id} href={threadLink(root)} onClick={onClose}>
+      <Avatar person={root.sender} size={32}/>
+      <span className="ch-thread-info">
+        <strong>{root.replies?.following && <FollowedStar/>}<span className="ch-nav-name">{titleOf(root, t)}</span></strong>
+        {root.threadMatch && <span className="ch-nav-name">{snippet(root.threadMatch.text, 160)}</span>}
+        <small><AuthorName author={root.sender}/> · {t("chat.replies", { count: root.replies?.replies ?? 0 })}
+          {root.replies?.resolved && <span className="ch-chip ch-resolved">{t("chat.thread.resolved")}</span>}
+        </small>
+      </span>
+      <span className="ch-thread-activity">
+        {displayDate(root.replies?.lastAt ?? root.sentAt, locale, { month: "short", day: "numeric" })}
+        {!!root.replies?.unread && <span className="ch-badge">{t("chat.unreadCount", { count: root.replies.unread })}</span>}
+      </span>
+    </a>)}
+    {error ? <p role="alert">{error}</p> : busy ? <p role="status" className="ch-empty">{t("chat.loading")}</p>
+      : next ? <button type="button" className="text-button" onClick={() => { setBusy(true); setPage(next); }}>{t("chat.moreResults")}</button>
+        : !results.length && <p className="ch-empty">{t("chat.thread.noMatches")}</p>}
+  </div>;
+}

@@ -69,6 +69,46 @@
 .ch-section-menu .popover-trigger:hover, .ch-nav-more .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ch-section-menu { opacity: 0; flex: 0 0 auto; }
 .ch-section-head:hover .ch-section-menu, .ch-section-head:focus-within .ch-section-menu, .ch-section-menu:has([aria-expanded="true"]) { opacity: 1; }
+/* The disclosure uses the drawer gutter so every avatar keeps the same leading edge. */
+.ch-thread-branch { position: relative; min-width: 0; }
+.ch-thread-toggle { position: absolute; z-index: 1; inset-inline-start: -12px; top: 0; display: grid; place-items: center; width: 24px; height: var(--ow-control-height-32); border: 0; padding: 0; color: var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-12); background: transparent; }
+.ch-thread-toggle:dir(rtl)[aria-expanded="false"] svg { transform: scaleX(-1); }
+.ch-thread-tree { margin-block: 2px 4px; margin-inline-start: 24px; padding-inline-start: 8px; border-inline-start: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
+.ch-thread-tree > * { display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-28); width: 100%; padding: 2px 8px; border-radius: var(--ow-radius-16); color: inherit; }
+.ch-thread-tree > button { background: transparent; border: 0; color: var(--ow-color-primary); font: inherit; }
+.ch-thread-tree svg, .ch-thread-tree .ch-badge { flex: none; }
+.ch-thread-tree > a:has(.ch-badge) { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.ch-thread-toggle:hover, .ch-thread-tree > :is(a, button):hover, .ch-thread-results > a:hover { background: var(--ow-color-state-hover); }
+.ch-thread-tree > a[aria-current], .ch-thread-options .ch-filters button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-weight: var(--ow-font-weight-medium); }
+.ch-thread-star { display: inline-flex; flex: none; color: var(--ow-color-primary); vertical-align: middle; }
+.ch-thread-browser > h2 { padding-inline-end: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.ch-thread-dismiss { position: absolute; inset-block-start: 16px; inset-inline-end: 16px; }
+.ch-thread-query { display: flex; align-items: center; gap: 10px; padding-inline: 16px; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.ch-thread-query:focus-within { box-shadow: inset 0 0 0 2px var(--ow-color-primary); }
+.ch-thread-query input[type="search"] { flex: 1; min-width: 0; height: var(--ow-control-height-40); color: var(--ow-color-on-surface); background: transparent; font: inherit; border: 0; outline: 0; padding: 0; box-shadow: none; }
+.ch-thread-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ch-thread-options .ch-filters { margin-inline-end: auto; padding: 0; }
+.ch-thread-options .ch-filters button { border-color: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-thread-options .ch-filters button:hover { background: var(--ow-color-state-hover); }
+.ch-thread-options .ch-search-chip { gap: 6px; border-radius: var(--ow-radius-16); }
+.ch-thread-results { height: min(440px, 54dvh); min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--ow-color-divider-subtle); }
+.app-dialog .ch-thread-results > a { display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-radius: var(--ow-radius-12); color: var(--ow-color-on-surface); text-decoration: none; }
+.ch-thread-info { flex: 1; min-width: 0; display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.ch-thread-info strong { display: flex; align-items: center; gap: 6px; font-weight: var(--ow-font-weight-medium); }
+.ch-thread-info small, .ch-thread-activity, .ch-thread-info > .ch-nav-name { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-thread-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-thread-info .ch-chip.ch-resolved { margin-inline-start: 8px; }
+.ch-thread-activity { display: grid; justify-items: end; gap: 4px; }
+.ch-thread-results > button { display: block; margin: 8px auto; }
+.ch-following { display: inline-flex; align-items: center; gap: 3px; }
+.ch-side strong .ch-thread-star { margin-inline-end: 4px; }
+@media (max-width: 560px) {
+  .ch-thread-options .ch-filters { width: 100%; }
+  .ch-thread-options .ch-filters button { padding-inline: 8px; }
+  .ch-thread-results > a { gap: 8px; padding-inline: 0; }
+  .ch-thread-tree > * { min-height: var(--ow-control-height-32); }
+}
+
 .ch-nav-row { position: relative; display: flex; align-items: center; border-radius: var(--ow-radius-16); }
 .ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: 36px; }
 .ch-nav-more { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); opacity: 0; }
@@ -556,7 +596,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-thread h2, .ch-side h2 { font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .ch-thread > header > div > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ch-thread .narrow { display: none; }
-.ch-follow { height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ch-follow { display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .ch-follow.on { background: var(--ow-color-secondary-container); border-color: transparent; color: var(--ow-color-on-secondary-container); }
 .ch-reply-count { margin: 4px 24px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-filters { display: flex; gap: 4px; padding: 0 12px 8px; }

@@ -1,5 +1,5 @@
 import type {
-  ChatEmoji, ChatEmojiList, MessageClip,
+  ChatEmoji, ChatEmojiList, MessageClip, ThreadFilters, ThreadListInput,
   CatchUp, ChatInvitationView, ChatPolicyView, ChatSectionView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
@@ -218,7 +218,7 @@ export const chatApi = {
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
   message: (conversation: string, message: string) => callCapability<ChatMessage>("chat.message.get", { conversation, message }),
   locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
-  search: (input: { query?: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
+  search: (input: ThreadFilters & { groupBy?: "thread"; limit?: number; query?: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
     callCapability<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", input),
   send: (conversation: string, draft: Draft, expectedWorkspace: string, expectedUser: string) =>
     callCapability<ChatMessage>("chat.message.send", { conversation, ...draft, expectedWorkspace, expectedUser }),
@@ -338,7 +338,7 @@ export const chatApi = {
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),
   follow: (conversation: string, thread: string, following: boolean) => callCapability("chat.thread.follow", { conversation, thread, following }),
-  threads: (input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply" }) => callCapability<ChatMessage[]>("chat.thread.list", input),
+  threads: (input: ThreadListInput) => callCapability<ChatMessage[]>("chat.thread.list", input),
   mentions: () => callCapability<ChatMessage[]>("chat.mention.list", {}),
   notifications: () => callCapability<ChatNotification[]>("chat.notification.list", {}),
   files: (conversation: string) => callCapability<{ file: FileCard; message: string; thread?: string; sender: ChatPerson; sentAt: number }[]>("chat.file.list", { conversation }),

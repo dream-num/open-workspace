@@ -26,12 +26,13 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { Children, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
-import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
+import { lastReached, linkedPage, threadSummaries, timelineArrivals, type HistoryGap } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
 import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, NotificationsDialog, SpaceSettingsDialog } from "./Dialogs";
+import { FollowedStar, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
@@ -98,7 +99,8 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ readingSummary, messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
+function Timeline({ readingSummary, messages, gap, fillGap, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
+  gap?: HistoryGap; fillGap(): void;
   messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   highlight?: string; unreadFrom?: number; unreadExplicit?: boolean; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
   readingSummary?: (active: boolean) => void;
@@ -113,6 +115,10 @@ function Timeline({ readingSummary, messages, formatTime, pending, conversation,
   let previous: ChatMessage | undefined;
   let marked = false;
   for (const message of messages) {
+    if (gap && previous && previous.position < gap.before && message.position >= gap.before) {
+      shown.push(<button key="gap" type="button" className="ch-older" onClick={fillGap}>{t("chat.loadNewer")}</button>);
+      previous = undefined;
+    }
     const today = breaks.get(message.id);
     if (today) {
       shown.push(<div key={`day-${today}-${message.id}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
@@ -135,7 +141,7 @@ function Timeline({ readingSummary, messages, formatTime, pending, conversation,
         {replies.unread > 0 && <span className="ch-badge" aria-label={t("chat.unreadReplies", { count: replies.unread })}>{t("chat.unreadCount", { count: replies.unread })}</span>}
         {replies.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
         {replies.lastAt && <span className="ch-last">{formatTime(replies.lastAt)}</span>}
-        {replies.following && <span className="ch-following">{t("chat.following")}</span>}
+        {replies.following && <span className="ch-following"><Star size={14} filled/>{t("chat.following")}</span>}
       </a>}
     </MessageView>);
     previous = message;
@@ -211,6 +217,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [banner, setBanner] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [older, setOlder] = useState(false);
+  const [mainGap, setMainGap] = useState<HistoryGap>();
+  const [replyGap, setReplyGap] = useState<HistoryGap>();
   const [loading, setLoading] = useState(true);
   const [savingShortcut, setSavingShortcut] = useState(false);
   const [editing, setEditing] = useState<ChatMessage>();
@@ -318,6 +326,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     finally { setCalling(false); }
   }
   const [openThread, setOpenThread] = useState<string>();
+  const [replyTarget, setReplyTarget] = useState<string>();
   const [root, setRoot] = useState<ChatMessage>();
   const [replies, setReplies] = useState<ChatMessage[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
@@ -464,9 +473,11 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           if (where.reason) setBanner(where.reason);
         }
         setOpenThread(threadToOpen);
-        const page = await mainPage({ conversation: id, ...(target && !threadToOpen ? { around: target } : {}), limit: 50 });
+        setReplyTarget(threadToOpen && target !== threadToOpen ? target : undefined);
+        const page = await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }), threadToOpen ?? target);
         if (!live) return;
         setMessages(page.messages);
+        setMainGap(page.gap);
         setOlder(page.older);
         stream.start(page.messages, found.readPosition);
         if (found.kind !== "ephemeral" && !found.encrypted) {
@@ -499,7 +510,17 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       if (!where || !live) return;
       if (where.conversation !== "ok") { setUnavailable(where.reason ?? t("chat.unavailable")); return; }
       setBanner(where.reason ?? "");
-      setOpenThread(where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined);
+      const next = where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined;
+      if (next && !messages.some(entry => entry.id === next)) {
+        const page = await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }), next).catch(failure => { if (live) setError(errorText(failure)); });
+        if (!live || !page) return;
+        setMessages(page.messages);
+        setMainGap(page.gap);
+        setOlder(page.older);
+        mainArrivals.current?.changed();
+      }
+      setReplyTarget(next && message !== next && where.message === "ok" ? message : undefined);
+      setOpenThread(next);
     })();
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -516,20 +537,22 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     let live = true;
     const stream = arrivals(openThread);
     threadArrivals.current = stream;
-    void chatApi.messages({ conversation: id, thread: openThread, limit: 200 }).then((page) => {
+    void linkedPage(around => chatApi.messages({ conversation: id, thread: openThread, around, limit: 200 }), replyTarget).then((page) => {
       if (!live) return;
       setRoot(page.root);
+      setReplyGap(page.gap);
       setReplies(page.messages);
+      firstThreadScroll.current = true;
       stream.start(page.messages);
     }, (failure) => { if (live) refuse(failure); });
     return () => { live = false; stream.stop(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, openThread]);
+  }, [id, openThread, replyTarget]);
 
   // Where the reader is looking: the message a link names, or the newest.
   const firstScroll = useRef(true);
   const pinnedBottom = useRef(true);
-  useEffect(() => { firstScroll.current = true; pinnedBottom.current = true; }, [id, message]);
+  useEffect(() => { if (openThread || message) firstScroll.current = true; }, [id, message, openThread]);
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -550,26 +573,38 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     const element = scroller.current;
     if (!element || !messages.length || !firstScroll.current) return;
     firstScroll.current = false;
-    const target = message && !openThread ? document.getElementById(`message-${message}`) : undefined;
+    const anchor = openThread ?? message;
+    const target = anchor ? document.getElementById(`message-${anchor}`) : undefined;
     if (target) { pinnedBottom.current = false; target.scrollIntoView({ block: "center" }); }
     else { pinnedBottom.current = true; element.scrollTop = element.scrollHeight; }
   }, [messages, message, openThread]);
   const firstThreadScroll = useRef(true);
-  useEffect(() => { firstThreadScroll.current = true; }, [id, openThread, message]);
   useEffect(() => {
     const element = threadScroller.current;
     if (!element || !openThread || !replies.length || replies[0].thread !== openThread || !firstThreadScroll.current) return;
     firstThreadScroll.current = false;
-    const target = message ? document.getElementById(`reply-${message}`) : undefined;
+    const target = replyTarget ? document.getElementById(`reply-${replyTarget}`) : undefined;
     if (target) target.scrollIntoView({ block: "center" });
     else element.scrollTop = element.scrollHeight;
-  }, [replies.length, openThread, message]);
+  }, [replies, openThread, replyTarget]);
 
   const merge = (list: ChatMessage[], updated: ChatMessage[]) => {
     const byId = new Map(list.map((entry) => [entry.id, entry]));
     for (const entry of updated) byId.set(entry.id, entry);
     return [...byId.values()].sort((left, right) => left.position - right.position);
   };
+  // Keep a bounded, explicitly pageable gap between a linked message and the latest page.
+  async function fillGap(which?: string) {
+    const gap = which ? replyGap : mainGap;
+    if (!gap) return;
+    const input = { conversation: id, after: gap.after, limit: 50 };
+    const page = await (which ? chatApi.messages({ ...input, thread: which }) : mainPage(input)).catch(refuse);
+    if (!page || (which && which !== activeThread.current)) return;
+    const last = page.messages.at(-1);
+    const next = page.newer && last && last.position < gap.before ? { ...gap, after: last.position } : undefined;
+    (which ? setReplyGap : setMainGap)(current => current === gap ? next : current);
+    (which ? setReplies : setMessages)(current => merge(current, page.messages.filter(row => row.position < gap.before)));
+  }
   async function loadOlder() {
     const element = scroller.current;
     const first = messages[0]?.position;
@@ -1247,7 +1282,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
-          <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
+          <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
             unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         {peerDeparted
@@ -1269,17 +1304,21 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             <button type="button" className="text-button ch-arrange-trigger" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
           {root && root.replies?.resolved ? <span className="ch-chip ch-resolved" role="status">{t("chat.thread.resolved")}</span>
             : root && root.replies && (root.sender.id === me || (view.kind === "space" && view.role === "manager")) && <button type="button" className="text-button ch-resolve"
-              onClick={() => void chatApi.resolveThread(id, root.id).then(() => refreshMessage(root.id, null), (failure) => setError(errorText(failure)))}>{t("chat.thread.resolve")}</button>}
+              onClick={() => void chatApi.resolveThread(id, root.id).then(() => { onChanged(); return refreshMessage(root.id, null); }, (failure) => setError(errorText(failure)))}>{t("chat.thread.resolve")}</button>}
           {root && root.replies && <button type="button" className={`ch-follow ${root.replies.following ? "on" : ""}`} aria-pressed={root.replies.following}
-            onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => refreshMessage(root.id, null))}>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
+            onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => { onChanged(); return refreshMessage(root.id, null); }, failure => setError(errorText(failure)))}><Star size={15} filled={root.replies.following}/>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
         </header>
         <div ref={threadScroller} className="ch-timeline thread" role="log" aria-live="polite" aria-label={t("chat.threadReplies")}>
           {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(root)} onReedit={handleReedit} stanceTarget={stanceTargets.get(root.id)}/>
             : <p className="ch-notice">{t("chat.rootNotShared")}</p>}
-          <div className="ch-reply-count">{t("chat.replies", { count: replies.length })}</div>
-          {replies.map((reply) => <div key={reply.id} id={`reply-${reply.id}`}>
-            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit} stanceTarget={stanceTargets.get(reply.id)}/>
-          </div>)}
+          <div className="ch-reply-count">{t("chat.replies", { count: root?.replies?.replies ?? replies.length })}</div>
+          {replies.map((reply, index) => <Fragment key={reply.id}>
+            {replyGap && index > 0 && replies[index - 1].position < replyGap.before && reply.position >= replyGap.before &&
+              <button type="button" className="ch-older" onClick={() => void fillGap(openThread)}>{t("chat.loadNewer")}</button>}
+            <div id={`reply-${reply.id}`}>
+              <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit} stanceTarget={stanceTargets.get(reply.id)}/>
+            </div>
+          </Fragment>)}
           {threadPending.pending.map((entry) => <article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
             <div className="ch-gutter"/><div className="ch-body"><div className="ch-text"><p>{entry.text}</p></div>
               <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
@@ -1394,6 +1433,7 @@ function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "fil
   const locale = useLocale();
   const [filter, setFilter] = useState<"all" | "following" | "mentions" | "awaitingReply">("all");
   const [threads, setThreads] = useState<ChatMessage[]>();
+  const [browse, setBrowse] = useState(false);
   const [files, setFiles] = useState<Awaited<ReturnType<typeof chatApi.files>>>();
   const [pins, setPins] = useState<PinView[]>();
   const [revision, setRevision] = useState(0);
@@ -1416,15 +1456,17 @@ function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "fil
   const title = kind === "threads" ? t("chat.threads") : kind === "pins" ? t("chat.pins") : t("chat.sharedFiles");
   return <aside className="ch-side" aria-label={title}>
     <header><h2>{title}</h2>
+      {kind === "threads" && <button type="button" className="ch-icon-button" aria-label={t("chat.thread.search")} onClick={() => setBrowse(true)}><Search size={20}/></button>}
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>
+    {kind === "threads" && browse && <ThreadBrowser conversation={conversation.id} name={nameOf(conversation, me, t)} onClose={() => setBrowse(false)}/>}
     {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>
       {(["all", "following", "mentions", "awaitingReply"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
     </div>}
     <ul>
       {kind === "threads" && threads?.map((root) => <li key={root.id}>
         <a href={`#${chatRoute({ conversation: conversation.id, thread: root.id })}`}>
-          <Avatar person={root.sender} size={24}/><span><strong><AuthorName author={root.sender}/></strong><small>{root.removed ? removedNoticeText(root, me, t) : root.text.slice(0, 120)}</small>
-            <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}</small></span>
+          <Avatar person={root.sender} size={24}/><span><strong>{root.replies?.following && <FollowedStar/>}<AuthorName author={root.sender}/></strong><small>{root.removed ? removedNoticeText(root, me, t) : root.text.slice(0, 120)}</small>
+            <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}{root.replies?.resolved && ` · ${t("chat.thread.resolved")}`}</small></span>
         </a>
       </li>)}
       {kind === "files" && files?.map((entry) => <li key={`${entry.message}/${entry.file.id}`}>

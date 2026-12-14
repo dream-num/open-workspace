@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lastReached, threadSummaries, timelineArrivals } from "./arrivals.ts";
+import { lastReached, linkedPage, threadSummaries, timelineArrivals } from "./arrivals.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -10,6 +10,18 @@ function deferred<T>() {
 
 const message = (position: number) => ({ id: String(position), position });
 const page = (positions: number[], newer = false) => ({ messages: positions.map(message), newer });
+
+test("CA11: deep links retain the live tail and expose only disjoint ranges as a gap", async () => {
+  for (const size of [50, 200]) {
+    const positions = (start: number) => Array.from({ length: size }, (_, index) => start + index);
+    const far = await linkedPage(async target => page(positions(target ? 1 : 1001), Boolean(target)), "1");
+    assert.deepEqual(far.gap, { after: size, before: 1001 });
+    assert.equal(far.messages.at(-1)?.position, 1000 + size);
+    const near = await linkedPage(async target => page(positions(target ? 1 : 2), Boolean(target)), "1");
+    assert.equal(near.gap, undefined);
+    assert.equal(near.messages.length, size + 1);
+  }
+});
 
 test("RT1: only a consecutive authorized view can advance the cursor without fetching", () => {
   const rendered: number[] = [];

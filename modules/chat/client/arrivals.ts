@@ -1,6 +1,23 @@
 const BUSY_RECEIPT_MS = 650;
 export const SUMMARY_CHOICE_MS = 2_000 - BUSY_RECEIPT_MS;
 
+export type HistoryGap = { after: number; before: number };
+
+/** A deep link can be years away from the live tail. Keep both ends without
+ * replaying the intervening history through the foreground arrival cursor. */
+export async function linkedPage<Message extends { position: number }, Page extends { messages: Message[]; newer: boolean }>(
+  load: (around?: string) => Promise<Page>, target?: string,
+): Promise<Page & { gap?: HistoryGap }> {
+  const page = await load(target);
+  const last = page.messages.at(-1);
+  if (!target || !page.newer || !last) return page;
+  const tail = await load();
+  const first = tail.messages[0];
+  const gap = first && first.position > last.position ? { after: last.position, before: first.position } : undefined;
+  const earlier = first ? page.messages.filter(row => row.position < first.position) : page.messages;
+  return { ...page, gap, messages: earlier.concat(tail.messages) };
+}
+
 /** A conversation or thread has its own authorized page cursor and read marker. */
 export function timelineArrivals<Message extends { id: string; position: number }>(options: {
   list(after: number): Promise<{ messages: Message[]; newer: boolean }>;

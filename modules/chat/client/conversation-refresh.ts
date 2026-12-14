@@ -1,6 +1,6 @@
 import type { ConversationView } from "@open-workspace/chat-contracts";
 
-export type Activity = Pick<ConversationView, "id" | "lastActivityAt" | "last" | "unread" | "threadUnread" | "mentions" | "readPosition" | "markedUnread">;
+export type Activity = Pick<ConversationView, "id" | "lastActivityAt" | "last" | "unread" | "threadUnread" | "hasThreads" | "mentions" | "readPosition" | "markedUnread">;
 
 type Row = Pick<ConversationView, "id" | "kind" | "pinnedAt" | "lastActivityAt">;
 

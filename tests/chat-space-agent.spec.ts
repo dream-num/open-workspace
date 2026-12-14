@@ -272,3 +272,81 @@ test("OD3-AT-02: a space agent's sources are chosen in the workspace's picker: f
 async function info(page: Page, viewport: { width: number }, name: string) {
   await test.info().attach(`space-agent-${name}-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });
 }
+
+test("CA11: aligned thread previews, combined filters and reply links across interface packs", async ({ browser, page }) => {
+  const grace = await browser.newPage();
+  try {
+    for (const [reader, id] of [[page, "ada"], [grace, "grace"]] as const) {
+      await reader.context().addCookies([{ name: "ow_session", value: sessions[id], url: origin, httpOnly: true }]);
+    }
+    const { id: conversation } = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Design", people: ["grace"] });
+    const empty = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Studio", people: ["grace"] });
+    const group = await call<ConversationView>(page, "chat.conversation.create", { kind: "group", people: ["grace", "bob"] });
+    const groupRoot = await call<ChatMessage>(page, "chat.message.send", { conversation: group.id, text: "Notes" });
+    await call(grace, "chat.message.send", { conversation: group.id, thread: groupRoot.id, text: "First review" });
+    const topics: ChatMessage[] = [];
+    for (let index = 0; index < 8; index++) {
+      const root = await call<ChatMessage>(grace, "chat.message.send", { conversation, text: "Proposal " + index });
+      topics.push(root);
+      await call(grace, "chat.message.send", { conversation, thread: root.id, text: index === 0 ? "Cobalt palette" : "Review" });
+      if (index === 0 || index === 7) await call(page, "chat.thread.follow", { conversation, thread: root.id, following: true });
+    }
+    await call(page, "chat.thread.resolve", { conversation, thread: topics[7].id });
+    for (const pack of ["google", "slack"]) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(origin + "/?pack=" + pack + "#/chat/c/" + empty.id);
+      const toggle = page.getByRole("button", { name: "Threads in Design" });
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(page.locator(".ch-thread-toggle")).toHaveCount(2);
+      await expect(page.locator(".ch-thread-tree")).toHaveCount(0);
+      await test.info().attach(pack + "-collapsed", { body: await page.screenshot(), contentType: "image/png" });
+      await toggle.press("Enter");
+      const tree = page.locator(".ch-thread-tree");
+      const preview = tree.locator("a");
+      await expect(preview).toHaveCount(5);
+      await expect(preview.first()).toContainText("Proposal 0");
+      await expect(preview.first().locator(".ch-thread-star")).toBeVisible();
+      await expect(preview.nth(1)).toContainText("Proposal 6");
+      await expect(tree).not.toContainText("Proposal 7");
+      const avatarLeft = await page.locator('.ch-nav-item[data-kind="space"] > :first-child').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+      expect(avatarLeft).toHaveLength(2);
+      expect(avatarLeft[0]).toEqual(avatarLeft[1]);
+      expect(await toggle.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(avatarLeft[0]);
+      await tree.getByRole("button", { name: "View all threads" }).click();
+      const dialog = page.getByRole("dialog", { name: "Threads in Design" });
+      const rows = dialog.locator(".ch-thread-results a");
+      await expect(rows).toHaveCount(8);
+      await test.info().attach(pack + "-all-threads", { body: await page.screenshot(), contentType: "image/png" });
+      await dialog.getByRole("button", { name: "Following", exact: true }).click();
+      await expect(rows).toHaveCount(2);
+      await dialog.getByRole("button", { name: "Resolved", exact: true }).click();
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first()).toContainText("Proposal 7");
+      await dialog.getByRole("button", { name: "Unread", exact: true }).click();
+      await expect(rows).toHaveCount(1);
+      await dialog.getByRole("button", { name: "Unread", exact: true }).click();
+      await dialog.getByRole("button", { name: "Unresolved" }).click();
+      await expect(rows.first()).toContainText("Proposal 0");
+      await dialog.getByRole("searchbox").fill("Cobalt");
+      await expect(rows.first()).toContainText("Cobalt palette");
+      await rows.first().click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator(".ch-timeline:not(.thread) .highlighted")).toContainText("Proposal 0");
+      await expect(page.locator(".ch-thread .highlighted")).toContainText("Cobalt palette");
+      await test.info().attach(pack + "-reply", { body: await page.screenshot(), contentType: "image/png" });
+      await preview.nth(1).click();
+      await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 6");
+      await expect(page.locator(".ch-timeline:not(.thread) .highlighted")).toContainText("Proposal 6");
+      await tree.locator("button").click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(dialog).toBeInViewport({ ratio: 0.99 });
+      await expect(rows).toHaveCount(8);
+      await test.info().attach(pack + "-mobile", { body: await page.screenshot(), contentType: "image/png" });
+      expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBeTruthy();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
+  } finally {
+    await grace.close();
+  }
+});

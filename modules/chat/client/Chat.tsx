@@ -22,6 +22,7 @@ import { chatStorage } from "./local";
 import { conversationRefresh, type Activity } from "./conversation-refresh";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
+import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ChatSettings } from "./Settings";
 import { taskPlace, TaskView } from "./Task";
@@ -65,6 +66,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const draggingRef = useRef<{ id: string; kind: ConversationView["kind"]; section: string | null } | null>(null);
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
+  const [threadRoom, setThreadRoom] = useState<string>();
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
   const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
@@ -116,6 +118,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const load = useCallback(() => feed.current?.reload(), []);
   useEffect(() => {
     setConversations(undefined);
+    setThreadRoom(undefined);
     if (!ready) return;
     let live = true;
     const current = conversationRefresh<ConversationView>({
@@ -385,6 +388,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     for (const convId of sec.conversations) sectionByConversation.set(convId, sec.id);
   }
   const allConversations = conversations ?? [];
+  const browse = threadRoom && allConversations.find(view => view.id === threadRoom && view.hasThreads);
+  const closeNarrowDrawer = () => { if (window.matchMedia("(max-width: 899px)").matches) setDrawer(false); };
   const self = allConversations.find((view) => view.kind === "self");
   const unassignedSelf = self && !sectionByConversation.has(self.id) ? self : undefined;
   const direct = allConversations.filter((view) => view.kind !== "space" && view.kind !== "self" && !sectionByConversation.has(view.id));
@@ -450,7 +455,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const peerErased = view.peerState === "erased" || other?.state === "erased";
     const assignedSectionId = sectionByConversation.get(view.id) ?? null;
     const defaultSectionLabel = t(view.kind === "space" ? "chat.spaces" : "chat.directMessages");
-    return <div
+    const row = <div
       key={view.id}
       className="ch-nav-row"
       draggable
@@ -491,6 +496,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
         </button>
       </Popover>
     </div>;
+    if (!view.hasThreads || (view.kind !== "space" && view.kind !== "group")) return row;
+    return <ThreadBranch key={JSON.stringify([scope, view.id])} view={view} name={name}
+      onBrowse={() => setThreadRoom(view.id)} onNavigate={closeNarrowDrawer}
+      active={place.view === "conversation" && current === view.id ? place.thread : undefined}>{row}</ThreadBranch>;
   };
 
   const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
@@ -631,6 +640,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     )}
     overlays={<>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
+      {browse && <ThreadBrowser key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadRoom(undefined)} onNavigate={closeNarrowDrawer}/>}
       {settingsOpen && ready && <ChatSettings automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}

@@ -985,6 +985,16 @@ export const orgRoleConflictRow = (row: OrgRoleConflictRow): OrganizationRoleCon
   createdBy: row.created_by,
 });
 
+/** UNION visits each member once, even with cycles from an imported directory.
+ * Both adapters use the existing workspace/manager index for the recursive step. */
+export const reportIdsSql = (engine: "sqlite" | "postgres") => `
+  WITH RECURSIVE reports(id) AS (
+    SELECT CAST(${engine === "postgres" ? "$1" : "?"} AS TEXT)
+    UNION
+    SELECT m.user_id FROM reports r JOIN memberships m ON m.manager_id = r.id
+      WHERE m.workspace_id = ${engine === "postgres" ? "$2" : "?"} AND m.state = 'active'
+  ) SELECT id FROM reports WHERE id <> ${engine === "postgres" ? "$1" : "?"}`;
+
 /** Resolve a single member's authorization subjects without enumerating departments or unrelated holders. */
 export const activeOrgRoleIdsSql = (engine: "sqlite" | "postgres") => `
   SELECT DISTINCT h.role_id FROM workspace_org_role_holders h

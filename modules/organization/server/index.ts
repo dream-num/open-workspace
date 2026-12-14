@@ -1459,12 +1459,13 @@ export const organization: ServerModule = {
           await store.putMember(workspace, userId, "guest", "active", "access_request", Date.now());
         });
       },
+      reportIds: (workspace, manager) => repository.reportIds(workspace, manager),
       memberProfiles: async (workspace, userIds) => {
+        const selected = userIds?.length ? [...new Set(userIds)] : undefined;
         const [allMembers, allDepts] = await Promise.all([
-          repository.members(workspace),
-          repository.allMemberDepartments(workspace),
+          repository.members(workspace, selected),
+          repository.allMemberDepartments(workspace, selected),
         ]);
-        const filter = userIds?.length ? new Set(userIds) : undefined;
         const map = new Map<string, {
           userId: string;
           name: string;
@@ -1477,7 +1478,6 @@ export const organization: ServerModule = {
         }>();
         for (const m of allMembers) {
           if (m.state !== "active") continue;
-          if (filter && !filter.has(m.userId)) continue;
           const depts = allDepts.get(m.userId);
           map.set(m.userId, {
             userId: m.userId,

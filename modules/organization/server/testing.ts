@@ -275,6 +275,14 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     // Profile fields and clearing manager on removal
     assert.equal(await store.updateMemberProfile("default", "u-grace", { title: "Staff Engineer", managerId: "u-ada", employeeId: "E-10", costCenter: "CC-1" }), true);
     assert.equal(await store.updateMemberProfile("default", "u-eve", { managerId: "u-grace" }), true);
+    assert.deepEqual((await store.reportIds("default", "u-ada")).sort(), ["u-eve", "u-grace"]);
+    assert.deepEqual(await store.reportIds("w-2", "u-ada"), []);
+    await store.updateMemberProfile("default", "u-ada", { managerId: "u-eve" });
+    assert.deepEqual((await store.reportIds("default", "u-ada")).sort(), ["u-eve", "u-grace"]);
+    await store.updateMemberProfile("default", "u-ada", { managerId: null });
+    await store.putMember("default", "u-grace", "member", "suspended", "open", 2);
+    assert.deepEqual(await store.reportIds("default", "u-ada"), []);
+    await store.putMember("default", "u-grace", "member", "active", "open", 2);
     const grace = await store.member("default", "u-grace");
     assert.equal(grace?.title, "Staff Engineer");
     assert.equal(grace?.managerId, "u-ada");

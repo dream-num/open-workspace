@@ -6,7 +6,7 @@ import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MemberDepartureSnapshot, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  activeOrgRoleIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
+  activeOrgRoleIdsSql, reportIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
@@ -81,6 +81,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ORDER BY COALESCE(memberships.departed_at, 0) DESC, memberships.user_id ASC
     LIMIT ?3 OFFSET ?4
   `);
+  const reportIds = sql(reportIdsSql("sqlite"));
   const activeRoles = sql(`SELECT user_id AS userId, role FROM memberships
     WHERE workspace_id = ? AND state = 'active' AND user_id IN (SELECT value FROM json_each(?))`);
   const putMember = sql(`
@@ -523,6 +524,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const rows = userIds ? selectedMembers.all(workspace, JSON.stringify(userIds)) : members.all(workspace);
       return (rows as MemberRow[]).map(memberRow);
     },
+    reportIds: (workspace, manager) => (reportIds.all(manager, workspace, manager) as { id: string }[]).map(row => row.id),
     activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => void putMember.run(workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null),
     acceptedDestination,

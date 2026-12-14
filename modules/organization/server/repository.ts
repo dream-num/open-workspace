@@ -63,6 +63,8 @@ export interface OrganizationRepository extends AdminRoleRepository {
   member(workspace: string, userId: string): Promise<Member | undefined>;
   /** The organization's members with their names and addresses, by name. */
   members(workspace: string, userIds?: string[]): Promise<Member[]>;
+  /** Follow active manager edges inside this organization, excluding the starting member. */
+  reportIds(workspace: string, manager: string): Promise<string[]>;
   /** Only the active roles of the requested users. Callers look them up by user ID. */
   activeRoles(workspace: string, userIds: string[]): Promise<ActiveMemberRole[]>;
   /** Makes a person a member, or changes their role and state; the date they joined stays. */

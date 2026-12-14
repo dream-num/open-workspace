@@ -35,3 +35,9 @@ Recording completion wakes the request once the authoritative recording revision
 Minutes discard a repeated model point only if its kind, trimmed title, set of cited passage IDs and quoted owner and deadline all match. All remaining citations go through the transcript revision check. Agenda confirmation, acceptance, owner and deadline transfer by title only when the title identifies one action on each side. The organizer can still assign or correct an ambiguous item.
 
 Action identity follows the evidence group and slot. Each regeneration indexes the history by evidence and label, reserves exact matches first and reuses unmatched active slots for edits. Retired slots remain reserved. [Tests](server/action-todos.test.ts) cover omissions, repeated labels and reordering.
+
+## Incremental live drafts (MA2, AGH-114)
+
+When a host asks for a draft, the model uses the interactive retry window. Automatic jobs and recording summaries keep the batch window. A long provider cooldown can therefore send the host's request to an authorized fallback while the primary rests.
+
+Each ready live draft stores a private count and SHA-256 digest in its existing JSON record. The digest covers the transcript, appointment, owner and ordered passage data including attribution and time. Only a longer transcript with the same prefix and a ready draft from that owner reuses prior points. Citations advance to the new revision, prior decisions are not proposed twice, and only new passages may be cited by the new model response. Older records without a checkpoint, reattributions and corrections use the full transcript. This produces chronological section notes. A later reversal does not silently remove the original decision. The [local drill](../../tests/perf/meet-secretary.md) checks model inputs and earlier drafts through the API.

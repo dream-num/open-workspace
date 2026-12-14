@@ -2,6 +2,8 @@ import type { MeetingSummary } from "@open-workspace/core/call-artifacts";
 import { token } from "@open-workspace/server-core/module";
 
 export interface MeetingSummaryRecord extends MeetingSummary {
+  /** Private checkpoint of the source passages covered by a live draft. */
+  livePrefix?: { count: number; digest: string };
   /** Earlier labels for actions sharing passages, retained when a revision temporarily leaves one out. */
   actionHistory?: { evidence: string; title: string; slot: number }[];
   workspace: string;

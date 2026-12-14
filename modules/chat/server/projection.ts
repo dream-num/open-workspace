@@ -367,9 +367,9 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   }
   const target = await store.messageByEvent(workspace, event.target);
   if (!target || target.removedAt || (await store.editState(workspace, target.id))?.retaining) return undefined;
-  const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
-  const removedKind: RemovalKind = kind ?? "remove";
-  const removedMode: MessageTakeBackMode = mode ?? (removedKind === "recall" ? "recall" : "remove");
+  const by: Removal = removal ?? event.decision?.by ?? (event.sender && event.sender === target.sender ? "author" : "manager");
+  const removedKind: RemovalKind = kind ?? event.decision?.kind ?? "remove";
+  const removedMode: MessageTakeBackMode = mode ?? event.decision?.mode ?? (removedKind === "recall" ? "recall" : "remove");
   const { shared: _shared, meeting: _meeting, voice: _voice, links: _links, linkPreview: _linkPreview, hasImage: _rhi, hasVideo: _rhv, hasLink: _rhl, hasFile: _rhf, classifiedAt: _rca, ...rest } = target;
   const removed: StoredMessage = {
     ...rest,

@@ -31,6 +31,7 @@ import { requestCapabilities } from "@open-workspace/server-core/requests/capabi
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
+import type { ChatProvider } from "./provider.ts";
 import { matrixProvider } from "./providers/matrix.ts";
 import { chatRecipients } from "./recipients.ts";
 import { chatSearch } from "./search.ts";
@@ -182,6 +183,7 @@ export function fakeEvents() {
 
 /** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
 export function chatFor(url: string, values: Record<string, unknown> = {}, options: {
+  provider?(repository: ReturnType<typeof memoryChat>): ChatProvider;
   bus?: Bus;
   now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets;
   /** People's Workspace Agents, by person (CA1): with them a space can be given an agent, against stand-ins of the keeper and the runner. */
@@ -224,7 +226,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   } as unknown as Memberships;
   const drive = fakeDrive();
   const { events, published, of, candidates } = fakeEvents();
-  const provider = matrixProvider((workspace) => settings.matrix(workspace));
+  const provider = options.provider?.(repository) ?? matrixProvider((workspace) => settings.matrix(workspace));
   const requests = createRequests({
     repository: memoryRequests(), events,
     administrators: async () => [...roles.entries()].filter(([, role]) => role === "owner" || role === "admin").map(([id]) => id),

@@ -3,7 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { SearchReplicas } from "@open-workspace/server-core/search-replicas";
 import { replicaCandidates } from "../search-replica.ts";
-import type { ChatProvider, ProviderEvent, ProviderMessage, ProviderState } from "../provider.ts";
+import type { ChatProvider, ProviderEvent, ProviderMessage, ProviderState, RedactionDecision } from "../provider.ts";
 import { scopedWrite, type ChatRepository, type StoredProviderEvent } from "../repository.ts";
 
 /*
@@ -48,7 +48,8 @@ function toProviderEvent(row: StoredProviderEvent): ProviderEvent | undefined {
     return emoji && row.target ? { ...base, type: "reaction", target: row.target, emoji } : undefined;
   }
   if (row.type === "redaction") {
-    return row.target ? { ...base, type: "redaction", target: row.target } : undefined;
+    const decision = row.payload.decision as RedactionDecision | undefined;
+    return row.target ? { ...base, type: "redaction", target: row.target, ...(decision && { decision }) } : undefined;
   }
   return undefined;
 }
@@ -334,7 +335,7 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
       notify(workspace);
       return result;
     },
-    async redact(workspace, room, target, reason, authorize) {
+    async redact(workspace, room, target, reason, authorize, decision) {
       if (authorize) await authorize();
       const changed = await repository.atomically(workspace, async (store) => {
         const existing = await store.providerEvent(workspace, target);
@@ -350,7 +351,7 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
           type: "redaction",
           target,
           at,
-          payload: reason ? { reason } : {},
+          payload: { ...(reason && { reason }), ...(decision && { decision }) },
         });
         return true;
       });

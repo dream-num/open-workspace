@@ -134,9 +134,9 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
             if (found?.installation !== address.installation || found.conversation !== address.conversation)
               throw new WorkspaceError("forbidden", "The incoming channel is no longer authorized.");
           };
-          await provider.redact(workspace, room.room!, original.eventId, undefined, recheck);
           const takeBack = settings ? await settings.takeBack(workspace) : { mode: "remove" as const };
           const kind = takeBack.mode === "recall" && RECALL_PLATFORMS.has(platform) ? "recall" : "remove";
+          await provider.redact(workspace, room.room!, original.eventId, undefined, recheck, { by: "author", kind, mode: takeBack.mode });
           await chat.projectSent(context, room, { room: room.room!, eventId: "redaction:" + original.eventId,
             at: message.sentAt, type: "redaction", target: original.eventId, sender: connector }, "author", kind, takeBack.mode);
           return;

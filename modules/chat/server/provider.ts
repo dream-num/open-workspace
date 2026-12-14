@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { StoredResourceLink } from "@open-workspace/core/resource-links";
-import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention, MessageClip, OutsideLinkPreview, SharedRole } from "@open-workspace/chat-contracts";
+import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention, MessageClip, MessageTakeBackMode, OutsideLinkPreview, RemovalKind, SharedRole } from "@open-workspace/chat-contracts";
 
 /*
  * The message provider behind Chat (DESIGN, Layers; COM-08). It carries the workspace's conversations over as rooms,
@@ -65,6 +65,13 @@ export interface ProviderVoice {
   transcript?: "pending" | "none";
 }
 
+/** Only the workspace decides this. A local echo may reach the projection before the synchronous caller. */
+export interface RedactionDecision {
+  by: "author" | "manager" | "administrator";
+  kind: RemovalKind;
+  mode: MessageTakeBackMode;
+}
+
 /** Something that happened in a room, as the provider tells it. */
 export type ProviderEvent = { room: string; eventId: string; at: number; sender?: string } & (
   | { type: "message"; message: ProviderMessage }
@@ -72,7 +79,7 @@ export type ProviderEvent = { room: string; eventId: string; at: number; sender?
   /** The transcript of a voice message, written by the workspace: the text the message has from then on. */
   | { type: "transcript"; target: string; message: ProviderMessage; language?: string }
   | { type: "reaction"; target: string; emoji: string }
-  | { type: "redaction"; target: string }
+  | { type: "redaction"; target: string; decision?: RedactionDecision }
 );
 
 /** Whether an organization's provider is set up and answers. */
@@ -109,7 +116,7 @@ export interface ChatProvider {
    */
   transcript(workspace: string, room: string, target: string, transcript: { id: string; text: string; language?: string }, transaction: string): Promise<{ eventId: string; at: number }>;
   /** Removes an event for everyone: a message, an edit or a reaction. The workspace decided who may. */
-  redact(workspace: string, room: string, target: string, reason?: string, authorize?: () => Promise<void>): Promise<void>;
+  redact(workspace: string, room: string, target: string, reason?: string, authorize?: () => Promise<void>, decision?: RedactionDecision): Promise<void>;
   /** The messages of these events, as the room's administrator reads them; one the provider cannot give is left out. */
   read(workspace: string, room: string, eventIds: string[]): Promise<Map<string, ProviderEvent>>;
   /** Return only requested room and event pairs, grouped by room and then event id. */

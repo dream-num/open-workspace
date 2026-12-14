@@ -41,7 +41,7 @@ import { createEmojiService } from "./emoji.ts";
 import { createConversationAvatarStore, type ConversationAvatarStore } from "./avatar.ts";
 import type { LinkPreviewService } from "./link-preview.ts";
 import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, messageResourceCards, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
-import { mentionedPeople, readProviderRooms, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
+import { mentionedPeople, readProviderRooms, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice, type RedactionDecision } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
 import { MAX_LIVE_MEMBERS, project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
@@ -3443,7 +3443,7 @@ export function createChat(deps: ChatDeps) {
 
     async removeMessage(context: ExecutionContext, input: { conversation?: string; message: string }, asAdministrator = false): Promise<RemoveMessageResult> {
       let conversation: StoredConversation;
-      let by: Removal | undefined;
+      let by: RedactionDecision["by"] | undefined;
       let stored: StoredMessage;
       let own = false;
       let isSpaceManager = false;
@@ -3589,7 +3589,7 @@ export function createChat(deps: ChatDeps) {
         preserveProviderRecord = Boolean(conflict);
       }
       if (!preserveProviderRecord) {
-        await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
+        await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`, undefined, { by, kind, mode });
         // Any replacement event (edited text or a voice message's transcript) goes with the message.
         if (stored.editEvent) {
           await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);

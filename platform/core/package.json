@@ -43,6 +43,7 @@
     "./csv-import": "./src/csv-import.ts",
     "./data-export": "./src/data-export.ts",
     "./data-sync": "./src/data-sync.ts",
+    "./decision-goals": "./src/decision-goals.ts",
     "./export-import": "./src/export-import.ts",
     "./departments": "./src/departments.ts",
     "./directory-admin": "./src/directory-admin.ts",

@@ -960,10 +960,18 @@ function appendQuoteParams(params: URLSearchParams, quote: PassageAnchorQuote | 
 export function passageAnchorHref(
   resource: ResourceRef,
   anchor: PassageAnchor,
-  options?: { passageId?: string; revision?: string },
+  options?: {
+    passageId?: string;
+    revision?: string;
+    nativeRevision?: number | string;
+    docVersion?: number | string;
+    viewSnapshot?: boolean;
+  },
 ): string | undefined {
   const passageId = options?.passageId?.trim() || undefined;
   const revision = options?.revision?.trim() || undefined;
+  const nativeRevision = options?.nativeRevision !== undefined ? String(options.nativeRevision).trim() || undefined : undefined;
+  const docVersion = options?.docVersion !== undefined ? String(options.docVersion).trim() || undefined : undefined;
 
   if (anchor.kind === "minutes" || anchor.kind === "source") {
     return anchor.href.startsWith("#") && isInternalRoute(anchor.href.slice(1)) ? anchor.href : undefined;
@@ -1033,12 +1041,48 @@ export function passageAnchorHref(
   }
   if (resource.type === FILE_RESOURCE_TYPE) {
     const params = new URLSearchParams();
-    if (passageId && revision) {
-      params.set("passage", passageId);
-      params.set("revision", revision);
-    }
-    if (appendQuoteParams(params, anchorQuoteOf(anchor))) {
+    if (passageId) params.set("passage", passageId);
+    if (revision) params.set("revision", revision);
+    const derivedNative = nativeRevision
+      ?? (revision && /^collab:(\d+)/.exec(revision)?.[1])
+      ?? (revision && /^rev:(\d+)$/.exec(revision)?.[1])
+      ?? undefined;
+    if (derivedNative) params.set("nativeRevision", derivedNative);
+    if (docVersion) params.set("docVersion", docVersion);
+    if (options?.viewSnapshot) params.set("viewSnapshot", "1");
+    const hasQuote = appendQuoteParams(params, anchorQuoteOf(anchor));
+    if (hasQuote) {
       params.set("anchorKind", anchor.kind);
+    }
+    if (!passageId) {
+      if (!hasQuote && anchor.kind !== "file") {
+        params.set("anchorKind", anchor.kind);
+      }
+      if (anchor.kind === "cell") {
+        params.set("sheet", anchor.sheetId);
+        params.set("row", String(anchor.row));
+        params.set("col", String(anchor.column));
+      } else if (anchor.kind === "range") {
+        params.set("sheet", anchor.sheetId);
+        params.set("startRow", String(anchor.startRow));
+        params.set("endRow", String(anchor.endRow));
+        params.set("startCol", String(anchor.startColumn));
+        params.set("endCol", String(anchor.endColumn));
+      } else if (anchor.kind === "paragraph") {
+        if (anchor.start > 0) params.set("start", String(anchor.start));
+        if (anchor.segmentId) params.set("segment", anchor.segmentId);
+      } else if (anchor.kind === "comment") {
+        params.set("subUnit", anchor.subUnitId);
+        params.set("thread", anchor.threadId);
+        if (anchor.commentId) params.set("comment", anchor.commentId);
+      } else if (anchor.kind === "slide") {
+        params.set("slide", anchor.slideId);
+      } else if (anchor.kind === "page") {
+        params.set("page", String(anchor.page));
+      } else if (anchor.kind === "baseRecord") {
+        params.set("table", anchor.tableId);
+        params.set("record", anchor.recordId);
+      }
     }
     const query = params.toString();
     return "#" + documentRoute(resource.id) + (query ? `?${query}` : "");

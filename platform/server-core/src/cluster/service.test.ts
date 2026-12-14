@@ -53,9 +53,13 @@ test("CL-02: admission rechecks the clock after waiting for the roster and init 
   await assert.rejects(cluster.join(request), (error: unknown) => error instanceof JoinRefused && error.refusal === "token_expired");
   repository.nodes = nodes;
   assert.equal((await repository.nodes()).length, 0);
+  await assert.rejects(cluster.registerFirst(request.claims, undefined, () => { throw new Error("node file unavailable"); }), /node file unavailable/);
+  const [abandoned] = await repository.nodes();
+  assert.equal(abandoned.state, "left");
+  assert.equal(await cluster.authenticate(abandoned.serial), undefined);
   await cluster.registerFirst(request.claims);
   await assert.rejects(cluster.registerFirst(request.claims), (error: unknown) => error instanceof JoinRefused && error.refusal === "name_taken");
-  assert.equal((await repository.nodes()).length, 1);
+  assert.equal((await repository.nodes()).filter(node => node.state === "active").length, 1);
 });
 
 test("CL-02: a token used twice, expired, for a role it does not name, or presented to another cluster is refused with the reason, and audited", async () => {

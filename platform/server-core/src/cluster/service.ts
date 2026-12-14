@@ -354,7 +354,8 @@ export function createClusterService(options: ClusterOptions) {
     },
 
     /** The first machine of a cluster, which `init` registers with the stores it was started on: no token. */
-    async registerFirst(claims: { name: string; roles: ClusterRole[]; address: string; publicKey: string }, actor: Actor = SYSTEM_ACTOR) {
+    async registerFirst(claims: { name: string; roles: ClusterRole[]; address: string; publicKey: string }, actor: Actor = SYSTEM_ACTOR,
+      install?: (first: { cluster: ClusterRecord; node: NodeRecord; authority: string }) => void | Promise<void>) {
       if (holdsStores(claims.roles) && !shared) throw new WorkspaceError("precondition_failed", sharedStoreRequirement);
       const cluster = await adopt();
       const at = await now();
@@ -362,9 +363,17 @@ export function createClusterService(options: ClusterOptions) {
         await requireFreeName(store, claims.name);
         return admit(store, { ...claims, version: options.version, features }, at);
       });
-      await audit(DEFAULT_WORKSPACE, JOIN, "done", { node: node.id, name: claims.name, roles: claims.roles }, actor, "cli");
+      const first = { cluster, node, authority: cluster.authority.certificate };
+      try {
+        await audit(DEFAULT_WORKSPACE, JOIN, "done", { node: node.id, name: claims.name, roles: claims.roles }, actor, "cli");
+        await install?.(first);
+      } catch (error) {
+        // Only this registration can be abandoned. Never reclaim another machine by its name.
+        await service.leave(node.id);
+        throw error;
+      }
       changed(node.id);
-      return { cluster, node, authority: cluster.authority.certificate };
+      return first;
     },
 
     /** A heartbeat with the machine's load. A machine that was removed is told so, and stops. */

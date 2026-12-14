@@ -46,25 +46,42 @@ async function requireEmptyTarget(client: pg.ClientBase, locks: "none" | "worksp
   }
 }
 
-/** Read-only cluster preflight, including targets which have never held a workspace. */
-export async function databaseHolds(url: string, ours: string | undefined): Promise<"empty" | "ours" | "other"> {
+/** Check the default mode before starting the read-only inspection, including when reusing the existing database. */
+async function inspectTarget<T>(url: string, inspect: (client: pg.ClientBase) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
   await client.connect();
   try {
+    const mode = await client.query<{ transaction_read_only: string }>("SHOW transaction_read_only");
+    if (mode.rows[0].transaction_read_only !== "off") throw new Error("The selected PostgreSQL connection is read-only.");
+    return await inspect(client);
+  } finally {
+    await client.end();
+  }
+}
+
+export function checkExistingDatabase(url: string): Promise<void> {
+  return inspectTarget(url, async client => {
+    await client.query("SELECT 1 FROM cluster LIMIT 1");
+  });
+}
+
+/** Read-only cluster preflight, including targets which have never held a workspace. */
+export async function databaseHolds(url: string, ours: string | undefined): Promise<"empty" | "ours" | "other"> {
+  return inspectTarget(url, async client => {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const cluster = await client.query("SELECT to_regclass('cluster') AS found");
     if (cluster.rows[0].found) {
       const id = (await client.query<{ id: string }>("SELECT id FROM cluster LIMIT 1")).rows[0]?.id;
       if (id) return id === ours ? "ours" : "other";
     }
-    await requireEmptyTarget(client, "none");
-    return "empty";
-  } catch (error) {
-    if (error instanceof MoveRefused) return "other";
-    throw error;
-  } finally {
-    await client.end();
-  }
+    try {
+      await requireEmptyTarget(client, "none");
+      return "empty";
+    } catch (error) {
+      if (error instanceof MoveRefused) return "other";
+      throw error;
+    }
+  });
 }
 
 export async function moveToPostgres(options: { directory: string; url: string; objects?: CollaborationObjects }): Promise<MoveReport> {
@@ -107,16 +124,24 @@ export async function moveToPostgres(options: { directory: string; url: string; 
           const order = table === "workspace_departments" ? " ORDER BY length(path), id"
             : table === "automation_data_node_grants" ? " ORDER BY (parent_grant_id IS NOT NULL), granted_at, id"
             : "";
-          const rows = source.prepare(`SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)}${order}`).raw(true).all() as unknown[][];
-          // In batches, so that a large catalog stays within the number of parameters a statement may have.
+          const rows = source.prepare(`SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)}${order}`).raw(true);
+          // Bound memory by one parameter batch even on a long Chat or audit history.
           const batch = Math.max(1, Math.floor(30_000 / columns.length));
-          for (let start = 0; start < rows.length; start += batch) {
-            const chunk = rows.slice(start, start + batch);
+          let copied = 0;
+          const chunk: unknown[][] = [];
+          const flush = async () => {
             const values = chunk.map((_, row) => `(${columns.map((_, column) => `$${row * columns.length + column + 1}`).join(", ")})`).join(", ");
             await client.query(`INSERT INTO ${quote(table)} (${columns.map(quote).join(", ")}) VALUES ${values}`, chunk.flat());
+            copied += chunk.length;
+            chunk.length = 0;
+          };
+          for (const row of rows.iterate()) {
+            chunk.push(row as unknown[]);
+            if (chunk.length === batch) await flush();
           }
+          if (chunk.length) await flush();
           const to = (await client.query<{ rows: number }>(`SELECT COUNT(*)::integer AS rows FROM ${quote(table)}`)).rows[0].rows;
-          if (rows.length !== to) throw new Error(`${table} has ${rows.length} rows in SQLite and ${to} in PostgreSQL.`);
+          if (copied !== to) throw new Error(`${table} has ${copied} rows in SQLite and ${to} in PostgreSQL.`);
           tables.push({ table, rows: to });
         }
         // A history's numbers go on from the last one copied.

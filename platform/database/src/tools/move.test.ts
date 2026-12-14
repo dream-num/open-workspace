@@ -1990,6 +1990,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
   const movedChatRules = postgresChat(target);
   assert.deepEqual(await movedChatRules.forwardingRules("default", "studio", "", 5), await sqliteChat(source).forwardingRules("default", "studio", "", 5));
+  for (const rules of [sqliteChat(source), movedChatRules]) {
+    assert.deepEqual(await rules.forwardingSources("default", ["missing", "studio", "studio"]), ["studio"]);
+    assert.deepEqual(await rules.forwardingSources("elsewhere", ["studio"]), []);
+    assert.deepEqual(await rules.forwardingSources("default", []), []);
+  }
   assert.equal(await movedChatRules.forwardingRule("elsewhere", "sales-rule"), undefined);
   assert.equal(await chatMoved.bindForward("default", "u-ada", "forward-report", "changed-preview"), "approved-preview");
   assert.deepEqual(await chatMoved.forwardDeliveries("default", "u-ada", "forward-report"), await chatBefore.forwardDeliveries("default", "u-ada", "forward-report"));
@@ -2272,6 +2277,23 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await pcMoved.getInjectionFlag("default", "inj-move-1"), await pcBefore.getInjectionFlag("default", "inj-move-1"));
   assert.deepEqual(await pcMoved.getDirectSecretaryEdit("default", "dse-move-1"), await pcBefore.getDirectSecretaryEdit("default", "dse-move-1"));
   assert.deepEqual((await postgresFiles(target).labelDefinition("default", "lbl-move-1"))?.rules, { noExternalSharing: true, noDownload: true });
+});
+
+test("a history spanning several parameter batches keeps its original IDs and final partial batch", async t => {
+  const { directory } = await seeded();
+  const source = openDatabase(directory, workspaceMigrations);
+  try {
+    source.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<7201)
+      INSERT INTO config_history (scope, scope_id, key, value, version, changed_by, changed_at)
+      SELECT 'installation', '', 'test.batch', i, i, 'operator', i FROM n`);
+  } finally { source.close(); }
+  const url = await targetDatabase();
+  const report = await moveToPostgres({ directory, url });
+  assert.equal(report.tables.find(row => row.table === "config_history")?.rows, 7202);
+  const target = await openPostgres(url, workspaceMigrations);
+  t.after(() => target.close());
+  const tail = await target.pool.query("SELECT value FROM config_history WHERE key = 'test.batch' ORDER BY id DESC LIMIT 1");
+  assert.equal(tail.rows[0].value, "7201");
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {

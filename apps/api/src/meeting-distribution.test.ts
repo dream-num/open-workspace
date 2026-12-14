@@ -63,8 +63,16 @@ copilotScenario("WAT-06 asks the meeting organizer to share exact highlights wit
     requests: (await ok("workspace.request.list", { role: "decider" })).map((row: { id: string; capability: string; state: string }) => [row.id, row.capability, row.state]),
     jobs: (await ok("workspace.task.list", { limit: 10 })).map((row: { kind: string; state: string; error?: object }) => [row.kind, row.state, row.error]),
   }));
-  await t.waitFor(async () => assert.ok(await requested()), { timeout: 15000 }).catch(blocked);
+  // The background task commits the request before its listener creates the pending
+  // change. Opening the details earlier cannot record the organizer's review.
+  await t.waitFor(async () => {
+    const request = await requested();
+    assert.ok(request);
+    assert.ok(await app.database.pendingChanges.getPendingChangeByRequest("default", request.id));
+  }, { timeout: 15000 }).catch(blocked);
   const first = await ok("workspace.request.get", { id: (await requested()).id });
+  const reviewed = await app.database.pendingChanges.getPendingChangeByRequest("default", first.id);
+  assert.ok(reviewed?.detailOpenedAt !== undefined);
   assert.equal(first.mayDecide, true);
   assert.deepEqual(first.input.recipients, ["bob", "grace"]);
   assert.ok(first.input.text.includes("Deliver the weekly report"));

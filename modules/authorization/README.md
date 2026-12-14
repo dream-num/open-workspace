@@ -57,3 +57,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A person's agent holds at most what its person holds at that moment, never a grant of its own
 - Imports no domain: modules register their resource types here
 - The public meaning does not change if the engine does
+
+[CA9](../../docs/decisions/0115-space-owned-agents.md) A subject provider may attest one viewer subject for an appointed reader. A service receives no human groups or organization membership.

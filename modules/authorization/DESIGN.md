@@ -132,3 +132,5 @@ A resolver can supply placements for one resource and many contexts. The service
 - EN2: an open collaboration connection keeps the context it opened with; it stays open while the key's standing has a proof from the last five minutes, which the page's requests renew. Asking the connection itself for a new proof needs a message the collaboration protocol does not have.
 
 RTC hand moderation names each selected user and the revision the host observed. An audience-limited program grant covers the command only when it covers every named member. RTC verifies those same users in the current call under its write transaction.
+
+[CA9](../../docs/decisions/0115-space-owned-agents.md) A subject provider may attest one viewer subject for an appointed reader. A service receives no human groups or organization membership.

@@ -261,3 +261,5 @@ The [HTTP and MCP scenarios](../../apps/api/src/requests.test.ts) check personal
 ## X7 agent access
 
 The account menu opens MCP / CLI settings with MCP and command-line setup, copyable client configurations and the person’s revocable app grants. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
+
+- [x] [CA9](../../docs/decisions/0115-space-owned-agents.md) Only managers and organization administrators stop a dedicated appointment. Manager turnover leaves the space identity in place.

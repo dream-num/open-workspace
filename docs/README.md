@@ -159,6 +159,7 @@ Decisions so far:
 | [0112](decisions/0112-chat-reader-rules-and-write-batches.md) | Proposed primary validation of cached reader rules, writer placement and read mark coalescing |
 | [0113](decisions/0113-shared-authorization-inputs.md) | Proposed reuse of authorization inputs across modules, transaction isolation and final checks |
 | [0114](decisions/0114-authorization-revisions.md) | Proposed transactional revisions for authorization inputs and scoped web session reads |
+| [0115](decisions/0115-space-owned-agents.md) | A Chat space can own a credentialless agent with shared history and viewer access to its own file grants |
 
 ## Rules
 

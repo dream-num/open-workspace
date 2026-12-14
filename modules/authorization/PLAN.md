@@ -120,3 +120,5 @@ The [containment table](../../platform/server-core/DESIGN.md#grant-containment) 
 - [x] Check access to named Drive parents and to files named by Drive and Office acts before checking app grants.
 - [x] Use current parents for container grants and the module's own access checks for flat resources.
 - [x] Check explicit Calendar attendees against named or organization audiences. AP3 owns the remaining act-specific recipient checks.
+
+- [x] [CA9](../../docs/decisions/0115-space-owned-agents.md) A subject provider may attest one viewer subject for an appointed reader. A service receives no human groups or organization membership.

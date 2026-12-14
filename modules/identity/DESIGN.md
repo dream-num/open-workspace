@@ -613,3 +613,5 @@ A renewal points the speaker’s link at the newly approved item and records a n
 
 - AP6's `AGENT_RUNS.answer` reaches a run in the process that holds it. With the worker apart from the API, Copilot fails a run that needs an approval with that reason until AP3, as it does for a mention in Chat; the thread then shows that the agent could not finish.
 - A question the agent asks without an approval (`waiting_for_input` with no `ask`) is shown on the page and cannot be answered there: AP6's port answers approvals only.
+
+[CA9](../../docs/decisions/0115-space-owned-agents.md) Only managers and organization administrators stop a dedicated appointment. Manager turnover leaves the space identity in place.

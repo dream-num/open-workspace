@@ -239,6 +239,8 @@ An employee enters a question for the space's named organization agent and can c
 
 ## A space's agent
 
+CA9 adds “Dedicated to this space” to the existing agent radio group. It is selected initially. The dialog, header, mode and notice use the same measurements below. Google Chat has no direct equivalent of this ownership choice.
+
 CA1 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-200 to AGH-204). Google Chat has no agent that a space's manager appoints to the space, so nothing of this was measured in Google Chat; what is drawn is made of what this page already measured, and the reviewer compares it with those measures.
 
 | Part | Built from | Not measured |

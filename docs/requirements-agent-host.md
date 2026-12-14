@@ -78,13 +78,13 @@ Read on 2026-12-04. Where they and these requirements differ, these requirements
 A meeting's host appoints an agent to host one meeting. A space's manager appoints an agent to manage one space. The appointment is recorded as a grant (AGP-020): who appointed, which agent, the one meeting or the one space, the acts, when it ends, and whether it was revoked. It lets the agent do in that place, without asking, what section 5.8 and section 6.3 name. It adds no access to files, mail or calendars: at every call the agent's access is still its person's at that moment, cut by the rules of decision 0042 (WSA-002, WSA-065), and a level that forbids an act still forbids it (WSA-062).
 
 **AGH-002 P0 Whose agent**
-A meeting is hosted by the host's own Workspace Agent and by no other (owner, 2026-12-04). A space is managed by the own agent of the manager who appoints it, or by the organization's agent (WSA-005) in the spaces the organization's administrators give it (section 11, b). Nobody appoints another person's agent, and a guest appoints none (CHAT-064).
+A meeting is hosted by the host's own Workspace Agent and by no other (owner, 2026-12-04). A space can have a dedicated identity (CA9), the appointing manager's own agent, or the organization's agent (WSA-005) in the spaces the organization's administrators give it (section 11, b). Nobody appoints another person's agent, and a guest appoints none (CHAT-064).
 
 **AGH-003 P0 Limited in time**
 A meeting's appointment starts when the host makes it or when the call starts, and ends when the call ends, at the latest after 24 hours. For a recurring meeting the host may appoint for the series, and each occurrence then gets a grant of its own when its call starts. A space's appointment lasts for one of AGP-032's durations, 90 days by default, and "until revoked" where the organization allows it; the appointing manager is asked to renew it before it ends.
 
 **AGH-004 P0 Revoked at once**
-The appointer ends the appointment at any time. So does an administrator, and for a space any of its managers. Within 5 seconds (WSA-032) the agent's speech stops, its presentation ends, what it had queued is dropped and nothing more is posted. The appointment also ends when its appointer is suspended or removed, or is no longer the meeting's host or a manager of the space.
+The appointer can end a personal or organization appointment at any time. A dedicated space appointment follows the current managers across changes of role and membership. So does an administrator, and for a space any of its managers. Within 5 seconds (WSA-032) the agent's speech stops, its presentation ends, what it had queued is dropped and nothing more is posted. A personal or organization appointment also ends when its appointer is suspended or removed, or is no longer the meeting's host or a manager of the space.
 
 **AGH-005 P0 Shown and recorded**
 The appointment shows wherever the agent does: "Mochi · Ada's agent · hosting" in the call, "manages this space" in the space, and in the appointer's My agents with when it ends (AGP-041). The audit records the appointment and every act done under it with its grant id (AGP-044).
@@ -407,8 +407,8 @@ The managers set, for the space: the tone the agent writes in; its duties, each 
 **AGH-203 P0 Shown to members**
 The space's header and member list show the agent, the "AI" mark, whose agent it is and its mode. Turning managed mode on or off posts a notice in the space. "About this agent" lists its duties, the names of its sources and whom to ask about it. A member can tell it not to address them (WSA-031).
 
-**AGH-204 P0 It reads what its person reads, and works with guests present**
-The agent reads the space as the member its person is. In a space with guests it works as usual (owner, 2026-12-04), with guests counted in the audience (AGH-010). When the appointment ends (AGH-004), the other managers are told and may appoint.
+**AGH-204 P0 It reads within its authority and works with guests present**
+A dedicated identity reads only the history shared by current members and files granted to this space, with viewer access at most. A personal agent reads the space as the member its person is. In a space with guests it works as usual (owner, 2026-12-04), with guests counted in the audience (AGH-010). When the appointment ends (AGH-004), the other managers are told and may appoint.
 
 ### 6.2 Public answers (CA2)
 

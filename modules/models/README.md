@@ -82,3 +82,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A key never reaches a browser, a log or an answer
 - A fallback satisfies the same policy as the model it stands in for
 - What is sent to a model was filtered by the caller's permissions first; an answer grants nothing
+
+[CA9](../../docs/decisions/0115-space-owned-agents.md) A service model slot carries the originating appointment id for the queue to verify at execution.

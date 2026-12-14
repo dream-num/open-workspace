@@ -121,3 +121,5 @@ SET-011, SET-013 and SET-026 of [the first run](../../docs/requirements-first-ru
 - How a deployment file declares connections, for deployments configured without Admin.
 - Several servers: a call's task must be run by the server that asked for it. Today one process runs the API and the worker (section 26 of the architecture); with the worker apart (`WORKSPACE_WORKER=off`) the module answers `unavailable` rather than queue calls nobody would make. The packages of several machines (N) need either a queue per server or a lease the asking server takes.
 - The presets of the other providers the design names (Azure, Bedrock, Doubao, Zhipu, Kimi, MiniMax), and a model added by hand for a server that publishes no list.
+
+[CA9](../../docs/decisions/0115-space-owned-agents.md) A service model slot carries the originating appointment id for the queue to verify at execution.

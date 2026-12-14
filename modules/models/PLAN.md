@@ -140,3 +140,5 @@ The [OpenRouter call tests](server/calls.test.ts) cover preview opt-in, HTTP 403
 For direct Google connections the [call tests](server/calls.test.ts) cover setup refusal, timeout, correction of an interim address, and a dropped session without replay. The [composed Meet tests](../../apps/api/src/meet-agent-speech.test.ts) assign live transcription and speech separately, then verify a spoken turn on SQLite and PostgreSQL with a local provider fixture (AGH-112, AGH-120, AGH-121, AGH-300). The [speech engine tests](server/engines/speak.test.ts) also check first audio before completion, truncation and invalid events.
 
 MA3 streams OpenRouter call speech as mono PCM. Voices declaring a different sample rate, including 44.1 kHz, are converted to 24 kHz as the bytes arrive. The [speech engine tests](server/engines/speak.test.ts) cover format negotiation, duration and stereo rejection (AGH-120, AGH-300).
+
+- [x] [CA9](../../docs/decisions/0115-space-owned-agents.md) A service model slot carries the originating appointment id for the queue to verify at execution.

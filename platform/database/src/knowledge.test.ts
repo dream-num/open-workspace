@@ -149,6 +149,37 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await repository.passage("default", "ledger"))?.people, undefined);
   });
 
+  test(kind + ": a bounded page merges tied access changes, erasure and later content in cursor order", async context => {
+    const repository = await store(context, kind);
+    const entry = index(file, "ledger", "ledger");
+    entry.passages[0].passage.people = ["ada"];
+    await publish(repository, entry);
+    for (const id of ["b", "c"]) await publish(repository, index({ ...file, id }, id, id));
+    const before = await repository.searchChanges("default", { version: 0, key: "" }, 3);
+    const start = before.at(-1)!;
+    await repository.refreshSearchAcl(folder);
+    await repository.erasePersonFacts!("default", "ada", "person-ada", []);
+    for (const id of ["d", "e"]) await publish(repository, index({ ...file, id }, id, id));
+
+    const changes = await repository.searchChanges("default", start, 10);
+    assert.deepEqual(changes.map(change => change.aclOnly ? "acl" : change.purge ? "purge" : "content"),
+      ["acl", "acl", "purge", "content", "content"]);
+    assert.equal(changes[0].version, changes[1].version);
+    for (const size of [1, 2, 3]) {
+      let cursor = start;
+      for (let offset = 0; offset < changes.length; offset += size) {
+        assert.equal(await repository.searchLag("default", cursor), changes.length - offset);
+        const page = await repository.searchChanges("default", cursor, size);
+        assert.deepEqual(page, changes.slice(offset, offset + size));
+        cursor = page.at(-1)!;
+      }
+      assert.equal(await repository.searchLag("default", cursor), 0);
+    }
+    // Removing an attribution must keep all five originals searchable.
+    const hits = await repository.search({ workspace: "default", words: [], vector: vector([1, 0]), limit: 10 });
+    assert.deepEqual(hits.map(hit => hit.passage.id).sort(), ["b", "c", "d", "e", "ledger"]);
+  });
+
   test(kind + ": small exports preserve per-source metadata and large exports retain their cursor", async context => {
     const repository = await store(context, kind);
     const other = { ...file, id: "other-file" };

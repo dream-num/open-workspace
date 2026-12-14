@@ -7,16 +7,21 @@ import { currentPassage, resourceJoin, resourceKey, resourceRevision, tick, type
 // behind the next page's cursor, leaving an ACL-only update for a document that was never exported.
 // Likewise a content edit must not let an offline host page past an unacknowledged erasure. Publish the latest
 // projection at the earlier purge position first, then allow subsequent changes to advance normally.
-const pending = `
-  SELECT resource_key,search_version AS version,0 AS acl_only,0 AS purge FROM knowledge_resources
+const streams = [
+  `SELECT resource_key,search_version AS version,0 AS acl_only,0 AS purge FROM knowledge_resources
     WHERE workspace_id=$1 AND search_version>0 AND (search_version,resource_key)>($2,$3)
-      AND (purge_version=0 OR (purge_version,resource_key)<=($2,$3))
-  UNION ALL
-  SELECT resource_key,purge_version AS version,0 AS acl_only,1 AS purge FROM knowledge_resources
-    WHERE workspace_id=$1 AND purge_version>0 AND (purge_version,resource_key)>($2,$3)
-  UNION ALL
-  SELECT resource_key,acl_version AS version,1 AS acl_only,0 AS purge
-    FROM knowledge_resources WHERE workspace_id=$1 AND acl_version>search_version AND (search_version,resource_key)<=($2,$3) AND (acl_version,resource_key)>($2,$3)`;
+      AND (purge_version=0 OR (purge_version,resource_key)<=($2,$3))`,
+  `SELECT resource_key,purge_version AS version,0 AS acl_only,1 AS purge FROM knowledge_resources
+    WHERE workspace_id=$1 AND purge_version>0 AND (purge_version,resource_key)>($2,$3)`,
+  `SELECT resource_key,acl_version AS version,1 AS acl_only,0 AS purge
+    FROM knowledge_resources WHERE workspace_id=$1 AND acl_version>0 AND acl_version>search_version
+      AND (search_version,resource_key)<=($2,$3) AND (acl_version,resource_key)>($2,$3)`,
+];
+const pending = streams.join(" UNION ALL ");
+// No stream can contribute more than a page to the first page of the union.
+// Let each version index stop early during a rebuild. Lag still counts the full union.
+const pageOrder = "ORDER BY version,resource_key LIMIT $4";
+const page = streams.map(stream => `SELECT * FROM (${stream} ${pageOrder}) AS candidates`).join(" UNION ALL ");
 
 type SearchStore = Pick<KnowledgeRepository, "searchCheckpoint" | "saveSearchCheckpoint" | "resetSearchCheckpoint" |
   "searchChanges" | "searchLag" | "refreshSearchAcl" | "resourcesInPlace" | "searchExport" | "searchExportPage" | "searchEntities">;
@@ -105,7 +110,7 @@ export function searchStore(sql: IndexSql): SearchStore {
       }
     },
     async searchChanges(workspace, after, limit) {
-      const changes = await sql.rows(`${pending} ORDER BY version,resource_key LIMIT $4`, [workspace, after.version, after.key, limit]);
+      const changes = await sql.rows(`${page} ${pageOrder}`, [workspace, after.version, after.key, limit]);
       return changes.map(row => {
         const cursor = { key: String(row.resource_key), version: Number(row.version) };
         if (Number(row.acl_only)) return { ...cursor, aclOnly: true as const, resource: resourceRevision(workspace, row).resource };

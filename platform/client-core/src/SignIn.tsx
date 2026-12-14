@@ -61,8 +61,11 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const [error, setError] = useState<string>(() => readSignInError() ?? "");
   const own = methods.some((method) => method.id === OWN_ACCOUNTS);
   const ways = methods.filter((method) => method.start);
-  const [initialActivationToken] = useState<string | undefined>(() => (own ? readActivationHashToken() : undefined));
-  const [step, setStep] = useState<Step>(() => (initialActivationToken ? "activateLookup" : "address"));
+  const [pendingActivation, setPendingActivation] = useState<{ token: string; seq: number } | undefined>(() => {
+    const initial = own ? readActivationHashToken() : undefined;
+    return initial ? { token: initial, seq: 0 } : undefined;
+  });
+  const [step, setStep] = useState<Step>(() => (pendingActivation ? "activateLookup" : "address"));
   const [email, setEmail] = useState("");
   const [orgProviders, setOrgProviders] = useState<PublicSsoProvider[]>([]);
   const [ssoOpen, setSsoOpen] = useState(false);
@@ -74,7 +77,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const [busy, setBusy] = useState(false);
 
   // One-time activation state for CSV/bulk onboarded employees.
-  const [activationToken, setActivationToken] = useState<string | undefined>(initialActivationToken);
+  const [activationToken, setActivationToken] = useState<string | undefined>(pendingActivation?.token);
   const [activationCode, setActivationCode] = useState("");
   const [activationInfo, setActivationInfo] = useState<ActivationLookupResponse | null>(null);
   const [activationName, setActivationName] = useState("");
@@ -101,14 +104,34 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   }, []);
 
   useEffect(() => {
-    if (!own || !initialActivationToken) return;
+    if (!own) return;
+    const onHashChange = () => {
+      const next = readActivationHashToken();
+      if (!next) return;
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/`);
+      setError("");
+      setActivationToken(next);
+      setActivationInfo(null);
+      setActivationCode("");
+      setEmployeeId("");
+      setActivationPassword("");
+      setActivationConfirm("");
+      setStep("activateLookup");
+      setPendingActivation((prev) => ({ token: next, seq: (prev?.seq ?? 0) + 1 }));
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [own]);
+
+  useEffect(() => {
+    if (!own || !pendingActivation) return;
     if (/^#\/activate\/([\w-]{20,100})$/.test(window.location.hash)) {
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/`);
     }
     let live = true;
     setBusy(true);
     setError("");
-    accountStep<ActivationLookupResponse>(accountRoutes.activateLookup, { token: initialActivationToken })
+    accountStep<ActivationLookupResponse>(accountRoutes.activateLookup, { token: pendingActivation.token })
       .then((info) => {
         if (!live) return;
         setActivationInfo(info);
@@ -126,7 +149,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
         if (live) setBusy(false);
       });
     return () => { live = false; };
-  }, [own, initialActivationToken]);
+  }, [own, pendingActivation]);
 
   /** A step that ended in a session: the page starts over as the person, at the address it was on. */
   const finished = (answer: AccountStep) => {
@@ -202,6 +225,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
           className="sign-in-text"
           disabled={busy}
           onClick={() => {
+            setPendingActivation(undefined);
             setActivationToken(undefined);
             setActivationInfo(null);
             setActivationCode("");
@@ -224,6 +248,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
       type="button"
       className="sign-in-text"
       onClick={() => {
+        setPendingActivation(undefined);
         setActivationToken(undefined);
         setActivationInfo(null);
         setActivationCode("");

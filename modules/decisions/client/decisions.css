@@ -962,7 +962,7 @@
   background: var(--ow-color-surface);
 }
 .dg-finding-high { border-inline-start-color: var(--ow-color-error); }
-.dg-finding-warning { border-inline-start-color: var(--ow-color-warning, #e37400); }
+.dg-finding-warning { border-inline-start-color: var(--ow-color-warning); }
 .dg-finding-info { border-inline-start-color: var(--ow-color-primary); }
 .dg-finding-head {
   display: flex;
@@ -1185,7 +1185,7 @@ a.dg-item-title:hover {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(15, 23, 42, 0.36);
+  background: var(--ow-color-scrim);
 }
 .dg-modal {
   width: min(540px, 100%);

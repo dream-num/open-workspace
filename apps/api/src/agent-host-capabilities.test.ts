@@ -251,7 +251,7 @@ async function setupAx8Environment(t: TestContext, engine: "sqlite" | "postgres"
   }, ada);
   await ok("models.connection.test", { id: connection }, ada);
   const { features } = await ok<{ features: { id: string; version: number; uses: { id: string }[] }[] }>("models.feature.list", {}, ada);
-  for (const featureId of ["knowledge.answers", "translation.chat"]) {
+  for (const featureId of ["knowledge.answers", "meet.captionTranslation"]) {
     const feat = features.find((f) => f.id === featureId);
     if (!feat) continue;
     await ok("models.feature.enable", {

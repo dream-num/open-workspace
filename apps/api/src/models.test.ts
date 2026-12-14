@@ -71,17 +71,20 @@ test("OpenRouter setup and refresh find voice endpoints and offer the chat featu
   const setup = await capability("models.setup.connect", { preset: "openrouter", address: stub.url, key: KEY });
   assert.equal(setup.status, 200);
   const connection = setup.body.connection.id;
-  assert.equal(setup.body.connection.models, 4);
-  const models = async () => (await capability("models.model.list", { connection })).body as { model: string; capabilities: string[]; contextLength?: number }[];
+  assert.equal(setup.body.connection.models, 5);
+  const models = async () => (await capability("models.model.list", { connection })).body as { model: string; enabled: boolean; capabilities: string[]; contextLength?: number }[];
   assert.deepEqual(Object.fromEntries((await models()).map(({ model, capabilities }) => [model, capabilities])), {
     "gpt-4.1": ["chat", "tools", "structured-output", "images-in"],
     "deepseek/deepseek-v4.1-flash-1017": ["chat", "tools", "structured-output", "images-in", "reasoning"],
     "google/gemini-3.8-flash-tts": ["speech"], "google/chirp-3": ["transcription"],
+    "elevenlabs/scribe-v2-realtime": ["transcription", "streaming-transcription"],
   });
+  assert.equal((await models()).find(entry => entry.model === "elevenlabs/scribe-v2-realtime")!.enabled, false);
   assert.equal((await models()).find(entry => entry.model === "google/gemini-3.8-flash-tts")!.contextLength, undefined);
   assert.equal((await capability("models.model.update", { connection, model: "deepseek/deepseek-v4.1-flash-1017", capabilities: ["chat"] })).status, 200);
   const tested = (await capability("models.connection.test", { id: connection })).body;
-  assert.deepEqual([tested.ok, tested.models], [true, 4]);
+  assert.deepEqual([tested.ok, tested.models], [true, 5]);
+  assert.equal((await models()).find(entry => entry.model === "elevenlabs/scribe-v2-realtime")!.enabled, false);
   assert.deepEqual((await models()).find(entry => entry.model === "deepseek/deepseek-v4.1-flash-1017")!.capabilities, ["chat"]);
 });
 

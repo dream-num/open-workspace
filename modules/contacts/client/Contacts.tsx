@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
@@ -578,7 +579,7 @@ export default function Contacts({ app, route }: AppPageProps) {
               <label className="ct-check-target"><input type="checkbox" aria-label={t("contacts.selectPerson", { name: contact.name.full })} checked={chosen.some(row => row.id === contact.id)}
                 onChange={e => setChosen(e.target.checked ? [...chosen, contact] : chosen.filter(row => row.id !== contact.id))}/></label>
               <ContactAvatar contact={contact}/><strong>{contact.name.full}</strong><span>{t(reason === "merged" ? "contacts.reason.merged" : "contacts.reason.deleted")}</span>
-              <time>{new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(deletedAt)}</time>
+              <time>{displayDate(deletedAt, locale, { dateStyle: "medium" })}</time>
               <button disabled={busy} aria-label={t("contacts.recoverPerson", {name: contact.name.full})} onClick={() => void change(() => changeTrash([contact], "recover"))}><RotateCcw size={20}/></button>
             </div>)}
             {!shownTrash.length && !loading && <div className="ct-empty"><Trash2 size={48}/><h2>{t("contacts.trashEmpty")}</h2></div>}

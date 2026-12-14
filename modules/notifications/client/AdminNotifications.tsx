@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -203,7 +204,7 @@ export default function AdminNotifications() {
     }
   }
 
-  const formatTime = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const formatTime = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
 
   if (!settings) return <div className="ad-stack" data-testid="admin-notifications-page">
     <h1>{t("notifications.admin.title")}</h1>

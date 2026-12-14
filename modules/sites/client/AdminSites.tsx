@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -78,7 +79,7 @@ function SiteRow({ settings, onSaved }: { settings: CompanyHomeSettings | null; 
       {settings && <div className="ad-source">
         {!settings.available && <span className="ad-error" role="alert">{t("sites.admin.siteUnavailable")}</span>}
         {settings.drive && <span>{t("sites.admin.inDrive", { drive: settings.drive.name })}</span>}
-        <span>{settings.release ? t("sites.admin.release", { number: settings.release.number, when: new Date(settings.release.publishedAt).toLocaleString(locale) }) : t("sites.admin.notPublished")}</span>
+        <span>{settings.release ? t("sites.admin.release", { number: settings.release.number, when: displayDateTime(settings.release.publishedAt, locale) }) : t("sites.admin.notPublished")}</span>
         <span>{t("sites.admin.designatedBy", { name: settings.designatedBy.name })}</span>
       </div>}
       <div className="ad-actions">

@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -75,7 +76,7 @@ export default function OrganizationReports() {
   const [failure, setFailure] = useState("");
 
   const formatDateTime = useCallback(
-    (ms: number | undefined) => ms ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms) : "—",
+    (ms: number | undefined) => ms ? displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" }) : "—",
     [locale],
   );
 

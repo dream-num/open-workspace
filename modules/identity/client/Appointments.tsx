@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -30,7 +31,7 @@ interface Appointment {
 function Row({ appointment, here, attempt }: { appointment: Appointment; here: boolean; attempt(work: () => Promise<unknown>): void }) {
   const t = useT();
   const locale = useLocale();
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium", timeStyle: "short" });
   const list = (items: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
   // A place the reader may not see by name is told by its kind.
   const place = appointment.placeName ? embedded(appointment.placeName) : t(`identity.agents.appointment.place.${appointment.place.type}`);

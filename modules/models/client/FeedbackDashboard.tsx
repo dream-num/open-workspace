@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   capability,
@@ -283,7 +284,7 @@ export function FeedbackDashboard({
 
   const deptName = (id: string) => departments.find((d) => d.id === id)?.displayPath ?? departments.find((d) => d.id === id)?.name ?? id;
   const groupName = (id: string) => groups.find((g) => g.id === id)?.name ?? id;
-  const formatDate = (ms: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(ms);
+  const formatDate = (ms: number) => displayDate(ms, locale, { dateStyle: "medium" });
 
   return (
     <>

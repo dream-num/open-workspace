@@ -1,3 +1,4 @@
+import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
@@ -349,7 +350,7 @@ function Calls({ off }: { off: boolean }) {
   const ring = async () => {
     try { go(`call/${(await callCapability<{ call: CallView }>("meet.call.start", { users: chosen })).call.id}`); } catch (error) { setProblem(errorText(error)); }
   };
-  const when = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const when = displayDateFormatter(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const showHero = !query.trim() && shown.length === 0 && history.length === 0;
   return <section className="mh-calls" aria-label={t("meet.home.calls")}>
     <div className="mh-calls-card">
@@ -383,7 +384,7 @@ function Calls({ off }: { off: boolean }) {
           {history.map((call) => <li key={call.id}>
             <span className="mh-history-icon" aria-hidden="true"><Phone size={18}/></span>
             <span><strong>{call.createdBy === me ? t("meet.calls.outgoing") : t("meet.calls.incoming", { name: name(call.createdBy) })}</strong>
-              <small>{when.format(call.createdAt)} · {t(`meet.calls.state.${call.state === "ended" || call.state === "failed" ? "ended" : "live"}`)}</small></span>
+              <small>{when(call.createdAt)} · {t(`meet.calls.state.${call.state === "ended" || call.state === "failed" ? "ended" : "live"}`)}</small></span>
             {call.state !== "ended" && call.state !== "failed" && <button type="button" className="mh-pill mh-pill-join" disabled={off} title={off ? t("meet.home.callsOff") : undefined} onClick={() => go(`call/${call.id}`)}>{t("meet.home.join")}</button>}
           </li>)}
         </ul>

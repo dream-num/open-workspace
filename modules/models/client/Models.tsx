@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { refreshSession, useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -624,7 +625,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
   const [timings, setTimings] = useState<Record<string, Record<string, number>>>({});
   const [failure, setFailure] = useState("");
   const presetName = (id: string) => presets.answer?.find((preset) => preset.id === id)?.name ?? id;
-  const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const when = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
   const reloadConnections = () => { connections.reload(); void refreshSession(); };
   async function test(connection: Connection) {
     setTesting(connection.id);
@@ -788,7 +789,7 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
     setTurning((current) => ({ ...current, [keyOf(model)]: enabled }));
     capability("models.model.update", { connection: model.connection, model: model.model, enabled }).then(() => { models.reload(); void refreshSession(); }).catch((error: unknown) => setFailure(refusal(error)));
   };
-  const time = (at: number) => new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(at);
+  const time = (at: number) => displayDate(at, locale, { timeStyle: "short" });
   return <section>
     <p className="ad-message">{t("models.models.lead")}</p>
     <Failure text={models.failure || failure}/>
@@ -1374,7 +1375,7 @@ function UsageTab() {
     }
   }, [outcome, meter]);
   useEffect(() => { void load(); return () => { pass.current++; }; }, [load]);
-  const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(at);
+  const when = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "medium" });
   const number = (value: number | undefined) => value === undefined ? "—" : new Intl.NumberFormat(locale).format(value);
   const cost = (micros: number | undefined) => micros === undefined ? "—" : new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 6 }).format(micros / 1e6);
   return <section>

@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { capability as feedbackCap, useFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
@@ -423,7 +424,7 @@ export default function MyLearningPage({ app }: AppPageProps) {
                 <tbody>
                   {myFeedback.map((item) => (
                     <tr key={item.id} data-feedback-id={item.id}>
-                      <td>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(item.createdAt)}</td>
+                      <td>{displayDate(item.createdAt, locale, { dateStyle: "medium", timeStyle: "short" })}</td>
                       <td>{t(`models.feedback.outputKind.${item.outputKind}`)}</td>
                       <td><span className="ad-status">{item.verdict ? t(`models.feedback.verdict.${item.verdict}`) : "—"}</span></td>
                       <td>

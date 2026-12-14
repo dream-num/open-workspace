@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -57,7 +58,7 @@ interface QueueStats { queue: { name: string; concurrency: number; maxWaiting: n
 
 function useWhen() {
   const locale = useLocale();
-  return (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(time);
+  return (time: number) => displayDate(time, locale, { dateStyle: "medium", timeStyle: "medium" });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import {
   PRODUCT_FEEDBACK_CAPABILITIES,
@@ -93,7 +94,7 @@ export default function AdminFeedback(_props: AdminPageProps) {
               >
                 <div className="ad-fb-item-head">
                   <strong>{issue.summary}</strong>
-                  <span className="ad-fb-meta">{new Date(issue.createdAt).toLocaleString()}</span>
+                  <span className="ad-fb-meta">{displayDateTime(issue.createdAt)}</span>
                 </div>
                 <div className="ad-fb-badges">
                   {issue.labels.map((label) => (

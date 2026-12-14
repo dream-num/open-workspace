@@ -1,3 +1,4 @@
+import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -15,11 +16,11 @@ export function History({ onOpen }: { onOpen?: () => void }) {
   useEffect(() => { void load(); }, [current]);
   if (!sessions) return <p className="cp-history-empty" role="status">{t("copilot.loading")}</p>;
   if (!sessions.length) return <p className="cp-history-empty">{t("copilot.noConversations")}</p>;
-  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const when = displayDateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
   return <ul className="cp-history" aria-label={t("copilot.conversations")}>
     {sessions.map((session) => <li key={session.id} aria-current={session.id === current ? "true" : undefined}>
       <button type="button" className="cp-history-open" onClick={() => { void open(session.id); onOpen?.(); }}>
-        <span className="cp-history-title">{session.title}</span><span className="cp-history-when">{when.format(session.updatedAt)}</span>
+        <span className="cp-history-title">{session.title}</span><span className="cp-history-when">{when(session.updatedAt)}</span>
       </button>
       <button type="button" className="cp-icon" aria-label={t("copilot.deleteConversation", { title: session.title })} title={t("copilot.deleteConversation", { title: session.title })}
         onClick={() => void remove(session.id).then(load)}><Trash2 size={18}/></button>

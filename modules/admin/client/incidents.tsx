@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -141,7 +142,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
   const openedHashIncidentRef = useRef<string | undefined>(undefined);
 
   const formatDateTime = useCallback(
-    (ms: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms),
+    (ms: number) => displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" }),
     [locale],
   );
 

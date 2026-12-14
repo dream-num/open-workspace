@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import { serviceAccountCapabilities } from "@open-workspace/core/service-account";
@@ -86,7 +87,7 @@ function AppClients() {
     callCapability<Client[]>("identity.client.list").then(setClients, (error: unknown) => setFailure(t(errorText(error))));
   }, [t]);
   useEffect(load, [load]);
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium" });
 
   async function choose(client: Client, policy: string) {
     setFailure("");

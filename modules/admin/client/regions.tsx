@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -45,7 +46,7 @@ const list = (text: string) => text.split(",").map((item) => item.trim()).filter
 export default function Regions() {
   const t = useT();
   const locale = useLocale();
-  const when = (instant: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(instant));
+  const when = (instant: string) => displayDate(instant, locale, { dateStyle: "medium", timeStyle: "short" });
   const deployment = Boolean(useSession()?.principal?.scopes.includes("admin"));
   const [assignment, setAssignment] = useState<Assignment>();
   const [regions, setRegions] = useState<Region[]>();

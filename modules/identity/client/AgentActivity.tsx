@@ -1,3 +1,4 @@
+import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { ActivityStep, ActivityTask } from "@open-workspace/core/agent-activity";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -46,10 +47,11 @@ function useWhen() {
     locale,
     /** "Today at 10:32", or the day and the time. */
     spoken(at: number) {
-      const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(at);
-      return new Date(at).toDateString() === new Date().toDateString() ? t("identity.agents.todayAt", { time }) : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+      const time = displayDate(at, locale, { timeStyle: "short" });
+      const calendar = activityCalendar();
+      return calendar.day(at) === calendar.today ? t("identity.agents.todayAt", { time }) : displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
     },
-    exact: (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(at),
+    exact: (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "medium" }),
   };
 }
 

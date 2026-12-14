@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -63,7 +64,7 @@ export default function AlertCenter() {
   }, "#/admin/p/console.alerts", "editor"), [openIncidentId, selected]);
 
   const formatDateTime = useCallback(
-    (ms: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms),
+    (ms: number) => displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" }),
     [locale],
   );
 

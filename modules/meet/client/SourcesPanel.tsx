@@ -1,3 +1,4 @@
+import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -53,7 +54,7 @@ export function SourcesPanel({ call, agent, tick }: { call: string; agent?: Host
     load,
   );
 
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  const time = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   const hasAgent = Boolean(agent?.delegation && agent.participant);
   const held = agent?.state === "held";
 
@@ -107,7 +108,7 @@ export function SourcesPanel({ call, agent, tick }: { call: string; agent?: Host
         ) : (
           <strong className="ms-title">{citation.title}</strong>
         )}
-        {citation.at !== undefined && !citation.restricted && <time>{time.format(citation.at)}</time>}
+        {citation.at !== undefined && !citation.restricted && <time>{time(citation.at)}</time>}
       </div>
       {!citation.restricted && citation.excerpt && <blockquote className="ms-excerpt" dir="auto">{citation.excerpt}</blockquote>}
     </li>
@@ -121,7 +122,7 @@ export function SourcesPanel({ call, agent, tick }: { call: string; agent?: Host
           <AgentMark/>
         </span>
         <span className="ms-meta">
-          {t(`meet.sources.channel.${entry.channel}`)} · <time>{time.format(entry.at)}</time>
+          {t(`meet.sources.channel.${entry.channel}`)} · <time>{time(entry.at)}</time>
         </span>
       </header>
       <p className="ms-question" dir="auto"><span>{entry.askedBy.name}:</span> {entry.question}</p>
@@ -210,7 +211,7 @@ export function SourcesPanel({ call, agent, tick }: { call: string; agent?: Host
             {openQuestions.map((entry) => (
               <li key={entry.id} data-testid="open-question-item">
                 <p dir="auto">{entry.question}</p>
-                <small>{entry.askedBy.name} · <time>{time.format(entry.at)}</time></small>
+                <small>{entry.askedBy.name} · <time>{time(entry.at)}</time></small>
               </li>
             ))}
           </ul>

@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -14,7 +15,7 @@ import type { JournalCheck, RestoreReport, RestoreStep } from "@open-workspace/c
 
 function useWhen() {
   const locale = useLocale();
-  return (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(time);
+  return (time: number) => displayDate(time, locale, { dateStyle: "medium", timeStyle: "medium" });
 }
 
 function Steps({ steps, label, reasons }: { steps: RestoreStep[]; label: string; reasons?: boolean }) {

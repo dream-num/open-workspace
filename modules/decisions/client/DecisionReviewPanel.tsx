@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -31,7 +32,7 @@ function formatDate(iso: string | undefined, locale: string): string {
   if (!iso) return "—";
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+  return displayDate(parsed, locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function DecisionReviewPanel({

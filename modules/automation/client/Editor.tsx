@@ -12,7 +12,7 @@ import { AGENT_STEP, startsOnAgent } from "@open-workspace/automation-contracts/
 import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { formatWhen } from "@open-workspace/client-core/model";
+import { displayDateTime, formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
@@ -552,7 +552,7 @@ function TestRun({ flow, definition, revision, starters, run, reload, onRun, sel
       <legend>{t("flows.test.event")}</legend>
       <label className="fl-radio"><input type="radio" name="fl-event" checked={picked === ""} onChange={() => setPicked("")}/>{t("flows.test.sample")}</label>
       {(events.value ?? []).map((event) => <label key={event.id} className="fl-radio"><input type="radio" name="fl-event" checked={picked === event.id} onChange={() => setPicked(event.id)}/>
-        {String(event.data.subject ?? event.data.name ?? event.subject ?? event.id)} · {new Date(event.time).toLocaleString()}</label>)}
+        {String(event.data.subject ?? event.data.name ?? event.subject ?? event.id)} · {displayDateTime(event.time)}</label>)}
     </fieldset> : Object.keys(schema?.properties ?? {}).length > 0 ? <fieldset className="fl-test-input">
       <legend>{t("flows.test.values")}</legend>
       {Object.entries(schema?.properties ?? {}).map(([key]) => <div key={key} className="fl-field"><label htmlFor={`fl-test-${key}`}>{key}{schema?.required?.includes(key) ? " *" : ""}</label>

@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -38,7 +39,7 @@ export default function WorkspaceMail() {
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
-  const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const when = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
 
   const load = useCallback(() => capability<MailSenderView>("outbound.sender.get")
     .then((answer) => { setView(answer); setFailure(""); }, (error: unknown) => setFailure(errorText(error))), []);

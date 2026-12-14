@@ -36,7 +36,7 @@ import { callCapability, partsRefused } from "@open-workspace/client-core/capabi
 import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { extensionText } from "@open-workspace/core/extensions";
 import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
-import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { activityCalendar, ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "@open-workspace/client-core/navigation";
@@ -70,7 +70,6 @@ const views = [
   { id: "view:storage", page: "storage", icon: Cloud },
 ] as const;
 
-const DAY = 86_400_000;
 /** The data type of a drag that carries files of this workspace, as opposed to files from the desktop. */
 const DRAG_TYPE = "application/x-open-workspace-files";
 /** The small filled triangle the reference product puts on its dropdown buttons. */
@@ -157,16 +156,15 @@ const dateFilters = ["today", "week", "month", "year", "lastYear"] as const;
 type DateFilter = (typeof dateFilters)[number];
 
 function dateRange(filter: DateFilter): [number, number] {
-  const today = new Date().setHours(0, 0, 0, 0);
-  const year = new Date().getFullYear();
-  if (filter === "today") return [today, Infinity];
-  if (filter === "week") return [today - 7 * DAY, Infinity];
-  if (filter === "month") return [today - 30 * DAY, Infinity];
-  return filter === "year" ? [new Date(year, 0, 1).getTime(), Infinity] : [new Date(year - 1, 0, 1).getTime(), new Date(year, 0, 1).getTime()];
+  const calendar = activityCalendar();
+  if (filter === "today") return [calendar.daysAgo(0), Infinity];
+  if (filter === "week") return [calendar.daysAgo(7), Infinity];
+  if (filter === "month") return [calendar.daysAgo(30), Infinity];
+  return filter === "year" ? [calendar.yearStart(0), Infinity] : [calendar.yearStart(-1), calendar.yearStart(0)];
 }
 
 function dateName(filter: DateFilter, t: T) {
-  const year = new Date().getFullYear();
+  const { year } = activityCalendar();
   return filter === "today" ? t("drive.today") : filter === "week" ? t("drive.last7Days") : filter === "month" ? t("drive.last30Days")
     : t(filter === "year" ? "drive.thisYear" : "drive.lastYear", { year: String(filter === "year" ? year : year - 1) });
 }
@@ -176,10 +174,10 @@ type SortKey = keyof typeof sortKeys;
 
 /** Activity grouped the way the reference product groups Recent. */
 function groupByDay(files: WorkspaceFile[], time: (file: WorkspaceFile) => number) {
-  const today = new Date().setHours(0, 0, 0, 0);
+  const calendar = activityCalendar();
   const sections = [
-    { label: "workspace.section.today", from: today }, { label: "workspace.section.yesterday", from: today - DAY }, { label: "workspace.section.week", from: today - 7 * DAY },
-    { label: "workspace.section.month", from: today - 30 * DAY }, { label: "workspace.section.earlier", from: -Infinity },
+    { label: "workspace.section.today", from: calendar.daysAgo(0) }, { label: "workspace.section.yesterday", from: calendar.daysAgo(1) }, { label: "workspace.section.week", from: calendar.daysAgo(7) },
+    { label: "workspace.section.month", from: calendar.daysAgo(30) }, { label: "workspace.section.earlier", from: -Infinity },
   ].map((section) => ({ ...section, files: [] as WorkspaceFile[] }));
   for (const file of files) sections.find((section) => time(file) >= section.from)?.files.push(file);
   return sections.filter((section) => section.files.length);

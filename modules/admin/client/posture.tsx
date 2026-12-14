@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -44,7 +45,7 @@ export default function SecurityPosture() {
   useEffect(() => { void load(); }, [load]);
 
   const formatTime = (ms: number) =>
-    new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms);
+    displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" });
 
   const dashOffset = report ? GAUGE_CIRCUMFERENCE * (1 - report.score / 100) : GAUGE_CIRCUMFERENCE;
 

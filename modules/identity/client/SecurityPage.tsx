@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { accountRoutes, type PasskeyCreation, type SecondStepSetup, type WaysIn } from "@open-workspace/core/accounts";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -33,7 +34,7 @@ export default function Security({ app }: AppPageProps) {
     callCapability<WaysIn>("identity.account.get").then(setWays, () => setWays(null));
   }, []);
   useEffect(load, [load]);
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium" });
   async function attempt(work: () => Promise<WaysIn | void>, success = "") {
     setFailure("");
     setDone("");

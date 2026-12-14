@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -46,7 +47,7 @@ export function useReader() {
 
 export function useDate() {
   const locale = useLocale();
-  return (time: number | undefined) => time ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(time) : "—";
+  return (time: number | undefined) => time ? displayDate(time, locale, { dateStyle: "medium" }) : "—";
 }
 
 /** The page's heading, its lead and the buttons that act on the whole page. */

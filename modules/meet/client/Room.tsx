@@ -1,3 +1,4 @@
+import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
@@ -1218,11 +1219,11 @@ function Chat({ call, workspaceChat }: { call: string; workspaceChat: boolean })
     setSending(true);
     try { await callCapability("meet.message.post", { call, text, ...(files.length ? { files: files.map(({ id }) => id) } : {}) }); setFiles([]); setText(""); read(); } catch (error) { setProblem(errorText(error)); } finally { setSending(false); }
   };
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  const time = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   return <div className="mm">
     <p className="mm-note">{t("meet.chat.note")}</p>
     {workspaceChat && <a className="mm-workspace" href="#/chat" target="_blank" rel="noopener noreferrer">{t("meet.chat.openWorkspace")}</a>}
-    <ol className="mm-list">{messages.map((message) => <li key={message.id} data-by-agent={message.byAgent ? "true" : undefined}><strong>{message.author.name}{message.byAgent && <> <AgentMark/></>}</strong><time>{time.format(message.at)}</time><p>{message.text}</p><DriveLinkCards text={message.text} files={message.files}/></li>)}<div ref={end}/></ol>
+    <ol className="mm-list">{messages.map((message) => <li key={message.id} data-by-agent={message.byAgent ? "true" : undefined}><strong>{message.author.name}{message.byAgent && <> <AgentMark/></>}</strong><time>{time(message.at)}</time><p>{message.text}</p><DriveLinkCards text={message.text} files={message.files}/></li>)}<div ref={end}/></ol>
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
     {files.map((file) => <button type="button" key={file.id} disabled={sending} onClick={() => setFiles(files.filter((entry) => entry.id !== file.id))}>{file.name} ×</button>)}
     {picking && <FilePicker multiple protectedFiles limit={20} already={files.map(({ id }) => id)}

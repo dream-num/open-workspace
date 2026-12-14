@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { useSession } from "@open-workspace/client-core/account";
@@ -464,7 +465,7 @@ export function Delivery({ mailbox, message }: { mailbox: string; message: strin
   if (problem) return <p className="ml-delivery ml-why">{problem}</p>;
   if (!answer) return null;
   if (!answer.available) return <p className="ml-delivery">{t("mail.web.deliveryUnavailable")}<span className="ml-visually-hidden">: </span><span className="ml-why"> {answer.reason}</span></p>;
-  const when = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  const when = (time: number) => displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" });
   return <section className="ml-delivery" aria-label={t("mail.read.delivery")}>
     <h3>{t("mail.read.delivery")}</h3>
     <ul>{answer.recipients.map((record) => <li key={record.recipient} className={`ml-delivery-${record.status}`}>
@@ -506,7 +507,7 @@ export function MessagePreview({ mailbox, message, attachment, name, onClose }: 
       <dl className="ml-preview-head">
         <dt>{t("mail.web.from")}</dt><dd>{preview.from}</dd>
         <dt>{t("mail.web.to")}</dt><dd>{[...preview.to, ...preview.cc].join(", ")}</dd>
-        {preview.date !== undefined && <><dt>{t("mail.read.date")}</dt><dd>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(preview.date))}</dd></>}
+        {preview.date !== undefined && <><dt>{t("mail.read.date")}</dt><dd>{displayDate(preview.date, locale, { dateStyle: "medium", timeStyle: "short" })}</dd></>}
       </dl>
       {preview.html
         ? <HtmlBody html={preview.html} remote={preview.remote} label={t("mail.read.body", { from: preview.from })} onRemote={() => mailApi.remote(mailbox, message, attachment)}/>

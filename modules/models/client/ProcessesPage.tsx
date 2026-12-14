@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -704,7 +705,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
                 <td><strong>{imp.sourceName}</strong></td>
                 <td><span className="ad-status">{t(`models.processes.standards.format.${imp.format}`)}</span></td>
                 <td>{imp.caseCount} / {imp.eventCount} / {imp.objectCount}</td>
-                <td>{new Date(imp.importedAt).toLocaleString(locale)}</td>
+                <td>{displayDateTime(imp.importedAt, locale)}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -757,7 +758,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
             </tr></thead>
             <tbody>{traces.map((tr) => (
               <tr key={tr.id} data-trace-id={tr.id}>
-                <td>{new Date(tr.createdAt).toLocaleString(locale)}</td>
+                <td>{displayDateTime(tr.createdAt, locale)}</td>
                 <td><code>{tr.useId}</code>{tr.taskId && <span className="md-sub"><code>{tr.taskId}</code></span>}</td>
                 <td>{tr.connectionId}/{tr.modelId}</td>
                 <td>{t("models.processes.traceLatencyValue", { ms: tr.latencyMs })}</td>

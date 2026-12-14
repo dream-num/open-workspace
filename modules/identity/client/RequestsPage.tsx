@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apps, type AppPageProps, type RequestIdentityProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -65,7 +66,7 @@ function RequestDetails({ request }: { request: WorkspaceRequest }) {
   if (request.kind === "access" && request.resource && !request.resource.name) rows.push([t("identity.request.fact.resource"), <UserText>{request.resource.id}</UserText>]);
   if (request.state === "waiting") {
     rows.push([t("identity.request.fact.deciders"), request.deciders.map(decider => deciderText(decider, t)).join(", ")]);
-    rows.push([t("identity.request.fact.until"), <time dateTime={new Date(request.expiresAt).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(request.expiresAt)}</time>]);
+    rows.push([t("identity.request.fact.until"), <time dateTime={new Date(request.expiresAt).toISOString()}>{displayDate(request.expiresAt, locale, { dateStyle: "medium", timeStyle: "short" })}</time>]);
   }
   if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), <PersonChip id={request.decidedBy.id} name={request.decidedBy.name}/>]);
   if (request.systemMessage === "organizationReview") rows.push([t("identity.request.fact.review"), t("identity.request.organizationReview")]);

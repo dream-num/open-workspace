@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
@@ -76,7 +77,7 @@ export default function ScimProvisioning() {
   const hasActiveToken = Boolean(view?.tokens.some((token) => token.state === "active"));
 
   const formatDate = (ms?: number) =>
-    ms === undefined ? "—" : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms);
+    ms === undefined ? "—" : displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" });
 
   function copyBaseUrl() {
     if (!view) return;

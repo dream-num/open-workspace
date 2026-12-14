@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { BrowserView } from "@open-workspace/core/protection";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -31,7 +32,7 @@ export function BrowsersSection() {
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium", timeStyle: "short" });
   async function attempt(work: () => Promise<unknown>, success: string) {
     setFailure("");
     setDone("");

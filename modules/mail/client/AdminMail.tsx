@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -221,7 +222,7 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
     }, () => undefined);
   }, [connected]);
   const people = [...new Map(connected.accounts.map((account) => [account.user, account.name])).entries()];
-  const when = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  const when = (time: number) => displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" });
   const updatePolicy = async (patch: { allowed?: boolean; providers?: MailConnectKind[] }) => {
     if (busy) return;
     const prevAllowed = allowed;
@@ -300,7 +301,7 @@ function DeliverySearch() {
   const [found, setFound] = useState<{ sends: MailDelivery[]; keptDays: number }>();
   const [error, setError] = useState("");
   const [searching, setSearching] = useState(false);
-  const when = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  const when = (time: number) => displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" });
   async function search() {
     setSearching(true);
     setError("");

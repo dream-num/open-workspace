@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { ClusterRole, ClusterView, NodeView, TokenView } from "@open-workspace/core/cluster";
 import { clusterRoles, holdsStores } from "@open-workspace/core/cluster";
@@ -18,7 +19,7 @@ import "./cluster.css";
 
 const EXPIRIES = [60, 24 * 60, 7 * 24 * 60];
 const percent = (value: number | undefined) => value === undefined ? "" : `${Math.round(value * 100)}%`;
-const when = (at: string | undefined) => at ? new Date(at).toLocaleString() : "";
+const when = (at: string | undefined) => at ? displayDateTime(at) : "";
 
 /** Account › Cluster. */
 export default function Cluster() {

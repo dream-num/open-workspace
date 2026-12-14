@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useEffect, useMemo, useState } from "react";
 import { appById, type FileViewProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -200,7 +201,7 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
       {found?.problem && <p role="alert" className="mr-problem">{found.problem}</p>}
       {queryUnavailable && <p role="alert" className="mr-problem" data-anchor-status="unavailable">{t("meet.transcript.citationUnavailable")}</p>}
       {recording && <>
-        <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
+        <p className="mr-when">{displayDateTime(recording.timeline.startedAt, locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
         <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} target={activeTarget}/>

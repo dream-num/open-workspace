@@ -1,3 +1,6 @@
+import { displayTimeZone } from "@open-workspace/client-core/localization";
+import { activityCalendar } from "@open-workspace/client-core/model";
+import { addDays, createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -21,8 +24,8 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
   const [tab, setTab] = useState<"away" | "agent">("away");
   const [away, setAway] = useState<ApprovalDelegateView | null>(null);
   const [delegatePick, setDelegatePick] = useState<{ id: string; name: string } | null>(null);
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(() => new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(() => activityCalendar().today);
+  const [endDate, setEndDate] = useState(() => addDays(activityCalendar().today, 7));
   const [reason, setReason] = useState("");
 
   const [agentDelegations, setAgentDelegations] = useState<ApprovalAgentDelegationView[]>([]);
@@ -49,8 +52,8 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
           id: awayRes.delegate.delegateUserId,
           name: awayRes.delegate.delegateUserName ?? awayRes.delegate.delegateUserId,
         });
-        setStartDate(new Date(awayRes.delegate.startsAt).toISOString().slice(0, 10));
-        setEndDate(new Date(awayRes.delegate.endsAt).toISOString().slice(0, 10));
+        setStartDate(activityCalendar().day(awayRes.delegate.startsAt));
+        setEndDate(activityCalendar().day(awayRes.delegate.endsAt));
         setReason(awayRes.delegate.reason ?? "");
       }
       setAgentDelegations(agentRes.delegations);
@@ -69,8 +72,11 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
     setError("");
     setNotice("");
     try {
-      const startsAt = Date.parse(`${startDate}T00:00:00Z`);
-      const endsAt = Date.parse(`${endDate}T23:59:59Z`);
+      const time = createTimeService();
+      const zone = displayTimeZone();
+      const startsAt = epochMilliseconds(time.dayBounds(startDate, zone).start);
+      // The delegate's end is inclusive.
+      const endsAt = epochMilliseconds(time.dayBounds(endDate, zone).end) - 1;
       const res = await approvalsApi.setAwayDelegate({
         delegateUserId: delegatePick.id,
         startsAt,

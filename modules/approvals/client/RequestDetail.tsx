@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -18,7 +19,7 @@ interface RequestDetailProps {
 }
 
 function formatTime(ts: number, locale: string) {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts));
+  return displayDate(ts, locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function OnBehalfOf({ userId, name, template }: { userId?: string; name: string; template: string }) {

@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import { agentProfileChanged, type AgentItemView, type AgentList, type AgentRuleView, type AgentView } from "@open-workspace/core/agent-activity";
@@ -111,7 +112,7 @@ function Item({ item, agent, here, organization, onChange, attempt }: { item: Ag
   const t = useT();
   const locale = useLocale();
   const [narrowing, setNarrowing] = useState(false);
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium" });
   const phrase = itemPhrase(t, locale, item, Boolean(agent.scopes?.includes("write")));
   const live = standing(item, Date.now());
   const granter = item.source === "consent" ? item.grantedByName && t("identity.agents.grantedBy", { name: embedded(item.grantedByName) }) : t(`identity.agents.source.${item.source}`);
@@ -146,7 +147,7 @@ function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentVie
   const t = useT();
   const locale = useLocale();
   const session = useSession();
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium" });
   const title = `ma-${agent.kind}-${agent.grant ?? agent.id}`;
   const now = Date.now();
   const live = agent.items.filter((item) => standing(item, now));
@@ -215,7 +216,7 @@ function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentVie
         {!agent.signIn && !live.length && <p>{t("identity.agents.noItems")}</p>}
       </div>
       {agent.trustedUntil !== undefined && <div className="ca-row ma-trusted">
-        <p><strong>{t("identity.agents.trustedUntil", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(agent.trustedUntil) })}</strong></p>
+        <p><strong>{t("identity.agents.trustedUntil", { time: displayDate(agent.trustedUntil, locale, { dateStyle: "medium", timeStyle: "short" }) })}</strong></p>
         <p className="ma-note">{t("identity.agents.trustedLead")}</p>
         {here && <div className="ma-actions">
           <button type="button" className="secondary" aria-label={t("identity.agents.stopTrustingOf", { agent: name, organization })}

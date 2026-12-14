@@ -1,3 +1,4 @@
+import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -27,7 +28,7 @@ export function AssistantPanel({ call, agent }: { call: string; agent?: HostingA
   const [replies, setReplies] = useState<MeetAssistantReply[]>([]);
 
   const hasHostingAgent = Boolean(agent?.delegation && agent.participant && agent.state !== "held");
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  const time = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
 
   const runAssist = async (mode: MeetAssistantMode, text?: string, isPrivate?: boolean) => {
     if (busy) return;
@@ -65,7 +66,7 @@ export function AssistantPanel({ call, agent }: { call: string; agent?: HostingA
         ) : (
           <strong className="ms-title">{citation.title}</strong>
         )}
-        {citation.at !== undefined && <time>{time.format(citation.at)}</time>}
+        {citation.at !== undefined && <time>{time(citation.at)}</time>}
       </div>
       {citation.excerpt && <blockquote className="ms-excerpt" dir="auto">{citation.excerpt}</blockquote>}
     </li>
@@ -146,7 +147,7 @@ export function AssistantPanel({ call, agent }: { call: string; agent?: HostingA
                   <AgentMark/>
                 </span>
                 <span className="ms-meta">
-                  {entry.visibility === "private" ? t("meet.sources.scopePrivate") : t("meet.sources.scopePublic")} · <time>{time.format(entry.at)}</time>
+                  {entry.visibility === "private" ? t("meet.sources.scopePrivate") : t("meet.sources.scopePublic")} · <time>{time(entry.at)}</time>
                 </span>
               </header>
               {entry.question && <p className="ms-question" dir="auto">{entry.question}</p>}

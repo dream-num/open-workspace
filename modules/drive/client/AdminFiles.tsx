@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { accessSettingKeys, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
 import { describe } from "@open-workspace/client-core/apps";
@@ -38,7 +39,7 @@ export default function AdminFiles() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium", timeStyle: "short" });
   const nameOf = (id: string) => members.find((member) => member.userId === id)?.name ?? id;
   const who = (subject: Subject) => subject.kind === "members" ? t("drive.adminFiles.everyone")
     : subject.kind === "group" ? groups.find((group) => group.id === subject.id)?.name ?? subject.id : nameOf(subject.id);

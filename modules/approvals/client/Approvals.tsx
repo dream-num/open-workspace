@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -28,7 +29,7 @@ import { TemplateDesigner } from "./TemplateDesigner";
 import "./approvals.css";
 
 function formatTime(ts: number, locale: string) {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts));
+  return displayDate(ts, locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export default function Approvals({ app, route }: AppPageProps) {

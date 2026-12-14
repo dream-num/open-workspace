@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -34,7 +35,7 @@ export default function Notices() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [said, setSaid] = useState("");
-  const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const when = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
 
   const load = useCallback(() => capability<{ notices: NoticeView[] }>("notifications.notice.list", { limit: 50 })
     .then((answer) => setNotices(answer.notices), (error: unknown) => setFailure(errorText(error))), []);

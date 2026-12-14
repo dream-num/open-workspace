@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { BrowserView, ProtectedPlace } from "@open-workspace/core/protection";
@@ -48,7 +49,7 @@ export default function AdminProtected() {
     try { await work(); await load(); } catch (error) { setFailure(errorText(error)); } finally { setBusy(false); }
   }
   const nameOf = (id: string) => files.find((file) => file.id === id)?.name ?? id;
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
+  const date = (value: number) => displayDate(value, locale, { dateStyle: "medium", timeStyle: "short" });
   const title = t("drive.protected.title");
 
   return <div className="td-admin">

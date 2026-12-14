@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -133,7 +134,7 @@ export function MeetingRecordings({ origin, call }: { origin: { type: string; id
     <h3>{t("meet.recording.list")}</h3>
     {!found.length && <p className="mr-note">{t("meet.recording.none")}</p>}
     {found.map((recording) => <article key={recording.id} className="mr-item">
-        <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
+        <p className="mr-when">{displayDateTime(recording.timeline.startedAt, locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}{recording.quality ? ` · ${t(`meet.recording.quality.${recording.quality}`)}` : ""}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
         <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} compact/>

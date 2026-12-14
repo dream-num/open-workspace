@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -30,7 +31,7 @@ function Reason({ reason }: { reason: AccessReason }) {
   return <li className={`ad-reason ${mark}`}>
     <span className={`ad-status${reason.allows === false ? " refused" : ""}`}>{t(`admin.access.kind.${reason.kind}`)}</span>{" "}
     {reason.message}
-    {reason.at !== undefined && <span className="ad-hint"> {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(reason.at)}</span>}
+    {reason.at !== undefined && <span className="ad-hint"> {displayDate(reason.at, locale, { dateStyle: "medium", timeStyle: "short" })}</span>}
   </li>;
 }
 

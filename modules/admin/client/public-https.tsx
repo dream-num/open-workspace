@@ -1,6 +1,7 @@
+import { displayDate, displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { getLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import "./public-https.css";
 
@@ -95,7 +96,7 @@ function DeviceTrust({ lan }: { lan?: { ip: string; fingerprint: string } }) {
     <button type="button" className="ad-button" disabled={busy} onClick={() => void create()}>{t("admin.https.createQr")}</button>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {ticket && <div className="ad-https-qr"><img width={176} height={176} src={ticket.image} alt={t("admin.https.qrAlt")}/>
-      <p>{t("admin.https.qrUntil", { when: new Date(ticket.expiresAt).toLocaleTimeString() })}</p>
+      <p>{t("admin.https.qrUntil", { when: displayDate(ticket.expiresAt, getLocale(), { timeStyle: "medium" }) })}</p>
       <p><code>{ticket.url}</code></p>
       <p>SHA-256 <code>{ticket.fingerprint}</code></p></div>}
   </section>;
@@ -167,12 +168,12 @@ export default function PublicHttps() {
           <button className="ad-button" disabled={busy || changed} onClick={() => void (confirm === "disable" ? change("disable", {}) : change("issue", { action: "production" }))}>{t("admin.https.confirm")}</button>{" "}
           <button className="ad-button" onClick={() => setConfirm(undefined)}>{t("admin.https.cancel")}</button></div>}
         {state.busy && <p role="status">{t("admin.https.working")}</p>}
-        {state.report && <p role="status">{t(state.report.operation === "staging" ? "admin.https.staging" : "admin.https.production")} · {new Date(state.report.at).toLocaleString()} · {t(`admin.https.result.${state.report.result}`)}</p>}
+        {state.report && <p role="status">{t(state.report.operation === "staging" ? "admin.https.staging" : "admin.https.production")} · {displayDateTime(state.report.at)} · {t(`admin.https.result.${state.report.result}`)}</p>}
       </section>}
       {state.configured && <p><a href="#/admin/p/rtc.settings">{t("admin.https.mediaPorts")}</a></p>}
       {state.serving && <section><h3>{t("admin.https.live")}</h3>
         <p><code>https://{state.serving.domain}:{state.serving.port}</code></p>
-        <p>{t("admin.https.expires", { when: new Date(state.serving.expiresAt).toLocaleString() })}</p>
+        <p>{t("admin.https.expires", { when: displayDateTime(state.serving.expiresAt) })}</p>
         <p>SHA-256 <code>{state.serving.fingerprint}</code></p>
         {state.serving.restartNeeded && <p role="status">{t("admin.https.restart")}</p>}</section>}
       <DeviceTrust lan={state.lan}/>

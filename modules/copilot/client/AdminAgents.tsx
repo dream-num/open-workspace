@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -386,7 +387,7 @@ function PendingSafetyPanel() {
     }
   }
 
-  const formatTime = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const formatTime = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
 
   return <>
     <PolicyControlsPanel area="pending" ruleKeys={PENDING_RULE_KEYS} limitKeys={PENDING_LIMIT_KEYS} featureIds={[]}/>
@@ -652,7 +653,7 @@ function ActivityPanel() {
   const locale = useLocale();
   const [records, setRecords] = useState<AuditEntry[]>();
   const [error, setError] = useState("");
-  const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(at);
+  const when = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "medium" });
 
   useEffect(() => {
     void callCapability<AuditEntry[]>("admin.audit.list", { limit: 100 }).then((all) => {

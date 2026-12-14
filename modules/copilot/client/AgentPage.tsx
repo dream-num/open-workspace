@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { lazy, useCallback, useEffect, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -244,7 +245,7 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
     setBusy("");
     await Promise.all([load(), loadAsked()]);
   };
-  const time = (at: number) => new Date(at).toLocaleString();
+  const time = (at: number) => displayDateTime(at);
   const waiting = (asked ?? []).filter((request) => request.state === "waiting" && request.mayDecide);
   const heldByMonthlyBudget = status?.state === "idle" && status.failures.some(failure => failure.budgetPeriod === "month");
 

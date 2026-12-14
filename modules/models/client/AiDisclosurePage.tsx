@@ -1,3 +1,4 @@
+import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -528,7 +529,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                   <tbody>
                     {audit.records.map((rec) => (
                       <tr key={rec.id}>
-                        <td>{new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(rec.createdAt))}</td>
+                        <td>{displayDate(rec.createdAt, locale, { dateStyle: "short", timeStyle: "short" })}</td>
                         <td><code>{rec.modelUse}</code></td>
                         <td>{t(`models.disclosure.kind.${rec.contentKind}`)}</td>
                         <td>{t(`models.disclosure.origin.${rec.sourceOrigin}`)}</td>

@@ -1,3 +1,4 @@
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -68,7 +69,7 @@ function formatTimestamp(iso: string | undefined, locale: string): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
-  return new Date(ms).toLocaleString(locale);
+  return displayDateTime(ms, locale);
 }
 
 function formatDurationMs(ms: number): string {

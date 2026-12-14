@@ -1,19 +1,21 @@
 import { spaceAgentDutiesBuilt, type ConversationAgent, type ConversationView, type FaqEntry } from "@open-workspace/chat-contracts";
+import { appById } from "@open-workspace/client-core/apps";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Assistant, BookOpen, Building, ChevronDown, Contact, FileText, Lock, MessageSquareText, SlidersHorizontal, Users, X } from "@open-workspace/client-core/ui/icons";
-import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
+import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { SPACE_AGENT_SOURCES_MAX, spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useId, useState, type ReactNode } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { ConfirmDialog, Dialog } from "./Dialogs";
 import { DigestSection } from "./Digest";
 import { StandupSection } from "./SpaceStandup";
-import { Avatar } from "./Message";
+import { agentPortrait, Avatar } from "./Message";
 import { SpaceGovernance } from "./SpaceGovernance";
 
 /*
@@ -41,16 +43,6 @@ export function useWhose() {
   };
 }
 
-/** Resolves the composite avatar owner badge for a space's appointed agent (AGV1). */
-function spaceAgentOwner(agent: Pick<ConversationAgent, "kind" | "of" | "owner">): AgentOwnerBadge {
-  if (agent.owner) return agent.owner;
-  if (agent.kind !== "personal") return { kind: "organization" };
-  if (agent.of) {
-    return { kind: "person", id: agent.of.id, name: agent.of.name, ...(agent.of.picture ? { picture: agent.of.picture } : {}) };
-  }
-  return { kind: "person" };
-}
-
 /** The agent in the space's header, beside the member count: its face, name, the mark and its mode. */
 export function SpaceAgentEntry({ agent, onOpen }: { agent: ConversationAgent; onOpen(): void }) {
   const t = useT();
@@ -58,7 +50,7 @@ export function SpaceAgentEntry({ agent, onOpen }: { agent: ConversationAgent; o
   const mode = t(`chat.spaceAgent.mode.${agent.mode}`);
   return <button type="button" className="ch-space-agent" data-mode={agent.mode} onClick={onOpen}
     aria-label={t("chat.spaceAgent.open", { name: agent.name, whose: whose(agent), mode })} title={`${agent.name} · ${whose(agent)} · ${mode}`}>
-    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", owner: spaceAgentOwner(agent), ...(agent.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(agent.face ? { face: agent.face } : {}) }} size={20}/>
+    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", ...agentPortrait(agent) }} size={20}/>
     <span className="ch-space-agent-name">{agent.name}</span><AgentMark/>
     <span className="ch-space-agent-mode">{mode}</span>
   </button>;
@@ -69,7 +61,7 @@ export function SpaceAgentMember({ agent, onOpen }: { agent: ConversationAgent; 
   const t = useT();
   const whose = useWhose();
   return <li className="ch-agent-member">
-    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", owner: spaceAgentOwner(agent), ...(agent.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(agent.face ? { face: agent.face } : {}) }} size={32}/>
+    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", ...agentPortrait(agent) }} size={32}/>
     <span className="ch-member-name"><strong>{agent.name} <AgentMark/></strong><small>{whose(agent)} · {t(`chat.spaceAgent.mode.${agent.mode}`)}</small></span>
     <button type="button" className="text-button" onClick={onOpen}>{t("chat.spaceAgent.about")}</button>
   </li>;
@@ -100,6 +92,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const [error, setError] = useState("");
   const [choice, setChoice] = useState<string>();
   const [duties, setDuties] = useState<SpaceAgentDuty[]>([]);
+  const [displayName, setDisplayName] = useState<string>();
+  const [face, setFace] = useState<AgentFace>();
   const [tone, setTone] = useState("");
   const [skillId, setSkillId] = useState("");
   const [instructions, setInstructions] = useState("");
@@ -126,6 +120,8 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const load = () => void chatApi.spaceAgent(conversation.id).then((found) => {
     setRead(found);
     const agent = found.agent;
+    setDisplayName(undefined);
+    setFace(undefined);
     setDuties(agent?.duties ?? []);
     setTone(agent?.tone ?? "");
     setSkillId(agent?.skillId ?? "");
@@ -152,7 +148,12 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const agent: SpaceAgentView | undefined = read?.agent;
   const manages = may.allowed;
   const actRulesList: SpaceAgentActRule[] = Object.entries(actChanges).map(([capability, ruling]) => ({ capability, ruling }));
+  const dedicated = agent ? (agent.agent.kind === "space" ? agent.agent : undefined)
+    : choice && choice === read?.offers?.space?.id ? read.offers.space : undefined;
+  const IdentityFields = appById("copilot")?.AgentIdentityFields;
   const settings = {
+    ...(dedicated && displayName !== undefined && { displayName: displayName.trim() }),
+    ...(dedicated && face && { face }),
     duties, tone, skill: skillId, instructions, sources: sources.map(({ type, id }) => ({ type, id })),
     contacts: contacts.filter((entry) => entry.topic.trim() && entry.person),
     rules: rules.map((r) => r.trim()).filter(Boolean),
@@ -324,6 +325,29 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     <p className="ch-note">{t("chat.spaceAgent.skillSecurityNote")}</p>
   </section>;
 
+  function identityEditor() {
+    if (!manages || !dedicated || !IdentityFields) return null;
+    const first = firstFace(dedicated.id);
+    const current = face ?? agent?.agent.face ?? first;
+    const name = displayName ?? dedicated.name;
+    const label = name.trim() || t("chat.spaceAgent.fallback");
+    return <details className="ch-agent-identity">
+      <summary>
+        <AgentAvatar agentId={dedicated.id} agentName={label} face={current} size={32}/>
+        <span>
+          <strong>{label} {agent && <AgentMark/>}</strong>
+          <small>{shown && <>{whose(shown)} · </>}{t("chat.spaceAgent.identity")}</small>
+        </span>
+        <ChevronDown size={18} aria-hidden/>
+      </summary>
+      <Suspense fallback={<p role="status">{t("chat.loading")}</p>}>
+        <IdentityFields seed={dedicated.id} label={label} name={name} face={current} first={first}
+          disabled={busy} onName={setDisplayName} onFace={setFace}/>
+      </Suspense>
+    </details>;
+  }
+
+  const identity = identityEditor();
   const options = <div className="ch-agent-settings">
     {(agent || manages) && <>
       <AgentOptions title={t("chat.spaceAgent.sources")} icon={<FileText size={18} aria-hidden/>}>{sourceList}</AgentOptions>
@@ -341,10 +365,10 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     <div className="ch-agent-body">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
     {agent && shown && <>
-      <div className="ch-agent-card">
-        <Avatar person={{ id: agent.agent.id, name: agent.agent.name, kind: "app", owner: agent.agent.owner ?? spaceAgentOwner(shown), ...(agent.agent.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(agent.agent.face ? { face: agent.agent.face } : {}) }} size={40}/>
+      {identity ?? <div className="ch-agent-card">
+        <Avatar person={{ id: agent.agent.id, name: agent.agent.name, kind: "app", ...agentPortrait({ ...shown, ...agent.agent }) }} size={40}/>
         <span className="ch-member-name"><strong>{agent.agent.name} <AgentMark/></strong><small>{whose(shown)}</small></span>
-      </div>
+      </div>}
       {manages ? <label className="ch-check ch-agent-mode">
         <input type="checkbox" role="switch" checked={(mode ?? agent.mode) === "managed"} disabled={busy}
           onChange={(event) => {
@@ -379,6 +403,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
             <input type="radio" name="ch-agent-choice" aria-label={label} aria-describedby={hintId + index} checked={choice === id} disabled={busy} onChange={() => setChoice(id)}/>
           </label>)}
         </fieldset> : <p className="ch-note" role="note">{t("chat.spaceAgent.noOwn")}</p>}
+        {identity}
         {dutyList}
         <p className="ch-agent-start"><MessageSquareText size={16} aria-hidden/>{t("chat.spaceAgent.startMode")}</p>
       </>}

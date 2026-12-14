@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { MessageReceipt, Readers } from "./Receipts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
@@ -7,7 +7,7 @@ import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
-import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
+import { firstFace, type AgentFace, type AgentOwnerBadge, type FaceState } from "@open-workspace/core/agent-face";
 import type { DirectoryCard } from "@open-workspace/core/people";
 import { Avatar as PersonAvatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
@@ -38,6 +38,16 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
  * reactions, and under a message of the main timeline its thread: how many replies, who replied, how many are unread
  * by this reader (CHAT-021). A removed message leaves "Message removed" so that its thread stays readable (CHAT-012).
  */
+
+/** The space has its own face. Only personal and organization agents carry an owner badge. */
+export function agentPortrait(agent: ConversationAgent) {
+  if (agent.kind === "space") return { face: agent.face ?? firstFace(agent.id) };
+  if (agent.kind === "organization") return { face: agent.face, organizationAgent: true, owner: agent.owner };
+  const owner: AgentOwnerBadge = agent.owner ?? {
+    kind: "person", ...(agent.of && { id: agent.of.id, name: agent.of.name, picture: agent.of.picture }),
+  };
+  return { face: agent.face, personalAgent: true, owner };
+}
 
 export function Avatar({ person, size = 32, state }: {
   person: ChatPerson & { kind?: string; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean; of?: string };

@@ -40,7 +40,7 @@ import { changeRich, readRich, styled, toggleMark, writeRich, type RichDraft } f
 import { pastedRich } from "./rich-clipboard";
 import type { ChatStorage, VoiceMode } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
-import { Avatar, External } from "./Message";
+import { agentPortrait, Avatar, External } from "./Message";
 import { canSendAttachments, createUploadRunner, MAX_CONCURRENT_UPLOADS, readyAttachmentIds, type QueuedAttachment, type UploadRunner } from "./upload-queue";
 import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 
@@ -290,10 +290,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     // The space's own agent acts on a member's message that mentions it (AGH-202).
     const own = isEphemeral ? undefined : conversation.agent;
     if (own && own.name.toLowerCase().includes(query)) {
-      const ownOwner: AgentOwnerBadge = own.owner ?? (own.kind === "organization"
-        ? { kind: "organization" }
-        : own.of ? { kind: "person", id: own.of.id, name: own.of.name, ...(own.of.picture ? { picture: own.of.picture } : {}) } : { kind: "person" });
-      options.push({ id: own.id, name: own.name, kind: "agent", detail: t("chat.spaceAgent.mention"), owner: ownOwner, ...(own.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(own.face ? { face: own.face } : {}) });
+      options.push({ id: own.id, name: own.name, kind: "agent", detail: t("chat.spaceAgent.mention"), ...agentPortrait(own) });
     }
     for (const agent of isEphemeral ? [] : (conversation.mentionableOrganizationAgents ?? [])) {
       if (agent.name.toLowerCase().includes(query)) options.push({ ...agent, kind: "organizationAgent", detail: t("chat.organizationAgent"), organizationAgent: true, owner: { kind: "organization" } });

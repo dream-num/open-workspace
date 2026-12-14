@@ -43,6 +43,8 @@ const capability = (id: string) => id;
 /** A space's agent as chat.agent.get answers it, and the agents a manager who may appoint is offered (CA1). */
 export interface SpaceAgentRead { agent?: SpaceAgentView; offers?: SpaceAgentOffers; availableSkills?: RoleSkillSummary[] }
 export interface SpaceAgentSettings {
+  displayName?: string;
+  face?: import("@open-workspace/core/agent-face").AgentFace;
   duties?: SpaceAgentDuty[];
   sources?: { type: string; id: string }[];
   tone?: string;

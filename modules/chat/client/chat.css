@@ -835,6 +835,13 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-agent-dialog > h2 svg, .ch-agent-option > svg { flex: none; color: var(--ow-color-primary); }
 .ch-agent-body { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 24px 20px; overflow-wrap: anywhere; }
 .ch-agent-body > * { flex: none; min-width: 0; }
+.ch-agent-identity { border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container); }
+.ch-agent-identity > summary { display: flex; align-items: center; gap: 12px; list-style: none; cursor: pointer; padding: 10px 14px; }
+.ch-agent-identity > summary::-webkit-details-marker { display: none; }
+.ch-agent-identity > summary > span:nth-last-child(2) { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ch-agent-identity > summary strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ch-agent-identity > summary small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ch-agent-identity[open] > summary > svg:last-child { transform: rotate(180deg); }
 .ch-agent-card { display: flex; align-items: center; gap: 12px; }
 .ch-agent-mode { padding: 12px; border-radius: var(--ow-radius-md); background: var(--ow-color-surface-container); }
 .ch-agent-choice { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding: 0; border: 0; }

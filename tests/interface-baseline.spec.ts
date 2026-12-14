@@ -167,7 +167,8 @@ test.describe("U5: Google interface pack baseline", () => {
 
     // 4. Account menu open (1440x900)
     await page.getByRole("button", { name: /^Account/ }).click();
-    await expect(page.locator(".account-panel")).toBeVisible();
+    // The agent entry appears after its availability check and adds one row to the panel.
+    await expect(page.locator(".account-panel").getByRole("link", { name: /^Autonomous tasks/ })).toBeVisible();
     measured["account-menu-open"] = await probeElements(page, {
       panel: ".account-panel",
       person: ".account-person",

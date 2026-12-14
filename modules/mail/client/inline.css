@@ -1,0 +1,139 @@
+/* The inline header and the communication rail share one 68px column. */
+.ml-rail { display: none; }
+.ml-inline .ml-range { white-space: nowrap; }
+@media (min-width: 721px) {
+  .ml-inline .ml-bar { border: 0; padding-inline-start: 10px; }
+  .ml-inline .ml-bar::before { width: 68px; inset-inline-end: auto; background: var(--ow-color-surface-container); backdrop-filter: none; }
+  .ml-inline .ph-bar-start { gap: 28px; }
+  .ml-inline .ph-bar-start .ph-icon-button { width: 48px; height: 48px; }
+  .ml-rail { display: block; flex: 0 0 68px; position: relative; padding-block-start: 8px; background: var(--ow-color-surface-container); }
+  .ml-rail-link {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    height: 64px; color: var(--ow-color-on-surface-variant); text-decoration: none;
+    font: 500 12px/16px var(--ow-font-family-display);
+  }
+  .ml-rail-icon { position: relative; display: grid; place-items: center; width: 44px; height: 30px; border-radius: var(--ow-radius-pill); }
+  .ml-rail-link[aria-current] { font-weight: 600; color: var(--ow-color-on-surface); }
+  .ml-rail-link[aria-current] .ml-rail-icon { background: var(--ow-color-primary-container); color: var(--ow-color-on-secondary-container); }
+  .ml-rail-link:is(:hover, [aria-expanded="true"]) .ml-rail-icon { box-shadow: inset 0 0 0 24px var(--ow-color-state-hover-variant); }
+  .ml-rail-count {
+    position: absolute; inset-block-start: -6px; inset-inline-end: -4px; padding-inline: 4px; min-width: 20px;
+    border: 2px solid var(--ow-color-surface-container); border-radius: var(--ow-radius-pill); text-align: center;
+    background: var(--ow-color-error); color: var(--ow-color-on-error); font: 700 11px/16px var(--ow-font-family-body);
+  }
+  .ml-rail-entry:nth-child(2) { --ml-offset: 64px; }
+  .ml-rail-entry:nth-child(3) { --ml-offset: 128px; }
+  .ml-rail-popup {
+    --ml-top: clamp(0px, 100% - 240px, var(--ml-offset, 0px));
+    position: absolute; z-index: 15; inset-inline-start: 100%; inset-block-start: var(--ml-top); width: 256px;
+    max-height: calc(100% - var(--ml-top) - 16px); overflow: auto; padding-block: 8px 16px;
+    background: var(--ow-color-page); border-radius: var(--ow-radius-lg); box-shadow: var(--ow-elevation-menu);
+  }
+  .ml-rail-popup > h2 { margin: 8px 24px 12px; font: 500 18px/24px var(--ow-font-family-display); }
+  .ml-rail-popup > h3 { margin: 16px 24px 4px; font: 500 14px/20px var(--ow-font-family-display); }
+  .ml-rail-popup > a { display: flex; align-items: center; gap: 16px; margin-inline: 8px; padding: 0 16px; min-height: 36px; color: inherit; text-decoration: none; border-radius: var(--ow-radius-pill); }
+  .ml-rail-popup > a:hover { background: var(--ow-color-state-hover); }
+  .ml-rail-popup > a svg { flex: none; }
+  .ml-rail-popup > a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ml-rail a:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
+  .ml-page.folded .ml-rail-popup .ml-nav { display: block; padding-block: 0; width: 100%; }
+  .ml-inline.folded .ml-panel { margin-inline-start: 16px; }
+  .ml-inline .ml-nav a { width: 100%; }
+  .ml-inline .ml-nav a > span:first-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ml-inline .ml-nav a > svg { flex: none; }
+  .ml-inline .ml-nav-label:is(:hover, :focus-within) > a { padding-inline-end: 76px; }
+  .ml-inline .ml-nav-label:is(:hover, :focus-within) .ml-count { display: none; }
+}
+@media (min-width: 961px) {
+  .ml-inline .ml-bar { grid-template-columns: 298px minmax(0, 720px) minmax(max-content, 1fr); column-gap: 16px; }
+}
+@media (min-width: 721px) and (max-width: 1279px) {
+  .ml-inline .ml-mailbox-address { display: none; }
+}
+@media (min-width: 961px) and (max-width: 1279px) {
+  .ml-inline .ml-bar { grid-template-columns: 200px minmax(0, 1fr) auto; }
+}
+@media (min-width: 721px) and (max-width: 1100px) {
+  .ml-inline .ml-ai-panel { position: absolute; inset-block: var(--ml-compact-bar, 64px) 0; inset-inline-end: 0; z-index: 10; box-shadow: var(--ow-elevation-drawer); }
+}
+
+/* Let the actions occupy their own grid track, keeping both the row and its attachment line in place. */
+@media (min-width: 721px) and (hover: hover) {
+  .ml-inline .ml-panel { container-type: inline-size; }
+  .ml-inline .ml-list-toolbar { position: sticky; inset-block-start: 0; z-index: 2; background: var(--ow-color-content); }
+  .ml-inline .ml-row {
+    --ml-sender: clamp(112px, 20cqi, 192px);
+    grid-template-columns: 32px 32px minmax(0, 1fr) auto;
+    font: 14px/20px var(--ow-font-family-display);
+  }
+  .ml-inline .ml-row > .ml-message-link { padding-inline: 2px 20px; }
+  .ml-inline .ml-row-who { padding-inline-end: 24px; }
+  .ml-inline .ml-row-when { min-width: 72px; }
+  .ml-inline .ml-row-files { grid-column: 3 / -1; padding-inline-start: calc(var(--ml-sender) + 10px); padding-block-end: 10px; }
+  .ml-inline .ml-row > .ml-quick {
+    position: static; grid-column: 4; grid-row: 1; padding-inline-end: 12px; background: transparent;
+  }
+  .ml-inline .ml-row:is(:hover, :has(:focus-visible))[data-actions="true"] .ml-row-when { display: none; }
+  .ml-inline .ml-row:is(:hover, :has(:focus-visible))[data-actions="true"] .ml-message-link { padding-inline-end: 0; }
+  .ml-inline .ml-quick .ml-round { width: 36px; height: 36px; }
+  .ml-inline .ml-quick-buttons { gap: 4px; }
+  .ml-inline .ml-row:is(:hover, :focus-within) { box-shadow: var(--ow-elevation-control); }
+  /* Keep the buttons in the tab order while focus moves from the link to the first action. */
+  .ml-inline .ml-row:focus-within:not(:hover, :has(:focus-visible)) .ml-quick { position: absolute; opacity: 0; pointer-events: none; }
+  .ml-inline .ml-row:focus-within:not(:hover, :has(:focus-visible)) .ml-row-when { visibility: visible; min-width: 72px; }
+  .ml-inline .ml-row:focus-within:not(:hover, :has(:focus-visible)) { box-shadow: inset 0 -1px var(--ow-color-divider-subtle); }
+  @container (max-width: 560px) {
+    .ml-inline .ml-row > .ml-message-link { grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; }
+    .ml-inline .ml-row-when { grid-column: 2; }
+    .ml-inline .ml-row-what { grid-column: 1 / -1; grid-row: 2; }
+    .ml-inline .ml-row-clip { display: none; }
+    .ml-inline .ml-row-files { padding-inline-start: 2px; }
+  }
+}
+
+/* The same meeting shortcuts are available in the flyout and pinned beside the meeting details. */
+.ml-meet-menu { flex: 0 0 256px; width: 256px; padding: 8px; overflow: auto; }
+.ml-meet-actions { display: flex; flex-direction: column; gap: 4px; }
+.ml-meet-actions button, .ml-meet-event > button:first-child {
+  display: flex; align-items: center; gap: 16px; min-height: 40px; border: none; border-radius: 24px;
+  padding: 8px 16px; background: transparent; color: inherit; cursor: pointer; font: 500 14px/20px var(--ow-font-family-display);
+}
+.ml-meet-actions button:hover, .ml-meet-event:hover { background: var(--ow-color-state-hover); }
+.ml-meet-menu h3 { margin: 16px 16px 8px; font: 500 14px/20px var(--ow-font-family-display); }
+.ml-meet-menu p, .ml-meet-event span { color: var(--ow-color-on-surface-variant); font: 400 13px/18px var(--ow-font-family-body); }
+.ml-meet-menu p { margin: 0 16px; }
+.ml-meet-event { position: relative; border-radius: 16px; }
+.ml-meet-event > button:first-child { width: 100%; align-items: stretch; text-align: start; flex-direction: column; gap: 2px; border-radius: inherit; }
+.ml-meet-event > button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ml-meet-event strong, .ml-meet-event span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml-meet-event .ml-filled { position: absolute; inset-inline-end: 8px; inset-block-start: 10px; padding-inline: 14px; }
+.ml-meet-event:not(:hover, :focus-within) .ml-filled { display: none; }
+.ml-meet-event:is(:hover, :focus-within) > button:first-child { padding-inline-end: 104px; }
+.ml-meet-panel { padding: 32px; }
+.ml-meet-panel header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ml-meet-panel h1 { margin: 0; font: 400 26px/34px var(--ow-font-family-display); overflow-wrap: anywhere; }
+.ml-meet-panel header button { flex: none; }
+.ml-meet-home { margin: auto; display: grid; justify-items: center; gap: 24px; text-align: center; }
+.ml-meet-home > svg { color: var(--ow-color-primary); }
+.ml-meet-home .ml-meet-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.ml-meet-home button { gap: 8px; color: var(--ow-color-primary); border: 1px solid var(--ow-color-outline); }
+.ml-meet-home button:first-child { background: var(--ow-color-primary); color: var(--ow-color-on-primary); border: 0; }
+.ml-meet-home button:first-child:hover { box-shadow: var(--ow-elevation-control); }
+.ml-meet-dialog { max-width: 460px; border: none; padding: 20px 24px 24px; }
+.ml-meet-dialog::backdrop { background: var(--ow-color-scrim); }
+.ml-dialog.ml-meet-dialog > header { padding: 0; }
+.ml-meet-dialog p { margin: 0; }
+.ml-meet-dialog [role="alert"] { color: var(--ow-color-error); }
+.ml-meet-dialog input {
+  width: 100%; height: 48px; margin: 8px 0; padding: 0 14px; border-radius: 6px; font: inherit;
+  color: inherit; background: transparent; border: 1px solid var(--ow-color-outline);
+}
+.ml-meet-dialog input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; }
+.ml-meet-dialog input[aria-invalid="true"] { outline: 2px solid var(--ow-color-error); outline-offset: -2px; }
+.ml-meet-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.ml-meet-link {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--ow-color-surface-container);
+  max-width: 440px; padding: 4px 8px 4px 16px; border-radius: 8px; overflow-wrap: anywhere;
+}
+.ml-meet-link span { user-select: all; }
+:is(.ml-meet-dialog, .ml-meet-menu, .ml-meet-panel) button:disabled { cursor: default; opacity: .45; }

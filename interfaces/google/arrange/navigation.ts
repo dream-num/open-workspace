@@ -44,6 +44,7 @@ const LAUNCHER_GROUP_ORDER = ["communication", "files", "workspace", "more"];
 
 export function navigation(place: NavigationPlace, entries: readonly NavigationEntry[]): NavigationArrangement {
   const ids = (keep: (entry: NavigationEntry) => boolean) => entries.filter(keep).map((entry) => entry.id);
+  if (place === "rail") return pick(entries, ["app:mail", "app:chat", "app:meet"]);
   if (place === "launcher") {
     const appEntries = entries.filter((entry) => entry.type !== "link");
     const linkIds = ids((entry) => entry.type === "link");

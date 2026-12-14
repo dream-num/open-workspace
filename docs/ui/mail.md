@@ -81,6 +81,20 @@ A narrow window, and the settings tabs other than General. Not captured for E2 e
 
 Built on 2026-11-25 from the measures above, at default density, without a new capture of Gmail ([modules/mail/client/mail.css](../../modules/mail/client/mail.css)).
 
+### Communication rail and message actions (MAIL-020, MAIL-023)
+
+On 2026-12-14 the owner supplied a folded Gmail inbox capture at 5120 × 2700 device pixels. At 2×, the rail ends at 68 CSS px, the folded message panel begins at 84 px and the search field begins at 324 px. The toolbar occupies 48 px below the 64 px header. Normal rows occupy 40 px and the row with a single line of attachment chips occupies 80 px. These agree with the earlier Workspace measurements above. The signed-in browser was unavailable for a new measurement of the open menus.
+
+In Open Workspace at 1440 × 900 in Chrome, the Google pack places the search field and expanded panel at 324 px. The main menu hides the 256 px folder column and leaves 16 px between the rail and panel. Hovering Mail reveals the same folders over the list. Chat offers its home, mentions, starred messages and recent conversations. Down Arrow or Space opens shortcuts from the keyboard. Escape returns focus to the trigger. The Slack pack retains its workspace rail, and at 720 px or below Mail uses the existing phone drawer.
+
+[Gmail navigation](https://support.google.com/mail/answer/11555490?hl=en) and [Meet in Gmail](https://support.google.com/mail/answer/9822902?hl=en) describe the interactions. The work-account variant uses New meeting, Join a meeting and My meetings. Hovering Meet only reads the list. Clicking the icon opens Meet within Mail and keeps the two sidebar preferences separate. Only current and upcoming Calendar appointments with a linked room appear. Hovering a meeting offers Join now. Selecting it shows details and a separate Join now button. The standalone Meet page retains its own Meetings and Calls navigation.
+
+New meeting creates one link on demand. Send invite prepares an editable Mail draft. Joining accepts workspace links and meeting codes, including codes without hyphens. Workspace has no meeting nickname lookup. Joining opens the existing pre-call page. The 256 px shortcut panel, 40 px actions and 460 px maximum dialog width are local choices using the Mail layout and controls. The [Chrome test](../../tests/mail.spec.ts) exercises these states with test accounts and stops before a call.
+
+The desktop toolbar stays above the scrolling list. On hover the date gives way to a separate column of 36 px round controls on 40 px centers. The message and its attachment chips keep their vertical positions. The [browser scenario](../../tests/mail.spec.ts) uses synthetic mail. The rail follows the apps the workspace offers and shows the selected mailbox's unread count. The project keeps its own product marks, mailbox switcher and account controls.
+
+### Other inbox controls
+
 | Part | Web Mail | Against Gmail |
 | --- | --- | --- |
 | Page and bar | `#f8fafd`; the bar 64px; the search field 720×48, radius 24px, `#e9eef6`, 16px type, a search button at its left and the options button at its right; white with a shadow when focused | As measured. The language, panels and launcher keep the workspace's places |
@@ -189,4 +203,4 @@ Mail settings › Undo Send opens a compact dialog using the same header, action
 
 In the Gmail reference the file chips start at the subject’s left edge on a second line. The date gives way to a horizontal set of round buttons on hover. Web Mail uses the same subject column for the chips. A plain desktop row is 40 CSS px high. A file chip is 30 px high with a 20 px type icon, 8 px between the icon and the name and between adjacent chips. Long names use an ellipsis. Two files are initially visible. A count reveals the rest in place.
 
-Hover or keyboard focus reveals a cover when one is available. Activating an attachment opens a preview and returns focus to the file on close. A workspace file opens its editor in a new tab. Archive, Delete, and the appropriate read or unread action use 20 px Material Symbols centered in 40 px buttons. Trash offers Move to Inbox. On a phone the sender and date sit above the subject, file chips wrap, and a 44 px overflow button opens a touch menu with 44 px actions. Snooze requires a mailbox scheduling capability.
+Hover or keyboard focus reveals a cover when one is available. Activating an attachment opens a preview and returns focus to the file on close. A workspace file opens its editor in a new tab. Archive, Delete, and the appropriate read or unread action use 20 px Material Symbols at 40 px intervals. Trash offers Move to Inbox. On a phone the sender and date sit above the subject, file chips wrap, and a 44 px overflow button opens a touch menu with 44 px actions. Snooze requires a mailbox scheduling capability.

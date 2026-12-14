@@ -73,7 +73,8 @@ export function ListFiles({ message, mailbox, onPreview }: { message: MailSummar
   }
   const rect = hover?.anchor.getBoundingClientRect();
   const above = rect && rect.bottom + 148 > window.innerHeight;
-  return <div className="ml-row-files" role="group" aria-label={t("mail.web.attachments")}>
+  return <div className="ml-row-files" role="group" aria-label={t("mail.web.attachments")}
+    onKeyDown={event => { if (event.key === "Escape") stop(); }}>
     {(expanded ? items : items.slice(0, 2)).map(item => {
       const name = item.kind === "attachment" ? item.file.name : item.card.name ?? "";
       const upload = { name, mediaType: item.kind === "attachment" ? item.file.type : undefined };

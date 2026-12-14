@@ -2,7 +2,7 @@ import { activityCalendar } from "@open-workspace/client-core/model";
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
+import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -22,7 +22,7 @@ import { download, errorText, Popover } from "@open-workspace/client-core/shell"
 import { Select } from "@open-workspace/client-core/ui/Select";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import {
-  ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RefreshCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
@@ -41,10 +41,13 @@ import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import { ListFiles } from "./ListFiles";
+import { MeetDialog, MeetPanel, useMeetDialog, type MeetView } from "./MailMeet";
+import { MailSidebar } from "./MailSidebar";
 import { ListActions, rowActions, type ListAction } from "./ListActions";
 import AttachmentPreview, { type AttachmentTarget } from "./AttachmentPreview";
 import "./mail.css";
 import "./list.css";
+import "./inline.css";
 
 const UndoPreferenceDialog = lazy(() => import("./UndoPreferenceDialog.tsx"));
 const SignatureDialog = lazy(() => import("./SignatureDialog.tsx"));
@@ -596,6 +599,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
 export default function WebMail({ app, route }: AppPageProps) {
   const t = useT();
   const headerAction = useSidebarHeaderAction();
+  const inline = currentPack()?.capabilities?.persistentChrome === false;
   const locale = useLocale();
   const who = useSession();
   const me = who?.principal?.user.id ?? "local-user";
@@ -611,10 +615,17 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [anchorResolution, setAnchorResolution] = useState<{ key: string; result?: AnchorResolutionResult }>();
   const [typed, setTyped] = useState(place.view === "search" ? place.query : "");
   const [options, setOptions] = useState(false);
+  const [meet, setMeet] = useState<MeetView>();
+  const [meetExpanded, setMeetExpanded] = useState(true);
+  const meeting = useMeetDialog();
+  useEffect(() => setMeet(undefined), [route]);
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || !window.matchMedia(PHONE_DRAWER).matches);
   useEffect(() => {
     const phone = window.matchMedia(PHONE_DRAWER);
-    const resizeDrawer = (event: MediaQueryListEvent) => setDrawer(!event.matches);
+    const resizeDrawer = (event: MediaQueryListEvent) => {
+      setDrawer(!event.matches);
+      if (event.matches) setMeet(undefined);
+    };
     phone.addEventListener("change", resizeDrawer);
     return () => phone.removeEventListener("change", resizeDrawer);
   }, []);
@@ -982,6 +993,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     void mailApi.original(address, message.id).then((file) => download(blobOf(file.content, file.type), file.name), (failure) => setNotice(errorText(failure)));
   };
   const search = (next: SearchQuery) => {
+    setMeet(undefined);
     setOptions(false);
     if (!address) return;
     const text = searchText(next, readerZone);
@@ -1068,11 +1080,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   const count = (folder: MailFolder) => counted?.folders.find((entry) => entry.folder === folder);
 
   const hasDrawer = Boolean(!problem && status && mailboxes && (mailboxes.length || place.mailbox));
+  const expanded = meet ? meetExpanded : drawer;
   const mailSurface = {
     mode: "workspace" as const,
     app,
     title: appName(app, locale),
-    barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
+    barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={expanded} onClick={() => meet ? setMeetExpanded(!meetExpanded) : setDrawer(!drawer)}><Menu size={24}/></button>,
     barSearch: <div className="ml-search-place">
       <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed, readerZone)); }}>
         <button type="submit" className="ml-round" aria-label={t("mail.web.search")} title={t("mail.web.search")} disabled={!current}><Search size={22}/></button>
@@ -1185,7 +1198,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
   return <PageSurface
     {...mailSurface}
-    className={`ml-page ${drawer ? "" : "folded"}`}
+    className={`ml-page ${inline ? "ml-inline" : ""} ${expanded ? "" : "folded"}`}
     chrome={{ ...mailChrome, bodyClassName: "ml-main-row" }}
     aside={aiPanel && address ? <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/> : undefined}
     sidebarAction={headerAction ? (
@@ -1198,7 +1211,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         onClick={() => compose()}
       />
     ) : undefined}
-    sidebar={(
+    sidebar={<MailSidebar inline={inline} expanded={expanded} meet={meet} select={setMeet} act={meeting.act} unread={count("inbox")?.unread} inbox={routeOf({ mailbox: address, view: "inbox", query: "" })}>
       <nav className="ml-nav" aria-label={t("mail.web.folders")}>
         {!headerAction && (
           <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
@@ -1253,8 +1266,10 @@ export default function WebMail({ app, route }: AppPageProps) {
           </div>
         </div>}
       </nav>
-    )}
+    </MailSidebar>}
     overlays={<>
+      {meeting.action && <MeetDialog action={meeting.action} invite={meeting.invite} close={() => meeting.act()}
+        share={current?.rights.sendAs ? link => { setMeet(undefined); void compose({ subject: t("mail.meet.invite"), text: link }); } : undefined}/>}
       {previewFile && !place.message && (previewFile.mailbox === address || unified) && <AttachmentPreview target={previewFile} close={() => setPreviewFile(undefined)}/>}
       {pending.map(entry => {
         const { receipt, mailbox, draft: original } = entry;
@@ -1324,7 +1339,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       {dialog}
     </>}
   >
-      <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
+      {meet ? <MeetPanel view={meet} act={meeting.act}/> : <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
         {said}
         {current?.state === "reconnect" && <div className="ml-reconnect" role="alert">
           <p>{t("mail.web.reconnectSays", { address: current.address })}</p>
@@ -1347,7 +1362,7 @@ export default function WebMail({ app, route }: AppPageProps) {
               ref={element => { if (element) element.indeterminate = selected.length > 0 && !allSelected; }}
               onChange={() => setSelectedRows(allSelected ? [] : actionable.map(keyOf))}/></label>
             {selected.length > 0 && <ListActions actions={batch} busy={acting} run={action => void actOnRows(selected, action)}/>}
-            <button type="button" className="ml-round" aria-label={t("mail.web.refresh")} title={t("mail.web.refresh")} onClick={loadList}><RotateCw size={20}/></button>
+            <button type="button" className="ml-round" aria-label={t("mail.web.refresh")} title={t("mail.web.refresh")} onClick={loadList}><RefreshCw size={20}/></button>
             {place.view === "search" && <span className="ml-search-says">{t("mail.web.results", { query: place.query })}</span>}
             {place.view === "label" && <span className="ml-search-says">{counted?.labels.find((label) => label.id === place.label)?.name ?? ""}</span>}
             {place.view === "trash" && <span className="ml-search-says">{t("mail.web.trashNote")}</span>}
@@ -1374,6 +1389,6 @@ export default function WebMail({ app, route }: AppPageProps) {
             })}
           </ul>}
         </>}
-      </main>
+      </main>}
   </PageSurface>;
 }

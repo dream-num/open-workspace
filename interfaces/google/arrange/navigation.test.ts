@@ -39,6 +39,15 @@ test("Google's launcher: the apps in the platform's order, then the organization
   ]);
 });
 
+test("Google's communication rail keeps only offered apps in Mail, Chat, Meet order", () => {
+  const entries: NavigationEntry[] = [
+    { id: "app:meet", type: "app" }, { id: "app:drive", type: "app" },
+    { id: "app:mail", type: "app" }, { id: "app:chat", type: "app" },
+  ];
+  assert.deepEqual(ids("rail", entries), ["app:mail", "app:chat", "app:meet"]);
+  assert.deepEqual(ids("rail", entries.slice(0, 3)), ["app:mail", "app:meet"]);
+});
+
 test("Google's drawer: the apps that make files, the page's actions, then the home app, each group divided", () => {
   const entries: NavigationEntry[] = [
     { id: "app:doc", type: "app", makesFiles: true }, { id: "app:sheet", type: "app", makesFiles: true },

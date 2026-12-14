@@ -93,6 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await appoint.getByRole("radio", { name: "Mochi, your agent" }).check();
       await appoint.getByRole("checkbox", { name: /Welcoming new members/ }).check();
       await appoint.getByRole("checkbox", { name: /Keeping the space tidy/ }).check();
+      await appoint.locator("summary").filter({ hasText: "Space rules & welcome" }).click();
       await appoint.getByRole("button", { name: "Add a rule" }).click();
       await appoint.getByRole("textbox", { name: "Rule 1" }).fill("No vendor promotions or unsolicited sales pitches.");
       await appoint.getByRole("textbox", { name: "Welcome greeting" }).fill("Welcome to Platform!");

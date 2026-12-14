@@ -159,6 +159,7 @@ test("AX4: admin inspects shipped skills, publishes organization versions, and h
     await page.getByRole("button", { name: "Agent for this space" }).click();
 
     const dialog = page.getByRole("dialog", { name: "Agent for this space" });
+    await dialog.locator("summary").filter({ hasText: "Skills & tone" }).click();
     const skillSection = dialog.getByRole("region", { name: "Managing skill" });
     await expect(skillSection).toBeVisible();
     await expect(skillSection).toContainText("never widen what the agent may do");
@@ -170,6 +171,7 @@ test("AX4: admin inspects shipped skills, publishes organization versions, and h
     // Re-open Space agent dialog -> shows Acme space manager · Organization version and saved extra instructions!
     await page.getByRole("button", { name: /Mochi, this space/ }).click();
     const about = page.getByRole("dialog", { name: "About this agent" });
+    await about.locator("summary").filter({ hasText: "Skills & tone" }).click();
     const aboutSkill = about.getByRole("region", { name: "Managing skill" });
     await expect(aboutSkill).toContainText("Acme space manager");
     await expect(aboutSkill).toContainText("Organization version");

@@ -71,6 +71,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     await ada.getByRole("button", { name: "Agent for this space" }).click();
 
     const dialog = ada.getByRole("dialog", { name: "Agent for this space" });
+    await dialog.locator("summary").filter({ hasText: "Space memory" }).click();
     const spaceMemory = dialog.getByRole("region", { name: "Space memory" });
     await expect(spaceMemory).toBeVisible();
     await expect(spaceMemory).not.toContainText(personalSecret);
@@ -94,6 +95,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     await grace.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
     await grace.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await grace.getByRole("button", { name: "Agent for this space" }).click();
+    await grace.locator("summary").filter({ hasText: "Space memory" }).click();
     const graceMemory = grace.getByRole("dialog", { name: "Agent for this space" }).getByRole("region", { name: "Space memory" });
     await expect(graceMemory).toContainText(updatedSpaceNote);
     await expect(graceMemory).not.toContainText(personalSecret);
@@ -139,6 +141,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
     await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await ada.getByRole("button", { name: "Agent for this space" }).click();
+    await dialog.locator("summary").filter({ hasText: "Space memory" }).click();
     await expect(ada.getByRole("dialog", { name: "Agent for this space" }).getByRole("region", { name: "Space memory" })).toBeVisible();
     await ada.getByRole("dialog", { name: "Agent for this space" }).getByRole("button", { name: "Close" }).click();
 

@@ -790,12 +790,53 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-space-agent-mode::before { content: "·"; margin-inline-end: 4px; }
 .ch-agent-members { max-height: none; margin-block-end: 8px; border-block-end: 1px solid var(--ow-color-outline-variant); }
 .ch-agent-members .ch-member-name { flex: 1; }
-.ch-agent-card { display: flex; align-items: center; gap: 12px; margin-block-end: 12px; }
-.ch-agent-mode { margin-block: 8px; }
-.ch-agent-duties { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 16px; margin: 8px 0; padding: 0; border: 0; }
+.app-dialog.ch-agent-dialog { overflow: hidden; gap: 0; padding: 0; }
+.ch-agent-dialog > h2 { display: flex; align-items: center; gap: 12px; flex: none; margin: 0; padding: 20px 24px 16px; }
+.ch-agent-dialog > h2 svg, .ch-agent-option > svg { flex: none; color: var(--ow-color-primary); }
+.ch-agent-body { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 24px 20px; overflow-wrap: anywhere; }
+.ch-agent-body > * { flex: none; min-width: 0; }
+.ch-agent-card { display: flex; align-items: center; gap: 12px; }
+.ch-agent-mode { padding: 12px; border-radius: var(--ow-radius-md); background: var(--ow-color-surface-container); }
 .ch-agent-choice { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding: 0; border: 0; }
-.ch-agent-duties legend, .ch-agent-choice legend, .ch-agent-sources h3 { grid-column: 1 / -1; margin-block-end: 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.ch-agent-dialog .dialog-actions { position: sticky; bottom: -24px; margin-inline: -24px; margin-block: 12px -24px; padding: 12px 24px 20px; border-top: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
+.ch-agent-duties, .ch-agent-identities { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 244px), 1fr)); gap: 8px 12px; margin: 0; padding: 0; border: 0; }
+.ch-agent-duties legend, .ch-agent-identities legend, .ch-agent-choice legend { margin-block-end: 8px; padding: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ch-agent-option { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); cursor: pointer; }
+.ch-agent-option > span { flex: 1; min-width: 0; }
+.ch-agent-option strong { font-weight: var(--ow-font-weight-medium); }
+.ch-agent-option small { display: block; margin-top: 4px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+.ch-agent-option > input { flex: none; margin: 0; }
+.ch-agent-option:hover { border-color: var(--ow-color-primary); }
+.ch-agent-option:has(:checked) { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ch-agent-option:has(:checked) :is(small, svg) { color: inherit; }
+.ch-agent-option:has(:focus-visible) { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ch-agent-duties { row-gap: 0; }
+.ch-agent-duties .ch-check { min-height: var(--ow-control-height-36); align-items: center; }
+.ch-agent-duties .ch-check input { flex: none; margin: 0; }
+.ch-agent-dialog .ch-agent-start { display: flex; gap: 8px; align-items: center; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-agent-start svg { flex: none; }
+.ch-agent-settings { border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); }
+.ch-agent-options + .ch-agent-options { border-block-start: 1px solid var(--ow-color-outline-variant); }
+.ch-agent-options summary { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-44); padding: 8px 14px; list-style: none; cursor: pointer; font-weight: var(--ow-font-weight-medium); }
+.ch-agent-options summary::-webkit-details-marker { display: none; }
+.ch-agent-options summary:hover, .ch-agent-options[open] summary { color: var(--ow-color-primary); }
+.ch-agent-options summary span { flex: 1; }
+.ch-agent-options[open] summary svg:last-child { transform: rotate(180deg); }
+.ch-agent-options > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 8px 14px 14px; }
+.ch-agent-options .ch-agent-skill { border: 0; padding: 0; }
+.ch-agent-options :is(input, textarea, select) { max-width: 100%; min-width: 0; }
+.ch-agent-dialog > .ch-error { padding: 8px 24px; }
+.ch-agent-dialog > .dialog-actions { flex: none; flex-wrap: wrap; align-items: center; margin: 0; padding: 12px 24px; border-top: 1px solid var(--ow-color-outline-variant); }
+.ch-agent-dialog > .dialog-actions .destructive:first-child { margin-inline-end: auto; }
+.ch-agent-dialog .ch-agent-primary { padding-inline: 20px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-agent-dialog .ch-agent-primary:disabled { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); cursor: not-allowed; }
+.ch-agent-dialog .ch-agent-primary:hover:not(:disabled) { background: var(--ow-color-primary); box-shadow: var(--ow-elevation-menu); }
+@media (max-width: 560px) {
+  .ch-agent-dialog > h2, .ch-agent-dialog > .dialog-actions, .ch-agent-body { padding-inline: 16px; }
+  .ch-agent-dialog > h2 { font-size: var(--ow-font-size-20); line-height: var(--ow-font-line-24); }
+  .ch-agent-duties { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
+  .ch-agent-duties .ch-check { min-height: var(--ow-control-height-44); gap: 6px; padding-block: 4px; }
+  .ch-agent-dialog .ch-agent-primary { padding-inline: 12px; }
+}
 .ch-agent-duties small { display: block; color: var(--ow-color-on-surface-variant); }
 .ch-agent-sources ul { margin: 0 0 8px; padding: 0; list-style: none; }
 .ch-agent-sources li { display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-36); }

@@ -2,12 +2,12 @@ import { spaceAgentDutiesBuilt, type ConversationAgent, type ConversationView, t
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Lock, X } from "@open-workspace/client-core/ui/icons";
+import { Assistant, BookOpen, Building, ChevronDown, Contact, FileText, Lock, MessageSquareText, SlidersHorizontal, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { SPACE_AGENT_SOURCES_MAX, spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { ConfirmDialog, Dialog } from "./Dialogs";
@@ -79,6 +79,13 @@ type Source = { type: string; id: string; name?: string; restricted?: true; unre
 /** A Drive folder or file named as a source, by its resource type. */
 const sourceType = (file: WorkspaceFile) => file.kind === "folder" ? spaceSourceTypes[0] : spaceSourceTypes[1];
 
+function AgentOptions({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+  return <details className="ch-agent-options">
+    <summary>{icon}<span>{title}</span><ChevronDown size={18} aria-hidden/></summary>
+    <div>{children}</div>
+  </details>;
+}
+
 /**
  * "Agent for this space": about the agent for everyone, and for a manager who may, appointing it, its mode, duties,
  * tone and sources, and stopping it. What cannot be done says why (CAT-31); duties no package built yet are shown
@@ -88,6 +95,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const t = useT();
   const locale = useLocale();
   const whose = useWhose();
+  const hintId = useId();
   const [read, setRead] = useState<SpaceAgentRead>();
   const [error, setError] = useState("");
   const [choice, setChoice] = useState<string>();
@@ -160,7 +168,6 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   ].map((name) => "chat." + name));
   const shownActs: SpaceAgentActView[] = (agent?.acts ?? []).filter((entry) => shownActNames.has(entry.capability));
   const rulesSection = <section className="ch-agent-rules" aria-label={t("chat.spaceAgent.rules")}>
-    <h3>{t("chat.spaceAgent.rules")}</h3>
     <p className="ch-note">{t("chat.spaceAgent.rulesMeans")}</p>
     {rules.map((rule, index) => <div key={index} className="ch-agent-rule-row">
       <input aria-label={t("chat.spaceAgent.ruleItem", { index: index + 1 })} placeholder={t("chat.spaceAgent.rulePlaceholder")} value={rule} maxLength={500} disabled={!manages || busy}
@@ -235,7 +242,6 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     </li>)}</ul> : <p className="ch-note">{t("chat.faq.none")}</p>}
   </section>;
   const memoryList = <section className="ch-agent-memory" aria-label={t("chat.spaceMemory.title")}>
-    <h3>{t("chat.spaceMemory.title")}</h3>
     <p className="ch-note">{t("chat.spaceMemory.intro")}</p>
     {memories.length ? <ul>{memories.map((entry) => editingMemory?.id === entry.id ? <li key={entry.id} className="ch-agent-memory-edit">
       <select aria-label={t("chat.spaceMemory.categoryLabel")} value={editingMemory.category} disabled={busy}
@@ -271,9 +277,9 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   </section>;
   const offers = read?.offers;
   const appointable = [
-    ...(offers?.space ? [{ id: offers.space.id, label: t("chat.spaceAgent.dedicated") }] : []),
-    ...(offers?.own ? [{ id: "", label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
-    ...(offers?.organization ?? []).map((entry) => ({ id: entry.id, label: t("chat.spaceAgent.ofOrganization", { name: entry.name }) }))];
+    ...(offers?.space ? [{ id: offers.space.id, icon: Users, hint: t("chat.spaceAgent.sharedHint"), label: t("chat.spaceAgent.dedicated") }] : []),
+    ...(offers?.own ? [{ id: "", icon: Contact, hint: t("chat.spaceAgent.personalHint"), label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
+    ...(offers?.organization ?? []).map((entry) => ({ id: entry.id, icon: Building, hint: t("chat.spaceAgent.organizationHint"), label: t("chat.spaceAgent.ofOrganization", { name: entry.name }) }))];
   const appointedBy = agent ? conversation.people.find((person) => person.id === agent.appointedBy)?.name ?? t("chat.someone") : "";
   const shown = agent && conversation.agent;
 
@@ -287,7 +293,6 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     })}
   </fieldset>;
   const sourceList = <section className="ch-agent-sources" aria-label={t("chat.spaceAgent.sources")}>
-    <h3>{t("chat.spaceAgent.sources")}</h3>
     <p className="ch-note">{t("chat.spaceAgent.sourcesMeans")}</p>
     {sources.length ? <ul>{sources.map((source) => <li key={`${source.type}/${source.id}`}>
       {source.restricted ? <><Lock size={16}/><span>{t("chat.spaceAgent.sourceRestricted")}</span></> : <span>{source.name ?? catalog.find((file) => file.id === source.id)?.name ?? source.id}</span>}
@@ -319,7 +324,21 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     <p className="ch-note">{t("chat.spaceAgent.skillSecurityNote")}</p>
   </section>;
 
-  return <Dialog title={agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")} onClose={onClose} wide className="ch-agent-dialog">
+  const options = <div className="ch-agent-settings">
+    {(agent || manages) && <>
+      <AgentOptions title={t("chat.spaceAgent.sources")} icon={<FileText size={18} aria-hidden/>}>{sourceList}</AgentOptions>
+      <AgentOptions title={t("chat.spaceAgent.behavior")} icon={<SlidersHorizontal size={18} aria-hidden/>}>
+        {skillSection}
+        {(manages || agent?.tone) && toneField}
+      </AgentOptions>
+      {(manages || rules.length > 0 || welcomeIntro || welcomeStart) &&
+        <AgentOptions title={t("chat.spaceAgent.rules")} icon={<MessageSquareText size={18} aria-hidden/>}>{rulesSection}</AgentOptions>}
+    </>}
+    <AgentOptions title={t("chat.spaceMemory.title")} icon={<BookOpen size={18} aria-hidden/>}>{memoryList}</AgentOptions>
+  </div>;
+
+  return <Dialog title={<><Assistant size={22} aria-hidden/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
+    <div className="ch-agent-body">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
     {agent && shown && <>
       <div className="ch-agent-card">
@@ -336,15 +355,11 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         <span><strong>{t("chat.spaceAgent.managed")}</strong><small>{t(`chat.spaceAgent.mode.${mode ?? agent.mode}Means`)}</small></span></label>
         : <p className="ch-agent-mode"><strong>{t(`chat.spaceAgent.mode.${agent.mode}`)}</strong> · {t(`chat.spaceAgent.mode.${agent.mode}Means`)}</p>}
       {dutyList}
-      {skillSection}
-      {(manages || agent.tone) && toneField}
-      {(manages || rules.length > 0 || welcomeIntro || welcomeStart) && rulesSection}
+      {options}
       {actRulesSection}
-      {sourceList}
       {(manages || contacts.length > 0) && contactList}
       {faqList}
       {conversation.role === "manager" && <SpaceGovernance conversation={conversation} hasHousekeeping={agent.duties.includes("housekeeping")} onChanged={onChanged}/>}
-      {memoryList}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
       {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
       {/* Daily stand-up on working days (CA7): shown once the stand-ups duty is on. */}
@@ -355,30 +370,30 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {!manages && <p className="ch-note">{t(`chat.why.${(may as { why: string }).why}`)}</p>}
     </>}
     {read && !agent && <>
-      <p>{t("chat.spaceAgent.none")}</p>
-      <p className="ch-note">{t("chat.spaceAgent.noneMeans")}</p>
+      {!manages && <p>{t("chat.spaceAgent.none")}</p>}
       {manages && <>
-        {appointable.length ? <fieldset className="ch-agent-choice"><legend>{t("chat.spaceAgent.which")}</legend>
-          {appointable.map((entry) => <label key={entry.id || "own"} className="ch-check"><input type="radio" name="ch-agent-choice" checked={choice === entry.id} disabled={busy}
-            onChange={() => setChoice(entry.id)}/><span>{entry.label}</span></label>)}
+        {appointable.length ? <fieldset className="ch-agent-identities"><legend>{t("chat.spaceAgent.which")}</legend>
+          {appointable.map(({ id, icon: Icon, label, hint }, index) => <label key={id || "own"} className="ch-agent-option">
+            <Icon size={20} aria-hidden/>
+            <span><strong>{label}</strong><small id={hintId + index}>{hint}</small></span>
+            <input type="radio" name="ch-agent-choice" aria-label={label} aria-describedby={hintId + index} checked={choice === id} disabled={busy} onChange={() => setChoice(id)}/>
+          </label>)}
         </fieldset> : <p className="ch-note" role="note">{t("chat.spaceAgent.noOwn")}</p>}
         {dutyList}
-        {skillSection}
-        {toneField}
-        {rulesSection}
-        {sourceList}
+        <p className="ch-agent-start"><MessageSquareText size={16} aria-hidden/>{t("chat.spaceAgent.startMode")}</p>
       </>}
-      {memoryList}
+      {options}
       {!manages && <p className="ch-note" role="note">{t(`chat.why.${(may as { why: string }).why}`)}</p>}
     </>}
+    </div>
     {error && <p className="ch-error" role="alert">{error}</p>}
     <div className="dialog-actions">
       {/* Any manager stops it, also where the organization turned agents off since (AGH-004). */}
       {agent && conversation.role === "manager" && <button type="button" className="text-button destructive" disabled={busy} onClick={() => setStopping(true)}>{t("chat.spaceAgent.stop")}</button>}
       <button type="button" className="text-button" onClick={onClose}>{t("chat.close")}</button>
-      {agent && manages && <button type="button" className="text-button" disabled={busy}
+      {agent && manages && <button type="button" className="text-button ch-agent-primary" disabled={busy}
         onClick={() => void act(() => chatApi.updateAgent(conversation.id, agent.revision, settings), true)}>{t("chat.spaceAgent.save")}</button>}
-      {!agent && read && <button type="button" className="text-button" disabled={!manages || busy || choice === undefined} title={manages ? undefined : t(`chat.why.${(may as { why: string }).why}`)}
+      {!agent && read && <button type="button" className="text-button ch-agent-primary" disabled={!manages || busy || choice === undefined} title={manages ? undefined : t(`chat.why.${(may as { why: string }).why}`)}
         onClick={() => void act(() => chatApi.appointAgent(conversation.id, { ...settings, ...(choice ? { agent: choice } : {}) }), true)}>{t("chat.spaceAgent.appoint")}</button>}
     </div>
     {/* The workspace's one picker (OD3): files and whole folders, as sources the agent may read. */}

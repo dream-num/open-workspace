@@ -78,7 +78,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Agent for this space" }).click();
       const appoint = page.getByRole("dialog", { name: "Agent for this space" });
-      await expect(appoint.getByText("This space has no agent.")).toBeVisible();
+      await expect(appoint.getByText("The agent starts in mention-only mode.")).toBeVisible();
       await expect(appoint.getByRole("radio", { name: "Dedicated to this space" })).toBeChecked();
       await appoint.getByRole("radio", { name: "Mochi, your agent" }).check();
       // All eight space agent duties are now built and selectable when appointing.
@@ -184,6 +184,47 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+test("CA10: space agent settings follow the interface pack and keep the actions in reach", async ({ page }) => {
+  await page.context().addCookies([{ name: "ow_session", value: sessions.ada, url: origin, httpOnly: true }]);
+  const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Design", people: ["grace"] });
+  for (const pack of ["google", "slack"]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + "/?pack=" + pack + "#/chat/c/" + space.id);
+    if (pack === "slack") await expect(page.getByTestId("slack-topbar")).toBeVisible();
+    await menu(page).click();
+    await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
+    await page.getByRole("button", { name: "Agent for this space" }).click();
+    const dialog = page.getByRole("dialog", { name: "Agent for this space" });
+    const submit = dialog.getByRole("button", { name: "Appoint" });
+    const local = dialog.getByRole("radio", { name: "Dedicated to this space" });
+    await expect(local).toBeChecked();
+    await expect(local).toHaveAccessibleDescription(/Uses only shared content/);
+    await expect(dialog.getByRole("heading", { name: "Agent for this space" })).toBeInViewport();
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await info(page, page.viewportSize()!, pack);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await info(page, page.viewportSize()!, pack + "-initial");
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await info(page, page.viewportSize()!, pack + "-dark");
+    await local.press("ArrowDown");
+    await expect(dialog.getByRole("radio", { name: "Mochi, your agent" })).toBeChecked();
+    const skills = dialog.locator("summary").filter({ hasText: "Skills & tone" });
+    await skills.press("Enter");
+    const tone = dialog.getByRole("textbox", { name: "Tone", exact: true });
+    await tone.fill("Concise");
+    await skills.press("Enter");
+    await expect(tone).toBeHidden();
+    await skills.press("Enter");
+    await expect(tone).toHaveValue("Concise");
+    await tone.scrollIntoViewIfNeeded();
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    const body = dialog.locator(".ch-agent-body");
+    expect(await body.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await info(page, page.viewportSize()!, pack);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  }
+});
+
 test("OD3-AT-02: a space agent's sources are chosen in the workspace's picker: folders too, and a protected file says why it is not", async ({ page }) => {
   await page.context().addCookies([{ name: "ow_session", value: sessions.ada, url: origin, httpOnly: true }]);
   const files = origin + "/workspace-api/files";
@@ -206,6 +247,7 @@ test("OD3-AT-02: a space agent's sources are chosen in the workspace's picker: f
   await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
   await page.getByRole("button", { name: "Agent for this space" }).click();
   const dialog = page.getByRole("dialog", { name: "Agent for this space" });
+  await dialog.locator("summary").getByText("Sources", { exact: true }).click();
   await dialog.getByRole("button", { name: "Add from Drive" }).click();
   const picker = page.getByRole("dialog", { name: "Add from Drive" });
   await expect(picker.getByRole("tab", { name: "Recent" })).toBeVisible();

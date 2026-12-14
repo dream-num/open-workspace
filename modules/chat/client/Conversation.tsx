@@ -14,6 +14,7 @@ import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { ChatLoading } from "./ChatLoading";
 import { VisibleReceipts } from "./Receipts";
 import { liveChannel, useLiveEvents } from "@open-workspace/client-core/live";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
@@ -1144,7 +1145,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       <h1>{t("chat.cannotOpen")}</h1><p role="alert">{unavailable}</p><a href="#/chat">{t("chat.backHome")}</a>
     </section>;
   }
-  if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")} role="status">{loading ? t("chat.loading") : error}</section>;
+  if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")}>
+    {loading ? <ChatLoading/> : <p className="ch-empty" role="alert">{error}</p>}
+  </section>;
   const formatTime = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   const name = nameOf(view, me, t);
   const memberList = view.people;

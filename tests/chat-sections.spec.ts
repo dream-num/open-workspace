@@ -136,3 +136,55 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   // Verify DM id is still valid.
   expect(dm.id).toBeTruthy();
 });
+
+test("a compact drawer keeps shortcuts, hidden unread counts and the open conversation reachable", async () => {
+  const [hedy, ada] = accounts;
+  const groups: string[] = [];
+  const get = api("capabilities/chat.conversation.get");
+  let gate = Promise.withResolvers<void>();
+  try {
+    for (let i = 0; i < 8; i++) {
+      const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
+      groups.push(group.id);
+      await call(ada, "chat.message.send", { conversation: group.id, text: "Update " + i });
+    }
+    await hedy.setViewportSize({ width: 1280, height: 600 });
+    for (const pack of ["google", "slack"]) {
+      await visit(hedy, "?pack=" + pack + "#/chat");
+      const direct = chatNav(hedy).locator('[data-section="direct"]');
+      const rows = direct.locator(".ch-nav-item");
+      const oldest = '.ch-row[href="#/chat/c/' + groups[0] + '"]';
+      await expect(hedy.locator(oldest)).toBeVisible();
+      await expect(rows).toHaveCount(5);
+      const more = direct.getByRole("button", { name: /Show more/ });
+      await expect(more.locator(".ch-badge").last()).toBeVisible();
+      await more.click();
+      await expect(direct.locator('[href="#/chat/c/' + groups[0] + '"]')).toBeVisible();
+      for (const shortcut of ["Home", "Mentions", "Starred"]) {
+        await expect(chatNav(hedy).getByRole("link", { name: shortcut, exact: true })).toHaveCSS("height", "40px");
+      }
+      await direct.getByRole("button", { name: "Show less" }).click();
+      await expect(rows).toHaveCount(5);
+      gate = Promise.withResolvers<void>();
+      await hedy.route(get, async route => { await gate.promise; await route.continue(); });
+      await hedy.locator(oldest).click();
+      const loading = hedy.locator(".ch-panel").getByRole("status").filter({ hasText: "Loading" });
+      await expect(loading).toBeVisible();
+      const panel = await hedy.locator(".ch-panel").boundingBox();
+      const spinner = await loading.locator("svg").boundingBox();
+      expect(Math.abs(spinner!.x + spinner!.width / 2 - panel!.x - panel!.width / 2)).toBeLessThan(2);
+      expect(Math.abs(spinner!.y + spinner!.height / 2 - panel!.y - panel!.height / 2)).toBeLessThan(24);
+      await expect(direct.locator('[aria-current="page"]')).toHaveAttribute("href", "#/chat/c/" + groups[0]);
+      gate.resolve();
+      await expect(hedy.locator(".ch-conversation-head")).toBeVisible();
+      await hedy.unroute(get);
+    }
+  } finally {
+    gate.resolve();
+    await hedy.unroute(get);
+    await hedy.goto("about:blank");
+    for (const conversation of groups) {
+      for (const page of accounts) await call(page, "chat.conversation.leave", { conversation });
+    }
+  }
+});

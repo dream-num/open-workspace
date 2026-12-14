@@ -16,6 +16,7 @@ import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import "./chat.css";
+import { ChatLoading } from "./ChatLoading";
 import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
@@ -36,6 +37,18 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredVi
  * and the panels: the list, or an open conversation with its thread. Everything changes live as the server tells of
  * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
  */
+
+const DIRECT_PREVIEW_SIZE = 5;
+
+/** Keep the existing activity order, reserving space for the open conversation and explicit pins. */
+function directPreview(items: ConversationView[], current?: string) {
+  const visible = new Set(items.filter(view => view.kind === "self" || view.pinned || view.id === current).map(view => view.id));
+  for (const view of items) {
+    if (visible.size >= DIRECT_PREVIEW_SIZE) break;
+    visible.add(view.id);
+  }
+  return { preview: items.filter(view => visible.has(view.id)), hidden: items.filter(view => !visible.has(view.id)) };
+}
 
 interface BuiltinCollapsed { agents: boolean; direct: boolean; spaces: boolean }
 const OPEN_SECTIONS: BuiltinCollapsed = { agents: false, direct: false, spaces: false };
@@ -60,6 +73,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [sections, setSections] = useState<ChatSectionView[]>([]);
+  const [showAllDirect, setShowAllDirect] = useState(false);
   const [builtinCollapsed, setBuiltinCollapsed] = useState<BuiltinCollapsed>(OPEN_SECTIONS);
   const [agentHome, setAgentHome] = useState<{ scope: string; spaces: AgentHomeSpace[] }>();
   const [sectionDialog, setSectionDialog] = useState<{ section?: ChatSectionView; assignConversation?: string }>();
@@ -152,6 +166,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [ready, scope]);
   useEffect(() => {
     if (!storage) return;
+    setShowAllDirect(false);
     try {
       const raw = window.localStorage.getItem(`ow.chat.sections.builtin:${storage.scope}`);
       if (raw) {
@@ -389,7 +404,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </PageSurface>;
   }
 
-  if (!status || !storage) return <PageSurface {...surfaceBase} className="ch" chrome={chatChrome}><p className="ch-wait" role="status">{t("chat.loading")}</p></PageSurface>;
+  if (!status || !storage) return <PageSurface {...surfaceBase} className="ch" chrome={chatChrome}><ChatLoading/></PageSurface>;
 
   const sectionByConversation = new Map<string, string>();
   for (const sec of sections) {
@@ -401,6 +416,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const self = allConversations.find((view) => view.kind === "self");
   const unassignedSelf = self && !sectionByConversation.has(self.id) ? self : undefined;
   const direct = allConversations.filter((view) => view.kind !== "space" && view.kind !== "self" && !sectionByConversation.has(view.id));
+  const directMessages = unassignedSelf ? [unassignedSelf, ...direct] : direct;
+  const { preview, hidden } = directPreview(directMessages, current ?? threadRoom);
   const spaces = allConversations.filter((view) => view.kind === "space" && !sectionByConversation.has(view.id));
   const people = [...new Map(allConversations.flatMap((view) => view.people).map((person) => [person.id, person])).values()] as ChatPerson[];
   const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
@@ -575,14 +592,20 @@ export default function Chat({ app, route, files }: AppPageProps) {
               <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.direct} onClick={() => toggleBuiltinCollapsed("direct")}>
                 {builtinCollapsed.direct ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
                 <span className="ch-section-title">{t("chat.directMessages")}</span>
-                {builtinCollapsed.direct && unreadSummary([...(unassignedSelf ? [unassignedSelf] : []), ...direct])}
+                {builtinCollapsed.direct && unreadSummary(directMessages)}
               </button>
             </h2>
           </div>
           {!builtinCollapsed.direct && <>
-            {unassignedSelf && conversationLink(unassignedSelf)}
-            {direct.map(conversationLink)}
-            {!unassignedSelf && direct.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
+            {(showAllDirect ? directMessages : preview).map(conversationLink)}
+            {hidden.length > 0 && <button type="button" className="ch-direct-toggle" aria-expanded={showAllDirect} onClick={event => {
+              if (showAllDirect) event.currentTarget.closest("nav")?.scrollTo({ top: 0 });
+              setShowAllDirect(!showAllDirect);
+            }}>
+              <span>{showAllDirect ? t("chat.directLess") : t("chat.directMore", { count: hidden.length })}</span>
+              {!showAllDirect && unreadSummary(hidden)}
+            </button>}
+            {directMessages.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
           </>}
         </section>
         <section

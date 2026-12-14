@@ -9,6 +9,7 @@ import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { Clock3, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
+import { ChatLoading } from "./ChatLoading";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
 import { ConversationAvatar } from "./GroupAvatar";
@@ -93,7 +94,7 @@ export function HomeList({ conversations, me, title, starred }: { conversations:
       <label className="ch-switch"><span>{t("chat.unreadOnly")}</span>
         <input type="checkbox" role="switch" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)}/></label>
     </header>
-    {!conversations ? <p role="status">{t("chat.loading")}</p>
+    {!conversations ? <ChatLoading/>
       : !shown.length ? <p className="ch-empty">{starred ? t("chat.noStarred") : unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
       : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me} onUnread={offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>}
   </section>;
@@ -141,7 +142,7 @@ export function StarredView({ conversations, me, refreshKey }: { conversations: 
     {error && <p className="ch-error" role="alert">{error}</p>}
     <div className="ch-starred-section" data-testid="chat-starred-messages">
       <h2 className="ch-section-title">{t("chat.starredMessages")}</h2>
-      {!starredMessages ? <p role="status">{t("chat.loading")}</p>
+      {!starredMessages ? <ChatLoading/>
         : !starredMessages.length ? <p className="ch-empty">{t("chat.noStarredMessages")}</p>
         : <ul className="ch-rows" aria-label={t("chat.starredMessages")}>
           {starredMessages.map((entry) => <li key={entry.message.id} className="ch-starred-msg-row">
@@ -160,7 +161,7 @@ export function StarredView({ conversations, me, refreshKey }: { conversations: 
     </div>
     <div className="ch-starred-section" data-testid="chat-starred-conversations">
       <h2 className="ch-section-title">{t("chat.starredConversations")}</h2>
-      {!conversations ? <p role="status">{t("chat.loading")}</p>
+      {!conversations ? <ChatLoading/>
         : !starredConversations.length ? <p className="ch-empty">{t("chat.noStarred")}</p>
         : <ul className="ch-rows" aria-label={t("chat.starredConversations")}>{starredConversations.map((view) => <ConversationRow key={view.id} view={view} me={me}/>)}</ul>}
     </div>
@@ -173,7 +174,7 @@ export function MentionsList({ conversations, me }: { conversations: Conversatio
   useEffect(() => { void chatApi.mentions().then(setFound, () => setFound([])); }, [conversations.length]);
   return <section className="ch-panel ch-list" aria-label={t("chat.mentions")}>
     <header className="ch-list-head"><h1>{t("chat.mentions")}</h1></header>
-    {!found ? <p role="status">{t("chat.loading")}</p> : !found.length ? <p className="ch-empty">{t("chat.noMentions")}</p>
+    {!found ? <ChatLoading/> : !found.length ? <p className="ch-empty">{t("chat.noMentions")}</p>
       : <ul className="ch-rows">{found.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
   </section>;
 }
@@ -187,7 +188,7 @@ export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
   return <section className="ch-panel ch-list" aria-label={t("chat.browseSpaces")}>
     <header className="ch-list-head"><h1>{t("chat.browseSpaces")}</h1></header>
     {error && <p className="ch-error" role="alert">{error}</p>}
-    {!spaces ? <p role="status">{t("chat.loading")}</p> : !spaces.length ? <p className="ch-empty">{t("chat.noSpacesToBrowse")}</p>
+    {!spaces ? <ChatLoading/> : !spaces.length ? <p className="ch-empty">{t("chat.noSpacesToBrowse")}</p>
       : <ul className="ch-rows">{spaces.map((space) => <li key={space.id} className="ch-row">
         <ConversationAvatar conversation={{ id: space.id, kind: "space", name: space.name, avatarUrl: space.avatarUrl, avatarPeople: space.avatarPeople }} size={40}/>
         <span className="ch-row-text"><span className="ch-row-name">{space.name}</span><span className="ch-row-last">{space.description ?? t("chat.memberCount", { count: space.memberCount })}</span></span>
@@ -280,7 +281,7 @@ export function SearchView({ place, conversations, me, people }: {
       <button className="text-button" aria-label={t("chat.search")}><Search size={18}/>{t("chat.search")}</button>
     </form>
     {error && <p className="ch-error" role="alert">{error}</p>}
-    {!results ? <p role="status">{t("chat.loading")}</p> : !results.length ? <p className="ch-empty">{hasSearch ? t("chat.noResults") : t("chat.searchHint")}</p>
+    {!results ? <ChatLoading/> : !results.length ? <p className="ch-empty">{hasSearch ? t("chat.noResults") : t("chat.searchHint")}</p>
       : <ul className="ch-rows" aria-label={t("chat.searchResults")}>{results.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
     {cursor && <button type="button" className="text-button" onClick={() => void chatApi.search({ ...input, cursor }).then((found) => {
       setResults([...(results ?? []), ...found.results]);

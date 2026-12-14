@@ -55,10 +55,13 @@
   background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-weight: var(--ow-font-weight-medium); box-shadow: var(--ow-elevation-control); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ch-new .popover-trigger:hover { background: var(--ow-color-surface-tonal); box-shadow: var(--ow-elevation-menu); }
 .ch-shortcut, .ch-nav-item { display: flex; align-items: center; gap: 12px; height: var(--ow-control-height-32); padding: 0 12px; border-radius: var(--ow-radius-16); color: var(--ow-color-on-surface); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ch-shortcut:hover, .ch-nav-item:hover { background: var(--ow-color-state-hover); }
+.ch-shortcut { flex: none; height: var(--ow-control-height-40); border-radius: var(--ow-radius-pill); }
+.ch-direct-toggle { display: flex; align-items: center; gap: 6px; min-height: var(--ow-control-height-32); padding-inline: 48px 12px; border: 0; border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); text-align: start; }
+.ch-direct-toggle > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ch-direct-toggle:hover, .ch-shortcut:hover, .ch-nav-item:hover { background: var(--ow-color-state-hover); }
 .ch-shortcut[aria-current], .ch-nav-item[aria-current] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-weight: var(--ow-font-weight-medium); }
-.ch-drawer h2 { margin: 16px 12px 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-.ch-section { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; border-radius: var(--ow-radius-12); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), outline-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-invitations h2 { margin: 16px 12px 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-section { display: flex; flex: none; flex-direction: column; gap: 2px; margin-top: 10px; border-radius: var(--ow-radius-12); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), outline-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ch-section.drop-target { background: var(--ow-color-primary-container); outline: 2px dashed var(--ow-color-primary); outline-offset: -2px; }
 .ch-section-head { display: flex; align-items: center; gap: 2px; min-height: var(--ow-control-height-28); padding-inline: 4px; }
 .ch-section-heading { flex: 1; min-width: 0; margin: 0; display: flex; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-20) var(--ow-font-family-body); }
@@ -120,7 +123,7 @@
 .ch-nav-row:hover .ch-nav-more, .ch-nav-row:focus-within .ch-nav-more, .ch-nav-more:has([aria-expanded="true"]) { opacity: 1; }
 @media (hover: none) { .ch-section-menu, .ch-nav-more { opacity: 1; } }
 .ch-menu-label { padding: 4px 16px 6px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
-.ch .popover-items > button.ch-danger { color: var(--ow-color-error); }
+.ch :where(.ch-content, .ch-drawer) .popover-items > button.ch-danger { color: var(--ow-color-error); }
 .ch-new-section { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-32); margin-top: 12px; padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); text-align: start; }
 .ch-new-section:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ch-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -146,7 +149,9 @@
 .ch-blank:not(.ch-setup) p { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ch-setup { margin: 0 16px 16px; padding: 48px; }
 .ch-setup h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.ch-wait { padding: 24px; }
+.ch-wait { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; padding: 24px; color: var(--ow-color-on-surface-variant); }
+.ch-wait .ch-spin { color: var(--ow-color-primary); }
+@media (prefers-reduced-motion: reduce) { .ch-wait .ch-spin { animation: none; } }
 .ch-list { overflow-y: auto; }
 .ch-list-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px 8px; }
 .ch-list-head h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
@@ -415,7 +420,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 /* Starred messages section */
 .ch-starred-view { display: flex; flex-direction: column; gap: 16px; }
 .ch-starred-section { display: flex; flex-direction: column; gap: 8px; padding-inline: 16px; }
-.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-18); color: var(--ow-color-on-surface-variant); }
+h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-18); color: var(--ow-color-on-surface-variant); }
 .ch-starred-msg-row { display: flex; align-items: center; gap: 8px; }
 .ch-starred-msg-row > .ch-found { flex: 1; min-width: 0; }
 .ch-unstar-btn { flex: 0 0 auto; color: var(--ow-color-primary); }
@@ -741,6 +746,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 @media (max-width: 899px) {
   /* On a phone Join is a target for a finger: 48px (decision 0062). */
   .ch-call-join { height: 48px; border-radius: var(--ow-radius-24); }
+  .ch-shortcut, .ch-direct-toggle { min-height: var(--ow-control-height-44); }
   .ch-drawer { position: fixed; z-index: 40; inset: var(--ow-control-height-64) auto 0 0; width: 280px; background: var(--ow-color-surface); box-shadow: var(--ow-elevation-drawer); }
   .ch.drawer-open .ch-scrim { display: block; position: fixed; z-index: 39; inset: var(--ow-control-height-64) 0 0 0; background: var(--ow-color-scrim); }
   .ch-content, .ch:not(.drawer-open) .ch-content { padding: 0; }

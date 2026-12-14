@@ -80,11 +80,11 @@ First-time setup occupies the first quick-action tile while a member has steps l
 
 The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client/AgentsPage.tsx), AGP-040 to AGP-042), where Google's account page has "Your connections to third-party apps & services". It replaces the menu's dialog "Apps with access to your account": the apps a person connected are listed there with every other agent of theirs, and "Remove access" is "Disconnect".
 
-**Not measured.** The batch that built it had no browser and no access to Google's products. The page reuses the account pages' column of cards, whose measures are recorded under [Connect an AI assistant](README.md#connect-an-ai-assistant) (card 688 px at 1440 × 900 and 358 px at 390 × 844, row padding 16 × 24 px, 1 px border, radius 8 px, heading 28/36 px), and the interface pack's tokens for everything else. A reviewer with a browser compares it with Google's page and records what differs here.
+**Not measured.** The batch that built it had no browser and no access to Google's products. The page reuses the account pages' column of cards, whose measures are recorded under [MCP / CLI settings](README.md#mcp--cli-settings) (card 688 px at 1440 × 900 and 358 px at 390 × 844, row padding 16 × 24 px, 1 px border, radius 8 px, heading 28/36 px), and the interface pack's tokens for everything else. A reviewer with a browser compares it with Google's page and records what differs here.
 
 | Part | My agents | From |
 | --- | --- | --- |
-| Head | The title 28/36 px centered and a lead 16/24 px, as the account pages | Connect an AI assistant |
+| Head | The title 28/36 px centered and a lead 16/24 px, as the account pages | MCP / CLI settings |
 | Tabs | Permissions and Activity, 48 px high, 14/20 px medium, a 3 px underline in the primary color for the selected one; at 600 px and below they share the width | Admin › AI models' tabs |
 | An agent | A card: the icon, the name 22/28 px, "Your Workspace Agent" or "Connected app" with its organization, and a state chip (Active, Paused, Suspended) 12/16 px with radius 8 px | The account pages' card |
 | A permission | A row 16 × 24 px: what it allows in 14/20 px medium, then toward whom, who granted it, when it ends and when it was last used in the variant color; "Narrow" and "Take back" as text buttons, which stack under the text on a phone | AGP-041 |

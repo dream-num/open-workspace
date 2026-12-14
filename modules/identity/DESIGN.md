@@ -400,7 +400,7 @@ Identity looks `INSIDE_AGENT_FEED` up when a person opens the page (the token is
 
 ### Interface
 
-The page follows the account pages beside it (Connect an AI assistant, Signing in and security): a title, a lead and a column of cards, with two tabs. Its measures are those pages', recorded in [docs/ui/sign-in.md](../../docs/ui/sign-in.md), "My agents"; nothing was measured anew, and it was not compared with Google's page in the batch that built it.
+The page follows the account pages beside it (MCP / CLI settings, Signing in and security): a title, a lead and a column of cards, with two tabs. Its measures are those pages', recorded in [docs/ui/sign-in.md](../../docs/ui/sign-in.md), "My agents"; nothing was measured anew, and it was not compared with Google's page in the batch that built it.
 
 ## Agent delegations (AX1)
 

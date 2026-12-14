@@ -194,7 +194,7 @@ Requirements AGP-003, AGP-040 to AGP-044. The contract is `platform/core/src/age
 - [x] `identity.agent.list`: the person's own agent and every app, per organization, with items, who granted each, its end and last use, and the rules in effect with their locks.
 - [x] `identity.agent.pause` and `.resume`, kept on the agent's account (migration 254), with their events; Copilot holds a paused agent to it.
 - [x] `identity.activity.list` by task from the audit record and the tasks, with Copilot's notes through `INSIDE_AGENT_FEED`; `identity.activity.undo` by the undo a capability declares; `identity.serviceaccount.activity.list` for administrators.
-- [x] The page in the account menu, with Permissions and Activity, in English and Chinese, at a phone's width; the service account's activity in App access control; the account menu's "Apps with access" and the list on Connect an AI assistant removed.
+- [x] The page in the account menu, with Permissions and Activity, in English and Chinese, at a phone's width; the service account's activity in App access control; the account menu's "Apps with access" and the list on MCP / CLI settings removed.
 - [x] Served for the one person of a workspace without accounts (`localAgents`).
 - [ ] The browser cases run on the production build (`tests/my-agents.spec.ts`, written in a batch that ran no browser).
 - [ ] A waiting step shows its request's present state, once AP3 keeps requests; today it shows the request the refusal named.
@@ -256,4 +256,4 @@ The [HTTP and MCP scenarios](../../apps/api/src/requests.test.ts) check personal
 
 ## X7 agent access
 
-The account menu opens Connect an AI assistant with MCP and command-line setup, copyable client configurations and the person’s revocable app grants. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
+The account menu opens MCP / CLI settings with MCP and command-line setup, copyable client configurations and the person’s revocable app grants. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).

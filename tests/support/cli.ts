@@ -38,8 +38,8 @@ export function cli(home: string, ...args: string[]) {
  * Signs the command line in with a code Grace confirms on the page. `trust` ticks "Trust this terminal" and chooses its
  * duration by the words the page shows ("1 day"); left out, the box stays as it starts, empty.
  */
-export async function signInCli(home: string, page: Page, trust?: string) {
-  const login = cli(home, "login");
+export async function signInCli(home: string, page: Page, trust?: string, args: string[] = ["login"]) {
+  const login = cli(home, ...args);
   await expect.poll(() => /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())?.[1], { timeout: 20_000 }).toBeTruthy();
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())![1];
   expect(login.output()).toContain(`${PAGE}/#/device`);

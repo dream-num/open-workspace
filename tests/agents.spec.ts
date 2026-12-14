@@ -1,12 +1,16 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { api, closeAccounts, PAGE, prepareAccounts, remove, visit, organizationName } from "./support/accounts";
+import { cli, installCli, signInCli } from "./support/cli";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
- * "Connect an AI assistant" (X7, AGF-016, AGT-12): the page in the account menu gives the address an assistant
+ * "MCP / CLI settings" (X7, AGF-016, AGT-12): the page in the account menu gives the address an assistant
  * without a shell is given, the scopes it asks for, the command line, and the way to My agents. The address
  * lists the core tools; the assistant signs in once and makes a document.
  */
@@ -28,8 +32,8 @@ async function listTools(page: (cursor?: string) => Promise<{ tools: Tool[]; nex
 
 async function openConnect(page: Page) {
   await page.getByRole("button", { name: /^Account:/ }).click();
-  await page.getByRole("link", { name: "Connect an AI assistant", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Connect an AI assistant", level: 1 })).toBeVisible();
+  await page.getByRole("link", { name: "MCP / CLI settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "MCP / CLI settings", level: 1 })).toBeVisible();
 }
 
 test.describe("a workspace of one's own", () => {
@@ -72,10 +76,10 @@ test.describe("a workspace of one's own", () => {
     await page.getByLabel("Every tool").check();
     await expect(address).toHaveText(/\/workspace-api\/mcp\?toolsets=all$/);
     await page.getByLabel("The core tools: files, documents and sheets (recommended)").check();
-    // The published command line is not there yet: shown, greyed, with the reason, and the way that works today.
-    await expect(page.locator(".ca-disabled")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByText("pnpm install --frozen-lockfile", { exact: false })).toBeVisible();
     await expect(page.getByText("The command line is not on the public registry yet.", { exact: false })).toBeVisible();
-    await expect(page.getByLabel("Sign in from a copy of the repository", { exact: true })).toContainText("pnpm cli login --server http://127.0.0.1:");
+    await expect(page.getByLabel("Sign in from a copy of the repository", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Skills", { exact: true })).toHaveText(`WORKSPACE_SERVER=${new URL(page.url()).origin} pnpm cli skills get core`);
     await expect(page.getByText("This workspace has no accounts, so no app holds a token for it.")).toBeVisible();
 
     // The address as copied, reached on the server itself: the core tools, and a document made.
@@ -120,6 +124,28 @@ test.describe("a workspace with accounts", () => {
   test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
   test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
+  test("the suggested CLI login reads the server's skill and cannot create a folder (AGF-016)", async () => {
+    const [, grace] = accounts;
+    await visit(grace, "#/files");
+    await openConnect(grace);
+    const command = await grace.getByLabel("Sign in from a copy of the repository", { exact: true }).innerText();
+    expect(command).toBe(`pnpm cli login --server ${PAGE} --scope read`);
+    const home = mkdtempSync(join(tmpdir(), "workspace-read-only-"));
+    try {
+      installCli(home);
+      await signInCli(home, grace, undefined, command.split(" ").slice(2));
+      const skill = cli(home, "skills", "get", "core");
+      expect(await skill.ended, skill.errors()).toBe(0);
+      expect(skill.output()).toContain("ows drive file list");
+      const write = cli(home, "call", "drive.folder.create", JSON.stringify({ name: "Read-only terminal" }));
+      expect(await write.ended).toBe(4);
+      expect(write.errors()).toContain("forbidden");
+      expect(await cli(home, "logout").ended).toBe(0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("Grace copies the address into a chat app, signs in once, and it lists the core tools and makes her a document (AGT-12)", async () => {
     test.setTimeout(120_000);
     const [, grace] = accounts;
@@ -127,6 +153,7 @@ test.describe("a workspace with accounts", () => {
     await openConnect(grace);
     const address = await grace.getByLabel("Address", { exact: true }).textContent();
     expect(address).toBe(`${PAGE}/workspace-api/mcp`);
+    await expect(grace.getByLabel("Skills", { exact: true })).toHaveText("pnpm cli skills get core");
     await expect(grace.getByRole("list", { name: "What it asks for" })).toContainText("read");
 
     // The chat app has no shell: it registers, and sends Grace to sign in once and allow it.

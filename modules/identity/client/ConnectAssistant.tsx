@@ -57,6 +57,7 @@ export default function ConnectAssistant({ app }: AppPageProps) {
               {t(choice === "core" ? "identity.connect.toolsCore" : "identity.connect.toolsAll")}
             </label>)}
           </fieldset>
+          <p className="ca-note">{t("identity.connect.toolAccess")}</p>
           <details className="ca-clients"><summary>{t("identity.connect.clientExamples")}</summary>
             <h3>{t("identity.connect.vscode")}</h3>
             <Copyable label={t("identity.connect.vscode")} value={JSON.stringify({ servers: { workspace: { type: "http", url: address } } }, null, 2)}/>
@@ -77,16 +78,16 @@ export default function ConnectAssistant({ app }: AppPageProps) {
         <header><Keyboard size={24}/><div><h2 id="ca-cli">{t("identity.connect.cliTitle")}</h2><p>{t("identity.connect.cliLead")}</p></div></header>
         <div className="ca-row">
           <h3>{t("identity.connect.install")}</h3>
-          <div className="ca-copy ca-disabled" aria-disabled="true">
-            <code>npm install -g @open-workspace/cli</code>
-          </div>
           <p className="ca-note">{t("identity.connect.installLater")}</p>
-          <Copyable label={t("identity.connect.fromCopy")} value={`pnpm cli login --server ${origin} --authorization-details '<grant-items-json>'`}/>
+          {withAccounts ? <>
+            <Copyable label={t("identity.connect.fromCopy")} value={`pnpm cli login --server ${origin} --scope read`}/>
+            <p>{t("identity.connect.deviceCode")}</p>
+          </> : <p>{t("identity.connect.localCli")}</p>}
         </div>
         <div className="ca-row">
           <h3>{t("identity.connect.skills")}</h3>
           <p>{t("identity.connect.skillsLead")}</p>
-          <Copyable label={t("identity.connect.skills")} value="pnpm cli skills get core"/>
+          <Copyable label={t("identity.connect.skills")} value={withAccounts ? "pnpm cli skills get core" : `WORKSPACE_SERVER=${origin} pnpm cli skills get core`}/>
         </div>
       </section>
 

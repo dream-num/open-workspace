@@ -337,7 +337,7 @@ The command line ([apps/cli](../../apps/cli/README.md)) is a program like any ot
 
 ```sh
 WORKSPACE_SERVER=https://workspace.example.com pnpm cli login  # shows a code to confirm at <address>/#/device
-pnpm cli drive file list --table                                    # every capability is a command of its own
+pnpm cli drive file list --table                                    # each capability offered to the CLI has its own command
 pnpm cli drive folder create Plans --key plans-1                    # values fill required fields; --key is the Idempotency-Key
 pnpm cli drive file update <id> --name "Budget 2027" --starred      # flags are read by the capability's input schema
 pnpm cli drive folder create --help                                 # what it does and what it takes
@@ -398,7 +398,11 @@ Follow a request with `workspace.request.get`. One nobody decides within its lif
 
 ## Connect a client
 
-Open **Account → Connect an AI assistant**. Copy the MCP address, VS Code configuration, or Claude Code command. Sign in to the workspace when the client requests authorization. The default address lists the core tools. Select every tool on the page, append `?toolsets=drive,office`, or use a single path such as `/workspace-api/mcp/flows` for a different list. A toolset changes discovery. The workspace checks scopes, policy and resource access on each call.
+Open your profile menu and choose **AI & agents → MCP / CLI settings** (`#/connect`). Copy the MCP address, VS Code configuration, or Claude Code command. Sign in to the workspace when the client requests authorization. The default address lists the core tools. Select every tool on the page, append `?toolsets=drive,office`, or use a single path such as `/workspace-api/mcp/flows` for a different list. A toolset changes discovery. The workspace checks scopes, policy and resource access on each call.
+
+For the CLI, run the command shown on that page in a checkout with dependencies installed. With accounts, it requests read access. Confirm the device code and organization in your browser. To edit, sign in again with `--scope "read write"`. In a local workspace without accounts, use the displayed server address in a signed-out terminal. No device code is needed.
+
+Review and revoke access under **My agents** (`#/agents`). To use a third-party MCP server from inside the workspace, open **Connections** (`#/connections`). Administrators can enable **Administration over MCP** under **Admin → Account → Server** (`#/admin/workspace`). An app still needs the administration scope and the person needs the corresponding privileges.
 
 The server includes instructions and versioned Markdown skills. Read `workspace_skills_get` with `{"name":"core"}`, or run `pnpm cli skills get core` from the repository after signing in. The same skill is available through MCP resources and its skills extension.
 

@@ -16,7 +16,7 @@ const accountPassword = accountRoutes.setPassword;
  * API with the person's token, under the same checks as the page and every other program (ARC-04, ADM-06). There are
  * no personal access tokens to paste (decision 0023): `login` asks the person to confirm a code in their browser.
  *
- * Every capability served over HTTP is a command of its own, made from the catalog the server answers with
+ * Every HTTP capability offered to the CLI is a command of its own, made from the catalog the server answers with
  * (AGF-006): `drive folder create --name Plans` is `drive.folder.create` with `{ "name": "Plans" }`, its flags read
  * by the capability's input schema. A new module's capabilities are commands as soon as the server has them.
  *
@@ -636,7 +636,7 @@ async function perform(terminal: Terminal, session: Session, id: string, input: 
 async function catalogOf(terminal: Terminal, session: Session) {
   const answer = await call(terminal, session, routes.capabilities);
   if (!answer.ok) throw refused("The catalog", answer.status, answer.body);
-  return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http"));
+  return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http") && entry.channels.includes("cli"));
 }
 
 const print = (terminal: Terminal, value: unknown) => terminal.out(JSON.stringify(value, null, 2));

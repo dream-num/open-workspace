@@ -84,7 +84,7 @@ const config = readConfig({
   WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: postgres ? "postgres" : "sqlite",
   WORKSPACE_DATABASE_URL: await postgres?.database(), WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist",
   WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: `files,drive,organization,authorization,admin,chat,notifications,spaceagentfixture,spaceagentseed${summariesMode || meetings ? ",exchange,office,features" : ""}${todosMode ? ",todos,calendar" : ""}${meetings ? ",localization,calendar,rtc,meet" : ""}${asyncMode ? ",localization,calendar" : ""}`,
+  WORKSPACE_MODULES: `files,drive,organization,authorization,admin,chat,localization,notifications,spaceagentfixture,spaceagentseed${summariesMode || meetings ? ",exchange,office,features" : ""}${todosMode ? ",todos,calendar" : ""}${meetings ? ",calendar,rtc,meet" : ""}${asyncMode ? ",calendar" : ""}`,
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });
 const server = await compose(config, [...installed, fixture.module, seed]);

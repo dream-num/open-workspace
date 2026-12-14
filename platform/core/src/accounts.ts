@@ -266,8 +266,21 @@ export interface IssuedActivationCode {
   expiresAt: number;
 }
 
+export interface ActivationEmailDelivery {
+  /** Whether automatic email delivery was requested on this batch. */
+  requested: boolean;
+  /** Whether the organization had a ready outbound mail sender when the batch ran. */
+  mailConfigured: boolean;
+  /** Number of activation emails accepted by the outbound mail service. */
+  sent: number;
+  /** Number of activation emails that failed to queue or send. */
+  failed: number;
+}
+
 export interface IssueActivationBatchOutput {
   issued: IssuedActivationCode[];
+  /** Outcome summary when automatic activation email delivery was requested. */
+  emailDelivery?: ActivationEmailDelivery;
 }
 
 /** Non-secret activation metadata listed for administrators. Never carries codes, links or hashes. */
@@ -409,6 +422,18 @@ export const issueActivationBatchOutputSchema: JsonSchema = {
           createdAt: { type: "number" },
           expiresAt: { type: "number" },
         },
+      },
+    },
+    emailDelivery: {
+      type: "object",
+      description: "Delivery summary when sendEmail was requested on the batch.",
+      required: ["requested", "mailConfigured", "sent", "failed"],
+      additionalProperties: false,
+      properties: {
+        requested: { type: "boolean", description: "Whether automatic email delivery was requested." },
+        mailConfigured: { type: "boolean", description: "Whether outbound mail was ready for the organization." },
+        sent: { type: "integer", minimum: 0, description: "Number of activation emails accepted for delivery." },
+        failed: { type: "integer", minimum: 0, description: "Number of activation emails that failed to send." },
       },
     },
   },

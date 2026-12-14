@@ -207,7 +207,9 @@ test("CL-13: a PostgreSQL installation keeps a populated Office sheet when movin
   const pg = await startTestPostgres();
   try {
     const modules = MODULES + ",files,drive,exchange,office";
+    const destination = sharedBucket();
     const settings = {
+      WORKSPACE_S3_ENDPOINT: destination.searchParams.get("endpoint")!,
       WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(),
       WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     };
@@ -222,11 +224,13 @@ test("CL-13: a PostgreSQL installation keeps a populated Office sheet when movin
     const id = made.body.id;
     const write = await app.capability("office.sheet.write", { id, rows: [["Retained", 42]] }, hedy);
     assert.equal(write.status, 200);
-    const input = { objects: sharedBucket().href, bus: process.env.WORKSPACE_TEST_REDIS_URL ?? valkey!.url, address: `127.0.0.1:${await freePort()}`, name: "pg-first" };
+    destination.searchParams.delete("endpoint");
+    const input = { objects: destination.href, bus: process.env.WORKSPACE_TEST_REDIS_URL ?? valkey!.url, address: `127.0.0.1:${await freePort()}`, name: "pg-first" };
     const scheduled = await app.capability("workspace.cluster.enable", input, olga);
     assert.equal(scheduled.status, 200);
     await app.server.close();
     assert.equal(await enablePending(app.config, { version, features, log: () => {} }), true);
+    assert.throws(() => readConfig({ ...settings, WORKSPACE_DATA: data, WORKSPACE_S3_ENDPOINT: "https://elsewhere.example" }), /S3 location/);
     const member = await accountsServer(t, { ...settings, WORKSPACE_DATA: data, WORKSPACE_MODULES: modules });
     assert.equal(member.config.databaseUrl === settings.WORKSPACE_DATABASE_URL, true);
     assert.deepEqual([member.config.storage.kind, member.config.bus.kind], ["s3", "redis"]);

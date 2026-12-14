@@ -15,7 +15,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { createClusterService } from "@open-workspace/server-core/cluster";
 import { writeNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
-import { busOf, readConfig, type Config } from "@open-workspace/server-core/config";
+import { busOf, readConfig, storeLocations, type Config } from "@open-workspace/server-core/config";
 import { sealer, secretKey, type Sealer } from "@open-workspace/server-core/config/secrets";
 import { createEvents, type Events } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
@@ -275,7 +275,7 @@ export async function enableCluster(config: Config, target: EnableTarget, option
       await events.publish(context, "workspace.cluster.enabled", { id: first.cluster.id, node: first.node.id, name }, { subject: first.cluster.id });
       writeNodeFile(config.data, {
         cluster: first.cluster.id, node: first.node.id, name, roles: first.node.roles, address, certificate: first.node.certificate, privateKey: keys.privateKey,
-        authority: first.authority, control: [], url, environment, joinedAt: new Date().toISOString(),
+        authority: first.authority, control: [], url, environment, locations: storeLocations(settings), joinedAt: new Date().toISOString(),
       });
     });
     return {

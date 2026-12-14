@@ -20,7 +20,7 @@ import { balancerConfig, balancers, type Balancer } from "@open-workspace/server
 import { makeJoinRequest, openJoinAnswer, JoinAnswerRefused } from "@open-workspace/server-core/cluster/join";
 import { nodeFilePath, readNodeFile, writeNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
-import { readConfig, type Config } from "@open-workspace/server-core/config";
+import { readConfig, storeLocations, type Config } from "@open-workspace/server-core/config";
 import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
@@ -426,7 +426,7 @@ async function runClusterInner(args: string[], env: NodeJS.ProcessEnv = process.
       const name = values.name ?? hostname();
       const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address: address(values.address), publicKey: keys.publicKey }, operator().actor, first => writeNodeFile(settings.data, {
         cluster: first.cluster.id, node: first.node.id, name, roles: first.node.roles, address: first.node.address, certificate: first.node.certificate,
-        privateKey: keys.privateKey, authority: first.authority, control: [], url, environment: {}, joinedAt: new Date().toISOString(),
+        privateKey: keys.privateKey, authority: first.authority, control: [], url, environment: {}, locations: storeLocations(settings), joinedAt: new Date().toISOString(),
       }));
       terminal.out(`Cluster ${first.cluster.id}, version ${first.cluster.version}; this machine is ${name} (${first.node.id}).`);
       terminal.out(`Its authority's fingerprint is ${first.cluster.fingerprint}. Make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with ows token create.`);

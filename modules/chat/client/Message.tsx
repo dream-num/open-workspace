@@ -69,6 +69,7 @@ export function AuthorName({ author }: { author: ChatAuthor }) {
   const t = useT();
   // A person's agent says that it is one wherever it writes (WSA-031, AGH-210): the "AI" mark always, and whose it is
   // where its person is still known to the reader; a past message of one who left keeps the mark.
+  if (author.kind === "app" && author.spaceAgent) return <>{author.name}<span className="ch-app-label" data-testid="chat-ai-badge">{t("chat.spaceAgent.dedicated")}</span></>;
   if (author.kind === "app" && author.personalAgent) {
     return <>{author.name}<span className="ch-app-label ch-agent-mark" data-testid="chat-ai-badge" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
       {author.of && <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span>}</>;
@@ -92,7 +93,7 @@ function senderCardOf(sender: ChatAuthor): DirectoryCard | undefined {
       ...(sender.state ? { memberState: sender.state } : {}),
     };
   }
-  if (sender.personalAgent || sender.organizationAgent) {
+  if (sender.personalAgent || sender.organizationAgent || sender.spaceAgent) {
     return {
       kind: "agent",
       id: sender.id,
@@ -462,7 +463,8 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
     case "agent": {
       // The agent by its name, then whose it is where its person is known to this reader (AGH-203, AGH-005).
       const person = notice.agent.of && known(notice.agent.of);
-      const agent = notice.agent.kind === "organization" ? t("chat.notice.agentName", { agent: notice.agent.name, whose: t("chat.spaceAgent.organization") })
+      const agent = notice.agent.kind === "space" ? t("chat.notice.agentName", { agent: notice.agent.name, whose: t("chat.spaceAgent.dedicated") })
+        : notice.agent.kind === "organization" ? t("chat.notice.agentName", { agent: notice.agent.name, whose: t("chat.spaceAgent.organization") })
         : person ? t("chat.notice.agentName", { agent: notice.agent.name, whose: t("chat.spaceAgent.of", { person }) }) : notice.agent.name;
       const by = notice.by ? names([notice.by]) : "";
       if (notice.change === "appointed") return t("chat.notice.agentAppointed", { by, agent });
@@ -626,7 +628,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   // A voice message's words are behind "View transcript"; a translation beside words not shown would stand alone.
   const app = message.sender.kind === "app";
   const pendingTodoReminder = !message.todoReminder && conversation.kind === "space" && message.sender.kind === "app"
-    && (message.sender.personalAgent || message.sender.organizationAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX);
+    && (message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX);
   const mine = !app && message.sender.id === me;
   const readable = Boolean(message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);
   const canTranslate = Boolean(actions.translate && readable && !translation);
@@ -915,7 +917,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   );
   const bubble = !removed && (
     <div className={(() => {
-      const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent);
+      const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent);
       if (!app && !message.quote && !message.forwarded && isSingleEmoji(translation && !original ? translation.text : message.text)) return "ch-emoji-only";
       if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
         return agentSender ? "ch-bubble ch-bubble-agent" : "ch-bubble";
@@ -987,7 +989,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
         {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
         {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
-        {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
+        {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.linkPreview && <OutsideLinkPreviewCard preview={message.linkPreview}/>}
         {!hasBubble && !attachments && marker}
         {readersOpen && group && receipts && <Readers conversation={conversation.id} message={message.id} close={() => setReadersOpen(false)}/>}

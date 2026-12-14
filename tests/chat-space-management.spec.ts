@@ -90,6 +90,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Agent for this space" }).click();
       const appoint = page.getByRole("dialog", { name: "Agent for this space" });
+      await appoint.getByRole("radio", { name: "Mochi, your agent" }).check();
       await appoint.getByRole("checkbox", { name: /Welcoming new members/ }).check();
       await appoint.getByRole("checkbox", { name: /Keeping the space tidy/ }).check();
       await appoint.getByRole("button", { name: "Add a rule" }).click();

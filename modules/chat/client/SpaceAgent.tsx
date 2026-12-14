@@ -35,13 +35,16 @@ export function AgentMark() {
 /** Whose agent it is, in words: "Ada Lovelace's agent", or the organization's. */
 export function useWhose() {
   const t = useT();
-  return (agent: Pick<ConversationAgent, "kind" | "of">) => agent.kind === "organization" || !agent.of ? t("chat.spaceAgent.organization") : t("chat.spaceAgent.of", { person: agent.of.name });
+  return (agent: Pick<ConversationAgent, "kind" | "of">) => {
+    if (agent.kind === "space") return t("chat.spaceAgent.dedicated");
+    return agent.of ? t("chat.spaceAgent.of", { person: agent.of.name }) : t("chat.spaceAgent.organization");
+  };
 }
 
 /** Resolves the composite avatar owner badge for a space's appointed agent (AGV1). */
 function spaceAgentOwner(agent: Pick<ConversationAgent, "kind" | "of" | "owner">): AgentOwnerBadge {
   if (agent.owner) return agent.owner;
-  if (agent.kind === "organization") return { kind: "organization" };
+  if (agent.kind !== "personal") return { kind: "organization" };
   if (agent.of) {
     return { kind: "person", id: agent.of.id, name: agent.of.name, ...(agent.of.picture ? { picture: agent.of.picture } : {}) };
   }
@@ -128,7 +131,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     if (agent) void chatApi.faqs(conversation.id).then((found) => setFaqs(found.entries), () => setFaqs([]));
     void chatApi.spaceMemories(conversation.id).then((found) => setMemories(found.entries), () => setMemories([]));
     setMode(undefined);
-    setChoice((current) => current ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id));
+    setChoice((current) => current ?? (found.offers?.space?.id ?? (found.offers?.own ? "" : found.offers?.organization[0]?.id)));
   }, (failure) => setError(errorText(failure)));
   useEffect(load, [conversation.id, conversation.agent?.mode, conversation.agent?.id]);
   async function act(work: () => Promise<unknown>, close = false) {
@@ -182,7 +185,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       const current = actChanges[entry.capability] ?? entry.ruling;
       const lockedNever = entry.most === "never";
       return <li key={entry.capability} className="ch-act-rule-row">
-        <span><strong>{actLabel(entry.capability)}</strong>{lockedNever && <small>{t("chat.spaceAgent.actNeverLocked")}</small>}</span>
+        <span><strong>{actLabel(entry.capability)}</strong>{lockedNever && <small>{t(agent?.agent.kind === "space" && entry.capability === "chat.agent.decision" ? "chat.spaceAgent.noPersonalDrive" : "chat.spaceAgent.actNeverLocked")}</small>}</span>
         <select aria-label={actLabel(entry.capability)} value={current} disabled={!manages || busy || lockedNever}
           onChange={(event) => setActChanges({ ...actChanges, [entry.capability]: event.target.value as SpaceAgentActRule["ruling"] })}>
           {entry.most === "free" && <option value="free">{t("chat.spaceAgent.ruling.free")}</option>}
@@ -267,7 +270,9 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       onClick={() => void act(() => chatApi.clearSpaceMemory(conversation.id))}>{t("chat.spaceMemory.clear")}</button>}
   </section>;
   const offers = read?.offers;
-  const appointable = [...(offers?.own ? [{ id: "", label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
+  const appointable = [
+    ...(offers?.space ? [{ id: offers.space.id, label: t("chat.spaceAgent.dedicated") }] : []),
+    ...(offers?.own ? [{ id: "", label: t("chat.spaceAgent.own", { name: offers.own.name }) }] : []),
     ...(offers?.organization ?? []).map((entry) => ({ id: entry.id, label: t("chat.spaceAgent.ofOrganization", { name: entry.name }) }))];
   const appointedBy = agent ? conversation.people.find((person) => person.id === agent.appointedBy)?.name ?? t("chat.someone") : "";
   const shown = agent && conversation.agent;

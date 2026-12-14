@@ -163,6 +163,7 @@ test("AX4: admin inspects shipped skills, publishes organization versions, and h
     await expect(skillSection).toBeVisible();
     await expect(skillSection).toContainText("never widen what the agent may do");
     await skillSection.getByLabel("Extra instructions for this space").fill("Link the on-call handbook when incidents come up.");
+    await dialog.getByRole("radio", { name: "Mochi, your agent" }).check();
     await dialog.getByRole("button", { name: "Appoint" }).click();
     await expect(dialog).toBeHidden({ timeout: 15_000 });
 

@@ -56,6 +56,21 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob", "gus"], allowsGuests: true });
       const href = origin + "/#/chat/c/" + space.id;
 
+      // CA9. The dedicated identity is available without sharing the manager's personal agent.
+      const local = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Operations", people: ["grace"] });
+      await page.goto(origin + "/#/chat/c/" + local.id);
+      await expect(page.locator(".ch-conversation-head h1")).toHaveText("Operations");
+      await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
+      await page.getByRole("button", { name: "Agent for this space" }).click();
+      const dialog = page.getByRole("dialog", { name: "Agent for this space" });
+      await expect(dialog.getByRole("radio", { name: "Dedicated to this space" })).toBeChecked();
+      await info(page, viewport, "dedicated-choice");
+      await dialog.getByRole("button", { name: "Appoint" }).click();
+      await expect(page.getByRole("button", { name: /^Space agent, this space’s agent\. Dedicated to this space\. When mentioned$/ })).toBeVisible();
+      await info(page, viewport, "dedicated-header");
+      await call(page, "chat.agent.stop", { conversation: local.id });
+
       // HAT-71. Ada, a manager of Sales, appoints her own agent from "Agent for this space".
       await page.goto(href);
       await expect(page.locator(".ch-conversation-head h1")).toHaveText("Sales");
@@ -64,7 +79,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("button", { name: "Agent for this space" }).click();
       const appoint = page.getByRole("dialog", { name: "Agent for this space" });
       await expect(appoint.getByText("This space has no agent.")).toBeVisible();
-      await expect(appoint.getByRole("radio", { name: "Mochi, your agent" })).toBeChecked();
+      await expect(appoint.getByRole("radio", { name: "Dedicated to this space" })).toBeChecked();
+      await appoint.getByRole("radio", { name: "Mochi, your agent" }).check();
       // All eight space agent duties are now built and selectable when appointing.
       await expect(appoint.getByRole("checkbox", { name: /Answering questions/ })).toBeEnabled();
       await expect(appoint.getByRole("checkbox", { name: /Polls/ })).toBeEnabled();
@@ -158,7 +174,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await grace.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await grace.getByRole("button", { name: "Agent for this space" }).click();
       const next = grace.getByRole("dialog", { name: "Agent for this space" });
-      await expect(next.getByRole("radio", { name: "Pico, your agent" })).toBeChecked();
+      await next.getByRole("radio", { name: "Pico, your agent" }).check();
       await next.getByRole("button", { name: "Appoint" }).click();
       await expect(grace.getByRole("button", { name: /^Pico, this space’s agent\. Grace Hopper’s agent\. When mentioned$/ })).toBeVisible();
       await info(grace, viewport, "next");

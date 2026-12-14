@@ -41,7 +41,7 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const endpoint = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND id = ?");
   const putEndpoint = sql(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`);
   const binding = sql("SELECT * FROM rtc_room_bindings WHERE workspace_id = ? AND call_id = ?");
-  const renewBinding = sql(`UPDATE rtc_room_bindings SET lease_expires_at = ?, updated_at = ?
+  const renewBinding = sql(`UPDATE rtc_room_bindings SET lease_expires_at = max(lease_expires_at, ?), updated_at = max(updated_at, ?)
     WHERE workspace_id = ? AND call_id = ? AND media_epoch = ? AND operation_id = ? AND state = 'ready'`);
   const reconnectingRooms = sql(reconnectingRoomsSql("?", "?"));
   const putBinding = sql(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`);

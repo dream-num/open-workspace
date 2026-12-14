@@ -50,7 +50,7 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
     },
     async renewBindings(on, bindings, expiresAt, at) {
       if (!bindings.length) return;
-      await on.query(`UPDATE rtc_room_bindings AS b SET lease_expires_at = $1, updated_at = $2
+      await on.query(`UPDATE rtc_room_bindings AS b SET lease_expires_at = GREATEST(b.lease_expires_at, $1), updated_at = GREATEST(b.updated_at, $2)
         FROM unnest($3::text[], $4::text[], $5::int[], $6::text[]) AS r(workspace_id, call_id, media_epoch, operation_id)
         WHERE b.workspace_id = r.workspace_id AND b.call_id = r.call_id
           AND b.media_epoch = r.media_epoch AND b.operation_id = r.operation_id AND b.state = 'ready'`,

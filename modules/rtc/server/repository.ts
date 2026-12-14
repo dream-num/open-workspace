@@ -258,6 +258,10 @@ export interface RtcRepository extends RtcHearingRepository {
 
   binding(workspace: string, call: string): Promise<RoomBindingRecord | undefined>;
   putBinding(binding: RoomBindingRecord): Promise<void>;
+  /** Only the acknowledged rooms still on this placement. Never overwrite a newer binding or its revision. */
+  renewBindings(bindings: readonly RoomBindingRecord[], expiresAt: number, at: number): Promise<void>;
+  /** Candidates only. The call transaction rechecks each endpoint and its grace period. */
+  reconnectingRooms(through: number, limit: number): Promise<{ workspace: string; call: string }[]>;
   /** Bindings in these states, the longest untouched first, of every organization: what the sweep reconciles. */
   bindings(states: RoomBindingRecord["state"][], limit: number): Promise<RoomBindingRecord[]>;
   mediaObject(workspace: string, id: string): Promise<MediaObjectRecord | undefined>;

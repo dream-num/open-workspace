@@ -392,12 +392,18 @@ test("two OWS APIs and two native SFUs with local media measurements", { timeout
     await capability(0, "meet.present.start", deck);
     async function navigate(page) {
       const id = "slide.operation.set-active-slide", subUnitId = host?.slide(page) ?? "slide-" + page;
+      const started = performance.now();
       await capability(0, "meet.present.view", { ...deck, operation: { id, params: { unitId: deck.file, subUnitId } } });
-      await Promise.all([host?.present((page - 1) % 2 + 1), batches(ids, async person => {
+      const sent = performance.now();
+      const elapsed = () => Math.round(performance.now() - sent);
+      const [speech, readers] = await Promise.allSettled([host?.present((page - 1) % 2 + 1).then(elapsed), batches(ids, async person => {
         const { presentation } = await capability(person, "meet.present.get", { call: main.call });
         assert.equal(presentation.file.id, deck.file);
         assert.equal(presentation.view.operations[id].params.subUnitId, subUnitId);
-      })]);
+      }).then(elapsed)]);
+      if (readers.status === "rejected") throw readers.reason;
+      if (speech.status === "rejected") throw speech.reason;
+      return { viewMs: Math.round(sent - started), readersMs: readers.value, narrationMs: speech.value };
     }
     const { measureResilience } = await import("./meet-resilience.ts");
     const result = await measureResilience({

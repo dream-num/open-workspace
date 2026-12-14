@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assessSeat, observeSeat, seatBudget, summarizeSeat } from "./meet-resilience.ts";
+import { setImmediate as tick } from "node:timers/promises";
+import { assessSeat, drillClocks, observeSeat, seatBudget, summarizeSeat } from "./meet-resilience.ts";
+
+test("a delayed presentation cannot extend an outage or hide a missed slide", async () => {
+  let time = 0, pages = 0;
+  const slide = Promise.withResolvers<void>(), timer = Promise.withResolvers<void>();
+  const fault: Parameters<ReturnType<typeof drillClocks>["restore"]>[0] = { receiver: 3, priorHeight: 720, priorHolds: 0, started: 0 };
+  const clocks = drillClocks({
+    navigate: async () => { pages++; await slide.promise; },
+    change: async (person, on) => { assert.equal(person, 4); assert.equal(on, true); },
+  }, () => time, ms => { assert.equal(ms, 3500); return timer.promise; });
+  clocks.restore(fault);
+  clocks.navigate();
+  time = 3500;
+  timer.resolve();
+  await tick();
+  assert.equal(fault.released, 3500);
+  time = 30_000;
+  clocks.navigate();
+  assert.equal(pages, 1);
+  assert.ok(clocks.failures.has("document"));
+  time = 37_550;
+  slide.resolve();
+  await clocks.finish();
+  assert.deepEqual(clocks.slides, [{ at: 0, ms: 37_550, ok: true }]);
+});
 
 function seat() {
   const row = seatBudget();

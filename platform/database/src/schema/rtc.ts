@@ -365,6 +365,17 @@ export interface BindingRow {
   workspace_id: string; call_id: string; provider: string; media_epoch: number; state: string; operation_id: string; node: string | null; boot: string | null;
   room_handle: string | null; capabilities: string | null; version: number | string; lease_expires_at: number | string; updated_at: number | string;
 }
+/** An agent has no signaling session to reconnect. Keep the final eligibility check inside the call transaction. */
+export const reconnectingRoomsSql = (through: string, limit: string) => `
+  SELECT b.workspace_id AS workspace, b.call_id AS call
+  FROM rtc_room_bindings b
+  WHERE b.state = 'ready' AND EXISTS (
+    SELECT 1 FROM rtc_endpoints e
+    WHERE e.workspace_id = b.workspace_id AND e.call_id = b.call_id
+      AND e.state = 'reconnecting' AND e.client_kind <> 'agent' AND e.seen_at <= ${through}
+  )
+  ORDER BY b.updated_at, b.workspace_id, b.call_id LIMIT ${limit}`;
+
 export const bindingColumns = "workspace_id, call_id, provider, media_epoch, state, operation_id, node, boot, room_handle, capabilities, version, lease_expires_at, updated_at";
 export const bindingUpdate = "provider = excluded.provider, media_epoch = excluded.media_epoch, state = excluded.state, operation_id = excluded.operation_id, node = excluded.node, boot = excluded.boot, room_handle = excluded.room_handle, capabilities = excluded.capabilities, version = excluded.version, lease_expires_at = excluded.lease_expires_at, updated_at = excluded.updated_at";
 export const bindingValues = (entry: RoomBindingRecord) => [

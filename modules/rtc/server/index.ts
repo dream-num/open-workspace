@@ -245,7 +245,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         if (stopped) return;
         renewing = (async () => {
           await running.renew().catch(err => app.log.warn(err, "Renewing calls' media leases failed"));
-          for (const binding of await repository.bindings(["ready"], 1000)) {
+          for (const binding of await repository.reconnectingRooms(clock() - grace, 1000)) {
             await calls.expireReconnecting(binding.workspace, binding.call, grace).catch(err => app.log.error(err, "Ending a device that did not come back failed"));
           }
         })().catch(err => app.log.error(err, "Renewing calls' media leases failed")).finally(() => { renewing = undefined; });

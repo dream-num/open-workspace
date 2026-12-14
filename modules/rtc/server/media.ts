@@ -1101,13 +1101,8 @@ export function createCallMedia({ repository, configuration, cluster, permission
       }));
       const answer = { renewed: answers.reduce((count, result) => count + result.renewed, 0), missing: answers.flatMap(result => result.missing) };
       const at = now(), missing = new Set(answer.missing.map((room) => keyOf(room.callId, room.epoch)));
-      await repository.atomically(async (store) => {
-        for (const [key, binding] of bound) {
-          if (missing.has(key)) continue;
-          const fresh = await store.binding(binding.workspace, binding.call);
-          if (fresh?.state === "ready" && fresh.mediaEpoch === binding.mediaEpoch) await store.putBinding({ ...fresh, leaseExpiresAt: at + seconds * 1000, updatedAt: at });
-        }
-      });
+      const confirmed = [...bound].filter(([key]) => !missing.has(key)).map(([, binding]) => binding);
+      if (confirmed.length) await repository.atomically(store => store.renewBindings(confirmed, at + seconds * 1000, at));
       for (const key of missing) {
         const binding = bound.get(key);
         if (binding) await place(binding.workspace, binding.call, { lostEpoch: binding.mediaEpoch, reason: "room_lost" }).catch((error) => log(error, "Placing a call's media again failed"));

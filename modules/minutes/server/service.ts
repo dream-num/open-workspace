@@ -234,6 +234,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     let items: SummaryItem[] = [];
     let actionHistory: MeetingSummaryRecord["actionHistory"];
     let carried = 0;
+    let checkpoint: MeetingSummaryRecord["livePrefix"];
     if (transcript.segments.length) {
       const previous = await store.previousSource(context.workspace, row.owner, resource.id, sourceRevision);
       const continuation = continuedSection(transcript, previous);
@@ -265,6 +266,10 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
         return true;
       }) };
       items = cite(draft, { ...transcript, segments: input }, day, locale);
+      // A valid empty answer may need the next section for context. Keep its
+      // passages eligible without resending earlier, already grounded notes.
+      if (items.length) checkpoint = livePrefix(transcript);
+      else if (continuation) checkpoint = previous?.livePrefix;
       if (continuation) {
         if (!search) for (const point of continuation.points) delete point.suggestedOwner;
         carried = continuation.points.length;
@@ -295,7 +300,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       }
     }
     await authorize();
-    const next = { ...row, livePrefix: livePrefix(transcript), revision: row.revision + 1, structuredResult: items, ...(actionHistory && { actionHistory }), state: "ready" as const };
+    const next = { ...row, livePrefix: checkpoint, revision: row.revision + 1, structuredResult: items, ...(actionHistory && { actionHistory }), state: "ready" as const };
     await store.atomically(async repository => {
       signal.throwIfAborted();
       if (!await repository.put(next, row.revision)) throw changed();

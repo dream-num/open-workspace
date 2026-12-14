@@ -11,7 +11,7 @@ MEET_SECRETARY_FAILOVER=1 MEET_SECRETARY_SECONDS=120 node --test tests/perf/meet
 MEET_SECRETARY_SECONDS=7200 node --test tests/perf/meet-secretary.mts
 ```
 
-The first two commands after registration each take 30 minutes plus setup and teardown. The 60-second smoke test runs two short sections. The fault run injects a server error, a request exceeding its one-second timeout, a healthy primary and a ten-minute rate limit. It checks primary usage outcomes, successful fallback, and refusal of model configuration by a member. The two-hour run expects 3,408 passages, 720 answers, 240 interruptions and 24 drafts. The optional duration accepts multiples of ten seconds from 30 through 7,200. Test account sessions last three hours. For predictable timings run these commands one at a time.
+The first two commands after registration each take 30 minutes plus setup and teardown. The 60-second smoke test runs two short sections. The fault run injects a server error, a request exceeding its one-second timeout, a recovered primary returning an empty draft and a ten-minute rate limit. It checks that the last request includes both sections since the last nonempty draft. It also checks primary usage outcomes, successful fallback, and refusal of model configuration by a member. The two-hour run expects 3,408 passages, 720 answers, 240 interruptions and 24 drafts. The optional duration accepts multiples of ten seconds from 30 through 7,200. Test account sessions last three hours. For predictable timings run these commands one at a time.
 
 ## Workload and checks
 

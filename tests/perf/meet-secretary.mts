@@ -90,8 +90,10 @@ test("HAT-29/30/32/36: a 25-person release review keeps private notes through ov
       const segment = fresh[Math.floor(i * (fresh.length - 1) / 4)];
       return { kind, text: i < 3 ? segment.text : "Review the release checklist", due: null, segments: [segment.segmentId] };
     });
-    const text = JSON.stringify({ items: [...items, items[3]] });
+    // The recovered primary returns a valid but empty draft. The next
+    // fallback must see both ungrounded sections and keep prior citations.
     const recovered = primary && summaryIds.size === 2;
+    const text = JSON.stringify({ items: recovered ? [] : [...items, items[3]] });
     if (primary) {
       delayed = summaryIds.size === 1;
       const fault = [{ status: 503 }, { text }, { text }, { status: 429, retryAfter: 600 }][summaryIds.size];
@@ -118,7 +120,7 @@ test("HAT-29/30/32/36: a 25-person release review keeps private notes through ov
       assert.ok(pinned.sourceRevision < ready.revision);
     }
     summaryIds.add(summary);
-    for (const item of items) cumulative.push([item.kind, item.text, item.segments]);
+    if (!recovered) for (const item of items) cumulative.push([item.kind, item.text, item.segments]);
     assert.deepEqual(minutes.structuredResult.map(p => [p.kind, p.text, p.evidence.map(e => e.segmentId)]), cumulative);
     assert.ok(minutes.structuredResult.every(p => p.evidence.every(e => e.transcriptRevision === ready.revision)));
     const calls = await (await fetch(`http://127.0.0.1:${recovered ? primary!.port : modelStub.port}/stub/requests`)).json() as { messages?: { content: string }[] }[];
@@ -132,7 +134,7 @@ test("HAT-29/30/32/36: a 25-person release review keeps private notes through ov
     const input = calls.findLast(r => r.messages?.some(m => m.content.includes("Summarize only the supplied meeting transcript")));
     const sent = JSON.parse(input!.messages!.at(-1)!.content) as { id: string }[];
     assert.deepEqual(sent.map(s => s.id), ready.segments.slice(covered).map(s => s.segmentId));
-    covered = ready.segments.length;
+    if (!recovered) covered = ready.segments.length;
     assert.equal((await host("minutes.summary.generate", { transcript })).summary, summary);
     console.log("SECRETARY_MINUTES", JSON.stringify({ passages: ready.segments.length, sent: sent.length, points: cumulative.length, summaryMs: summaryMs.at(-1) }));
   }

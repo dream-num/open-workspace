@@ -1,7 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
 import type { Principal, Session, SignInMethod, User } from "@open-workspace/core/api";
 import type { WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
+
+/** Independent live credentials are being checked together. Stores may combine simultaneous primary reads. */
+export const checkingLiveCredentials = new AsyncLocalStorage<true>();
 
 /*
  * Who is asking. Every way into the server asks here: its HTTP routes, the collaboration transport and the

@@ -62,6 +62,12 @@ The installation capabilities and events use the lowercase `identity.platform` n
 
 `PlatformLink` binds one organization's outside speaker to the account that confirmed the link. The personal and administrator list contracts expose the link and its timestamps. The mention event has an optional `account` field for the resolved account. Identity registers these capabilities for HTTP and MCP and publishes the link events when confirmation or revocation commits.
 
+## Live role (RT1)
+
+The optional `focus` client frame of `open-workspace.live.v1` names one event type, one subject and the last position loaded by the timeline, or clears the hint with a null view. This frame neither subscribes to events nor marks anything read. An event frame may carry a private `view` next to its unchanged event envelope. Older servers can reject the separate hint without affecting existing subscriptions. An absent or unusable view always leaves the original authorized read path available.
+
+The cluster role `live` identifies a trusted server process accepting the existing live protocol. Its session and authorization checks require the shared stores. The optional Matrix service retains the role `chat`.
+
 ## Open
 
 - How schemas are written so that types follow. W2 wrote the schemas of capability inputs and outputs by hand, next to TypeScript types written by hand, and the tests check every output against its schema (`WORKSPACE_TESTING`). Deriving types from schemas, by a library such as TypeBox or by generation, is still to be tried

@@ -18,6 +18,9 @@ export const workspaceDisplay: ServiceDisplay = { name: "Server", translations: 
 const deployment = (key: string, env: string, type: ConfigDefinition["type"], label: string, description: string, more: Partial<ConfigDefinition> = {}): ConfigDefinition =>
   ({ key: `workspace.${key}`, env, type, label, description, version: 1, scopes: [], effect: "restart", ...more });
 
+export const chatBatchReadsSetting = deployment("chatBatchReads", "WORKSPACE_CHAT_BATCH_READS", "boolean", "Batch Chat read marks", "Experimentally group independent read marks in a shared PostgreSQL transaction.", { default: false });
+export const chatWritersSetting = deployment("chatWriters", "WORKSPACE_CHAT_WRITERS", "integer", "Chat write processes", "Number of APIs to handle conversation writes by consistent hashing. Leave empty for ordinary rotation.", { minimum: 1 });
+export const liveDirectSetting = deployment("liveDirect", "WORKSPACE_LIVE_DIRECT", "boolean", "Direct live delivery", "Route private events and message pairs to recipient channels. Enable only after all cluster processes have been upgraded.", { default: false });
 export const s3PathStyle = deployment("s3.pathStyle", "WORKSPACE_S3_FORCE_PATH_STYLE", "boolean", "Bucket in the path", "Addresses the bucket in the path rather than the host name. On by default when an address is given.");
 
 export const serviceLanHttpsSetting = deployment("service.lanHttps", "WORKSPACE_SERVICE_LAN_HTTPS", "boolean", "Local network HTTPS", "Start the installed system service with its enrolled private IPv4 HTTPS listener.", { default: false });
@@ -41,6 +44,9 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("s3.accessKeyId", "WORKSPACE_S3_ACCESS_KEY_ID", "string", "Access key id", "The id of the key pair the workspace uses with the store. Without it, the one AWS's tools would find."),
   deployment("s3.secretAccessKey", "WORKSPACE_S3_SECRET_ACCESS_KEY", "secret", "Secret access key", "The secret of that key pair."),
   deployment("bus", "WORKSPACE_BUS", "secret", "Bus", "One machine uses memory by default. For a cluster, use a shared Redis or compatible Valkey address with redis:// or rediss://. Separate cluster nodes with commas. The address may contain a password."),
+  chatBatchReadsSetting,
+  chatWritersSetting,
+  liveDirectSetting,
   deployment("liveRouter", "WORKSPACE_LIVE_ROUTER", "string", "Live subscription index", "Path to a trusted ows_live.wasm file. Leave empty to scan subscriptions in the API process."),
   deployment("secretKey", "WORKSPACE_SECRET_KEY", "secret", "Secret key", "The key secrets are sealed with, 32 bytes in base64. Without it the server keeps one in the data directory."),
   deployment("configFile", "WORKSPACE_CONFIG_FILE", "string", "Deployment file", "A JSON file of settings by key, read before the environment, which overrides it."),
@@ -59,7 +65,7 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("appleApps", "WORKSPACE_APPLE_APPS", "list", "iOS apps", "The iOS apps that open the workspace's links, each as its team id and bundle id: ABCDE12345.com.example.workspace.", { default: [] }),
   deployment("androidApps", "WORKSPACE_ANDROID_APPS", "list", "Android apps", "The Android apps that open the workspace's links, each as its package and the SHA-256 fingerprint of its signing certificate: com.example.workspace@AB:CD:….", { default: [] }),
   deployment("worker", "WORKSPACE_WORKER", "enum", "Worker", "Whether this process delivers events and runs tasks: embedded beside the API, off for the API alone, only for the worker alone. Several processes share the queues.", { options: ["embedded", "off", "only"], default: "embedded" }),
-  deployment("roles", "WORKSPACE_ROLES", "list", "Roles", "What this process runs: api, collab and worker in any mix, or gateway or search alone. Without it, the roles the machine joined its cluster for, or all three. ows start --roles sets it."),
+  deployment("roles", "WORKSPACE_ROLES", "list", "Roles", "What this process runs: api, collab and worker in any mix, or gateway, live or search alone. Without it, the roles the machine joined its cluster for, or all three. ows start --roles sets it."),
   deployment("drainSeconds", "WORKSPACE_DRAIN_SECONDS", "integer", "Drain time", "How long, in seconds, a process asked to stop lets requests and tasks in hand finish before it gives back the tasks left to other workers.", { default: 30, minimum: 0 }),
   serviceLanHttpsSetting,
   deployment("gateway.tlsCertificate", "WORKSPACE_GATEWAY_TLS_CERT", "string", "Gateway certificate", "The PEM file of the certificate the gateway serves TLS with. Without it and its key, plain HTTP behind something that serves TLS."),

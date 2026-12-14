@@ -21,7 +21,7 @@ function browser(context: TestContext) {
     closing = false;
     onopen?: () => void;
     onmessage?: (frame: { data: string }) => void;
-    onclose?: () => void;
+    onclose?: (event?: { code: number }) => void;
     constructor() { sockets.push(this); }
     send(frame: string) { this.sent.push(JSON.parse(frame)); }
     frame(message: unknown) { this.onmessage?.({ data: JSON.stringify(message) }); }
@@ -47,6 +47,29 @@ function browser(context: TestContext) {
 const options = { url: "wss://workspace.example/workspace-api/live", workspace: "one", backoff: { first: 100, longest: 400 } };
 const types = ["files.file.*"];
 
+test("RT1: focus follows reconnect, ignores late cleanup and clears when the view closes", t => {
+  const sockets = browser(t);
+  const channel = connectLive(options);
+  const views: unknown[] = [];
+  channel.listen(types, (_, view) => views.push(view));
+  const old = channel.focus({ type: "files.file.changed", subject: "old", after: 1 });
+  const view = { type: "files.file.changed", subject: "file", after: 2 };
+  const release = channel.focus(view);
+  old();
+  sockets[0].onopen!();
+  assert.deepEqual(sockets[0].sent.at(-1), { type: "focus", view });
+  sockets[0].frame({ type: "event", event: fileChanged("a"), view: "first" });
+  sockets[0].onclose!({ code: 1006 });
+  t.mock.timers.tick(100);
+  sockets[1].onopen!();
+  assert.deepEqual(sockets[1].sent.at(-1), { type: "focus", view });
+  release();
+  assert.deepEqual(sockets[1].sent.at(-1), { type: "focus", view: null });
+  sockets[1].frame({ type: "event", event: fileChanged("b"), view: "late" });
+  assert.deepEqual(views, ["first", undefined]);
+  channel.close();
+});
+
 test("backoff keeps growing when the socket upgrades and then immediately loses the server", (context) => {
   const sockets = browser(context);
   const channel = connectLive(options);
@@ -71,6 +94,21 @@ test("backoff keeps growing when the socket upgrades and then immediately loses 
   assert.equal(sockets.length, 5);
   context.mock.timers.tick(1);
   assert.equal(sockets.length, 6);
+  channel.close();
+});
+
+test("an overloaded server gets the longest reconnect backoff even after a successful delivery", (context) => {
+  const sockets = browser(context);
+  const channel = connectLive(options);
+  channel.listen(types, () => {});
+  const [first] = sockets;
+  first.onopen?.();
+  first.frame({ type: "event", event: fileChanged("received") });
+  first.onclose?.({ code: 1013 });
+  context.mock.timers.tick(199);
+  assert.equal(sockets.length, 1);
+  context.mock.timers.tick(1);
+  assert.equal(sockets.length, 2);
   channel.close();
 });
 
@@ -133,6 +171,33 @@ test("a reset waits for the current workspace and can continue on the same subsc
   assert.deepEqual(readAgain, ["connected", "Refresh"]);
   socket.frame({ type: "event", event: fileChanged("event") });
   assert.deepEqual(delivered, ["event", "event"]);
+  channel.close();
+});
+
+test("a burst of gaps triggers one trailing refresh and a disconnect cannot skip it", context => {
+  const sockets = browser(context);
+  const channel = connectLive(options);
+  const resets: string[] = [];
+  channel.listen(types, () => {}, reason => resets.push(reason));
+  const [first] = sockets;
+  first.onopen?.();
+  const gap = { type: "reset", reason: "Reload" };
+  first.frame(gap);
+  first.frame(gap);
+  context.mock.timers.tick(199);
+  first.frame(gap);
+  assert.deepEqual(resets, ["connected", "Reload"]);
+  context.mock.timers.tick(1);
+  assert.deepEqual(resets, ["connected", "Reload", "Reload"]);
+  first.frame(gap);
+  first.frame({ type: "event", event: fileChanged("past-gap") });
+  first.onclose?.();
+  context.mock.timers.tick(50);
+  const second = sockets[1];
+  second.onopen?.();
+  assert.deepEqual(second.sent, [{ type: "subscribe", types }]);
+  context.mock.timers.tick(400);
+  assert.deepEqual(resets, ["connected", "Reload", "Reload", "connected"]);
   channel.close();
 });
 

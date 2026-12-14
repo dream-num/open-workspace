@@ -37,7 +37,7 @@ export interface NodeRecord {
 }
 
 /**
- * Where one process of a machine answers for a role that people's requests reach, `api` or `collab` (N5): what the
+ * Where one process of a machine answers for a role that people's requests reach, `api`, `live` or `collab` (N5): what the
  * gateway and the printed configurations of other load balancers route to. Each process keeps its own rows with a
  * heartbeat of its own, so that the processes of one machine come and go apart, and marks them `draining` when it is
  * asked to stop, so that nothing new is sent to it.
@@ -46,7 +46,7 @@ export interface EndpointRecord {
   node: string;
   /** The process, `host:pid:random`, as its task leases name it. */
   process: string;
-  role: "api" | "collab";
+  role: "api" | "collab" | "live";
   /** host:port where the way in reaches it. */
   address: string;
   state: "ready" | "draining";

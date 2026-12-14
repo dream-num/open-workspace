@@ -421,7 +421,12 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
     (await repository.active(event.workspace)).filter((record) => record.createdAt <= eventTime(event) && takes(record, event));
   events.subscribe({
     name: SUBSCRIBER, types: ["*"],
-    wants: async (event) => (await takers(event)).length > 0,
+    async select(workspace) {
+      // Outbox events in this dispatch already committed. Refresh the
+      // candidates on the next dispatch and again before enqueuing work.
+      const active = await repository.active(workspace);
+      return event => active.some(record => record.createdAt <= eventTime(event) && takes(record, event));
+    },
     async handle(event) {
       const context: ExecutionContext = { ...system(event.workspace), correlationId: event.correlationid, causationId: event.id, ...(event.traceparent ? { traceparent: event.traceparent } : {}) };
       for (const record of await takers(event)) {

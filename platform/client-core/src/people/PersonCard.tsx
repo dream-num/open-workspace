@@ -233,12 +233,19 @@ function CardOf({ card }: { card: RichPersonCard }) {
 const OPEN_AFTER = 400;
 const CARD_WIDTH = 320;
 
-function placeUnder(trigger: HTMLElement): CSSProperties {
+function placeUnder(trigger: HTMLElement, popup?: HTMLElement | null): CSSProperties {
   const name = trigger.getBoundingClientRect();
   const width = Math.min(CARD_WIDTH, window.innerWidth - 16);
   const start = getComputedStyle(trigger).direction === "rtl" ? name.right - width : name.left;
   let left = Math.min(Math.max(8, start), window.innerWidth - width - 8);
   let top = name.bottom + 4;
+  if (popup) {
+    const height = popup.getBoundingClientRect().height;
+    if (top + height > window.innerHeight - 8) {
+      const above = name.top - height - 4;
+      top = above >= 8 ? above : Math.max(8, window.innerHeight - height - 8);
+    }
+  }
   for (let node = trigger.parentElement; node && node !== document.body; node = node.parentElement) {
     const style = getComputedStyle(node);
     if (style.transform !== "none" || (style.translate && style.translate !== "none") || style.filter !== "none" || style.perspective !== "none") {
@@ -256,7 +263,8 @@ const CLOSE_AFTER = 200;
  * A name that shows its card on click, hover, and focus. `entry` is what the place already knows, drawn as it is until the
  * card is read; without it, the name is drawn from the id when read.
  */
-export function PersonName({ id, entry, fallbackCard, className = "", style, children }: {
+export function PersonName({ id, entry, fallbackCard, className = "", style, children, fitViewport }: {
+  fitViewport?: boolean;
   id: string; entry?: Pick<DirectoryEntry, "name">; fallbackCard?: RichPersonCard; className?: string; style?: CSSProperties; children?: ReactNode;
 }) {
   const t = useT();
@@ -270,15 +278,22 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
   const pointerDown = useRef(false);
   const [place, setPlace] = useState<CSSProperties>();
   const resolvedCard = card ?? fallbackCard;
+  const panel = useRef<HTMLSpanElement>(null);
   const shown = open && Boolean(resolvedCard);
   useLayoutEffect(() => {
     if (!shown || !trigger.current) return;
-    const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current)); };
+    const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current, fitViewport ? panel.current : null)); };
+    const resize = fitViewport && panel.current ? new ResizeObserver(measure) : undefined;
+    if (panel.current) resize?.observe(panel.current);
     measure();
     window.addEventListener("scroll", measure, true);
     window.addEventListener("resize", measure);
-    return () => { window.removeEventListener("scroll", measure, true); window.removeEventListener("resize", measure); };
-  }, [shown]);
+    return () => {
+      resize?.disconnect();
+      window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [shown, fitViewport]);
   useEffect(() => {
     let live = true;
     void readCard(id).then((found) => { if (live) setCard(found ?? null); });
@@ -346,7 +361,7 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
       }}>
       {children ?? name}
     </span>
-    {open && resolvedCard && <span id={popup} role="dialog" aria-label={resolvedCard.name || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place}
+    {open && resolvedCard && <span ref={panel} id={popup} role="dialog" aria-label={resolvedCard.name || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place}
       onClick={(event) => event.stopPropagation()}
       onMouseEnter={() => clearTimeout(timer.current)}
       onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}

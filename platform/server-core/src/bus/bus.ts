@@ -63,11 +63,15 @@ export interface Bus {
   publish(channel: string, message: string): Promise<boolean>;
   /** Calls `handler` with each message on `channel`, from every machine, this one included. Answers the function that stops it. */
   subscribe(channel: string, handler: (message: string) => void): () => void;
+  /** Wait for the broker's subscription acknowledgement before exposing a new receiver. */
+  subscribed?(channel: string): Promise<void>;
   /**
    * Calls `listener` each time the bus is back after being down, with when it went down: what was published
    * meanwhile is lost, so whoever relies on the bus reads from the database what changed since then.
    */
   onResume(listener: (since: number) => void): () => void;
+  /** Count an admission across processes, without extending the window on refusal. */
+  admit(key: string, limit: number, windowMs: number): Promise<boolean>;
   presence: Presence;
   once: OnceValues;
   close(): Promise<void>;
@@ -100,6 +104,8 @@ export function createBusNetwork(options: { now?: () => number } = {}) {
   const handlers = new Map<string, Set<(message: string) => void>>();
   const groups = new Map<string, Map<string, PresenceEntry>>();
   const values = new Map<string, { value: string; expiresAt: number }>();
+  const admissions = new Map<string, number[]>();
+  let pruneAfter = 0;
   const resumeListeners = new Set<(since: number) => void>();
   let down: number | undefined;
 
@@ -123,6 +129,19 @@ export function createBusNetwork(options: { now?: () => number } = {}) {
       shared,
       state,
       ready: usable,
+      async admit(key, limit, windowMs) {
+        usable();
+        const at = now();
+        if (at >= pruneAfter) {
+          for (const [name, entries] of admissions) if (entries.every(expiry => expiry <= at)) admissions.delete(name);
+          pruneAfter = at + windowMs;
+        }
+        const entries = (admissions.get(key) ?? []).filter(expiry => expiry > at);
+        if (entries.length >= limit) return false;
+        entries.push(at + windowMs);
+        admissions.set(key, entries);
+        return true;
+      },
       async publish(channel, message) {
         if (state() === "down") return false;
         // Delivered after the publisher goes on, as over a network.

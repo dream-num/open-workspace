@@ -5,7 +5,7 @@ import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license"
 import { readDeploymentFile } from "./config/loader.ts";
 import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
-import { platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
+import { chatBatchReadsSetting, chatWritersSetting, liveDirectSetting, platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
 import { parseTrustedProxies } from "./transport.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
@@ -103,6 +103,12 @@ export interface Config {
   bus: BusSettings;
   /** Optional path to the trusted Rust subscription index built for WebAssembly. */
   liveRouter?: string;
+  /** Enable recipient channels after the whole installation understands them. */
+  liveDirect?: boolean;
+  /** Preferred API processes for buffered conversation writes. Omit for rotation. */
+  chatWriters?: number;
+  /** Opt in to PostgreSQL read mark batching. */
+  chatBatchReads?: boolean;
   /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
   secretKey: string | undefined;
   /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
@@ -127,7 +133,7 @@ export interface Config {
   workerInterval: number;
   /**
    * The roles this process runs (N5; docs/design/cluster.md, section 3), from WORKSPACE_ROLES, which
-   * `ows start --roles api,collab` sets: `api`, `collab` and `worker` in any mix, or `gateway` or `search` alone. Without
+   * `ows start --roles api,collab` sets: `api`, `collab` and `worker` in any mix, or `gateway`, `live` or `search` alone. Without
    * it, the roles the machine joined for, or all three on a machine of its own, less what WORKSPACE_WORKER leaves out.
    * `worker` follows from it.
    */
@@ -385,7 +391,7 @@ function workerOf(value: string | undefined): Config["worker"] {
 }
 
 /** What one process of the workspace server can run: the roles that share the stores, or the way in. */
-export const processRoles = ["api", "collab", "worker", "gateway", "search"] as const;
+export const processRoles = ["api", "collab", "worker", "gateway", "search", "live"] as const;
 export type ProcessRole = (typeof processRoles)[number];
 const workerRoles: Record<Config["worker"], ProcessRole[]> = { embedded: ["api", "collab", "worker"], off: ["api", "collab"], only: ["worker"] };
 
@@ -413,10 +419,14 @@ function rolesOf(listed: string | undefined, worker: string | undefined, joined:
     const wanted = workerRoles[workerOf(worker)];
     const stores = machine?.filter((role) => (storeRoles as readonly string[]).includes(role));
     // A machine that joined for an optional service only is refused by the server itself, which names the service.
-    roles = stores?.includes("search") ? ["search"] : !stores?.length ? (machine?.includes("gateway") ? ["gateway"] : wanted) : wanted.filter((role) => stores.includes(role));
+    if (stores?.includes("search")) roles = ["search"];
+    else if (stores?.includes("live")) roles = ["live"];
+    else if (stores?.length) roles = wanted.filter((role) => stores.includes(role));
+    else roles = machine?.includes("gateway") ? ["gateway"] : wanted;
     if (!roles.length) throw new Error(`This machine joined its cluster for ${joined!.join(", ")}, and WORKSPACE_WORKER=${worker?.trim()} leaves none of them to run. Name the roles with WORKSPACE_ROLES.`);
   }
   if (roles.includes("search") && (roles.length !== 1 || joined?.length !== 1)) throw new Error("Search needs a dedicated cluster member joined with --roles search.");
+  if (roles.includes("live") && roles.length !== 1) throw new Error("Run the live role in a dedicated process with --roles live.");
   if (roles.includes("gateway") && roles.length > 1) throw new Error("The gateway runs in a process of its own: start it with --roles gateway (WORKSPACE_ROLES=gateway), and the other roles in others.");
   return roles;
 }
@@ -475,6 +485,11 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   const env = withNodeEnvironment(node, given);
   const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
   const deploymentFile = readDeploymentFile(configFile);
+  const routing = (setting: typeof chatWritersSetting, raw: string | undefined) => {
+    const configured = deploymentFile?.[setting.key];
+    const value = configured === undefined ? setting.default : check(setting, configured);
+    return fromText(setting, raw ?? "") ?? value;
+  };
   const metrics = metricsOf(env.WORKSPACE_METRICS, env.WORKSPACE_METRICS_TOKEN);
   const server = serverLicense(env);
   const searchEngine = env.WORKSPACE_SEARCH_ENGINE?.trim() || "tantivy";
@@ -512,6 +527,9 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     storage: storageOf(env, deploymentFile),
     bus: busOf(env.WORKSPACE_BUS),
     liveRouter: env.WORKSPACE_LIVE_ROUTER?.trim() || undefined,
+    liveDirect: routing(liveDirectSetting, env.WORKSPACE_LIVE_DIRECT) === true,
+    chatBatchReads: routing(chatBatchReadsSetting, env.WORKSPACE_CHAT_BATCH_READS) === true,
+    chatWriters: routing(chatWritersSetting, env.WORKSPACE_CHAT_WRITERS) as number | undefined,
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
     configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),

@@ -6,6 +6,18 @@ import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /* Which Univer license the server runs with: the one that comes with the repository, or a deployment's own. */
 
+test("RT1: request owners and direct delivery are explicit deployment options", () => {
+  assert.equal(readConfig({}).chatBatchReads, false);
+  assert.equal(readConfig({ WORKSPACE_CHAT_BATCH_READS: "1" }).chatBatchReads, true);
+  assert.equal(readConfig({}).chatWriters, undefined);
+  assert.equal(readConfig({}).liveDirect, false);
+  const options = readConfig({ WORKSPACE_CHAT_WRITERS: "2", WORKSPACE_LIVE_DIRECT: "1" });
+  assert.equal(options.chatWriters, 2);
+  assert.equal(options.liveDirect, true);
+  assert.throws(() => readConfig({ WORKSPACE_CHAT_WRITERS: "0" }));
+  assert.throws(() => readConfig({ WORKSPACE_LIVE_DIRECT: "maybe" }));
+});
+
 test("the development license that comes with the repository is there", () => {
   // The form of a Univer license, so that a failed sync cannot leave something else in the files.
   const form = /^\d+-\d+-[A-Za-z0-9+/=]+-[A-Za-z0-9+/=]+-\d+$/;
@@ -141,6 +153,11 @@ test("a machine that joined runs the roles it joined for, and only those", async
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "worker" }).roles, ["worker"]);
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_WORKER: "off" }).roles, ["api"]);
     assert.throws(() => readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "collab" }), /joined its cluster for api, worker, not collab/);
+    node(["live"]);
+    assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["live"]);
+    assert.equal(readConfig({ WORKSPACE_DATA: data }).worker, "off");
+    assert.throws(() => readConfig({ WORKSPACE_ROLES: "live,api" }), /dedicated process/);
+    assert.throws(() => readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "api" }), /joined/);
     node(["search"]);
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["search"]);
     assert.equal(readConfig({ WORKSPACE_DATA: data }).worker, "off");

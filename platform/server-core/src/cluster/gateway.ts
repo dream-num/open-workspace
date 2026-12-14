@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
+import { LIVE_ROUTE } from "@open-workspace/core/live";
 import type { Endpoint, Routes } from "./service.ts";
 
 /*
  * The `gateway` role (N5; docs/design/cluster.md, sections 9 and 10): the way in of a cluster. It reads where each
- * process of `api` and `collab` answers from the roster every few seconds, and sends every request to one that can
- * answer it: the page, the API, MCP and the live channel round robin among `api` processes; collaboration by
+ * process of `api`, `live` and `collab` answers from the roster every few seconds, and sends every request to one that can
+ * answer it: the page, API and MCP rotate across API processes. Live prefers its own pool. Collaboration uses
  * consistent hashing on the unit id among `collab` processes, so that the requests of one document reach one machine,
  * as the Univer Server SDK recommends, and those that name no unit by who asks. A WebSocket stays where it was upgraded.
  *
@@ -93,12 +94,25 @@ export function hashRing(endpoints: readonly Endpoint[]) {
     },
   };
 }
+/** A stable subset of API endpoints handles keyed writes. The remaining
+ * processes still serve other traffic and can take over a failed write. */
+export function affinityOwners(endpoints: readonly Endpoint[], limit = endpoints.length) {
+  const ordered = hashRing(endpoints).order("api-affinity");
+  const ring = hashRing(ordered.slice(0, limit));
+  const backups = ordered.slice(limit);
+  return { order: (key: string) => [...ring.order(key), ...backups] };
+}
+
 const hash = (text: string) => createHash("md5").update(text).digest().readUInt32BE(0);
 
 /** Headers that belong to one connection and are not sent on (RFC 9110, section 7.6.1). */
 const hopByHop = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
 
 export interface GatewayOptions {
+  /** Optional affinity for a buffered API request. It never selects a host outside the healthy roster. */
+  apiAffinity?(request: IncomingMessage, body: Buffer): string | undefined;
+  /** All gateways elect the same preferred processes, with the rest retained for failover. */
+  affinityLimit?: number;
   /** Where requests go now: the cluster's routes, read from the roster. */
   routes(): Promise<Routes>;
   /** Calls `changed` each time the roster may have changed; answers the function that stops it. */
@@ -118,16 +132,16 @@ export interface GatewayOptions {
 }
 
 export interface GatewayAnswer { role: GatewayRole; status: number; seconds: number; attempts: number }
-export type GatewayRole = "api" | "collab" | "gateway";
+export type GatewayRole = "api" | "collab" | "live" | "gateway";
 
 /** What the gateway holds now, read when its metrics are scraped (N7). */
 export interface GatewayStats {
   /** The processes it sends to by role, and of them those passed over for now after a refusal. */
-  routes: Record<"api" | "collab", { routable: number; passedOver: number }>;
+  routes: Record<"api" | "collab" | "live", { routable: number; passedOver: number }>;
   /** Requests being answered now. */
   inFlight: number;
   /** WebSocket connections joined to a process now, by role. */
-  sockets: Record<"api" | "collab", number>;
+  sockets: Record<"api" | "collab" | "live", number>;
   /** When the roster was last read, in milliseconds since 1970; 0 before it ever was. */
   rosterReadAt: number;
   closing: boolean;
@@ -149,6 +163,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const passOverMs = options.passOverMs ?? PASS_OVER_MS;
   let routes: Routes = { api: [], collab: [] };
   let ring = hashRing([]);
+  let apiRing = affinityOwners([]);
   let turn = 0;
   let closing = false;
   const passedOver = new Map<string, number>();
@@ -156,7 +171,24 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const upgraded = new Set<Duplex>();
   let inFlight = 0;
   let rosterReadAt = 0;
-  const sockets = { api: 0, collab: 0 };
+  const sockets = { api: 0, collab: 0, live: 0 };
+  let liveTurn = 0;
+  // Include handshakes in the load so a reconnect wave is spread before
+  // the first upgrade succeeds. Keys survive a roster refresh.
+  const liveLoad = new Map<string, number>();
+  const load = (endpoint: Endpoint) => liveLoad.get(keyOf(endpoint)) ?? 0;
+  function reserve(endpoint: Endpoint) {
+    const key = keyOf(endpoint);
+    liveLoad.set(key, load(endpoint) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const left = load(endpoint) - 1;
+      if (left > 0) liveLoad.set(key, left);
+      else liveLoad.delete(key);
+    };
+  }
 
   // One reading at a time; one asked for while another runs is read once it ends, so that none is missed.
   let reading: Promise<void> | undefined;
@@ -180,7 +212,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       routes = next;
       rosterReadAt = Date.now();
       ring = hashRing(next.collab);
-      const known = new Set([...next.api, ...next.collab].map(keyOf));
+      if (options.apiAffinity) apiRing = affinityOwners(next.api, options.affinityLimit);
+      const known = new Set([...next.api, ...next.collab, ...(next.live ?? [])].map(keyOf));
       for (const key of passedOver.keys()) if (!known.has(key)) passedOver.delete(key);
     } catch (error) {
       // The roster could not be read: the last one known still holds, and the next reload tries again.
@@ -192,17 +225,31 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   timer.unref();
   const unwatch = options.watch?.(() => { if (!closing) void reload(); });
 
-  /** Which processes a request goes to: collaboration's, when there are any, or the API's. */
-  const roleOf = (request: IncomingMessage): "api" | "collab" => collaborationOf(request.url ?? "/") && routes.collab.length ? "collab" : "api";
+  function roleOf(request: IncomingMessage): "api" | "collab" | "live" {
+    const path = request.url ?? "/";
+    if (routes.live?.length && path.split("?", 1)[0] === LIVE_ROUTE) return "live";
+    return collaborationOf(path) && routes.collab.length ? "collab" : "api";
+  }
 
   /** The processes a request tries, in order, those passed over last. */
-  function candidates(request: IncomingMessage): Endpoint[] {
+  function candidates(request: IncomingMessage, body?: Buffer): Endpoint[] {
     const collaboration = collaborationOf(request.url ?? "/");
     let ordered: Endpoint[];
-    if (roleOf(request) === "collab" && collaboration) {
+    const role = roleOf(request);
+    if (role === "live" && routes.live?.length) {
+      // Keep live rotation independent of intervening HTTP traffic. APIs remain
+      // the last resort if the live pool disappears between roster refreshes.
+      liveTurn = (liveTurn + 1) % routes.live.length;
+      const shards = [...routes.live.slice(liveTurn), ...routes.live.slice(0, liveTurn)];
+      shards.sort((a, b) => load(a) - load(b));
+      ordered = [...shards, ...routes.api];
+    } else if (role === "collab" && collaboration) {
       const key = collaboration.unit ?? stickyKey(request.headers, request.socket.remoteAddress);
       ordered = key ? ring.order(key) : rotate(routes.collab);
-    } else ordered = rotate(routes.api);
+    } else {
+      const key = body && routes.api.length > 1 && options.apiAffinity?.(request, body);
+      ordered = key ? apiRing.order(key) : rotate(routes.api);
+    }
     const now = Date.now();
     const healthy = ordered.filter((endpoint) => (passedOver.get(keyOf(endpoint)) ?? 0) <= now);
     return [...healthy, ...ordered.filter((endpoint) => !healthy.includes(endpoint))];
@@ -240,8 +287,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
       return response.end(JSON.stringify(path === gatewayHealth.live ? { live: true } : ready ? { ready: true } : { ready: false, reason: closing ? "The gateway is shutting down." : "No machine of the cluster serves the API now." }));
     }
-    const tried = candidates(request);
-    if (!tried.length) return unavailable(response, "No machine of the cluster can answer this now. Try again in a moment.");
+    if (!routes.api.length && !routes.collab.length && !routes.live?.length) return unavailable(response, "No machine of the cluster can answer this now. Try again in a moment.");
     // A body that is kept can be sent again to another process when the first cannot take it.
     const length = Number(request.headers["content-length"] ?? 0);
     const bodiless = !request.headers["transfer-encoding"] && !length;
@@ -252,6 +298,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for await (const chunk of request) chunks.push(chunk as Buffer);
       body = Buffer.concat(chunks);
     }
+    const tried = candidates(request, body);
+    if (!tried.length) return unavailable(response, "No machine of the cluster can answer this now. Try again in a moment.");
     const headers = forwardedHeaders(request, (name) => !hopByHop.has(name));
     for (const [index, endpoint] of tried.entries()) {
       const last = !replayable || index === tried.length - 1;
@@ -309,12 +357,22 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     };
     if (closing) return refuse();
     const headers = forwardedHeaders(request, (name) => name !== "proxy-connection" && name !== "keep-alive");
+    const pool = routes;
     for (const endpoint of candidates(request)) {
+      if (socket.destroyed) return;
+      const release = pool.live?.includes(endpoint) ? reserve(endpoint) : undefined;
+      if (release) socket.once("close", release);
+      let accepted = false;
       const joined = await new Promise<boolean>((resolve) => {
         const at = endpoint.address.lastIndexOf(":");
         const upstream = httpRequest({ host: endpoint.address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(endpoint.address.slice(at + 1)), method: request.method, path: request.url, headers, agent: false });
         upstream.on("upgrade", (answer, upstreamSocket, upstreamHead) => {
-          const role = roleOf(request);
+          if (socket.destroyed) {
+            upstreamSocket.destroy();
+            return resolve(true);
+          }
+          accepted = true;
+          const role = pool.live?.includes(endpoint) ? "live" : pool.collab.includes(endpoint) && collaborationOf(request.url ?? "/") ? "collab" : "api";
           sockets[role] += 1;
           socket.once("close", () => { sockets[role] -= 1; });
           const lines = [`HTTP/1.1 ${answer.statusCode} ${answer.statusMessage}`];
@@ -341,6 +399,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         options.onForward?.(endpoint, request);
         upstream.end();
       });
+      if (!accepted && release) {
+        socket.off("close", release);
+        release();
+      }
       if (joined) return;
       passOver(endpoint);
     }
@@ -379,7 +441,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         const away = list.filter((endpoint) => (passedOver.get(keyOf(endpoint)) ?? 0) > now).length;
         return { routable: list.length - away, passedOver: away };
       };
-      return { routes: { api: count(routes.api), collab: count(routes.collab) }, inFlight, sockets: { ...sockets }, rosterReadAt, closing };
+      return { routes: { api: count(routes.api), collab: count(routes.collab), live: count(routes.live ?? []) }, inFlight, sockets: { ...sockets }, rosterReadAt, closing };
     },
     listen: (port, host = "127.0.0.1") => new Promise<number>((resolve, reject) => {
       server.once("error", reject).listen(port, host, () => resolve((server.address() as { port: number }).port));

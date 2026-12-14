@@ -100,6 +100,10 @@ function waitsFor(refusal: { code: string; detail?: unknown }): { id: string; ex
 /** Refusals that another attempt cannot change. */
 const final = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
 
+// A refused admission rolled back. Only an explicitly idempotent handoff may
+// keep its durable parent waiting beyond the normal retry limit.
+class CapacityWait extends WorkspaceError {}
+
 export interface EnqueueOptions {
   /** The task's id, for a caller that must name the task before it exists, as a callback made for it does. */
   id?: string;
@@ -108,6 +112,8 @@ export interface EnqueueOptions {
   priority?: TaskPriority;
   /** Asking again with the same key answers the task asked for first. */
   idempotencyKey?: string;
+  /** Revisit this handoff if the target queue is full. Requires an idempotency key. */
+  waitForCapacity?: boolean;
   maxAttempts?: number;
   /** Not before this time. */
   runAfter?: number;
@@ -236,6 +242,9 @@ export const handleOf = (task: TaskView): TaskHandle => ({ task: task.id, state:
 
 export function createTasks(options: TaskOptions): Tasks {
   const { repository } = options;
+  function inQueue<T>(queue: string, change: (store: TaskRepository) => Promise<T>) {
+    return repository.inQueue ? repository.inQueue(queue, change) : repository.atomically(change);
+  }
   const now = options.now ?? Date.now;
   const leaseMs = options.leaseMs ?? 30_000;
   const worker = `${options.leasePrefix ?? ""}${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
@@ -288,10 +297,10 @@ export function createTasks(options: TaskOptions): Tasks {
   }
 
   async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
-    const ended = await repository.atomically(async (store) => {
+    const ended = await inQueue(task.queue, async (store) => {
       const result = { state, ...detail, at: now() };
       let after: TaskRecord | undefined;
-      if (store.finishAndGet) after = await store.finishAndGet(task.id, task.leaseOwner!, result);
+      if (store.finishAndGet) after = await store.finishAndGet(task.id, task.leaseOwner!, result, task.queue);
       else if (await store.finish(task.id, task.leaseOwner!, result)) after = await store.get(task.id);
       if (after) await options.ending?.(after);
       return after;
@@ -405,8 +414,10 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     // A change that was made and could not be recorded is not made a second time: the step ends as failed and says so.
+    const capacityWait = !timedOut && error instanceof CapacityWait;
     const serviceWait = kinds.get(task.kind)?.waitForService && (unavailable || code === "rate_limited") && refusal.retryable === true;
-    if (final.has(code) || (error instanceof Unrecorded && error.changed) || (!serviceWait && task.attempts >= task.maxAttempts)) return end(task, "failed", { error: refusal });
+    const exhausted = !capacityWait && !serviceWait && task.attempts >= task.maxAttempts;
+    if (final.has(code) || (error instanceof Unrecorded && error.changed) || exhausted) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
       const pause = error instanceof RetryLater ? error.afterMs : refusal.retryAfter !== undefined ? refusal.retryAfter * 1000 : backoff(task.attempts);
       await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + pause, error: refusal, waitingFor: message });
@@ -432,7 +443,7 @@ export function createTasks(options: TaskOptions): Tasks {
         free = Math.min(free, queue.perMinute - recent.length);
       }
       if (free <= 0 || queue.organizationShare <= 0) continue;
-      const taken = await repository.atomically(async (store) => {
+      const taken = await inQueue(queue.name, async (store) => {
         const at = now();
         const running = await store.running(queue.name, at);
         const shareCache = new Map<string, number>();
@@ -468,8 +479,8 @@ export function createTasks(options: TaskOptions): Tasks {
             chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
           }
           // Persist each page before looking past saturated organizations for more work.
-          if (leases.length > 1 && store.takeMany) await store.takeMany(leases, at, at + leaseMs);
-          else for (const lease of leases) await store.take(lease.id, lease.owner, at, at + leaseMs);
+          if (leases.length > 1 && store.takeMany) await store.takeMany(leases, at, at + leaseMs, queue.name);
+          else for (const lease of leases) await store.take(lease.id, lease.owner, at, at + leaseMs, queue.name);
           if (due.length < remaining) break;
         }
         return chosen;
@@ -577,17 +588,18 @@ export function createTasks(options: TaskOptions): Tasks {
         ...(earlier ? { actor: earlier.actor, scopes: earlier.scopes, localization: earlier.localization, correlationId: earlier.correlationId, ...(earlier.grantId ? { grantId: earlier.grantId } : {}) } : {}),
       };
       if (earlier && !earlier.grantId) delete record.grantId;
-      const { task, position } = await repository.atomically(async (store) => {
+      const CapacityError = enqueueOptions.waitForCapacity && enqueueOptions.idempotencyKey ? CapacityWait : WorkspaceError;
+      const { task, position } = await inQueue(queue.name, async (store) => {
         const added = await store.add(record);
         // Asked for before under the same key: that task is the answer.
         if (added.id !== record.id) return { task: added };
         // It has to fit; when it does not, the transaction takes it back.
         const counts = await store.admission?.(added, Math.max(now(), added.runAfter), Math.max(1, queue.organizationShare));
         if ((counts?.total ?? await store.waiting(queue.name)) > queue.maxWaiting) {
-          throw new WorkspaceError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
+          throw new CapacityError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
         }
         if ((counts?.own ?? await store.waiting(queue.name, context.workspace)) > queue.maxWaitingPerOrganization) {
-          throw new WorkspaceError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
+          throw new CapacityError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
         }
         return { task: added, position: added.state === "queued" ? counts?.position : undefined };
       });

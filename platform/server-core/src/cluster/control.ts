@@ -2,7 +2,7 @@ import { type Agent as HttpsAgent, request as httpsRequest, createServer, type S
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
-import { clusterRoles, HEARTBEAT_MS, storeRoles, type ClusterRole, type NodeLoad, type NodeState } from "@open-workspace/core/cluster";
+import { HEARTBEAT_MS, type ClusterRole, type NodeLoad, type NodeState } from "@open-workspace/core/cluster";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Cluster } from "./service.ts";
 
@@ -17,7 +17,7 @@ import type { Cluster } from "./service.ts";
  *   calls from the machines that hold the stores, such as an `api` placing a call on a `media` machine, at its own
  *   address. Which callers it takes it learns with each heartbeat.
  * - The roster a control listener gives (`/cluster/roster`) carries the routes of people's requests too: where each
- *   process of `api` and `collab` answers, which a `gateway` machine, which has no database, reads every few seconds.
+ *   process of `api`, `live` and `collab` answers, which a `gateway` machine, which has no database, reads every few seconds.
  * - A machine without the stores has no bus either, so it asks a control listener to tell it when the roster changes
  *   (`/cluster/changes`, answered once the bus says it did): an agent then learns at once of a machine removed, and a
  *   gateway of a machine that joined or left, without waiting for their next heartbeat or reload (N3).
@@ -109,9 +109,7 @@ export function serveControl(cluster: Cluster, identity: NodeIdentity, address: 
         const given = await body(request) as { load?: NodeLoad };
         const node = await cluster.heartbeat(caller.id, given.load ?? {});
         // The machines whose calls an agent takes: those that hold the stores, active and heard from.
-        const callers = new Set<string>();
-        for (const role of storeRoles) for (const entry of await cluster.routable(role)) callers.add(entry.serial);
-        return send(response, 200, { state: node.state, control: await cluster.controls(), callers: [...callers] });
+        return send(response, 200, { state: node.state, ...await cluster.controlPeers() });
       }
       if (request.method === "POST" && path === "/cluster/leave") {
         await cluster.leave(caller.id);
@@ -126,9 +124,7 @@ export function serveControl(cluster: Cluster, identity: NodeIdentity, address: 
         return send(response, 200, await cluster.changes(query.get("since") ?? undefined, waitMs, gone.signal));
       }
       if (request.method === "GET" && path === "/cluster/roster") {
-        const nodes = Object.fromEntries(await Promise.all(clusterRoles.map(async (role) => [role, (await cluster.routable(role)).map((node) => ({ id: node.id, name: node.name, address: node.address, load: node.load }))])));
-        // Where people's requests go, for a gateway (N5).
-        return send(response, 200, { nodes, routes: await cluster.routes() });
+        return send(response, 200, await cluster.roster());
       }
       send(response, 404, { code: "not_found", message: "No such control request." });
     } catch (error) {
@@ -306,7 +302,7 @@ export async function startAgent(options: {
 export async function startMember(options: {
   search?: SearchHandler;
   cluster: Cluster; identity: NodeIdentity; listen?: { host: string; port: number };
-  serves?: { process: string; entries: { role: "api" | "collab"; address: string }[] };
+  serves?: { process: string; entries: { role: "api" | "collab" | "live"; address: string }[] };
   load?(): NodeLoad; heartbeatMs?: number; removed?(): void; onError?(error: unknown): void; state?(state: NodeState): void;
 }) {
   const { cluster, identity, serves } = options;

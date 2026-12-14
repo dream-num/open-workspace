@@ -8,6 +8,11 @@ import { eventForActor, type EventEnvelope } from "@open-workspace/core/event";
  */
 export interface OutboxRepository {
   add(event: EventEnvelope, at: number): Promise<void>;
+  /** Insert a bounded group of fresh events in order inside the publishing transaction. */
+  addBatch?(entries: readonly { event: EventEnvelope; at: number }[]): Promise<void>;
+  /** A repository-specific, single-use projection commits the mutation and
+   * returns exactly the event ids its conditional writes kept. */
+  project?(ticket: object, entries: readonly { event: EventEnvelope; at: number }[]): Promise<ReadonlySet<string>>;
   /** Events not handed on yet, in the order they were published. */
   undispatched(limit: number): Promise<EventEnvelope[]>;
   /** Count of undispatched events and the creation timestamp (ms) of the oldest one, for monitoring lag. */
@@ -15,8 +20,13 @@ export interface OutboxRepository {
   /** Marks events as handed on. */
   dispatched(ids: string[], at: number): Promise<void>;
   get(id: string): Promise<EventEnvelope | undefined>;
-  /** Wait for the publishers to finish and return just the IDs kept, for live listeners. */
-  confirmed?(ids: readonly string[]): Promise<ReadonlySet<string>>;
+  /**
+   * Capture the current publishing transaction's outcome. Never await it inside the
+   * transaction. An absent or indeterminate result requires confirmation by event id.
+   */
+  commitOutcome?(): Promise<boolean | undefined> | undefined;
+  /** Wait for pending publishers and return the ids that committed, in a transaction of the outbox's own. */
+  confirmed?(ids: readonly string[]): Promise<Set<string>>;
   /** The stable outbox sequence for an event of this workspace, as a decimal integer. */
   position(workspace: string, id: string): Promise<string | undefined>;
   /** Forgets events handed on before a time. */

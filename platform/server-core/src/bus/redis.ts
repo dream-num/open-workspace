@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { busDown, type Bus, type BusState, type PresenceEntry } from "./bus.ts";
 
 /*
@@ -243,7 +244,7 @@ export async function createRedisBus(options: RedisBusOptions): Promise<RedisBus
   };
 
   // One listener per channel on the server, which hands each message to every handler of this machine.
-  const channels = new Map<string, { handlers: Set<(message: string) => void>; listener: Listener }>();
+  const channels = new Map<string, { handlers: Set<(message: string) => void>; listener: Listener; ready: Promise<void> }>();
   const name = (channel: string) => `${namespace}${channel}`;
   // Presence: `{group}` is the hash tag both keys share.
   const keys = (group: string) => {
@@ -256,6 +257,21 @@ export async function createRedisBus(options: RedisBusOptions): Promise<RedisBus
     cluster,
     state,
     ready: usable,
+    async admit(key, limit, windowMs) {
+      const name = namespace + "workspace.rate:" + createHash("sha256").update(key).digest("hex");
+      const at = now();
+      // A single shard serializes pruning, insertion and counting. Trim the
+      // newest excess entries so retries cannot move the window forward.
+      const replies = await command(() => wire.transaction(name, [
+        ["ZREMRANGEBYSCORE", name, "-inf", String(at - windowMs)],
+        ["ZADD", name, String(at), randomUUID()],
+        ["ZCARD", name],
+        ["ZREMRANGEBYRANK", name, String(limit), "-1"],
+        ["PEXPIRE", name, String(windowMs)],
+      ]));
+      if (typeof replies[2] !== "number") throw busDown();
+      return replies[2] <= limit;
+    },
     async publish(channel, text) {
       if (state() === "down") return false;
       try {
@@ -267,6 +283,12 @@ export async function createRedisBus(options: RedisBusOptions): Promise<RedisBus
         return false;
       }
     },
+    async subscribed(channel) {
+      const entry = channels.get(channel);
+      if (!entry) throw busDown();
+      await within(entry.ready, commandTimeout, "The bus subscription");
+      usable();
+    },
     subscribe(channel, handler) {
       let entry = channels.get(channel);
       if (!entry) {
@@ -276,9 +298,10 @@ export async function createRedisBus(options: RedisBusOptions): Promise<RedisBus
             try { each(text); } catch (error) { options.log?.(`A subscriber of the bus failed: ${message(error)}`); }
           }
         };
-        entry = { handlers, listener };
+        const ready = wire.subscribe(name(channel), listener);
+        entry = { handlers, listener, ready };
         channels.set(channel, entry);
-        wire.subscribe(name(channel), listener).catch((error: unknown) => options.log?.(`The bus could not subscribe to ${channel}: ${message(error)}`));
+        ready.catch((error: unknown) => options.log?.(`The bus could not subscribe to ${channel}: ${message(error)}`));
       }
       const own = entry;
       const wrapped = (text: string) => { if (!closed) handler(text); };

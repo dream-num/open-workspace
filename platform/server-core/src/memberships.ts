@@ -44,6 +44,8 @@ export interface Memberships {
    * organization's `organization.departed.showAvatar` privacy setting (AGV0, OFF1, OFF2).
    */
   memberDisplay?(workspace: string, userIds: string[]): Promise<Map<string, MemberDisplayInfo>>;
+  /** Names, pictures and active roles from one roster read. Omits department lookups. */
+  memberLabels?(workspace: string, userIds: string[]): Promise<{ displays: Map<string, MemberDisplayInfo>; roles: Map<string, WorkspaceRole> }>;
   /**
    * The mail addresses among these that belong to an active member of the organization, each with that member's
    * role, in lower case. An address counts only where an account holds it verified (`ACCOUNT_ADDRESSES`), so that an

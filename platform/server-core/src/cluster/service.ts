@@ -76,7 +76,7 @@ export type Cluster = ReturnType<typeof createClusterService>;
 /** One process that answers people's requests for a role: its machine, the machine's name, and host:port. */
 export interface Endpoint { node: string; name: string; address: string }
 /** Where the way in sends people's requests, by role (N5). */
-export interface Routes { api: Endpoint[]; collab: Endpoint[] }
+export interface Routes { api: Endpoint[]; collab: Endpoint[]; live?: Endpoint[] }
 
 const iso = (at: number) => new Date(at).toISOString();
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && [...left].sort().every((value, at) => value === [...right].sort()[at]);
@@ -175,7 +175,27 @@ export function createClusterService(options: ClusterOptions) {
   const workspaceOf = async (node: NodeRecord) => (node.token && (await repository.token(node.token))?.workspace) || DEFAULT_WORKSPACE;
 
   /** The control listeners of the machines that hold the stores: where a machine without them sends its heartbeat. */
-  const controls = async (at: number) => (await repository.nodes()).filter((node) => reachable(node, at) && holdsStores(node.roles)).map((node) => node.address);
+  const active = async (at: number) => (await repository.nodes()).filter(node => reachable(node, at));
+  async function controlPeers(at: number) {
+    const peers = (await active(at)).filter(node => holdsStores(node.roles));
+    return { control: peers.map(node => node.address), callers: [...new Set(peers.map(node => node.serial))] };
+  }
+
+  // Use the same roster and clock for all pools. Reading the roster once per
+  // role would multiply database traffic as the number of roles grows.
+  async function poolsFor(at: number, nodes: NodeRecord[]): Promise<Routes> {
+    const machines = new Map(nodes.map(node => [node.id, node]));
+    const pools: Required<Routes> = { api: [], collab: [], live: [] };
+    for (const entry of await repository.endpoints()) {
+      const machine = machines.get(entry.node);
+      if (!machine || entry.state !== "ready" || entry.heartbeatAt <= at - UNREACHABLE_MS) continue;
+      if (!machine.roles.includes(entry.role)) continue;
+      // Older gateways can coexist with processes registering newer roles.
+      if (entry.role !== "api" && entry.role !== "collab" && entry.role !== "live") continue;
+      pools[entry.role].push({ node: entry.node, name: machine.name, address: entry.address });
+    }
+    return pools.live.length ? pools : { api: pools.api, collab: pools.collab };
+  }
 
   const service = {
     ensure, adopt, authority,
@@ -266,7 +286,7 @@ export function createClusterService(options: ClusterOptions) {
         await audit(workspace, JOIN, refusalCodes[refusal], { ...said, refusal, ...(tokenId ? { token: tokenId } : {}) });
         throw new JoinRefused(refusal, message);
       };
-      if (!name || name.length > 120 || (roles.includes("search") && roles.length > 1) || !roles.length || roles.some((role) => !clusterRoles.includes(role)) || !/^[^\s/]+:\d{1,5}$/.test(claims.address)) {
+      if (!name || name.length > 120 || ((roles.includes("search") || roles.includes("live")) && roles.length > 1) || !roles.length || roles.some((role) => !clusterRoles.includes(role)) || !/^[^\s/]+:\d{1,5}$/.test(claims.address)) {
         throw new WorkspaceError("invalid_input", `A machine joins with a name, one or more of the roles ${clusterRoles.join(", ")}, and the host:port the others reach it at.`);
       }
       if (request.cluster !== cluster.id) return refuse("cluster_mismatch", "The token was made by another cluster. Make one in Admin › Cluster of the cluster this machine should join.");
@@ -307,7 +327,7 @@ export function createClusterService(options: ClusterOptions) {
       changed(node.id);
       const configuration: NodeConfiguration = {
         environment: holdsStores(roles) ? await options.handOver(roles) : {},
-        control: await controls(at),
+        control: (await controlPeers(at)).control,
       };
       const keys = await authority();
       return makeJoinAnswer({ node: node.id, cluster: cluster.id, authority: keys.certificate, authorityKey: keys.privateKey, certificate: node.certificate, configuration, claims });
@@ -409,14 +429,19 @@ export function createClusterService(options: ClusterOptions) {
      */
     async endpoints(role: EndpointRecord["role"]) {
       const at = await now();
-      const machines = new Map((await repository.nodes()).filter((node) => reachable(node, at)).map((node) => [node.id, node]));
-      return (await repository.endpoints())
-        .filter((entry) => entry.role === role && entry.state === "ready" && entry.heartbeatAt > at - UNREACHABLE_MS && machines.has(entry.node))
-        .map((entry) => ({ node: entry.node, name: machines.get(entry.node)!.name, address: entry.address }));
+      return (await poolsFor(at, await active(at)))[role] ?? [];
     },
-    /** Where the way in sends people's requests: `api` and `collab`, as `endpoints` answers each. */
-    async routes(): Promise<Routes> {
-      return { api: await service.endpoints("api"), collab: await service.endpoints("collab") };
+    async routes() {
+      const at = await now();
+      return poolsFor(at, await active(at));
+    },
+    async roster() {
+      const at = await now();
+      const machines = await active(at);
+      const nodes = Object.fromEntries(clusterRoles.map(role => [
+        role, machines.filter(node => node.roles.includes(role)).map(({ id, name, address, load }) => ({ id, name, address, load })),
+      ]));
+      return { nodes, routes: await poolsFor(at, machines) };
     },
 
     /**
@@ -451,7 +476,8 @@ export function createClusterService(options: ClusterOptions) {
     },
 
     nodeView: async (node: NodeRecord) => nodeView(node, await now()),
-    controls: async () => controls(await now()),
+    controls: async () => (await controlPeers(await now())).control,
+    controlPeers: async () => controlPeers(await now()),
   };
   return service;
 }

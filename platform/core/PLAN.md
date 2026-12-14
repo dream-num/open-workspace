@@ -110,6 +110,10 @@ Proves: `src/file-sending.test.ts`. Leaves for OD4: the Source filter and `sourc
 
 Capabilities may declare discovery toolsets. Error guidance identifies named capabilities for the HTTP, CLI and MCP adapters. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
 
+## RT1 Dedicated live processes
+
+Expose `live` as a trusted cluster role. Keep the existing live protocol, the Matrix role and default role selection unchanged. Verify joining and routing through server-core.
+
 ## AP2.1 One decision for every way in
 
 The shared error schema reserves `detail.resolution`; the policy resolution requires `rule` and `level`. HTTP, MCP and CLI formatters preserve structured guidance.

@@ -79,6 +79,18 @@ export default {
     label: "总线",
     description: "单机默认使用内存总线。集群共用 Redis 或兼容的 Valkey 服务，地址以 redis:// 或 rediss:// 开头。多个节点以逗号分隔。地址可能包含密码。",
   },
+  "workspace.chatBatchReads": {
+    label: "批量处理聊天已读标记",
+    description: "在同一个 PostgreSQL 事务中批量处理相互独立的已读标记。此功能处于实验阶段。",
+  },
+  "workspace.chatWriters": {
+    label: "聊天写入进程数",
+    description: "网关按会话分配写入的 API 进程数。留空时沿用普通轮询。",
+  },
+  "workspace.liveDirect": {
+    label: "实时定向投递",
+    description: "将个人事件和双人消息路由到收件人的通道。请在所有集群进程升级后再开启。",
+  },
   "workspace.liveRouter": {
     label: "实时订阅索引",
     description: "可信的 ows_live.wasm 文件路径。留空时由 API 进程直接扫描订阅。",
@@ -292,7 +304,7 @@ export default {
   },
   "workspace.roles": {
     label: "角色",
-    description: "此进程运行的内容：api、collab 和 worker 的任意组合，或单独的 gateway 或 search。未设置时，使用机器加入集群时的角色，或全部三项。ows start --roles 会设置它。",
+    description: "此进程运行的内容：api、collab 和 worker 的任意组合，或单独的 gateway、live 或 search。未设置时，使用机器加入集群时的角色，或全部三项。ows start --roles 会设置它。",
   },
   "workspace.s3.accessKeyId": {
     label: "访问密钥 ID",

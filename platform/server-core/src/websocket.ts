@@ -55,9 +55,16 @@ export class WebSocketConnection extends EventEmitter<{ message: [text: string];
   get buffered() { return this.#socket.writableLength; }
 
   /** Sends a text message; false once the connection is closing. */
-  send(text: string) {
+  send(text: string, broadcast?: object) {
     if (this.#state !== "open" || !this.#socket.writable) return false;
-    this.#socket.write(frame(TEXT, Buffer.from(text, "utf8")));
+    // Server frames are unmasked and identical across sockets. A live delivery
+    // owns its key, so its bytes can be collected as soon as its queues drain.
+    let cached = broadcast && broadcasts.get(broadcast);
+    if (!cached || cached.text !== text) {
+      cached = { text, bytes: frame(TEXT, Buffer.from(text, "utf8")) };
+      if (broadcast) broadcasts.set(broadcast, cached);
+    }
+    this.#socket.write(cached.bytes);
     return true;
   }
 
@@ -131,6 +138,8 @@ export class WebSocketConnection extends EventEmitter<{ message: [text: string];
     this.emit("close", this.#received?.code ?? 1006, this.#received?.reason ?? "");
   }
 }
+
+const broadcasts = new WeakMap<object, { text: string; bytes: Buffer }>();
 
 /** The codes an endpoint may put in a close frame (RFC 6455, section 7.4). */
 const sendable = (code: number) => (code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code <= 4999);

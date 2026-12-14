@@ -169,7 +169,29 @@ Proves: Drive's answer to both in `apps/api/src/file-sending.test.ts`, on SQLite
 
 ## RT1 Live delivery
 
+Exercise a full downstream queue past the parent's retry limit, release capacity and replay the same key. Verify one execution with the shared contracts in `src/tasks/testing.ts`. Keep cancellation, non-retryable failures and ordinary bounded retries covered.
+
+Verify that a cursor yields at most one private page and later envelopes still arrive. Test subscription selection across workspaces, dispatch boundaries and a revocation before delivery.
+
+Compare gateway owners from two roster orders and fail over with the same bytes. Test the first event after broker acknowledgement, last-device removal, failed reservation, duplicate identities across workspaces, general observers and wide fallback.
+
+Open simultaneous upgrades, release a subset and refresh the roster in another order. Check reservations, fallback and ordinary HTTP routing. Check that a joined outbox publication retains each caller and refuses a mixed workspace. Compare two live shards with mixed API processes.
+
+Exercise worker wakes on empty queues and concurrent enqueues. Keep lease recovery, organization fairness, disabled subscribers and shutdown behavior covered alongside the live delivery tests.
+
+Exercise the dedicated live role through join, heartbeat, upgrade, refused connection, withdrawal and API fallback. Verify generated balancer configurations and routing metrics. Check shared rate admission at the rolling boundary across independent clients.
+
+Disconnect a publisher while its peers stay online. Check replay of events created during the gap, private subject selection, overlapping candidates, duplicate suppression and a second interval on the same sockets.
+
+Verify bulk publication across the batch boundary and a late validation failure. Check mixed message and notification order, exclude routing hints from storage and verify local filtering when the candidate list exceeds a node's connection count. Confirm rollback, event order and visibility through the real PostgreSQL outbox. Exercise a caught SQL error with a rollback command tag, a shared commit outcome for batched events, reverse completion and fallback reads for uncertain outcomes.
+
 Run the live tests with the built Rust router and the default scan. Check per-event batching, failed decisions, replay, queue isolation and Redis Cluster reconnection against the [Chat plan](../../modules/chat/PLAN.md#rt1-live-delivery).
+
+Check that two machines relay a small audience separately from the durable event. Exercise duplicate ids, a candidate whose access changed, multi-device ordering and old publishers without hints.
+
+Check private inbox delivery to multiple devices, a different workspace, a refreshed identity and a denied subject. Verify that other subscribers require no read checks.
+
+Exercise slow-reader eviction separately from shared backlog. Confirm that a retained socket receives a reset after its active delivery and that the next event needs a new decision. Measure sustained input, unique receipts, reloads, disconnections, CPU and simultaneous RSS on separate HTTP and live processes. Include a low-rate recovery probe after saturation.
 
 ## Every step
 

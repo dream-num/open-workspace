@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { productLocalization } from "../localization.ts";
 import { createTasks } from "./queue.ts";
 import type { TaskRecord, TaskRepository } from "./repository.ts";
@@ -13,6 +14,37 @@ const base = (id: string, change: Partial<TaskRecord> = {}): TaskRecord => ({
 });
 
 export function taskRepositoryContract(name: string, make: () => TaskRepository | Promise<TaskRepository>) {
+  test(`${name}: an idempotent handoff waits out a full queue without losing the parent or duplicating the child (W14)`, async () => {
+    const repository = await make();
+    let clock = 1000, completed = 0;
+    const tasks = createTasks({ repository, now: () => clock });
+    const caller: ExecutionContext = { workspace: "default", actor: base("one").actor, scopes: ["read"], channel: "automation", requestId: "handoff" };
+    const limits = { concurrency: 1, organizationShare: 1, maxWaiting: 10, maxWaitingPerOrganization: 1, timeoutMs: 5000 };
+    tasks.defineQueue({ name: "source", ...limits });
+    tasks.defineQueue({ name: "index", ...limits });
+    tasks.define({ kind: "test.index.add", queue: "index", description: "Index a resource.", async run() { completed++; } });
+    const blocker = await tasks.enqueue("test.index.add", {}, caller, { waitingFor: "Room to drain" });
+    const deliver = () => tasks.enqueue("test.index.add", {}, caller, { idempotencyKey: "resource", waitForCapacity: true });
+    tasks.define({ kind: "test.thing.do", queue: "source", description: "Hand off an event.", maxAttempts: 1,
+      async run() { await deliver(); } });
+    const parent = await tasks.enqueue("test.thing.do", {}, caller);
+    for (let i = 0; i < 3; i++) {
+      await tasks.tick();
+      await tasks.idle();
+      assert.equal((await tasks.get(parent.id))?.state, "waiting");
+      clock += 10_000;
+    }
+    await tasks.cancel(blocker.id);
+    await tasks.tick();
+    await tasks.idle();
+    assert.equal((await tasks.get(parent.id))?.state, "done");
+    const replay = await deliver();
+    await tasks.tick();
+    await tasks.idle();
+    assert.equal((await tasks.get(replay.id))?.state, "done");
+    assert.equal(completed, 1);
+  });
+
   test(`${name}: tasks are added once per key, listed newest first, and kept as they were given`, async () => {
     const store = await make();
     const localization = { ...productLocalization, timeZone: "Asia/Tokyo" };

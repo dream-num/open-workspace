@@ -25,6 +25,8 @@ export interface EventDefinition {
   flowSubjectRead?: true;
   /** Restricts delivery, replay and administrator event reports to the person who made the change. Pair with a private Flow subject. */
   audience?: "actor";
+  /** For private inboxes keyed by user id, narrow live candidates before the normal resource read check. */
+  liveRecipient?: "subject";
   /** Personal secretaries may follow the named recipients. Read the subject through this product query with the employee's current permissions. */
   attention?: { people: string[]; read: { capability: string; argument: string; /** Current recipient fields in the query result, when membership can change. */ people?: string[] } };
   /**

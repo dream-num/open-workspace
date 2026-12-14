@@ -94,6 +94,24 @@ function setup(options: Partial<SubscriptionOptions> = {}) {
 const bodies = (received: { body: string }[]) => received.map((entry) => JSON.parse(entry.body) as EventEnvelope);
 const code = (expected: string, pattern?: RegExp) => (error: unknown) => isWorkspaceError(error) && error.code === expected && (!pattern || pattern.test(error.message));
 
+test("RT1: an outside subscription scan lasts one workspace and one dispatch", async () => {
+  const { repository, events, made } = setup();
+  const active = repository.active.bind(repository);
+  const scanned: string[] = [];
+  repository.active = async workspace => {
+    scanned.push(workspace);
+    return active(workspace);
+  };
+  await made(ada, "first");
+  await made(ada, "second");
+  await made({ ...ada, workspace: "other" }, "third");
+  await events.dispatch();
+  assert.deepEqual(scanned.sort(), ["acme", "other"]);
+  await made(ada, "later");
+  await events.dispatch();
+  assert.deepEqual(scanned, ["acme", "other", "acme"]);
+});
+
 test("an app subscribes for its person, an administrator for themselves, and nobody else; the secret is shown once", async () => {
   const { subscriptions, outbox, advance } = setup();
   const address = "https://93.184.215.14/hooks";

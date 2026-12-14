@@ -48,7 +48,7 @@ export function liveChannel() {
  * `onReset` when what the component shows should be read again. The latest functions given are called; a change of
  * the types listens again.
  */
-export function useLiveEvents(types: string[], handler: (event: EventEnvelope) => void, onReset?: (reason: string) => void) {
+export function useLiveEvents(types: string[], handler: (event: EventEnvelope, view?: unknown) => void, onReset?: (reason: string) => void) {
   const current = useRef({ handler, onReset });
   current.current = { handler, onReset };
   const key = types.join(" ");
@@ -60,7 +60,7 @@ export function useLiveEvents(types: string[], handler: (event: EventEnvelope) =
     let live = true;
     let stop: (() => void) | undefined;
     void channelFor(scope, workspace).then((channel) => {
-      if (live) stop = channel.listen(key.split(" "), (event) => current.current.handler(event), (reason) => current.current.onReset?.(reason));
+      if (live) stop = channel.listen(key.split(" "), (event, view) => current.current.handler(event, view), (reason) => current.current.onReset?.(reason));
     }).catch(() => {});
     return () => { live = false; stop?.(); };
   }, [key, scope, workspace]);

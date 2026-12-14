@@ -41,8 +41,15 @@ test("text messages go both ways, with the subprotocol both sides speak", async 
   client.send(long);
   assert.equal(await heard, long);
   const answer = message(client);
-  server.send("été");
+  const broadcast = {};
+  server.send("été", broadcast);
   assert.equal(await answer, "été");
+  const repeated = message(client);
+  server.send("été", broadcast);
+  assert.equal(await repeated, "été");
+  const changed = message(client);
+  server.send("different", broadcast);
+  assert.equal(await changed, "different");
   const big = "y".repeat(70_000);
   const bigAnswer = message(client);
   server.send(big);

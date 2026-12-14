@@ -103,6 +103,31 @@ test("CL-08: a machine of another version, or with other features, is refused wi
   assert.equal((await cluster.listTokens())[0].usesLeft, 3, "a refused machine does not use the token");
 });
 
+test("N5: the live pool follows a dedicated machine from join through withdrawal", async () => {
+  const { cluster, claims, repository } = setup();
+  const token = parseJoinToken((await cluster.createToken(olga, { roles: ["live", "api"] })).token)!;
+  await assert.rejects(cluster.join(makeJoinRequest(token, claims(["api", "live"])).request), /machine joins/);
+  const request = makeJoinRequest(token, claims(["live"]));
+  const joined = await cluster.join(request.request);
+  const given = openJoinAnswer(joined, token, request.request.claims, request.exchangeKey)!;
+  assert.equal(given.environment.WORKSPACE_DATABASE, "postgres");
+  const address = "127.0.0.1:4110";
+  await cluster.serve(joined.node, "p1", [{ role: "live", address }]);
+  assert.deepEqual(await cluster.routes(), { api: [], collab: [], live: [{ node: joined.node, name: "machine-live", address }] });
+  const list = repository.nodes.bind(repository);
+  let reads = 0;
+  repository.nodes = async () => { reads++; return list(); };
+  const roster = await cluster.roster();
+  assert.equal(reads, 1, "the roster and routing pools share a single read");
+  assert.deepEqual(roster.nodes.live.map(node => node.id), [joined.node]);
+  assert.deepEqual(Object.keys(roster.nodes.live[0]).sort(), ["address", "id", "load", "name"]);
+  assert.equal(roster.routes.live?.[0].address, address);
+  assert.equal((await cluster.controlPeers()).callers.length, 1);
+  assert.equal(reads, 2, "one more read supplies both control addresses and permitted callers");
+  await cluster.withdraw(joined.node, "p1");
+  assert.deepEqual(await cluster.routes(), { api: [], collab: [] });
+});
+
 test("CL-03: local inference receives only its llm identity and cannot acquire store credentials", async () => {
   const { cluster, claims } = setup({ database: "sqlite", objects: "local" });
   const token = parseJoinToken((await cluster.createToken(olga, { roles: ["llm"] })).token)!;

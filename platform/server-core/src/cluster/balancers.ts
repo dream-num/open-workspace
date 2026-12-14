@@ -1,9 +1,10 @@
+import { LIVE_ROUTE } from "@open-workspace/core/live";
 import type { Routes } from "./service.ts";
 
 /*
  * Configurations of a company's own load balancer, printed from the roster (N5; docs/design/cluster.md, section 9):
- * `ows lb nginx` or `lb haproxy`. They route as the gateway does (gateway.ts): the page, the API, MCP and the
- * live channel round robin among `api` processes; collaboration, everything under /universer-api/, by consistent hashing
+ * `ows lb nginx` or `lb haproxy`. They route as the gateway does (gateway.ts): the page, the API and MCP use `api`. The live
+ * channel prefers dedicated processes with API backups. Route collaboration, everything under /universer-api/, by consistent hashing
  * on the unit id among `collab` processes; WebSocket upgrades passed on. A request a process could not take is sent to
  * the next. They are printed again when machines change, or kept current with `--watch`.
  */
@@ -20,7 +21,7 @@ export interface BalancerOptions {
 
 const header = (kind: string, routes: Routes, at: Date) => [
   `Open Workspace: ${kind} configuration printed by \`ows lb ${kind}\` from the cluster's roster at ${at.toISOString()}.`,
-  `${routes.api.length} api and ${routes.collab.length} collab processes. Print it again when machines join or leave, or run the command with --watch.`,
+  `${routes.api.length} api, ${routes.collab.length} collab and ${routes.live?.length ?? 0} live processes. Print it again when machines join or leave, or run the command with --watch.`,
 ];
 
 /** A name the configuration may use for a process: its machine's name, made safe, with the port when a machine has several. */
@@ -73,6 +74,7 @@ export function nginxConfig(routes: Routes, options: BalancerOptions = {}): stri
     "    \"~[?&]unitID=(?<query_unit>[A-Za-z0-9_-]+)\" $query_unit;",
     "}",
     "",
+    ...(routes.live?.length ? ["upstream workspace_live {", "    least_conn;", ...upstream(routes.live), ...names(routes.api).map(entry => `    server ${entry.address} backup;  # ${entry.label}`), "}"] : []),
     "upstream workspace_api {",
     ...upstream(routes.api),
     "    keepalive 32;",
@@ -85,6 +87,7 @@ export function nginxConfig(routes: Routes, options: BalancerOptions = {}): stri
     "server {",
     `    listen ${options.listen ?? "80"};`,
     "    client_max_body_size 0;",
+    ...(routes.live?.length ? [`    location = ${LIVE_ROUTE} {`, ...proxied("workspace_live"), "    }"] : []),
     "    location /universer-api/ {",
     ...proxied("workspace_collab"),
     "    }",
@@ -131,7 +134,10 @@ export function haproxyConfig(routes: Routes, options: BalancerOptions = {}): st
     "    http-request set-header X-Forwarded-Proto http",
     "    acl collaboration path_beg /universer-api/",
     "    use_backend workspace_collab if collaboration",
+    ...(routes.live?.length ? [`    use_backend workspace_live if { path ${LIVE_ROUTE} }`] : []),
     "    default_backend workspace_api",
+    ...(routes.live?.length ? ["", "backend workspace_live", "    balance leastconn", ...common, ...servers(routes.live),
+      ...names(routes.api).map(entry => `    server fallback-${entry.label} ${entry.address} backup check inter 2s fall 2 rise 2`)] : []),
     "",
     "backend workspace_api",
     "    balance roundrobin",

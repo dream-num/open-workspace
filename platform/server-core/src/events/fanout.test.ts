@@ -37,6 +37,23 @@ function connect(hub: ReturnType<typeof createLiveHub>) {
   return { messages, names };
 }
 
+test("private routing hints cross the bus outside the event and legacy publications still reach subscribers", async () => {
+  const network = createBusNetwork();
+  const outbox = memoryOutbox();
+  const first = machine("first", outbox, network);
+  const second = machine("second", outbox, network);
+  const olga = connect(second.hub);
+  const observed: (readonly string[] | undefined)[] = [];
+  second.events.listen((_event, candidates) => observed.push(candidates));
+  const event = await first.events.publish(ada, "notes.board.cleared", { name: "Live" }, { liveCandidates: ["olga"] });
+  await first.events.publish(ada, "notes.board.cleared", { name: "Legacy" });
+  await settle();
+  assert.deepEqual(observed, [["olga"], undefined]);
+  assert.deepEqual(olga.names(), ["Live", "Legacy"]);
+  assert.ok(!Object.hasOwn((await first.events.get(event.id))!, "liveCandidates"));
+  assert.ok(!JSON.stringify(olga.messages).includes("liveCandidates"));
+});
+
 test("an event committed on one machine reaches the live connections another machine holds, once", async () => {
   const network = createBusNetwork();
   const outbox = memoryOutbox();
@@ -78,6 +95,78 @@ test("CL-06: with the bus stopped, nothing committed is lost and new collaborati
   second.bus.ready();
 });
 
+test("CL-06: a publisher that alone lost its link asks connected peers to catch up", async () => {
+  const network = createBusNetwork();
+  const outbox = memoryOutbox();
+  const publisher = network.connect();
+  const publish = publisher.publish.bind(publisher);
+  let online = false;
+  let resume!: (since: number) => void;
+  publisher.publish = async (channel, message) => online && publish(channel, message);
+  publisher.onResume = listener => { resume = listener; return () => {}; };
+  const first = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }), bus: { bus: publisher, node: "first" } });
+  const second = machine("second", outbox, network);
+  first.declare("notes", second.events.definitions());
+  const reader = connect(second.hub);
+  const since = Date.now();
+  await first.publish(ada, "notes.board.cleared", { name: "lost link" });
+  await settle();
+  assert.deepEqual(reader.names(), []);
+  online = true;
+  resume(since);
+  await settle();
+  assert.deepEqual(reader.names(), ["lost link"]);
+  resume(since);
+  await settle();
+  assert.deepEqual(reader.names(), ["lost link"]);
+});
+
+test("RT1: a gap rebuilds one candidate set per subject and falls back on incomplete or failed lookups", async () => {
+  const network = createBusNetwork();
+  const outbox = memoryOutbox();
+  const api = machine("api", outbox, network);
+  const writer = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }) });
+  writer.declare("notes", api.events.definitions());
+  const queries: string[] = [];
+  api.events.registerReplayAudience!("notes.board.cleared", async (workspace, subject) => {
+    queries.push(workspace + "/" + subject);
+    if (subject === "busy") throw new Error("Lookup unavailable");
+    if (subject === "large") return undefined;
+    return subject === "ours" ? ["olga"] : ["someone-else"];
+  });
+  const reader = connect(api.hub);
+  network.stop();
+  for (const name of ["ours", "other", "ours", "busy", "large"]) {
+    await writer.publish(ada, "notes.board.cleared", { name }, { subject: name });
+  }
+  network.start();
+  await settle();
+  assert.deepEqual(queries.sort(), ["acme/busy", "acme/large", "acme/other", "acme/ours"]);
+  assert.deepEqual(reader.names(), ["ours", "ours", "busy", "large"]);
+});
+
+test("CL-06: replay narrows private inbox events and keeps overlapping live hints private", async () => {
+  const network = createBusNetwork();
+  const outbox = memoryOutbox();
+  const first = machine("first", outbox, network);
+  const second = machine("second", outbox, network);
+  const inbox = [{ type: "notes.inbox.changed", version: 1, description: "Private", liveRecipient: "subject" as const, data: { type: "object" as const } }];
+  first.events.declare("notes", inbox);
+  second.events.declare("notes", inbox);
+  const reader = connect(second.hub);
+  const other = connect(second.hub);
+  await first.events.publish(ada, "notes.board.cleared", { name: "Other recipients" }, { liveCandidates: ["someone-else"] });
+  await settle();
+  network.stop();
+  await first.events.publish(ada, "notes.inbox.changed", { name: "Private" }, { subject: "ada" });
+  await first.events.publish(ada, "notes.inbox.changed", { name: "Mine" }, { subject: "olga" });
+  await settle();
+  network.start();
+  await settle();
+  assert.deepEqual(reader.names(), ["Mine"]);
+  assert.deepEqual(other.names(), ["Mine"]);
+});
+
 test("a machine that cannot catch up everything it missed tells its connections to reload", async () => {
   const network = createBusNetwork();
   const outbox = memoryOutbox();
@@ -94,4 +183,22 @@ test("a machine that cannot catch up everything it missed tells its connections 
   await settle();
   assert.deepEqual(olga.names(), []);
   assert.equal(olga.messages.at(-1)?.type, "reset");
+});
+
+test("bus recovery replays a full page in order even when it overlaps earlier deliveries", async () => {
+  const network = createBusNetwork();
+  const outbox = memoryOutbox();
+  const first = machine("first", outbox, network);
+  const second = machine("second", outbox, network);
+  const reader = connect(second.hub);
+  await first.events.publish(ada, "notes.board.cleared", { name: "already received" });
+  await settle();
+  network.stop();
+  for (let i = 0; i < 205; i++) await first.events.publish(ada, "notes.board.cleared", { name: String(i) });
+  const expected = (await outbox.list({ workspace: "acme", limit: 300 })).reverse()
+    .map(event => (event.data as { name: string }).name).filter(name => name !== "already received");
+  network.start();
+  await settle();
+  assert.deepEqual(reader.names(), ["already received", ...expected]);
+  assert.ok(reader.messages.every(message => message.type === "event"));
 });

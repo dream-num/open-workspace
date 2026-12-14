@@ -137,6 +137,7 @@ export interface Authorization {
   /** Refuses unless the context may do the action: `not_found` without any role, `forbidden` below the line, with what drew it. */
   check(context: ExecutionContext, resource: ResourceRef, action: Action): Promise<Reach>;
   /** Independent read decisions in input order. Undefined asks the caller to use check for each reader. */
+  readBatch?(resource: ResourceRef, readers: ExecutionContext[]): Promise<(boolean | Promise<boolean>)[]> | undefined;
   readChecks?(resource: ResourceRef, readers: ExecutionContext[]): Promise<boolean>[] | undefined;
   /**
    * The reach of many resources of one type at once, for a list (AUTH-09): only those the caller has a role on are

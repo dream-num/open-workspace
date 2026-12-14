@@ -117,6 +117,37 @@ for (const { name, skip, make } of targets) {
       first.ready();
     });
 
+    test("RT1: concurrent admissions share one sliding window across machines", async () => {
+      let at = 100_000;
+      const peers = await machines({ now: () => at });
+      const accepted = await Promise.all(Array.from({ length: 12 }, (_, i) => peers[i % 2].admit("first", 3, 60_000)));
+      assert.equal(accepted.filter(Boolean).length, 3);
+      assert.equal(await peers[1].admit("other", 3, 60_000), true);
+      at += 59_999;
+      assert.equal(await peers[0].admit("first", 3, 60_000), false);
+      at++;
+      assert.equal(await peers[1].admit("first", 3, 60_000), true);
+    });
+
+    test("RT1: the first publish after a recipient subscription is acknowledged reaches every local device", async () => {
+      const [first, second] = await machines();
+      const heard: string[] = [];
+      const topic = "workspace.events.recipient." + randomUUID();
+      const stop = second.subscribe(topic, text => heard.push("phone " + text));
+      const end = second.subscribe(topic, text => heard.push("laptop " + text));
+      await second.subscribed!(topic);
+      assert.equal(await first.publish(topic, "first"), true);
+      await until("both devices hearing the first event", () => heard.length === 2);
+      assert.deepEqual(heard.sort(), ["laptop first", "phone first"]);
+      stop();
+      await second.subscribed!(topic);
+      await first.publish(topic, "next");
+      await until("the remaining device hearing the second event", () => heard.length === 3);
+      assert.equal(heard[2], "laptop next");
+      end();
+      await assert.rejects(second.subscribed!(topic));
+    });
+
     test("a message published reaches every machine subscribed to its channel, the publisher's included, and no other channel", async () => {
       const [first, second] = await machines();
       const heard: string[] = [];

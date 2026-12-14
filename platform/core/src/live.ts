@@ -47,10 +47,12 @@ export const LIVE_TYPE_PATTERN = /^(\*|[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)*\.\*|[a-
 export interface LiveSubscribe { type: "subscribe"; types: string[]; after?: string }
 /** Client to server: stop receiving events of these types. */
 export interface LiveUnsubscribe { type: "unsubscribe"; types: string[] }
-export type LiveClientMessage = LiveSubscribe | LiveUnsubscribe;
+/** An optional view of one visible resource. This hint never subscribes to events or grants access. */
+export interface LiveFocus { type: string; subject: string; after: number }
+export type LiveClientMessage = LiveSubscribe | LiveUnsubscribe | { type: "focus"; view: LiveFocus | null };
 
 /** Server to client: an event, in the envelope every subscriber gets (event.ts). */
-export interface LiveEvent { type: "event"; event: EventEnvelope }
+export interface LiveEvent { type: "event"; event: EventEnvelope; view?: unknown }
 /** Server to client: what was missed cannot be sent. The client reloads what it shows and resumes from the next event. */
 export interface LiveReset { type: "reset"; reason: string }
 /** Server to client: a refusal, with one of the standard codes (errors.ts). A refusal of the connection ends it. */
@@ -78,6 +80,14 @@ export const liveClientMessageSchema: JsonSchema = {
       properties: { type: { const: "subscribe" }, types, after: { type: "string", minLength: 1, maxLength: 128 } },
     },
     { type: "object", required: ["type", "types"], additionalProperties: false, properties: { type: { const: "unsubscribe" }, types } },
+    { type: "object", required: ["type", "view"], additionalProperties: false, properties: {
+      type: { const: "focus" },
+      view: { oneOf: [{ type: "null" }, {
+        type: "object", required: ["type", "subject", "after"], additionalProperties: false,
+        properties: { type: { type: "string", pattern: EVENT_TYPE.source }, subject: { type: "string", minLength: 1, maxLength: 256 },
+          after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },
+      }] },
+    } },
   ],
 };
 
@@ -87,7 +97,7 @@ export const liveServerMessageSchema: JsonSchema = {
     {
       type: "object", required: ["type", "event"],
       properties: {
-        type: { const: "event" },
+        type: { const: "event" }, view: { description: "A private view for this connection only, outside the event envelope." },
         event: {
           type: "object", description: "The CloudEvents 1.0 envelope of platform/core/src/event.ts.",
           required: ["specversion", "id", "source", "type", "time", "datacontenttype", "data", "typeversion", "workspace", "module", "actorid", "actorkind", "requestid", "correlationid"],
@@ -111,7 +121,22 @@ export function readLiveClientMessage(text: string): { message: LiveClientMessag
   try { value = JSON.parse(text); } catch { return { problem: "A message is a JSON object." }; }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { problem: "A message is a JSON object." };
   const { type, types: named, after, ...rest } = value as Record<string, unknown>;
-  if (type !== "subscribe" && type !== "unsubscribe") return { problem: "`type` is subscribe or unsubscribe." };
+  if (type === "focus") {
+    const view = rest.view;
+    if (Object.keys(value).length === 2 && Object.hasOwn(rest, "view")) {
+      if (view === null) return { message: { type, view } };
+      if (typeof view === "object" && !Array.isArray(view) && Object.keys(view).length === 3) {
+        const item = view as Record<string, unknown>;
+        if (typeof item.type === "string" && EVENT_TYPE.test(item.type) &&
+            typeof item.subject === "string" && item.subject.length && item.subject.length <= 256 &&
+            typeof item.after === "number" && Number.isSafeInteger(item.after) && item.after >= 0) {
+          return { message: { type, view: { type: item.type, subject: item.subject, after: item.after } } };
+        }
+      }
+    }
+    return { problem: "Invalid focus." };
+  }
+  if (type !== "subscribe" && type !== "unsubscribe") return { problem: "`type` is subscribe, unsubscribe or focus." };
   const unknown = Object.keys(rest);
   if (unknown.length) return { problem: `A ${type} message has no ${unknown.join(", ")}.` };
   if (!Array.isArray(named) || !named.length || named.length > LIVE_LIMITS.types) return { problem: `\`types\` lists from 1 to ${LIVE_LIMITS.types} types of event.` };

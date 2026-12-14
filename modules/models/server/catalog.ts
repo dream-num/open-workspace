@@ -8,11 +8,17 @@ import type { ModelCapability, ModelEntry } from "./repository.ts";
  * administrator corrects what it gets wrong, and a correction survives the next fetch of the list.
  */
 
+/** A dedicated Live API recognizer cannot transcribe a stored recording or serve as a chat model. */
+export const geminiLiveTranscriber = /^gemini-(?:transcribe-live-1|3\.5-transcribe-live)$/;
+
+export const scribeRealtime = "elevenlabs/scribe-v2-realtime";
+
 const capable: ModelCapability[] = ["chat", "tools", "structured-output", "images-in"];
 const families: [RegExp, ModelCapability[]][] = [
   [/embed|^bge[-_]/i, ["embedding"]],
   // Models that draw: OpenAI's, and the families a company's own image servers usually name.
   [/^(gpt-image|dall-e|chatgpt-image)|imagen|stable-diffusion|^sd(xl|3)|^flux/i, ["image"]],
+  [geminiLiveTranscriber, ["transcription", "streaming-transcription"]],
   // OpenAI's models that hold realtime transcription sessions give words while audio arrives.
   [/^gpt-(realtime-whisper|live-transcribe|transcribe)/i, ["transcription", "streaming-transcription"]],
   [/whisper|transcri|paraformer|sensevoice|asr|nova-[23]/i, ["transcription"]],
@@ -63,12 +69,12 @@ export function capabilitiesOf(found: FoundModel): ModelCapability[] {
   return [...(families.find(([pattern]) => pattern.test(id))?.[1] ?? ["chat"])];
 }
 
-/** A listed model as the module keeps it: new ones on, with the catalog's capabilities; known ones keep what was set. */
+/** A listed model as the module keeps it: previews opt in; known ones keep what was set. */
 export function entryOf(connection: string, found: FoundModel, known?: ModelEntry): ModelEntry {
   const entry: ModelEntry = {
     connection, model: found.id, name: known?.name ?? found.name ?? found.id,
     capabilities: known?.corrected ? known.capabilities : capabilitiesOf(found), corrected: known?.corrected ?? false,
-    enabled: known?.enabled ?? true,
+    enabled: known?.enabled ?? (found.id !== scribeRealtime),
   };
   const contextLength = found.contextLength ?? known?.contextLength;
   if (contextLength) entry.contextLength = contextLength;

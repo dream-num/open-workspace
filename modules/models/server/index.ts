@@ -428,13 +428,13 @@ export const models: ServerModule = {
       stores: false, processes: true, private: connection.private,
     })));
     if (events) tellPolicyChanges(configuration, events);
-    const features = createFeatures({ repository, uses, features: declaredFeatureMap, configuration, calls, audit, events, setup: () => services.find(SETUP), roleModelForUse: roles.roleModelForUse });
+    const features = createFeatures({ repository, uses, features: declaredFeatureMap, configuration, calls, audit, events, runsQueues: config.worker !== "off", setup: () => services.find(SETUP), roleModelForUse: roles.roleModelForUse });
     deriveSteps(services.find(SETUP_PROBES), repository);
     featureRefusal = features.refusal;
     const tidy = tidying({ models: calls.service, uses, configuration });
     const speech = reading({ models: calls.service, uses, configuration });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });
-    services.provide(MODELS, calls.service);
+    services.provide(MODELS, { ...calls.service, registerSetupCheck: features.registerSetupCheck });
     // Periodic Part M.5 automated guardrail evaluator (skipped when worker is off or Emergency Stop is active).
     let guardrailRunning = false;
     const guardrailTimer = config.worker !== "off"

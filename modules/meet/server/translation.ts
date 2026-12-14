@@ -33,6 +33,9 @@ import { MEETING_ORIGIN } from "./service.ts";
  *   and caches audio in memory only while the call runs (never stored in DB or disk, never mixed into the room track).
  */
 
+/** Shared by translated captions and the text stage of spoken interpretation (AGH-195). */
+export const MEET_CAPTION_TRANSLATION_USE = "meet.captionTranslation";
+
 /** The speech model use for private spoken interpretation of translated captions (AGH-196). */
 export const MEET_INTERPRETATION_SPEECH_USE = "meet.interpretation";
 
@@ -140,11 +143,14 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     if (!service) {
       return { state: "not_configured", reason: "Translated captions need the translation module and a configured translator." };
     }
-    return service.available(context);
+    return service.available(context, MEET_CAPTION_TRANSLATION_USE);
   }
 
   async function interpretationAvailability(context: ExecutionContext): Promise<Availability> {
-    const translated = await translationAvailability(context);
+    return speechAvailability(context, await translationAvailability(context));
+  }
+
+  async function speechAvailability(context: ExecutionContext, translated: Availability): Promise<Availability> {
     if (translated.state !== "ready") return translated;
     const modelService = models();
     if (!modelService) {
@@ -183,7 +189,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     call: string,
     caption: Caption,
     targetLanguage: string,
-    callerContext?: ExecutionContext,
+    context: ExecutionContext,
     signal?: AbortSignal,
     authorize?: () => Promise<void>,
   ): Promise<CaptionTranslation | undefined> {
@@ -206,7 +212,6 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     }
 
     // Shared in-flight translation runs detached from any single HTTP caller's AbortSignal so one disconnect never breaks coalesced listeners.
-    const execContext = callerContext ?? systemContext(workspace, call);
     const work = (async (): Promise<CaptionTranslation | undefined> => {
       const again = await port?.cachedCaptionTranslation?.(workspace, call, caption.id, canonical);
       if (again) return again;
@@ -215,7 +220,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
         ...(sourceLang ? { from: sourceLang } : {}),
         to: canonical,
         ...(authorize ? { authorize } : {}),
-      }, execContext);
+      }, context, MEET_CAPTION_TRANSLATION_USE);
       if (result.sameLanguage) return undefined;
       const translation: CaptionTranslation = {
         language: canonical,
@@ -237,7 +242,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     call: string,
     caption: Caption,
     targetLanguage: string,
-    callerContext?: ExecutionContext,
+    context: ExecutionContext,
     voice?: string,
     signal?: AbortSignal,
     authorize?: () => Promise<void>,
@@ -258,11 +263,10 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     }
 
     // Shared in-flight interpretation runs detached from any single caller's AbortSignal.
-    const execContext = callerContext ?? systemContext(workspace, call);
     const work = (async (): Promise<SpokenInterpretation | undefined> => {
       let spokenText = caption.translation?.language === canonical ? caption.translation.text : undefined;
       if (!spokenText) {
-        const translated = await translateCaption(workspace, call, caption, canonical, callerContext, undefined, authorize);
+        const translated = await translateCaption(workspace, call, caption, canonical, context, undefined, authorize);
         spokenText = translated?.text ?? caption.text;
       }
       const spoken = await modelService.speak({
@@ -272,7 +276,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
         ...(voice ? { voice } : {}),
         priority: "interactive",
         ...(authorize ? { authorize } : {}),
-      }, execContext);
+      }, context);
       const audioBytes = spoken.bytes.byteLength;
       const interpretation: SpokenInterpretation = {
         captionId: caption.id,
@@ -298,11 +302,11 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
   async function buildState(context: ExecutionContext, call: string): Promise<CallTranslationState> {
     const port = requireAgents();
     const pref = await port.captionPreference!(context, call);
-    const [translation, spokenInterpretation, meetingLanguages] = await Promise.all([
+    const [translation, meetingLanguages] = await Promise.all([
       translationAvailability(context),
-      interpretationAvailability(context),
       meetingLanguagesFor(context.workspace, call),
     ]);
+    const spokenInterpretation = await speechAvailability(context, translation);
     return {
       call,
       ...(pref.language ? { language: pref.language } : {}),
@@ -329,16 +333,35 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     }
     const authorize = async () => { await port.captionPreference!(context, call); };
     const translated = await Promise.all(captions.map(async (caption) => {
-      const translation = await translateCaption(context.workspace, call, caption, target, context, signal, authorize);
-      return withCaptionTranslation(caption, translation);
+      try {
+        const translation = await translateCaption(context.workspace, call, caption, target, context, signal, authorize);
+        return withCaptionTranslation(caption, translation);
+      } catch (error) {
+        // A temporary model failure must not break catch-up for the original caption stream.
+        if (!signal?.aborted && languageOverride === undefined && error instanceof WorkspaceError
+          && (error.code === "unavailable" || error.code === "rate_limited" || error.code === "not_configured" || error.code === "not_enabled")) {
+          return caption;
+        }
+        throw error;
+      }
     }));
     return { language: target, captions: translated };
   }
 
   /** Hook registered with RTC signaling so live final captions are translated & interpreted per listener. */
   const hook: CallCaptionTranslator = {
-    translateCaption: (workspace, call, caption, targetLanguage) => translateCaption(workspace, call, caption, targetLanguage),
-    interpretCaption: (workspace, call, caption, targetLanguage) => interpretCaption(workspace, call, caption, targetLanguage),
+    // Saved listener choices can outlive an administrator's decision to disable a feature.
+    // Check before even reading the cache, once per target language, outside the media path.
+    async translateCaption(workspace, call, caption, targetLanguage) {
+      const context = systemContext(workspace, call);
+      if ((await translationAvailability(context)).state !== "ready") return undefined;
+      return translateCaption(workspace, call, caption, targetLanguage, context);
+    },
+    async interpretCaption(workspace, call, caption, targetLanguage) {
+      const context = systemContext(workspace, call);
+      if ((await interpretationAvailability(context)).state !== "ready") return undefined;
+      return interpretCaption(workspace, call, caption, targetLanguage, context);
+    },
   };
 
   const get: Capability<{ call: string }, CallTranslationState> = {

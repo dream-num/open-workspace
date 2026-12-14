@@ -105,6 +105,25 @@ test("a request still sending its body at the absolute deadline releases the inf
   assert.equal(next.status, 400);
 });
 
+test("the optional Metal chat model streams a real answer on Apple silicon", {
+  skip: process.platform !== "darwin" || process.arch !== "arm64" || !process.env.WORKSPACE_LLM_METAL_TEST_DIRECTORY,
+  timeout: 60_000,
+}, async t => {
+  const { localModels } = await import("./runtime.ts");
+  const models = await localModels(process.env.WORKSPACE_LLM_METAL_TEST_DIRECTORY!, true);
+  t.after(() => models.close());
+  const { url, headers } = await listen(t, models);
+  const result = await fetch(url + "/chat/completions", {
+    method: "POST", headers, signal: t.signal,
+    body: JSON.stringify({ model: "qwen2.5-0.5b-instruct", stream: true, max_tokens: 12,
+      messages: [{ role: "user", content: "Say hello." }] }),
+  });
+  assert.equal(result.status, 200);
+  const data = await result.text();
+  assert.match(data, /"content":"[^"]+/);
+  assert.match(data, /\[DONE\]/);
+});
+
 test("installed CPU models summarize, stream, call a tool and embed with a fresh context per request", {
   skip: !process.env.WORKSPACE_LLM_DIRECTORY, timeout: 150_000,
 }, async t => {

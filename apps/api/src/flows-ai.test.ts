@@ -95,9 +95,9 @@ async function server(context: TestContext, database: Record<string, string>, mo
     const made = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY });
     assert.equal((await ok<{ ok: boolean }>("models.connection.test", { id: made.id })).ok, true);
     await ok("models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } });
-    // Then every feature the default can serve is turned on with it, as the quick set-up would (decision 0054).
-    const { features } = await ok<{ features: { id: string; uses: { proposal?: object }[] }[] }>("models.feature.list");
-    await ok("models.setup.confirm", { features: features.filter((feature) => feature.uses.every((use) => use.proposal)).map((feature) => feature.id) });
+    // Quick set-up also excludes features that require a private connection or another missing service.
+    const { features } = await ok<{ features: { id: string; setupIssue?: string; uses: { proposal?: object }[] }[] }>("models.feature.list");
+    await ok("models.setup.confirm", { features: features.filter((feature) => !feature.setupIssue && feature.uses.every((use) => use.proposal)).map((feature) => feature.id) });
   };
   const functions = async () => {
     const listed = await ok<FlowFunction[]>("automation.function.list");

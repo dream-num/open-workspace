@@ -17,6 +17,8 @@ RAT-36 covers installation with and without this feature. See the [requirements 
 
 ## MA3: Agent voice and barge-in
 
+- [x] [HAT-36 latency test](../../tests/perf/call-agent-latency.mts) runs with two and 25 people plus one agent, using fixed-delay local services. Each room checks eight turns and eight interruptions, including the configured noise filter in the interruption budget. Run `node --experimental-strip-types --test --test-concurrency=1 tests/perf/call-agent-latency.mts` with all modules installed.
+
 - [x] Media service audio entry (`entry.create`/`entry.close`) and `CallMedia.openEntry`/`closeEntry` producing a recordable producer row in `rtc_media_objects`.
 - [x] Unified voice session (`server/voice.ts`): lazy call-voice connection, Ogg Opus unwrapping & PCM16 framing, `byAgent` captions, `bargeInMs` barge-in detection, direct `voice.clear` on hold/stop, `CallAgentLoop` runner with AX1 `AGENT_DELEGATIONS.bind` and `withAppointment`, `listening` live messages and `CallView.listening`, stage latency emitter (`onStage`), and migration 334 (`rtc_voice_utterances` on SQLite and PostgreSQL). Verified in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts), [`rtc-hearing.test.ts`](../../platform/database/src/testing/rtc-hearing.test.ts), [`move.test.ts`](../../platform/database/src/tools/move.test.ts), and [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts).
 

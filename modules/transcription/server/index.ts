@@ -9,8 +9,8 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { MODELS } from "@open-workspace/server-core/models";
-import { CALL_MEETING_INFO, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { CALL_AGENTS, CALL_MEETING_INFO, CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -23,6 +23,7 @@ import { LIVE_USE, liveRecognition } from "./live.ts";
 import { subtitles } from "./subtitles.ts";
 import { TRANSCRIPTS } from "./repository.ts";
 import { followId, followKind, meetingTranscripts, processKind, speechUse } from "./service.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
 const id = { type: "string", minLength: 1, maxLength: 256 } as const;
@@ -33,7 +34,7 @@ const read = { module: "transcription", version: 1, channels, requires: { scopes
 
 export const transcription: ServerModule = {
   manifest: { id: "transcription", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS, CALL_VOICE_SESSIONS, DOCUMENTS, CONFIGURATION, { ...CALL_MEETING_INFO, lookup: "on-use" }], provides: [MEETING_TRANSCRIPT_SOURCE],
+    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [{ ...CALL_AGENTS, lookup: "on-use" }, AUTHORIZATION, PASSAGE_SOURCES, REGION_POLICY, MEMBERSHIPS, CALL_VOICE_SESSIONS, DOCUMENTS, CONFIGURATION, { ...CALL_MEETING_INFO, lookup: "on-use" }], provides: [MEETING_TRANSCRIPT_SOURCE],
     configuration: translateSettings([{
       key: "transcription.fileInDrive", version: 1, type: "boolean", default: false, effect: "live", scopes: ["organization"],
       label: "Automatically file transcripts in Drive",
@@ -42,10 +43,10 @@ export const transcription: ServerModule = {
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
       priority: "batch", sends: ["recordings"] },
     { id: LIVE_USE, kind: "transcription", label: "Live captions", description: "Recognize what each person says on their microphone in a call, as they say it.", priority: "interactive", sends: ["recordings"] }],
-    aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the chosen speech model on request or automatically when the organization enables transcription after recording.",
+    aiFeatures: translateFeatures([{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the chosen speech model on request or automatically when the organization enables transcription after recording.",
       uses: [speechUse], runs: "itself" },
-    { id: "transcription.live", name: "Live captions in calls", description: "Sends each person's microphone in a call to the chosen speech model while someone in the call reads captions, and shows who said what as it is said. Nothing is heard while nobody reads them, and no audio is kept.",
-      uses: [LIVE_USE], runs: "asked" }],
+    { id: LIVE_USE, name: "Live captions in calls", description: "Sends microphone audio to the chosen speech recognition model for live captions, spoken interpretation or an authorized meeting agent. Caption translation and spoken interpretation use separate models.",
+      uses: [LIVE_USE], runs: "asked", proposed: true }], { "zh-CN": featuresZhCN }),
     events: [...["changed", "ready"].map(state => ({
       type: "transcription.transcript." + state, version: 1, resource: "transcription.transcript",
       description: state === "ready" ? "All microphone tracks have been processed. Read the transcript with current permission." : "A private recording transcript was queued or a microphone track was checkpointed.",
@@ -57,6 +58,11 @@ export const transcription: ServerModule = {
     ] },
   start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
+    models.registerSetupCheck?.(LIVE_USE, async (context) => {
+      if (!await server.isOn(context.workspace)) return { state: "not_enabled", reason: "Transcription is turned off for this organization." };
+      return services.find(CALL_AGENTS)?.hearingAvailable?.(context)
+        ?? { state: "not_configured", reason: "Live captions need the calls module." };
+    });
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));

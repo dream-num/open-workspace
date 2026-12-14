@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -14,7 +15,10 @@ import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { acceptWebSocket } from "@open-workspace/server-core/websocket";
 import { createCalls, type CallsOptions, type DeclaredUse } from "./calls.ts";
+import { entryOf } from "./catalog.ts";
+import { providerFor } from "./providers/index.ts";
 import { synthesisEngineFor } from "./engines/speak.ts";
 import { memoryModels } from "./memory.ts";
 import type { ModelConnection } from "./repository.ts";
@@ -682,6 +686,190 @@ test("a speech use says how it takes speech before any is sent: as a stream wher
 });
 
 
+test("OpenRouter sorts spoken replies by latency without changing other uses or other connections", async t => {
+  const routes: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw);
+    assert.equal(body.model, "gpt-4.1");
+    routes.push(body.provider);
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "Five." }, finish_reason: "stop" }] }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const use = "copilot.callHost";
+  const declarations = new Map(uses);
+  const [, host] = declared({ id: use, kind: "chat", label: "Host", description: "Answer a spoken question." });
+  declarations.set(use, host);
+  const { service, repository } = await setUp(patient, undefined, { uses: declarations });
+  const base = (await repository.connection("c1"))!;
+  const relay = { ...base, preset: "openrouter", address: `http://127.0.0.1:${address.port}/api/v1` };
+  await repository.putConnection(relay);
+  await repository.putUse({ workspace: "default", use, enabled: true, model: { connection: base.id, model: "gpt-4.1" }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
+  await service.generate({ ...ask(), use }, context);
+  await service.generate(ask(), context);
+  await repository.putConnection({ ...relay, preset: base.preset });
+  await service.generate({ ...ask(), use }, context);
+  assert.deepEqual(routes, [{ sort: "latency" }, undefined, undefined]);
+});
+
+test("OpenRouter Scribe commits the last PCM chunk once and can only fall back before speech", { timeout: 12000 }, async (t) => {
+  const id = "elevenlabs/scribe-v2-realtime";
+  const server = createServer((request, response) => {
+    assert.equal(request.url, "/api/v1/models?output_modalities=text,speech,transcription");
+    response.end(JSON.stringify({ data: [{ id: "whisper-1" }] }));
+  });
+  let scenario: "answer" | "deny" | "drop" = "answer";
+  const packets: [number, boolean][] = [];
+  server.on("upgrade", (request, socket, head) => {
+    assert.equal(request.url, "/api/alpha/realtime?model=elevenlabs%2Fscribe-v2-realtime");
+    assert.equal(request.headers.authorization, "Bearer stub-key-for-tests");
+    if (scenario === "deny") {
+      socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    const peer = acceptWebSocket(request, socket, head)!;
+    peer.on("message", data => {
+      const part = JSON.parse(data);
+      assert.equal(part.message_type, "input_audio_chunk");
+      assert.equal(part.sample_rate, 16000);
+      const audio = Buffer.from(part.audio_base_64, "base64");
+      assert.equal(audio.length, 640);
+      packets.push([audio[0], part.commit]);
+      if (scenario === "drop") peer.send(JSON.stringify({ message_type: "error", error: "Private provider detail" }));
+      else if (part.commit) peer.send(JSON.stringify({ message_type: "committed_transcript", text: "I emailed Robin." }));
+      else peer.send(JSON.stringify({ message_type: "partial_transcript", text: "Robin, please" }));
+    });
+    peer.send(JSON.stringify({ message_type: "session_started" }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { service, repository } = await setUp(patient, undefined, { streamWaitMs: 1000 });
+  const base = (await repository.connection("c1"))!;
+  const endpoint = { preset: "openrouter", address: `http://127.0.0.1:${address.port}/api/v1` };
+  const provider = providerFor({ ...endpoint, family: "openai-compatible" });
+  const found = (await provider.listModels(t.signal)).find(entry => entry.id === id)!;
+  const entry = entryOf("relay", found);
+  assert.equal(entry.enabled, false);
+  assert.deepEqual(entry.capabilities, ["transcription", "streaming-transcription"]);
+  const model = { connection: entry.connection, model: id };
+  const fallback = { connection: base.id, model: "whisper-1" };
+  await repository.putConnection({ ...base, id: entry.connection, ...endpoint });
+  await repository.putModel({ ...entry, enabled: true });
+  await repository.putModel({ ...fallback, name: "Whisper", capabilities: ["transcription"], corrected: false, enabled: true });
+  const use = "copilot.voice";
+  await repository.putUse({ workspace: "default", use, model, enabled: true, fallbacks: [fallback], version: 1, changedBy: "ada", changedAt: 1 });
+  const input = { use, format: { mediaType: "audio/L16", sampleRate: 16000 }, signal: t.signal };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const first = await service.streamTranscribe({ ...input, audio: (async function* () {
+    yield Buffer.alloc(640, 1);
+    yield Buffer.alloc(640, 2);
+    await gate;
+  })() }, context);
+  const seen = [];
+  for await (const piece of first.text) {
+    seen.push([piece.final, piece.text]);
+    if (!piece.final) release();
+  }
+  assert.deepEqual(seen, [[false, "Robin, please"], [true, "I emailed Robin."]]);
+  assert.equal((await first.done).seconds, 0.04);
+  assert.deepEqual(packets, [[1, false], [2, true]]);
+
+  scenario = "drop";
+  const failed = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(640, 3); })() }, context);
+  await assert.rejects(failed.done, /ended before completing/);
+  const usage = await repository.usage("default", { use, limit: 10 });
+  assert.equal(usage.length, 2);
+  assert.doesNotMatch(JSON.stringify(usage), /Private provider detail|Robin/);
+
+  scenario = "deny";
+  const next = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(640, 4); })() }, context);
+  assert.equal(next.partials, false);
+  assert.equal((await next.done).seconds, 0.02);
+  assert.deepEqual(packets, [[1, false], [2, true], [3, true]]);
+});
+
+test("Gemini Live streams interim captions, commits one turn and falls back only before audio", { timeout: 12000 }, async (t) => {
+  const server = createServer();
+  let scenario: "answer" | "refuse" | "drop" | "stall" = "answer";
+  const packets: string[] = [];
+  server.on("upgrade", (req, socket, head) => {
+    assert.equal(req.url, "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent");
+    assert.equal(req.headers["x-goog-api-key"], "stub-key-for-tests");
+    const peer = acceptWebSocket(req, socket, head)!;
+    peer.on("message", data => {
+      const { setup, realtimeInput } = JSON.parse(data);
+      if (setup) {
+        assert.equal(setup.model, "models/gemini-transcribe-live-1");
+        assert.equal(setup.realtimeInputConfig.automaticActivityDetection.disabled, true);
+        assert.deepEqual(setup.generationConfig.responseModalities, ["TEXT"]);
+        if (scenario === "stall") return;
+        if (scenario === "refuse") peer.send(JSON.stringify({ error: { message: "Private provider detail" } }));
+        else peer.send(JSON.stringify({ setupComplete: {} }));
+      } else if (realtimeInput.activityStart) {
+        packets.push("start");
+      } else if (realtimeInput.audio) {
+        assert.equal(realtimeInput.audio.mimeType, "audio/pcm;rate=16000");
+        packets.push(String(Buffer.from(realtimeInput.audio.data, "base64").length));
+        peer.send(JSON.stringify({ serverContent: { interimInputTranscription: { text: "Robin, please" } } }));
+        if (scenario === "drop") peer.close();
+      } else if (realtimeInput.activityEnd) {
+        packets.push("end");
+        peer.send(JSON.stringify({ serverContent: { inputTranscription: { text: "I emailed " } } }));
+        peer.send(JSON.stringify({ serverContent: { inputTranscription: { text: "Robin." }, turnComplete: true } }));
+      }
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { service, repository } = await setUp(patient, undefined, { streamWaitMs: 1000 });
+  const base = (await repository.connection("c1"))!;
+  const model = { connection: "google", model: "gemini-transcribe-live-1" };
+  const fallback = { connection: "c1", model: "whisper-1" };
+  await repository.putConnection({ ...base, id: model.connection, preset: "google", address: `http://127.0.0.1:${address.port}/v1beta` });
+  await repository.putModel({ ...model, name: "Gemini", capabilities: ["transcription", "streaming-transcription"], corrected: false, enabled: true });
+  await repository.putModel({ ...fallback, name: "Whisper", capabilities: ["transcription"], corrected: false, enabled: true });
+  const use = "copilot.voice";
+  await repository.putUse({ workspace: "default", use, model, enabled: true, fallbacks: [fallback], version: 1, changedBy: "ada", changedAt: 1 });
+  assert.equal((await service.hearing!(use, context)).streams, true);
+  const input = { use, format: { mediaType: "audio/L16", sampleRate: 16000 }, signal: t.signal };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const first = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(640); await gate; })() }, context);
+  const seen = [];
+  for await (const piece of first.text) {
+    seen.push([piece.final, piece.text]);
+    if (!piece.final) release();
+  }
+  assert.deepEqual(seen[0], [false, "Robin, please"]);
+  assert.deepEqual(seen.filter(([final]) => final), [[true, "I emailed Robin."]]);
+  assert.equal((await first.done).seconds, 0.02);
+  assert.deepEqual(packets, ["start", "640", "end"]);
+
+  scenario = "drop";
+  const dropped = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(640); })() }, context);
+  await assert.rejects(dropped.done, /ended before completing/);
+  assert.equal((await repository.usage("default", { use, limit: 10 })).length, 2, "no audio replay after a partial");
+
+  for (scenario of ["refuse", "stall"] as const) {
+    const before = packets.length;
+    const next = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(640); })() }, context);
+    assert.equal(next.partials, false);
+    assert.equal((await next.done).seconds, 0.02);
+    assert.equal(packets.length, before);
+  }
+  assert.doesNotMatch(JSON.stringify(await repository.usage("default", { use, limit: 10 })), /Private provider detail|Robin/);
+});
+
 test("OpenRouter recording transcripts keep sparse provider timestamps and only reported speakers", async () => {
   const { service, repository } = await setUp(patient);
   const connection = (await repository.connection("c1"))!;
@@ -702,6 +890,13 @@ test("OpenRouter recording transcripts keep sparse provider timestamps and only 
   const requests = await control("requests") as { model: string; responseFormat: string; granularity: string[] }[];
   const recording = requests.find(request => request.model === model.model);
   assert.deepEqual([recording?.responseFormat, recording?.granularity], ["verbose_json", ["segment"]]);
+
+  const audio = writeOggOpus(Array.from({ length: 6 }, () => Uint8Array.from(OPUS_SILENCE)));
+  const caption = await service.transcribe({ use, audio: { ...audio, mediaType: "audio/ogg", live: true, authorize: async () => {} } }, context);
+  assert.equal(caption.text, "A short meeting.");
+  assert.equal(caption.segments, undefined);
+  const live = (await control("requests") as typeof requests).at(-1);
+  assert.deepEqual([live?.responseFormat, live?.granularity], ["json", []]);
 });
 
 test("a text model cannot receive a private transcript after its source was withdrawn", async () => {
@@ -763,6 +958,35 @@ test("speakStream streams speech synthesis chunks in the preferred format, respe
   } finally {
     await speechStub.close();
   }
+});
+
+test("an unread speech stream releases its only slot and a long reply uses one request", { timeout: 5000 }, async () => {
+  const requests: string[] = [];
+  const { service, repository } = await setUp(patient, undefined, {
+    synthesisFor: endpoint => synthesisEngineFor(endpoint, async (_, init) => {
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.response_format, "pcm");
+      requests.push(request.input);
+      return fetch("data:audio/pcm;rate=24000;base64,AQA=");
+    }),
+  });
+  const connection = (await repository.connection("c1"))!;
+  await repository.putConnection({ ...connection, preset: "openrouter", limits: { ...connection.limits, concurrency: 1 } });
+  const use = "copilot.speech";
+  const model = { connection: connection.id, model: "fish-audio/s2.1-pro" };
+  await repository.putModel({ ...model, name: "Speech", capabilities: ["speech"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use, model, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  const text = "I'm Robin. The price is 2.75. The full invoice is in the folder you shared this morning.";
+  const start = (signal?: AbortSignal) => service.speakStream!({ use, text, signal, formats: ["opus", "pcm"] }, context);
+  const unread = await start(AbortSignal.timeout(200));
+  assert.deepEqual(await unread.done, { characters: 0, complete: false });
+  assert.equal((await repository.usage("default", { use, limit: 1 }))[0].outcome, "cancelled");
+  const reply = await start();
+  const audio: Uint8Array[] = [];
+  for await (const piece of reply.audio) audio.push(piece);
+  assert.deepEqual([...Buffer.concat(audio)], [1, 0]);
+  assert.deepEqual(await reply.done, { characters: text.length, complete: true });
+  assert.deepEqual(requests, [text, text]);
 });
 
 test("speakStream fails closed when an external TTS stream exceeds the maximum byte limit (MA3)", async () => {

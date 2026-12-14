@@ -123,10 +123,11 @@ const MODEL_ID = /^[^\s\x00-\x1f\x7f?#\\]+$/;
 
 // Earlier versions persisted arbitrary provider error text. Only reconstruct public diagnostics from known forms.
 function publicFailure(message: string, connectionName: string | undefined): string {
-  const http = /^The provider (?:failed|refused the key|did not accept the request) \(([1-5]\d{2})\)(?:\.$|:)/.exec(message);
+  const http = /^The provider (?:failed|refused the key|denied access|did not accept the request) \(([1-5]\d{2})\)(?:\.$|:)/.exec(message);
   if (http) {
     const status = Number(http[1]);
-    if (status === 401 || status === 403) return `The provider refused the key (${status}).`;
+    if (status === 401) return "The provider refused the key (401).";
+    if (status === 403) return "The provider denied access (403).";
     if (status >= 400 && status < 500) return `The provider did not accept the request (${status}).`;
     return `The provider failed (${status}).`;
   }

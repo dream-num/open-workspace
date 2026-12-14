@@ -253,7 +253,7 @@ The Docs panel's Sources control includes other readable Docs and Smart Docs fil
 
 ## MA3: Live call hosting loop
 
-- [x] Pure turn-taking rules, wake-name matching (`@open-workspace/core/wake-name`), first-speech AI introduction, and speaking-share tracking (`server/call-turn.ts`, [`server/call-turn.test.ts`](server/call-turn.test.ts)).
+- [x] Pure turn-taking rules, wake-name matching (`@open-workspace/core/wake-name`), and speaking-share tracking (`server/call-turn.ts`, [`server/call-turn.test.ts`](server/call-turn.test.ts)).
 - [x] Call hosting loop (`server/call-loop.ts`) registered on `CALL_VOICE_SESSIONS`, `BackgroundTask.use` and `systemExtra` (`server/runs.ts`), model uses `copilot.callHost` and `copilot.callTurn`, AI feature `copilot.callHosting`, and settings `copilot.callTurnPauseMs`, `copilot.callBargeInMs` and `copilot.callSpeakingShare` documented in `skills/admin-copilot/SKILL.md`. Verified in [`meet-agent-speech.test.ts`](../../apps/api/src/meet-agent-speech.test.ts) on SQLite and PostgreSQL and [`call-agent-latency.mts`](../../tests/perf/call-agent-latency.mts).
 
 ## MA5: Agenda-driven hosting loop

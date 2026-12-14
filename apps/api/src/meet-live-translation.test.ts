@@ -59,7 +59,7 @@ const speechSynthesisRequests = async () =>
 async function workspace(
   t: TestContext,
   engine: "sqlite" | "postgres",
-  options: { enableTranslator?: boolean; enableInterpretationSpeech?: boolean; enableAgentSpeech?: boolean; voice?: boolean } = {},
+  options: { enableTranslator?: boolean; chatOnly?: boolean; enableInterpretationSpeech?: boolean; enableAgentSpeech?: boolean; voice?: boolean } = {},
 ) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const secret = randomBytes(32).toString("hex");
@@ -78,6 +78,7 @@ async function workspace(
   };
   const app = await accountsServer(t, {
     WORKSPACE_TESTING: "1",
+    WORKSPACE_RTC_MEETING_PARTICIPANTS: "25",
     WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-live-translation-tests",
     WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet,recording,models,transcription,translation,translationprobe",
     WORKSPACE_WORKER: "embedded",
@@ -125,7 +126,15 @@ async function workspace(
   const tool = async <T = any>(id: string, input: object, as: string): Promise<T> => {
     const { body } = await app.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, who[as]);
     assert.ok(body.result && !body.result.isError, `${id} over MCP as ${as}: ${JSON.stringify(body)}`);
-    return JSON.parse(body.result.content[0].text) as T;
+    let text = body.result.content[0].text;
+    let cursor = body.result.structuredContent?.cursor;
+    while (cursor) {
+      const page = (await app.mcp("tools/call", { name: "workspace_result_continue", arguments: { cursor } }, who[as])).body.result;
+      assert.ok(page && !page.isError, page?.content[0].text);
+      text += page.content[0].text;
+      cursor = page.structuredContent?.cursor;
+    }
+    return JSON.parse(text) as T;
   };
   const mcpTools = async (as: string): Promise<string[]> => {
     const names: string[] = [];
@@ -164,7 +173,7 @@ async function workspace(
     }, "ada");
     assert.equal((await http<{ ok: boolean }>("models.connection.test", { id: llmConn.id }, "ada")).ok, true);
     await http("models.default.set", { kind: "translation", model: { connection: llmConn.id, model: "gpt-4.1-mini" } }, "ada");
-    features.push("translation.chat");
+    features.push(options.chatOnly ? "translation.chat" : "meet.captionTranslation");
   }
   if (options.enableInterpretationSpeech || options.enableAgentSpeech) {
     await http("models.default.set", { kind: "speech", model: { connection: speechConn.id, model: "tts-1" } }, "ada");
@@ -207,7 +216,120 @@ async function workspace(
   return { app, media, voice, who, mochi, bobAgent, speechConnectionId: speechConn.id, acting, registry: () => registry, raw, http, tool, mcpTools, catalogEntry, refused, join, eventually };
 }
 
+test("25 participants share translation and speech work by target language over live signaling", async (t) => {
+  const ws = await workspace(t, "sqlite", { enableInterpretationSpeech: true });
+  const { meeting } = await ws.http<{ meeting: { code: string } }>("meet.meeting.create", { title: "Two languages", access: "open" }, "ada");
+  const ada = await ws.join("ada", meeting.code);
+  const call = ada.call;
+  const listeners: { session: Awaited<ReturnType<typeof ws.join>>; language: string; interpretation: boolean }[] = [];
+  for (let i = 0; i < 24; i++) {
+    const id = "listener" + i;
+    ws.who[id] = await ws.app.person(id, "member");
+    const session = await ws.join(id, meeting.code);
+    const language = i % 2 ? "fr" : "zh-CN";
+    const interpretation = i % 3 !== 0;
+    await ws.http("meet.translation.set", { call, language, interpretation }, id);
+    await ws.http("meet.captions.set", { call, on: true }, id);
+    listeners.push({ session, language, interpretation });
+  }
+  await ws.eventually(() => ws.voice.hears(ada.participant), ok => ok, "Ada is heard");
+  assert.equal(ws.voice.speak(ada.participant, 1000), 1);
+  await ws.eventually(
+    () => listeners.filter(({ session, interpretation }) => session.captions().some(c => c.final) && (!interpretation || session.interpretations().length)).length,
+    count => count === listeners.length, "All listeners receive their caption and requested audio",
+  );
+  for (const { session, language, interpretation } of listeners) {
+    const text = language + ": " + SAID;
+    assert.deepEqual(session.captions().filter(c => c.final).map(c => c.translation?.text), [text]);
+    assert.deepEqual(session.interpretations().map(i => i.text), interpretation ? [text] : []);
+  }
+  assert.equal((await modelRequests()).length, 2);
+  assert.equal((await speechSynthesisRequests()).length, 2);
+});
+
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: quick setup rechecks organization policy before enabling a proposed Meet translator`, async (t) => {
+    const ws = await workspace(t, engine, { chatOnly: true });
+    await ws.http("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, "ada");
+    const feature = "meet.captionTranslation";
+    const proposal = async () => {
+      const plan = await ws.tool<{ features: { id: string; enabled: boolean; proposed: boolean; setupIssue?: string }[] }>("models.feature.list", {}, "ada");
+      return plan.features.find(row => row.id === feature)!;
+    };
+    assert.equal((await proposal()).proposed, true);
+    await ws.http("admin.setting.change", {
+      key: "models.policy.allowedModels", value: [`${ws.speechConnectionId}/gpt-realtime-whisper`], expectedVersion: 0,
+    }, "ada");
+    await ws.refused("models.setup.confirm", { features: [feature] }, "ada", [503], /organization allows/);
+    const blocked = await proposal();
+    assert.match(blocked.setupIssue ?? "", /organization allows/);
+    assert.equal(blocked.proposed, false);
+    assert.equal(blocked.enabled, false);
+  });
+
+  test(`${engine}: Meet uses only its administrator-selected translator and keeps original captions through failures and revocation`, async (t) => {
+    const ws = await workspace(t, engine, { chatOnly: true, enableInterpretationSpeech: true });
+    const { meeting } = await ws.http<{ meeting: { code: string } }>("meet.meeting.create", { title: "Language routing", access: "open" }, "ada");
+    const ada = await ws.join("ada", meeting.code);
+    const bob = await ws.join("bob", meeting.code);
+    const call = ada.call;
+    const state = () => ws.http<CallTranslationState>("meet.translation.get", { call }, "bob");
+    const feature = "meet.captionTranslation";
+    const { features } = await ws.http<{ features: {
+      id: string; version: number; enabled: boolean; uses: { kind: string; model?: { connection: string; model: string } }[];
+    }[] }>("models.feature.list", {}, "ada");
+    const chat = features.find(item => item.id === "translation.chat")!;
+    const meet = features.find(item => item.id === feature)!;
+    assert.equal(chat.enabled, true);
+    assert.equal(meet.enabled, false);
+    assert.deepEqual(meet.uses.map(use => use.kind), ["translation"]);
+    assert.notEqual((await state()).translation.state, "ready");
+    assert.notEqual((await state()).spokenInterpretation.state, "ready");
+    await ws.refused("meet.translation.set", { call, language: "fr" }, "bob", [403, 503]);
+
+    const model = { connection: chat.uses[0].model!.connection, model: "gpt-4.1" };
+    assert.notEqual(chat.uses[0].model!.model, model.model);
+    const enable = (expectedVersion: number) => ws.http<{ version: number }>("models.feature.enable", {
+      feature, expectedVersion, uses: [{ use: feature, model, followsRole: false }],
+    }, "ada");
+    const enabled = await enable(meet.version);
+    await ws.http("meet.translation.set", { call, language: "fr", interpretation: true }, "bob");
+    await ws.http("meet.captions.set", { call, on: true }, "bob");
+    await ws.eventually(() => ws.voice.hears(ada.participant), ok => ok, "Ada is heard");
+    async function speak() {
+      const received = bob.captions().filter(c => c.final).length;
+      assert.equal(ws.voice.speak(ada.participant, 1000), 1);
+      return ws.eventually(() => bob.captions().filter(c => c.final)[received], c => !!c, "Bob receives the next caption");
+    }
+    assert.equal((await speak()).translation?.text, `fr: ${SAID}`);
+    await ws.eventually(() => bob.interpretations().length, count => count === 1, "Bob hears the translation");
+    assert.deepEqual((await modelRequests()).map(request => request.model), [model.model]);
+
+    const disabled = await ws.http<{ version: number }>("models.feature.disable", { feature, expectedVersion: enabled.version }, "ada");
+    assert.notEqual((await state()).spokenInterpretation.state, "ready");
+    const original = await speak();
+    assert.equal(original.text, SAID);
+    assert.equal(original.translation, undefined);
+    const list = () => ws.http<{ captions: Caption[] }>("meet.captions.list", { call }, "bob");
+    assert.ok((await list()).captions.every(c => !c.translation), "no cached translations while disabled");
+    assert.equal((await modelRequests()).length, 1);
+    assert.equal((await speechSynthesisRequests()).length, 1);
+
+    await enable(disabled.version);
+    const scripted = await fetch(`http://127.0.0.1:${llm.port}/stub/script`, {
+      method: "POST", body: JSON.stringify({ model: model.model, responses: [{ status: 500 }, { status: 500 }] }),
+    });
+    assert.ok(scripted.ok);
+    const degraded = await speak();
+    assert.equal(degraded.text, SAID);
+    assert.equal(degraded.translation, undefined);
+    assert.equal((await speechSynthesisRequests()).length, 1);
+    assert.ok((await list()).captions.some(c => c.id === degraded.id && c.text === SAID));
+    assert.equal((await speak()).translation?.text, `fr: ${SAID}`);
+    await ws.eventually(() => bob.interpretations().length, count => count === 2, "Speech resumes with translation");
+    assert.ok((await modelRequests()).every(request => request.model === model.model));
+  });
+
   test(`${engine}: HAT-68, AGH-195, AGH-197: independent per-listener translated captions, deduplication across same-language listeners, and original-language transcript invariant`, async (t) => {
     const ws = await workspace(t, engine, { enableTranslator: true });
     const { meeting } = await ws.http<{ meeting: { id: string; code: string } }>("meet.meeting.create", {
@@ -426,6 +548,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // 2. Translator + speech configured, NO call voice service -> AGH-304 hearing admission refuses `interpretation: true` BEFORE persisting (B3).
     const noVoice = await workspace(t, engine, { enableTranslator: true, enableInterpretationSpeech: true, voice: false });
+    const plan = await noVoice.http<{ features: { id: string; setupIssue?: string }[] }>("models.feature.list", {}, "ada");
+    for (const id of ["transcription.live", "meet.captionTranslation", "meet.interpretation"]) {
+      assert.match(plan.features.find(row => row.id === id)?.setupIssue ?? "", /call voice service/i);
+    }
     const { meeting: mNoVoice } = await noVoice.http<{ meeting: { id: string; code: string } }>("meet.meeting.create", { title: "No voice service", access: "restricted", invitees: ["bob"] }, "ada");
     const adaNoVoice = await noVoice.join("ada", mNoVoice.code);
     await noVoice.join("bob", mNoVoice.code);

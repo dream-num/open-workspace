@@ -201,6 +201,7 @@ interface ActiveSpeech {
   role: CallAgentRecord["role"];
   abort: AbortController;
   interrupted?: Spoken["interrupted"];
+  bargeDelay?: number;
   bargeDetectedAt?: number;
   playedMs: number;
   done: Promise<number>;
@@ -247,6 +248,7 @@ export interface SayInput {
   format: VoiceFormat;
   sampleRate?: number;
   audio: AsyncIterable<Uint8Array>;
+  cancelAudio?(): void;
   interrupt?: boolean;
   text?: string;
   language?: string;
@@ -505,6 +507,29 @@ export function createCallVoice(options: CallVoiceOptions) {
       return typeof configured === "number" && configured >= 0 ? configured : CALL_AGENT_DEFAULTS.bargeInMs;
     }
 
+    function armBargeIn(conn: Connection) {
+      const speech = activeSpeech;
+      if (!speech || speech.bargeDelay === undefined || bargeTimer || !speakingHumans.size || speech.abort.signal.aborted) return;
+      // Measure from voice onset, including the interval that filters short noises.
+      const detectedAt = performance.now();
+      const trigger = () => {
+        bargeTimer = undefined;
+        if (!speakingHumans.size || activeSpeech !== speech || speech.abort.signal.aborted) return;
+        speech.bargeDetectedAt = detectedAt;
+        speech.interrupted = "voice";
+        if (speech.role === "attendee") {
+          void clearPersistedFloor(workspace, call, speech.delegation).catch(() => undefined);
+        }
+        if (conn.stream.open) conn.stream.send({ type: "clear" });
+        speech.abort.abort("voice");
+      };
+      if (speech.bargeDelay <= 0) trigger();
+      else {
+        bargeTimer = setTimeout(trigger, speech.bargeDelay);
+        bargeTimer.unref?.();
+      }
+    }
+
     function cancelLocal(delegation: string, reason: "held" | "stopped" | "replaced"): { utterance?: string; playedMs: number } {
       if (!activeSpeech || activeSpeech.delegation !== delegation) return { playedMs: 0 };
       const current = activeSpeech;
@@ -603,25 +628,7 @@ export function createCallVoice(options: CallVoiceOptions) {
             // Barge-in (AGH-122, AGH-301): stop speech if human voice persists for `bargeInMs`.
             if (message.speaking) {
               speakingHumans.add(track.source);
-              if (activeSpeech && !bargeTimer) {
-                const targetSpeech = activeSpeech;
-                const delay = await bargeInMs();
-                if (speakingHumans.size > 0 && activeSpeech === targetSpeech && !targetSpeech.abort.signal.aborted) {
-                  const trigger = () => {
-                    bargeTimer = undefined;
-                    if (!speakingHumans.size || activeSpeech !== targetSpeech || targetSpeech.abort.signal.aborted) return;
-                    targetSpeech.bargeDetectedAt = performance.now();
-                    targetSpeech.interrupted = "voice";
-                    if (targetSpeech.role === "attendee") {
-                      void clearPersistedFloor(workspace, call, targetSpeech.delegation).catch(() => undefined);
-                    }
-                    if (conn.stream.open) conn.stream.send({ type: "clear" });
-                    targetSpeech.abort.abort("voice");
-                  };
-                  if (delay <= 0) trigger();
-                  else { bargeTimer = setTimeout(trigger, delay); bargeTimer.unref?.(); }
-                }
-              }
+              armBargeIn(conn);
             } else {
               speakingHumans.delete(track.source);
               if (speakingHumans.size === 0) clearBargeTimer();
@@ -716,6 +723,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       conn.tracks.delete(track.source);
       if (track.number !== undefined) conn.byNumber.delete(track.number);
       speakingHumans.delete(track.source);
+      if (speakingHumans.size === 0) clearBargeTimer();
       if (track.exit) await exits.close(workspace, call, conn.endpoint, conn.epoch, track.exit).catch(() => undefined);
       await conn.voice.call("track.stop", { sessionId: conn.sessionId, trackId: track.trackId, reason }).catch(() => undefined);
       giveHeard({ type: "track", participant: track.participant, track: track.source, open: false });
@@ -916,6 +924,8 @@ export function createCallVoice(options: CallVoiceOptions) {
         id: utterance.id, num: 0, delegation, participant: agent.participant, role: agent.role,
         abort: new AbortController(), playedMs: 0, done, resolveDone,
       };
+      // A generator blocked in a provider read cannot see a break in the consumer loop.
+      if (utterance.cancelAudio) speech.abort.signal.addEventListener("abort", utterance.cancelAudio, { once: true });
       activeSpeech = speech;
       const abortedOut = (): Spoken => ({
         utterance: utterance.id,
@@ -930,7 +940,8 @@ export function createCallVoice(options: CallVoiceOptions) {
         if (!conn.node.speaks.includes(utterance.format)) {
           throw new WorkspaceError("unsupported", `The call voice service cannot speak ${utterance.format} audio.`);
         }
-        await ensureVoiceOpen(conn, agent, allowAttendeeTurn);
+        // Load the setting once per utterance so reading a voice event never blocks the media stream.
+        const [delay] = await Promise.all([bargeInMs(), ensureVoiceOpen(conn, agent, allowAttendeeTurn)]);
         if (speech.abort.signal.aborted || activeSpeech !== speech || connection !== conn) return abortedOut();
         // Lift any stale hold at the call-voice service now that we verified `!agent.held`.
         await conn.voice.call("voice.clear", { sessionId: conn.sessionId, hold: false }, { timeoutMs: AGENT_REQUEST_MS }).catch(() => undefined);
@@ -955,25 +966,14 @@ export function createCallVoice(options: CallVoiceOptions) {
         setState(workspace, call, delegation, "speaking", { utterance: utterance.id }).catch(() => undefined),
       ]);
 
-      // If a human is already speaking when playback starts, arm barge-in right away.
-      if (speakingHumans.size > 0 && !bargeTimer) {
-        const delay = await bargeInMs();
-        const trigger = () => {
-          bargeTimer = undefined;
-          if (!speakingHumans.size || activeSpeech !== speech || speech.abort.signal.aborted) return;
-          speech.bargeDetectedAt = performance.now();
-          speech.interrupted = "voice";
-          if (speech.role === "attendee") {
-            void clearPersistedFloor(workspace, call, speech.delegation).catch(() => undefined);
-          }
-          if (conn.stream.open) conn.stream.send({ type: "clear" });
-          speech.abort.abort("voice");
-        };
-        if (delay <= 0) trigger();
-        else { bargeTimer = setTimeout(trigger, delay); bargeTimer.unref?.(); }
+      if (!speech.abort.signal.aborted && activeSpeech === speech && connection === conn && conn.stream.open) {
+        conn.stream.send({ type: "utterance", utterance: num, format: utterance.format, ...(sampleRate !== undefined ? { sampleRate } : {}) });
+        speech.bargeDelay = delay;
+        armBargeIn(conn);
+      } else {
+        speech.interrupted ??= "stopped";
+        speech.abort.abort(speech.interrupted);
       }
-
-      conn.stream.send({ type: "utterance", utterance: num, format: utterance.format, ...(sampleRate !== undefined ? { sampleRate } : {}) });
       let seq = 0;
       let timestamp = 0;
       let firstSent = false;
@@ -1004,7 +1004,8 @@ export function createCallVoice(options: CallVoiceOptions) {
         if (!speech.abort.signal.aborted && conn.stream.open) conn.stream.send({ type: "end", utterance: num });
       } catch (error) {
         if (!speech.abort.signal.aborted) {
-          speech.interrupted ??= "stopped";
+          // A failed provider cannot send end. Clear this utterance so the floor is released.
+          if (activeSpeech === speech) cancelLocal(delegation, "stopped");
           log(error, "Streaming an agent utterance failed");
         }
       }
@@ -1026,9 +1027,11 @@ export function createCallVoice(options: CallVoiceOptions) {
         playedMs = await Promise.race([speech.done, waitAbort]);
       }
 
-      clearBargeTimer();
       speech.resolveDone(playedMs);
-      if (activeSpeech === speech) activeSpeech = undefined;
+      if (activeSpeech === speech) {
+        clearBargeTimer();
+        activeSpeech = undefined;
+      }
 
       const spoken: Spoken = { utterance: utterance.id, playedMs, ...(speech.interrupted ? { interrupted: speech.interrupted } : {}) };
       const finalState: VoiceUtteranceRecord["state"] = speech.interrupted ? "interrupted" : "done";
@@ -1054,6 +1057,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       loops.get(delegation)?.spoken.push(spoken);
       return spoken;
       } finally {
+        if (utterance.cancelAudio) speech.abort.signal.removeEventListener("abort", utterance.cancelAudio);
         if (activeSpeech === speech) {
           clearBargeTimer();
           activeSpeech = undefined;

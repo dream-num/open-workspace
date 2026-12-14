@@ -50,24 +50,6 @@ export function decideTurn(input: TurnContext): TurnDecision {
   return { action: "ask_model", text };
 }
 
-/**
- * Ensures the agent's first speech in a call introduces its name, that it is an AI, and whose agent it is
- * (AGH-121, HAT-33). Leaves text untouched if it already carries all three.
- */
-export function introduceFirstSpeech(text: string, identity: { agentName: string; ownerName: string; language?: string }): string {
-  const trimmed = text.trim();
-  if (!trimmed) return trimmed;
-  const lower = trimmed.toLowerCase();
-  const hasName = lower.includes(identity.agentName.toLowerCase());
-  const hasOwner = lower.includes(identity.ownerName.toLowerCase());
-  const hasAi = /\bai\b/i.test(trimmed) || trimmed.includes("\u4eba\u5de5\u667a\u80fd") || trimmed.includes("AI");
-  if (hasName && hasOwner && hasAi) return trimmed;
-  if (identity.language?.toLowerCase().startsWith("zh")) {
-    return `\u6211\u662f ${identity.ownerName} \u7684 AI \u667a\u80fd\u4f53 ${identity.agentName}\u3002${trimmed}`;
-  }
-  return `Hi, I am ${identity.agentName}, ${identity.ownerName}'s AI agent. ${trimmed}`;
-}
-
 /** Tracks agent vs. human speaking duration in a call to enforce the speaking-share rule (AGH-123). */
 export class SpeakingTracker {
   private agentMs = 0;

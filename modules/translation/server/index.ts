@@ -81,11 +81,10 @@ export const translation: ServerModule = {
     const automatic = automaticTranslations(services.find(CONFIGURATION), events);
     const chatPresent = () => registry.definitions().some(definition => definition.id === "chat.message.get");
 
-    // Live text translation port (MA11; AGH-195, CHAT-016, decision 0053): uses the organization's translator
-    // (`translation.message`) so Meet live captions share the same configured translator without importing Chat.
+    // A caller's declared use governs both availability and dispatch, including its policy and budget.
     const textTranslator: TextTranslator = {
-      available: (context) => models?.available(translationUses.message, context) ?? Promise.resolve(unavailable(noModels)),
-      async translate(input, context) {
+      available: (context, use = translationUses.message) => models?.available(use, context) ?? Promise.resolve(unavailable(noModels)),
+      async translate(input, context, use = translationUses.message) {
         if (!models) throw new WorkspaceError("not_configured", noModels);
         const to = canonicalize(input.to);
         const from = input.from === undefined ? undefined : canonicalize(input.from);
@@ -101,7 +100,7 @@ export const translation: ServerModule = {
           return { text: input.text, from: detected, sameLanguage: true };
         }
         const [translated] = await models.translate({
-          use: translationUses.message,
+          use,
           ...(detected ? { from: detected } : {}),
           to,
           texts: [input.text],

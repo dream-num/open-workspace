@@ -1,10 +1,12 @@
 # Local model service
 
-This optional OpenAI-compatible service runs chat and embeddings on the host CPU. The workspace uses it through the **Self-hosted model server** preset. Each chat gets its own context. Tool calls are proposals returned to the caller. The model process never executes a workspace tool.
+This optional OpenAI-compatible service runs chat and embeddings on the host CPU by default. The workspace uses it through the **Self-hosted model server** preset. Each chat gets its own context. Tool calls are proposals returned to the caller. The model process never executes a workspace tool.
 
 ## Run on a private host
 
-Use Node 24 or later and pnpm 12.29.0. In this directory, run `pnpm install --frozen-lockfile --ignore-scripts` on the target operating system and architecture. This installs only an upstream prebuilt binding for that platform. Runtime compilation, downloads and GPU layer offload are disabled.
+Use Node 24 or later and pnpm 12.29.0. In this directory, run `pnpm install --frozen-lockfile --ignore-scripts` on the target operating system and architecture. This installs only an upstream prebuilt binding for that platform. Runtime compilation and downloads are disabled.
+
+On Apple silicon, `node main.ts --metal` opts chat into GPU offload using the installed binding. Embeddings stay on the CPU. Pass the same flag to `--check-models` to verify the installation. Other platforms reject the flag. On a machine also rendering a meeting, compare against CPU mode before enabling it. To exercise the streaming endpoint, point `WORKSPACE_LLM_METAL_TEST_DIRECTORY` at a directory with the catalog Qwen model and run `node --test service.test.ts`.
 
 Place either or both GGUF files from [the catalog](catalog.ts) in a directory readable by the service. The catalog offers only models whose license allows commercial use (`Apache-2.0` or `MIT`), and records each publisher, pinned revision (`version`), byte count, SHA-256, source URL and license. To inspect the catalog or fetch models with their provenance recorded to `catalog-provenance.json`, run:
 

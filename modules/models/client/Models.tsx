@@ -6,6 +6,7 @@ import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
+import { isFeatureReady as ready, missingSelection, setupIssues, type SetupFeature } from "./setup-selection";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { administers } from "@open-workspace/core/organization";
 import LearningDataTab from "./LearningData";
@@ -64,7 +65,7 @@ interface RolePreview {
   unaffectedOverrideCount: number; unaffectedOverrides: { use: string; label: string; model: Ref; overrideReason?: string }[];
   currentCost30dMicros: number; projectedCost30dMicros?: number; estimatedDeltaMicros?: number; priceAvailable: boolean;
 }
-interface Feature {
+interface Feature extends SetupFeature {
   id: string; module: string; name: string; description: string; translations?: Record<string, { name?: string; description?: string }>;
   sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; version: number;
   new: boolean; withheld: boolean; availability: { state: string; reason?: string }; calls: number; uses: FeatureUse[];
@@ -872,6 +873,7 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
                 <td>{t("models.features.callsValue", { count: feature.calls })}</td>
                 <td>{feature.withheld ? <span className="md-problem"><span className="ad-status not_loaded">{t("models.features.withheld")}</span>{t("models.features.withheldWhy")}</span>
                   : !feature.enabled ? <span className="ad-status not_loaded">{t("models.off")}</span>
+                  : feature.setupIssue ? <span className="md-problem">{feature.setupIssue}</span>
                   : feature.availability.state === "ready" ? <span className="ad-status">{t("models.features.ready")}</span>
                   : <span className="md-problem"><span className="ad-status refused">{t(`models.state.${feature.availability.state}`)}</span>{feature.availability.reason}</span>}</td>
                 <td><label className="ad-switch"><input type="checkbox" role="switch" checked={on} disabled={feature.withheld || turning[feature.id] !== undefined}
@@ -1054,7 +1056,6 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   }, [roles.answer, roleDraft]);
 
   const label = (ref: Ref) => modelLabel(models.answer, ref);
-  const ready = (feature: Feature) => !feature.withheld && feature.uses.filter((use) => use.enabled).every((use) => use.model ?? use.proposal);
 
   const chatDraftRef = roleDraft?.chat ? refOf(roleDraft.chat) : null;
   const chatDraftModel = chatDraftRef ? models.answer?.find((entry) => same(entry, chatDraftRef)) : undefined;
@@ -1124,6 +1125,7 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   const readyBackground = choosable.filter((feature) => ready(feature) && feature.runs === "itself");
   const readyTotal = readyOnDemand.length + readyBackground.length;
   const unavailable = choosable.filter((feature) => !ready(feature));
+  const missing = missingSelection(choosable, ticked);
   const selectGroup = (items: Feature[]) => setTicked((current) => {
     const next = new Set(current);
     for (const item of items) next.add(item.id);
@@ -1136,8 +1138,8 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   });
   const renderReadyItem = (feature: Feature) => {
     const name = text.name(feature);
-    const firstUse = feature.uses.find((use) => use.model ?? use.proposal);
-    const model = firstUse ? (firstUse.model ?? firstUse.proposal) : undefined;
+    const firstUse = feature.uses.find((use) => use.enabled && use.proposal);
+    const model = firstUse?.proposal;
     const roleName = firstUse ? t(`models.roles.${firstUse.role}`) : "";
     return <li key={feature.id}>
       <label className="md-check"><input type="checkbox" checked={ticked.has(feature.id)}
@@ -1182,6 +1184,7 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       <p>{t("models.setup.lead")}</p>
       {(features.failure || failure) && <p className="error" role="alert">{features.failure || failure}</p>}
       {choosable.length === 0 && <p className="md-hint">{t("models.setup.allOn")}</p>}
+      {setupIssues(unavailable).map(issue => <p key={issue} className="md-optional-callout" role="status">{issue}</p>)}
       {readyTotal > 0 && <div className="md-batch-bar">
         <div className="md-batch-actions">
           <button type="button" className="md-batch-button" onClick={() => setTicked(new Set(readyOnDemand.filter((feature) => feature.proposed).map((feature) => feature.id)))}>
@@ -1223,7 +1226,7 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
             const name = text.name(feature);
             return <li key={feature.id}>
               <label className="md-check"><input type="checkbox" checked={false} disabled/>
-                <span><strong>{name}</strong><span className="md-sub">{feature.withheld ? t("models.features.withheldWhy") : t("models.setup.noProposal")}</span>
+                <span><strong>{name}</strong><span className="md-sub">{feature.withheld ? t("models.features.withheldWhy") : feature.setupIssue ?? t("models.setup.noProposal")}</span>
                   <Declared feature={feature}/></span></label>
             </li>;
           })}</ul>
@@ -1232,7 +1235,8 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={onClose}>{t("models.cancel")}</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => { setFailure(""); setStep("roles"); }}>{t("models.setup.backRoles")}</button>
-        <button className="text-button" disabled={busy || ticked.size === 0}>{t("models.setup.confirm")}</button>
+        {missing && <p role="status">{t("models.setup.features.alsoSelect", { feature: text.name(missing) })}</p>}
+        <button className="text-button" disabled={busy || Boolean(missing) || ticked.size === 0}>{t("models.setup.confirm")}</button>
       </div>
     </form>}
   </Modal>;

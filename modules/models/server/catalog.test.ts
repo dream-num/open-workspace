@@ -11,6 +11,9 @@ test("the catalog knows the families it keeps, through a relay's prefix, and tak
   assert.deepEqual(of("openai/o3"), ["chat", "tools", "structured-output", "images-in", "reasoning"]);
   assert.deepEqual(of("anthropic/claude-sonnet-4"), ["chat", "tools", "structured-output", "images-in"]);
   assert.deepEqual(of("text-embedding-3-small"), ["embedding"]);
+  assert.deepEqual(of("gemini-transcribe-live-1"), ["transcription", "streaming-transcription"]);
+  assert.deepEqual(of("gemini-3.5-transcribe-live"), ["transcription", "streaming-transcription"]);
+  assert.deepEqual(of("google/gemini-3.5-transcribe"), ["transcription"]);
   assert.deepEqual(of("whisper-1"), ["transcription"]);
   assert.deepEqual(of("qwen3-asr-flash"), ["transcription"]);
   assert.deepEqual(of("deepgram/nova-3"), ["transcription"]);

@@ -230,10 +230,17 @@ for (const engine of engines) {
       assert.ok(!JSON.stringify(kept).includes(KEY), "the key is never shown again");
       // Kept, and not done until the main model is confirmed; confirming it turns nothing on.
       assert.equal((await server.step(who, "models.connection")).state, "todo");
-      await server.ok("models.setup.main", { main: answered.proposal.main }, who);
+      const model = (id: string) => ({ connection: answered.connection.id, model: id });
+      await server.ok("models.setup.main", {
+        main: answered.proposal.main, embedding: model("text-embedding-3-small"), image: model("gpt-image-1"), translation: model("gpt-4.1-mini"),
+      }, who);
       assert.equal((await server.step(who, "models.connection")).state, "done");
-      const features = (await server.ok("models.feature.list", {}, who)) as { features: { enabled: boolean }[] };
+      const features = (await server.ok("models.feature.list", {}, who)) as { features: { enabled: boolean; proposed: boolean; setupIssue?: string }[] };
       assert.ok(features.features.every((feature) => !feature.enabled), "a main model turns no feature on");
+      assert.ok(features.features.every(feature => !feature.proposed && feature.setupIssue?.includes("worker")));
+      const refused = await server.capability("models.setup.confirm", { features: ["copilot.assistant"] }, who);
+      assert.equal(refused.status, 503);
+      assert.notEqual((await server.step(who, "models.features")).state, "done");
     });
 
   test(`${engine}: SUT-04 the administrator leaves at the models page and comes back: what was entered is kept, Admin lists what is left, and voice input waits for speech`,
@@ -305,7 +312,7 @@ for (const engine of engines) {
 
   test(`${engine}: SUT-06 the features as proposed are confirmed: only the ticked ones work with the model shown, those that run by themselves stay off, each in the audit`,
     { skip: needsPostgres(engine), timeout: 180_000 }, async (context) => {
-      const server = await workspace(context, await place(context, engine), WITH_AI);
+      const server = await workspace(context, { ...await place(context, engine), WORKSPACE_WORKER: "embedded" }, WITH_AI);
       const { who } = await administrator(server);
       await server.openAdministration(who);
       const answered = await connected(server, who);

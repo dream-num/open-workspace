@@ -188,7 +188,7 @@ interface Candidate { connection: ModelConnection; model: ModelEntry }
 type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | DrawnImage | string[];
 type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; providerStatus?: number; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
-interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
+interface Recording { live?: boolean; pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
   operation: "generate" | "embed" | "transcribe" | "translate" | "speak" | "draw";
   use: DeclaredUse;
@@ -291,6 +291,8 @@ export interface SpeechSession {
 export interface Calls {
   service: ModelService;
   recording(input: TranscribeInput, context: ExecutionContext, maxSeconds: number, selected: (candidate: Candidate) => void): Promise<TranscriptResult>;
+  /** Check a proposal before the feature is enabled, without spending a budget or calling the provider. */
+  proposalIssue(use: DeclaredUse, ref: ModelRef, context: ExecutionContext): Promise<string | undefined>;
   /** The models a use would try for this caller, or why none: thrown as the refusal a call would get. */
   ready(use: string, context: ExecutionContext): Promise<{ partials: boolean }>;
   /** Opens a streaming session of the use on the first of its models with a free place. */
@@ -693,7 +695,7 @@ export function createCalls(options: CallsOptions): Calls {
         const input = call.transcribe!;
         call.selected?.(candidate);
         const answer = await speechFor(endpoint).transcribe({
-          model: model.model, signal, ...(input.pcm ? { pcm: input.pcm } : { file: input.file! }),
+          model: model.model, signal, ...(input.pcm ? { pcm: input.pcm } : { file: input.file!, live: input.live }),
           ...(input.language ? { language: input.language } : {}), ...(input.hints?.length ? { hints: input.hints } : {}),
         });
         const seconds = input.pcm ? secondsOf(input.pcm.byteLength, ENGINE_RATE) : input.recordedSeconds ?? answer.seconds;
@@ -727,6 +729,7 @@ export function createCalls(options: CallsOptions): Calls {
       const input = call.generate!;
       const reasoningEffort = input.reasoningEffort ?? call.reasoningEffort;
       const answer = await provider.generate(model.model, {
+        ...(call.use.declaration.id === "copilot.callHost" ? { preferLowLatency: true } : {}),
         messages: input.messages, ...(input.tools ? { tools: input.tools } : {}), ...(input.output ? { output: input.output } : {}),
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}), ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -1003,7 +1006,7 @@ export function createCalls(options: CallsOptions): Calls {
       if (!read || "problem" in read || typeof authorize !== "function" || read.durationMs !== durationMs) {
         throw new WorkspaceError("invalid_input", "A live utterance is one whole Ogg Opus stream with the duration its packets add up to." + (read && "problem" in read ? " " + read.problem : ""));
       }
-      return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize,
+      return await call("transcribe", input.use, context, { file: bytes, live: true, recordedSeconds: durationMs / 1000, authorize,
         language: input.language, hints: input.hints, priority: "interactive", signal: input.signal, ...m7 }, selected) as TranscriptResult;
     }
     // A recorder job supplies measured, stored Opus audio. Public voice uploads still require decoded PCM within their limit.
@@ -1058,6 +1061,8 @@ export function createCalls(options: CallsOptions): Calls {
     }
     return result;
   }
+
+  const maxSpeechBytes = 20 * 1024 * 1024;
 
   /**
    * Streams speech synthesis for a call's agent (MA3; docs/design/agent-host.md, section 3): requests `opus` or `pcm`
@@ -1121,7 +1126,6 @@ export function createCalls(options: CallsOptions): Calls {
         if (input.authorize) {
           try { await input.authorize(); }
           catch (error) {
-            held.release();
             throw error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
           }
         }
@@ -1134,8 +1138,10 @@ export function createCalls(options: CallsOptions): Calls {
           await record(asCall, candidate, index, dispatched, "failed", last);
           continue;
         }
+        signal.throwIfAborted();
         budget = await budgetFor({ context, use, priority }, model, dispatched);
         await budget?.reserveUnmetered();
+        signal.throwIfAborted();
         const stream = await engine.speakStream({
           model: model.model, text: excerpt.text, voice: input.voice ?? reading.voice, language: input.language, formats: input.formats, signal,
         });
@@ -1150,19 +1156,31 @@ export function createCalls(options: CallsOptions): Calls {
           held.release(failure);
           await record(asCall, candidate, index, dispatched, outcome, detail, {}, budget);
         };
-        const MAX_SPEAK_STREAM_BYTES = 20 * 1024 * 1024;
+        // Playback can be refused or stopped before RTC reads even the first chunk.
+        const abandon = () => {
+          const outcome = callerSignal.aborted ? "cancelled" : "timeout";
+          void close(outcome, "Playback ended before reading the stream.").then(
+            () => resolveDone({ characters: 0, complete: false }), rejectDone,
+          );
+        };
+        if (signal.aborted) abandon();
+        else signal.addEventListener("abort", abandon, { once: true });
         async function* audio(): AsyncIterable<Uint8Array> {
+          signal.removeEventListener("abort", abandon);
           let bytes = 0;
           try {
+            signal.throwIfAborted();
             for await (const chunk of stream.audio) {
+              signal.throwIfAborted();
               if (!chunk.byteLength) continue;
               bytes += chunk.byteLength;
-              if (bytes > MAX_SPEAK_STREAM_BYTES) {
+              if (bytes > maxSpeechBytes) {
                 stop.abort();
-                throw new ProviderFailure("failed", `The speech stream exceeded the ${MAX_SPEAK_STREAM_BYTES}-byte limit.`);
+                throw new ProviderFailure("failed", `The speech stream exceeded the ${maxSpeechBytes}-byte limit.`);
               }
               yield chunk;
             }
+            signal.throwIfAborted();
             if (!bytes) throw new ProviderFailure("failed", "The provider answered without audio.");
             await close("done");
             resolveDone({ characters: excerpt.text.length, complete: excerpt.complete });
@@ -1243,7 +1261,7 @@ export function createCalls(options: CallsOptions): Calls {
     const address = candidate.connection.address ?? preset?.address;
     if (!preset || !address) throw new WorkspaceError("unavailable", `The connection ${candidate.connection.name} has no address.`);
     const key = candidate.connection.keyRef ? await secrets.read(candidate.connection.keyRef) : undefined;
-    return speechFor({ family: preset.family, address, ...(key ? { key } : {}) });
+    return speechFor({ preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
   }
 
   /**
@@ -1317,9 +1335,11 @@ export function createCalls(options: CallsOptions): Calls {
       try {
         budget = await budgetFor({ context, use, priority: "interactive" }, candidate.model, dispatched);
         await budget?.reserveUnmetered();
-        const request = { model: candidate.model.model, signal, language: input.language, hints: input.hints };
+        const remaining = Math.max(1, started + streamWaitMs - now());
+        const setupTimeoutMs = index + 1 < list.length ? Math.ceil(remaining / 2) : remaining;
+        const request = { model: candidate.model.model, signal, language: input.language, hints: input.hints, setupTimeoutMs };
         const partials = engine.streams(candidate.model);
-        const stream = partials ? engine.stream(request) : bufferedSpeech(engine, request);
+        const stream = partials ? await engine.stream(request) : bufferedSpeech(engine, request);
         return {
           connection: candidate.connection, model: candidate.model, partials, signal, timeoutMs: candidate.connection.limits.timeoutMs,
           write: (pcm) => stream.write(pcm), end: () => stream.end(), events: stream.events,
@@ -1334,6 +1354,12 @@ export function createCalls(options: CallsOptions): Calls {
         if (budgetDenied(error)) {
           held.release();
           budgetRefusal = error;
+          continue;
+        }
+        if (signal.aborted) {
+          held.release();
+          await record(asCall, candidate, index, dispatched, input.signal.aborted ? "cancelled" : "timeout", "Speech setup stopped.", {}, budget);
+          input.signal.throwIfAborted();
           continue;
         }
         last = error instanceof Error ? error.message : String(error);
@@ -1470,6 +1496,11 @@ export function createCalls(options: CallsOptions): Calls {
 
   return {
     service, queue, speech, recording,
+    async proposalIssue(use, ref, context) {
+      const candidate = await candidateOf(ref, use.declaration.kind, use.declaration.needs ?? []);
+      if (!candidate) return "The proposed model is no longer available.";
+      return options.policy?.refuses(candidate, use.declaration, context);
+    },
     async ready(id, context) {
       const { list } = await admitted(id, context);
       return { partials: await engineOf(list[0]).then((engine) => engine.streams(list[0].model), () => false) };

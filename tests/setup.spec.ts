@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { agentColors } from "../platform/core/src/agent-face.ts";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { menuItem, row, side } from "./support/workspace";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 
@@ -14,7 +14,7 @@ import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what was installed once, a model is kept once it answered, and what is left is in Admin", async ({ page, browser }) => {
   test.setTimeout(240_000);
   const stub = await startModelStub();
-  const server = await freshServer();
+  const server = await freshServer(WITH_AI, "embedded");
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     // The link is out of the address at once (SET-051), and reloading before submitting still keeps setup open.
@@ -147,6 +147,32 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     await second.goto(server.link, { waitUntil: "domcontentloaded" });
     await expect(second.getByRole("heading", { name: "Sign in to go on with the set-up" })).toBeVisible();
     await other.close();
+  } finally {
+    await server.stop();
+    await stub.close();
+  }
+});
+
+test("SUT-06: a worker that is off explains why the connected model cannot run features", async ({ page }) => {
+  test.setTimeout(120_000);
+  const stub = await startModelStub();
+  const server = await freshServer(WITH_AI, "off");
+  try {
+    await page.goto(server.link, { waitUntil: "domcontentloaded" });
+    await makeAdministrator(page);
+    await page.getByLabel("Provider").selectOption({ label: "OpenAI-compatible server" });
+    await page.getByLabel("Address of its API").fill(stub.url);
+    await page.getByLabel("API key, if it needs one").fill(STUB_KEY);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm the main model" }).click();
+    await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
+    await page.getByRole("button", { name: "Later" }).click();
+    await expect(page.getByRole("status").filter({ hasText: /Enable the worker/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Recommended", exact: true })).toHaveCount(0);
+    await page.locator(".setup-fold").filter({ hasText: "Copilot" }).locator("summary").click();
+    await expect(page.getByRole("checkbox", { name: "Copilot", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "Later" }).click();
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible();
   } finally {
     await server.stop();
     await stub.close();

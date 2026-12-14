@@ -9,7 +9,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { isReasoningEffort, type ModelKind, type ReasoningEffort, type TranscriptResult } from "@open-workspace/server-core/models";
 import type { SetupProbes } from "@open-workspace/server-core/setup";
 import type { Calls } from "./calls.ts";
-import { entryOf, serves } from "./catalog.ts";
+import { entryOf, geminiLiveTranscriber, scribeRealtime, serves } from "./catalog.ts";
 import { speechEngineFor as sdkSpeech, type SpeechEngine } from "./engines/index.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import { presetOf, presets } from "./presets.ts";
@@ -73,7 +73,7 @@ export function proposalOf(entries: ModelEntry[]) {
   const main = chat.find((entry) => serves(entry, "chat", ["tools"]) && !SMALL.test(entry.model)) ?? chat.find((entry) => !SMALL.test(entry.model)) ?? chat[0];
   const fast = chat.find((entry) => SMALL.test(entry.model) && entry !== main);
   const vision = main && serves(main, "vision") ? main : chat.find((entry) => serves(entry, "vision"));
-  const speech = entries.find((entry) => entry.enabled && serves(entry, "transcription"));
+  const speech = entries.find((entry) => entry.enabled && entry.model !== scribeRealtime && !geminiLiveTranscriber.test(entry.model) && serves(entry, "transcription"));
   return { main: ref(main), fast: ref(fast), vision: ref(vision), speech: ref(speech) };
 }
 
@@ -369,12 +369,15 @@ export function setupCapabilitiesOf(options: {
 
     { ...connectSpeech, confirmation: async (input: unknown, context: ExecutionContext) => { deploymentOnly(context); return reachOf(input as { preset: string; address?: string; key?: string }); } },
 
-    capability<{ main: ModelRef; fast?: ModelRef; vision?: ModelRef; reasoningEffort?: ReasoningEffort }>(setupCapabilities.main, async (input, context) => {
+    capability<{ main: ModelRef; fast?: ModelRef; vision?: ModelRef; embedding?: ModelRef; image?: ModelRef; translation?: ModelRef; reasoningEffort?: ReasoningEffort }>(setupCapabilities.main, async (input, context) => {
       deploymentOnly(context);
       if (input.reasoningEffort !== undefined && !isReasoningEffort(input.reasoningEffort)) {
         throw new WorkspaceError("invalid_input", `Unsupported reasoning effort: ${String(input.reasoningEffort)}.`);
       }
-      await confirm(context, [["chat", input.main, input.reasoningEffort], ["fast", input.fast, undefined], ["vision", input.vision, undefined]]);
+      await confirm(context, [
+        ["chat", input.main, input.reasoningEffort], ["fast", input.fast, undefined], ["vision", input.vision, undefined],
+        ["embedding", input.embedding, undefined], ["image", input.image, undefined], ["translation", input.translation, undefined],
+      ]);
       return input;
     }),
 

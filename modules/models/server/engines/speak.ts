@@ -2,7 +2,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_generateSpeech as generateSpeech } from "ai";
 import type { SpokenFormat } from "@open-workspace/server-core/models";
 import { failureOf, ProviderFailure, retryAfterOf, type Endpoint } from "../providers/index.ts";
-import { pcmOf, wavOf } from "./audio.ts";
+import { pcmOf, resampler, wavOf } from "./audio.ts";
 
 /*
  * The engines that read text aloud (V5, MA3; docs/design/voice-input.md, sections 4 and 7; docs/design/agent-host.md,
@@ -13,7 +13,7 @@ import { pcmOf, wavOf } from "./audio.ts";
  * or the audio.
  *
  * `speak` answers one whole file in memory (V5). `speakStream` asks `/audio/speech` for `opus` or `pcm` directly
- * over `fetch` (or extracts PCM from Gemini TTS) and yields bytes as they arrive, so a call's agent starts speaking
+ * over `fetch` (or streams PCM from Gemini Interactions on supported models) and yields bytes as they arrive, so a call's agent starts speaking
  * without waiting for the whole utterance (MA3; AGH-120, AGH-300).
  */
 
@@ -59,7 +59,8 @@ function httpFailure(response: Response): ProviderFailure {
     response.headers.forEach((value, key) => { headers[key] = value; });
     return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(headers) });
   }
-  if (status === 401 || status === 403) return new ProviderFailure("refused", `The provider refused the key (${status}).`, { status });
+  if (status === 401) return new ProviderFailure("refused", "The provider refused the key (401).", { status });
+  if (status === 403) return new ProviderFailure("refused", "The provider denied access (403).", { status });
   if (status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
   return new ProviderFailure("failed", `The provider failed (${status}).`, { status, temporary: status >= 500 });
 }
@@ -133,13 +134,107 @@ async function googleGenerateAudio(
   return { wav: wavOf(raw, sampleRate), pcm: raw, sampleRate };
 }
 
+/** Google Interactions streams 24 kHz mono PCM in server-sent events. Keep one event in memory. */
+async function* geminiPcm(response: Response, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+  const invalid = () => new ProviderFailure("failed", "Gemini did not complete a valid audio stream.");
+  if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    await response.body?.cancel().catch(() => undefined);
+    throw invalid();
+  }
+  const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener("abort", cancel, { once: true });
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let scan = 0;
+  let received = false;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      for (;;) {
+        const separator = /\r?\n\r?\n/g;
+        separator.lastIndex = scan;
+        const boundary = separator.exec(buffer);
+        if (!boundary) {
+          scan = Math.max(0, buffer.length - 3);
+          break;
+        }
+        scan = 0;
+        const data = buffer.slice(0, boundary.index).split(/\r?\n/).filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).trimStart()).join("\n");
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        if (!data) continue;
+        if (data === "[DONE]" && received) return;
+        const event = JSON.parse(data);
+        if (event.error || event.event_type === "error" || event.interaction?.status === "failed") throw invalid();
+        if (event.event_type === "interaction.completed" && received) return;
+        if (event.event_type !== "step.delta" || event.delta?.type !== "audio") continue;
+        const encoded = event.delta.data;
+        if (typeof encoded !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw invalid();
+        const pcm = Buffer.from(encoded, "base64");
+        if (!pcm.length || pcm.length % 2 || pcm.toString("ascii", 0, 4) === "RIFF") throw invalid();
+        received = true;
+        yield pcm;
+      }
+      // A missing SSE boundary must not bypass the model service's stream limit.
+      if (buffer.length > 28 * 1024 * 1024) throw invalid();
+    }
+    // A transport EOF without a completion event may have clipped the answer.
+    throw invalid();
+  } catch (error) {
+    throw failureOf(error, signal);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
+}
+
+async function googleStream(endpoint: Endpoint, request: SynthesisStreamRequest, send: typeof fetch): Promise<SynthesisStreamResult | undefined> {
+  const model = request.model.replace(/^models\//, "");
+  if (!/^gemini-3\.8-flash(?:-lite)?-tts$/.test(model)) return;
+  let response: Response;
+  try {
+    response = await send(`${trimmed(endpoint.address)}/interactions`, {
+      method: "POST", redirect: "error", signal: request.signal,
+      headers: { "content-type": "application/json", "x-goog-api-key": endpoint.key ?? "" },
+      body: JSON.stringify({
+        model, stream: true, store: false,
+        input: [{ type: "user_input", content: [{ type: "text", text: request.text }] }],
+        response_format: { type: "audio" },
+        generation_config: { speech_config: [{ voice: request.voice ?? "Zephyr" }] },
+      }),
+    });
+  } catch (error) {
+    throw failureOf(error, request.signal);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    // An older gateway may only expose generateContent. Never retry after audio has started.
+    if (response.status === 404 || response.status === 405) return;
+    throw httpFailure(response);
+  }
+  return { format: "pcm", sampleRate: OPENAI_PCM_RATE, audio: geminiPcm(response, request.signal) };
+}
+
 export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetch): SynthesisEngine {
   const google = endpoint.family === "google";
   const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible" || google;
   const isGeminiTts = (model: string) => endpoint.preset === "openrouter" && /^google\/gemini-.*-tts(?:[-:]|$)/.test(model);
   const unsupported = () => new ProviderFailure("refused", "This kind of connection offers no speech synthesis the workspace can call: use an OpenAI, Google Gemini, or OpenAI-compatible one.");
-  return {
+  const localVoice = (model: string) => speaks && !google && model === "sherpa-melo-tts";
+  const engine: SynthesisEngine = {
     async speak(request) {
+      if (localVoice(request.model)) {
+        const stream = await engine.speakStream!({ ...request, formats: ["pcm"] });
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of stream.audio) chunks.push(chunk);
+        return { bytes: wavOf(Buffer.concat(chunks), OPENAI_PCM_RATE), mediaType: "audio/wav" };
+      }
       if (!speaks) throw unsupported();
       if (google) {
         const result = await googleGenerateAudio(endpoint, request, send);
@@ -165,6 +260,8 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
         if (!request.formats.includes("pcm")) {
           throw new ProviderFailure("refused", `This model does not speak in any of the requested formats (${request.formats.join(", ")}).`);
         }
+        const streamed = await googleStream(endpoint, request, send);
+        if (streamed) return streamed;
         const result = await googleGenerateAudio(endpoint, request, send);
         async function* oneChunk(): AsyncIterable<Uint8Array> {
           yield result.pcm;
@@ -172,7 +269,9 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
         return { format: "pcm", sampleRate: result.sampleRate, audio: oneChunk() };
       }
       const gemini = isGeminiTts(request.model);
-      const offered: readonly SpokenFormat[] = gemini ? ["pcm"] : ["opus", "pcm"];
+      // The private voice and OpenRouter return mono PCM at the rate in the response header.
+      const rawPcm = endpoint.preset === "openrouter" || localVoice(request.model);
+      const offered: readonly SpokenFormat[] = rawPcm ? ["pcm"] : ["opus", "pcm"];
       const format = request.formats.find((entry) => offered.includes(entry));
       if (!format) throw new ProviderFailure("refused", `This model does not speak in any of the requested formats (${request.formats.join(", ")}).`);
       let response: Response;
@@ -193,9 +292,19 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
         await response.body?.cancel().catch(() => undefined);
         throw httpFailure(response);
       }
+      // Some OpenRouter voices return 44.1 kHz, outside the call service's supported rates.
+      // Keep one converter per utterance so a split sample survives an HTTP chunk boundary.
+      const pcm = format === "pcm" && rawPcm;
+      const mime = response.headers.get("content-type") ?? "";
+      if (pcm && /;\s*channels\s*=\s*(?!1\b)\d+/i.test(mime)) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new ProviderFailure("failed", "The provider did not return mono speech.");
+      }
+      const convert = pcm ? resampler(parsePcmRate(mime), OPENAI_PCM_RATE) : undefined;
       async function* chunks(): AsyncIterable<Uint8Array> {
         if (!response.body) {
-          const whole = new Uint8Array(await response.arrayBuffer());
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const whole = convert ? convert(bytes) : bytes;
           if (whole.byteLength) yield whole;
           return;
         }
@@ -206,7 +315,8 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
-            if (value && value.byteLength) yield value;
+            const bytes = convert ? convert(value) : value;
+            if (bytes.byteLength) yield bytes;
           }
         } catch (error) {
           throw failureOf(error, request.signal);
@@ -218,4 +328,5 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
       return { format, ...(format === "pcm" ? { sampleRate: OPENAI_PCM_RATE } : {}), audio: chunks() };
     },
   };
+  return engine;
 }

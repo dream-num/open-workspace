@@ -43,7 +43,8 @@ export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure
   if (APICallError.isInstance(error)) {
     const status = error.statusCode;
     if (status === 429) return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(error.responseHeaders) });
-    if (status === 401 || status === 403) return new ProviderFailure("refused", `The provider refused the key (${status}).`, { status });
+    if (status === 401) return new ProviderFailure("refused", "The provider refused the key (401).", { status });
+    if (status === 403) return new ProviderFailure("refused", "The provider denied access (403).", { status });
     if (status !== undefined && status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
     if (status !== undefined) return new ProviderFailure("failed", `The provider failed (${status}).`, { status, temporary: status >= 500 });
     return new ProviderFailure("failed", "The provider could not be reached.", { temporary: true });

@@ -7,6 +7,7 @@ import type { EffectiveSetting, StoredSettingState } from "@open-workspace/core/
 import { administers } from "@open-workspace/core/organization";
 import { setupCapabilities } from "@open-workspace/core/setup";
 import { PERSONAL_SKILLS_SETTING } from "@open-workspace/core/skills";
+import { isFeatureReady, missingSelection, setupIssues, type SetupFeature } from "./setup-selection";
 import "./models.css";
 
 /*
@@ -42,7 +43,7 @@ interface FeatureUse {
   id?: string; label?: string; kind?: string; role?: string; needs?: string[]; enabled?: boolean;
   proposalFollowsRole?: boolean; model?: Ref; proposal?: Ref;
 }
-interface Feature {
+interface Feature extends SetupFeature {
   id: string; name: string; description: string; translations?: Record<string, { name?: string; description?: string }>;
   sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; withheld: boolean;
   uses: FeatureUse[];
@@ -81,8 +82,14 @@ export function modelSupportsReasoningEffort(preset: string, modelId: string, ca
   return false;
 }
 
-const isFeatureReady = (feature: Feature) =>
-  !feature.withheld && feature.uses.filter((use) => use.enabled !== false).every((use) => Boolean(use.model ?? use.proposal));
+const extraRoles = ["vision", "embedding", "image", "translation"] as const;
+type ExtraRole = typeof extraRoles[number];
+function matchesRole(model: Model, role: ExtraRole) {
+  const has = (name: string) => model.capabilities.includes(name);
+  if (role === "vision") return has("chat") && has("images-in");
+  if (role === "translation") return has("translation") || has("chat");
+  return has(role);
+}
 
 function Later({ later }: { later?: () => void }) {
   const t = useT();
@@ -102,6 +109,8 @@ export function Connection({ done, later, alive }: SetupStepProps) {
   const [models, setModels] = useState<Model[]>([]);
   const [main, setMain] = useState("");
   const [fast, setFast] = useState("");
+  const [catalog, setCatalog] = useState<Model[]>([]);
+  const [extra, setExtra] = useState<Partial<Record<ExtraRole, string>>>({});
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffortLevel>("medium");
   useEffect(() => {
     void callCapability<Preset[]>("models.preset.list").then((list) => { setPresets(list); setPreset((chosen) => chosen || list[0]?.id || ""); }, (failure) => setError(reason(failure)));
@@ -121,11 +130,30 @@ export function Connection({ done, later, alive }: SetupStepProps) {
       });
       // The key went to the server, which keeps it sealed: the page forgets it.
       setSecret("");
+      const [entries, current] = await Promise.all([
+        callCapability<Model[]>("models.model.list", { connection: answer.connection.id }),
+        callCapability<{ roles: RoleSummary[] }>("models.role.list").catch(() => undefined),
+      ]);
+      const available = entries.filter(entry => entry.enabled);
+      const assigned = (role: string) => !current || current.roles.some(item => item.role === role && item.model);
+      const suggestions: Partial<Record<ExtraRole, string>> = {};
+      for (const role of extraRoles) {
+        if (assigned(role)) continue;
+        const candidates = available.filter(entry => matchesRole(entry, role));
+        if (role === "translation") {
+          const dedicated = candidates.filter(entry => entry.capabilities.includes("translation"));
+          if (dedicated.length === 1) suggestions.translation = key(dedicated[0]);
+        } else if (candidates.length === 1) {
+          suggestions[role] = key(candidates[0]);
+        }
+      }
+      setExtra(suggestions);
+      setCatalog(available);
+      setModels(available.filter(entry => entry.capabilities.includes("chat")));
       setConnected(answer);
       setMain(key(answer.proposal.main));
-      setFast(key(answer.proposal.fast));
+      setFast(assigned("fast") ? "" : key(answer.proposal.fast ?? answer.proposal.main));
       setReasoningEffort("medium");
-      setModels((await callCapability<Model[]>("models.model.list", { connection: answer.connection.id })).filter((entry) => entry.enabled && entry.capabilities.includes("chat")));
       void refreshSession();
       alive();
     } catch (failure) {
@@ -141,6 +169,8 @@ export function Connection({ done, later, alive }: SetupStepProps) {
       await callCapability(setupCapabilities.main.id, {
         main: refOf(main),
         ...(refOf(fast) ? { fast: refOf(fast) } : {}),
+        ...Object.fromEntries(extraRoles.filter(role => extra[role] && !(role === "vision" && selectedMainModel?.capabilities.includes("images-in")))
+          .map(role => [role, refOf(extra[role]!)])),
         ...(showEffort ? { reasoningEffort } : {}),
       });
       done();
@@ -203,6 +233,19 @@ export function Connection({ done, later, alive }: SetupStepProps) {
         </select>
       </label>
       <p className="setup-note">{t("models.setup.fastHint")}</p>
+      {extraRoles.map(role => {
+        if (role === "vision" && selectedMainModel?.capabilities.includes("images-in")) return null;
+        const candidates = catalog.filter(entry => matchesRole(entry, role));
+        if (!candidates.length) return null;
+        return <label key={role} className="setup-field">
+          <span>{t(`models.roles.${role}`)}</span>
+          <select value={extra[role] ?? ""} onChange={event => setExtra({ ...extra, [role]: event.target.value })}>
+            <option value="">{t(role === "translation" ? "models.setup.translationDefault" : "models.setup.none")}</option>
+            {candidates.map(entry => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
+          </select>
+          <small>{t(`models.roles.${role}.about`)}</small>
+        </label>;
+      })}
       <p className="setup-note">{t("models.setup.moreLead")}</p>
       <div className="setup-actions">
         <button type="button" className="primary" disabled={busy || !refOf(main)} onClick={() => void confirm()}>{t("models.setup.confirmMain")}</button>
@@ -253,8 +296,16 @@ export function Speech({ done, later }: SetupStepProps) {
     void Promise.all([
       callCapability<Model[]>("models.model.list"),
       callCapability<Preset[]>("models.preset.list"),
-    ]).then(([list, allPresets]) => {
+      callCapability<{ roles: RoleSummary[] }>("models.role.list").catch(() => undefined),
+    ]).then(([list, allPresets, current]) => {
       syncModels(list);
+      const bound = (role: string) => current?.roles.find(item => item.role === role)?.model;
+      const speakers = list.filter(entry => entry.enabled && entry.capabilities.includes("speech"));
+      const saved = bound("speech");
+      if (saved && speakers.some(entry => key(entry) === key(saved))) setTtsChoice(key(saved));
+      else if (current && !saved && speakers.length === 1) setTtsChoice(key(speakers[0]));
+      const hearing = bound("transcription");
+      if (hearing && list.some(entry => entry.enabled && entry.capabilities.includes("transcription") && key(entry) === key(hearing))) setChosen(key(hearing));
       const compatibleStt = allPresets.filter((entry) => Boolean(entry.speechModels?.length) || SPEECH_PRESET_IDS.has(entry.id));
       const compatibleTts = allPresets.filter((entry) => Boolean(entry.ttsModels?.length) || TTS_PRESET_IDS.has(entry.id));
       setSpeechPresets(compatibleStt);
@@ -660,9 +711,10 @@ export function Features({ done, later }: SetupStepProps) {
   const readyTotal = readyOnDemand.length + readyBackground.length;
   const unavailable = useMemo(() => (features ?? []).filter((feature) => !isFeatureReady(feature)), [features]);
 
+  const missing = missingSelection(features ?? [], ticked);
   const modelOf = (feature: Feature) => {
     const first = feature.uses.find((use) => use.enabled !== false && (use.model ?? use.proposal));
-    return first?.model?.model ?? first?.proposal?.model;
+    return first?.proposal?.model;
   };
   const sendsText = (feature: Feature) => feature.sends.map((item) => t(`models.features.send.${item}`)).join(", ");
   const toggle = (id: string) => setTicked((before) => {
@@ -682,7 +734,8 @@ export function Features({ done, later }: SetupStepProps) {
   });
 
   function missingNote(feature: Feature): string {
-    const missingUses = feature.uses.filter((use) => use.enabled !== false && !(use.model ?? use.proposal));
+    if (feature.setupIssue) return feature.setupIssue;
+    const missingUses = feature.uses.filter((use) => use.enabled !== false && !use.proposal);
     if (!missingUses.length) return t("models.setup.features.noModel");
     const notes: string[] = [];
     for (const use of missingUses) {
@@ -781,6 +834,7 @@ export function Features({ done, later }: SetupStepProps) {
     <p className="setup-lead">{t("models.setup.features.description")}</p>
     {error && <p className="setup-error" role="alert">{error}</p>}
 
+    {setupIssues(unavailable).map(issue => <p key={issue} className="md-optional-callout" role="status">{issue}</p>)}
     {features && readyTotal > 0 && <div className="md-batch-bar">
       <div className="md-batch-actions">
         <button
@@ -884,7 +938,8 @@ export function Features({ done, later }: SetupStepProps) {
 
     <div className="setup-actions">
       <Later later={later}/>
-      <button type="button" className="primary" disabled={busy || !features} onClick={() => void confirm()}>{t("models.setup.features.confirm", { count: ticked.size })}</button>
+      {missing && <p role="status">{t("models.setup.features.alsoSelect", { feature: pickLocalized(missing.name, fieldOf(missing, "name"), locale, `models.feature.${missing.id}.name`) })}</p>}
+      <button type="button" className="primary" disabled={busy || !features || Boolean(missing)} onClick={() => void confirm()}>{t("models.setup.features.confirm", { count: ticked.size })}</button>
     </div>
   </section>;
 }

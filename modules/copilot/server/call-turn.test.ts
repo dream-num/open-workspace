@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Caption } from "@open-workspace/core/call-agent";
 import { callAgentLoop } from "./call-loop.ts";
-import { decideTurn, introduceFirstSpeech, parseSpokenHostCommand, SpeakingTracker, splitSentences } from "./call-turn.ts";
+import { decideTurn, parseSpokenHostCommand, SpeakingTracker, splitSentences } from "./call-turn.ts";
 
 const caption = (overrides: Partial<Caption> = {}): Caption => ({
   id: "c1",
@@ -49,19 +49,6 @@ describe("call turn-taking rules", () => {
     assert.deepEqual(decideTurn({ ...base, speakingShare: 30, caption: unaddressed }), { action: "ignore", reason: "speaking_share" });
     assert.deepEqual(decideTurn({ ...base, speakingShare: 30, presenting: true, caption: unaddressed }), { action: "ask_model", text: "Let's review the Q3 numbers." });
     assert.deepEqual(decideTurn({ ...base, caption: unaddressed }), { action: "ask_model", text: "Let's review the Q3 numbers." });
-  });
-
-  it("introduces the agent as AI and names its owner on first speech (EN and zh-CN)", () => {
-    const en = introduceFirstSpeech("Welcome everyone.", { agentName: "Mochi", ownerName: "Ada" });
-    assert.match(en, /Mochi/);
-    assert.match(en, /AI/);
-    assert.match(en, /Ada/);
-    assert.equal(introduceFirstSpeech(en, { agentName: "Mochi", ownerName: "Ada" }), en);
-
-    const zh = introduceFirstSpeech("\u5927\u5bb6\u597d\u3002", { agentName: "Mochi", ownerName: "Ada", language: "zh-CN" });
-    assert.match(zh, /Mochi/);
-    assert.match(zh, /AI/);
-    assert.match(zh, /Ada/);
   });
 
   it("tracks speaking share and splits English and CJK sentences", () => {

@@ -75,6 +75,7 @@ export interface FeatureOptions {
   features: ReadonlyMap<string, DeclaredFeature>;
   configuration: ConfigurationService;
   calls: Calls;
+  runsQueues?: boolean;
   audit: AuditRepository;
   events?: Events;
   /** The set-up's states (FR1): confirming the quick set-up is the features step. Looked up when used. */
@@ -100,6 +101,8 @@ const featureSchema: JsonSchema = {
     translations: { type: "object", additionalProperties: featureTranslationSchema },
     sends: { type: "array", items: { enum: [...dataKinds] }, description: "What it sends to its models, as its uses declare it: messages, documents, recordings, what a person typed, file contents read for an index. The kinds an organization's policy may keep on private connections." },
     runs: { enum: [...modelRuns], description: "asked: when a person or a program asks; itself: by itself, on events or a schedule." },
+    setupIssue: { type: "string", description: "What prevents this feature from working in quick set-up, even with a proposed model." },
+    setupRequires: { type: "array", items: { type: "string" }, description: "Other features that still need to be selected in this set-up." },
     proposed: { type: "boolean", description: "The quick set-up proposes it ticked. Never for a feature that runs by itself." },
     enabled: { type: "boolean" }, version: { type: "integer", description: "The version to name when turning it on or off; 0 before its first change." },
     new: { type: "boolean", description: "It arrived after features were introduced, and the organization's administrators have not acknowledged it yet." },
@@ -178,6 +181,23 @@ const isProposedFeature = (feature: DeclaredFeature) =>
 export function createFeatures(options: FeatureOptions) {
   const { repository, uses, features, configuration, calls, audit, events } = options;
   const now = options.now ?? Date.now;
+  const checks = new Map<string, (context: ExecutionContext) => Promise<Availability>>();
+  function registerSetupCheck(feature: string, check: (context: ExecutionContext) => Promise<Availability>) {
+    found(feature);
+    checks.set(feature, check);
+  }
+
+  async function setupIssue(context: ExecutionContext, feature: string) {
+    if (options.runsQueues === false) return "Enable the worker on this server to run model requests.";
+    const check = checks.get(feature);
+    if (!check) return;
+    try {
+      const result = await check(context);
+      if (result.state !== "ready") return result.reason ?? "A required service is unavailable.";
+    } catch {
+      return "A required service could not be checked.";
+    }
+  }
   const byUse = new Map<string, DeclaredFeature>([...features.values()].flatMap((feature) => feature.declaration.uses.map((use) => [use, feature] as const)));
   const sorted = [...features.values()].sort((left, right) =>
     (moduleRank(left.module) - moduleRank(right.module))
@@ -308,7 +328,16 @@ export function createFeatures(options: FeatureOptions) {
     const live = shownUses.filter((use) => use.enabled);
     const availability: Availability = live.find((use) => use.availability.state !== "ready")?.availability ?? live[0]?.availability
       ?? { state: "not_enabled", reason: `Every use of ${declaration.name} is turned off.` };
+    let issue = await setupIssue(context, declaration.id);
+    if (!issue && !setting?.enabled && !extra.withheld.has(declaration.id)) {
+      for (const use of live) {
+        if (!use.proposal) continue;
+        issue = await calls.proposalIssue(uses.get(use.id)!, use.proposal, context);
+        if (issue) break;
+      }
+    }
     return {
+      ...(issue ? { setupIssue: issue } : {}),
       id: declaration.id, module: declared.module, name: declaration.name, description: declaration.description,
       ...(declaration.translations ? { translations: declaration.translations } : {}),
       sends: sendsOf(declaration), runs: declaration.runs,
@@ -318,16 +347,43 @@ export function createFeatures(options: FeatureOptions) {
       availability, calls: declaration.uses.reduce((sum, use) => sum + (extra.calls[use] ?? 0), 0), uses: shownUses,
     };
   }
-  async function listed(context: ExecutionContext, only?: string) {
+  async function listed(context: ExecutionContext, only?: string[]) {
     const [defaults, arrivals, settings, held, counts] = await Promise.all([
       repository.defaults(), repository.arrivals(), repository.features(context.workspace), withheld(context.workspace),
       repository.calls(context.workspace, now() - USAGE_DAYS * 86_400_000),
     ]);
     const extra = { defaults, arrivals: new Map(arrivals.map((entry) => [entry.feature, entry])), withheld: held, calls: counts };
     const mine = new Map(settings.map((entry) => [entry.feature, entry]));
+    const required = only?.flatMap(id => features.get(id)?.declaration.setupRequires ?? []);
+    const rows = await Promise.all(sorted.filter(({ declaration }) => !only || only.includes(declaration.id) || required?.includes(declaration.id))
+      .map(feature => shown(context, feature, mine.get(feature.declaration.id), extra)));
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const items = rows.filter(row => !only || only.includes(row.id)).map(row => {
+      const pending: string[] = [];
+      let issue = row.setupIssue;
+      for (const id of features.get(row.id)?.declaration.setupRequires ?? []) {
+        const dependency = byId.get(id);
+        const live = dependency?.uses.filter(use => use.enabled);
+        if (!dependency || dependency.withheld || !live?.length) {
+          issue ??= `Required feature ${id} is unavailable.`;
+        } else if (dependency.setupIssue) {
+          issue ??= dependency.setupIssue;
+        } else if (dependency.enabled) {
+          if (dependency.availability.state !== "ready") issue ??= dependency.availability.reason ?? dependency.name;
+        } else if (live.every(use => use.proposal)) {
+          pending.push(id);
+        } else {
+          issue ??= `Choose a model for ${dependency.name} first.`;
+        }
+      }
+      // Programs can use the same recommendations as first run without inferring readiness from a saved model.
+      const active = row.uses.filter(use => use.enabled);
+      const proposed = row.proposed && !row.enabled && !row.withheld && !issue && active.length > 0 && active.every(use => use.proposal);
+      return { ...row, proposed, ...(issue ? { setupIssue: issue } : {}), ...(pending.length ? { setupRequires: pending } : {}) };
+    });
     return {
       defaults: modelKinds.map((kind) => { const entry = defaults.find((each) => each.kind === kind); return { kind, ...(entry ? { model: entry.model } : {}) }; }),
-      features: await Promise.all(sorted.filter((feature) => !only || feature.declaration.id === only).map((feature) => shown(context, feature, mine.get(feature.declaration.id), extra))),
+      features: items,
     };
   }
   function found(id: string) {
@@ -437,6 +493,7 @@ export function createFeatures(options: FeatureOptions) {
         confirmed.push({ use: id, model: overrideModel });
       }
     }
+    if (via === "setup" && !confirmed.length) throw new WorkspaceError("not_enabled", `Every use of ${declaration.name} is turned off.`);
     await store.putFeature({ workspace: context.workspace, feature: declaration.id, enabled: true, noticed: true, version: (current?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id });
     await announce(context, { feature: declaration.id, change: "enabled", via, uses: confirmed });
     return confirmed;
@@ -531,7 +588,7 @@ export function createFeatures(options: FeatureOptions) {
         stale(declared, current, expectedVersion);
         await turnOn(store, context, declared, choices, "list", current);
       });
-      return (await listed(context, feature)).features[0];
+      return (await listed(context, [feature])).features[0];
     }),
 
     capability<{ feature: string; expectedVersion: number }>({
@@ -549,19 +606,29 @@ export function createFeatures(options: FeatureOptions) {
         await store.putFeature({ workspace: context.workspace, feature, enabled: false, noticed: true, version: (current?.version ?? 0) + 1, changedAt: now(), changedBy: context.actor.id });
         await announce(context, { feature, change: "disabled", via: "list" });
       });
-      return (await listed(context, feature)).features[0];
+      return (await listed(context, [feature])).features[0];
     }),
 
     capability<{ features: string[] }>({
       ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.setup.confirm",
       acts: [{ act: "enable", resource: "models.feature" }],
-      description: "Confirms the quick set-up: turns on each AI feature named, with the model proposed for each of its uses, exactly as models.feature.enable would one by one, each recorded in the audit log. A feature already on is left as it is. All or nothing: one that cannot be turned on keeps the others off too. Which to name is the caller's: models.feature.list says which the modules propose.",
+      description: "Confirms the quick set-up: turns on each AI feature named, with the model proposed for each of its uses, each recorded in the audit log. Include the prerequisites in setupRequires and resolve any setupIssue first. A feature already on is left as it is. All or nothing: one that cannot be turned on keeps the others off too. Which to name is the caller's: models.feature.list says which the modules propose.",
       input: { type: "object", required: ["features"], additionalProperties: false, properties: { features: { type: "array", items: { type: "string" }, uniqueItems: true, maxItems: 200 } } },
       output: { type: "object", required: ["enabled"], properties: { enabled: { type: "array", items: { type: "string" }, description: "The features this turned on." } } },
     }, async ({ features: ids }, context) => {
       administering(context);
       const chosen = ids.map(found);
       for (const declared of chosen) await offered(context, declared);
+      // Check again on submission. No model request or microphone capture is needed for this check.
+      if (ids.length) {
+        const plan = await listed(context, ids);
+        for (const row of plan.features) {
+          if (row.enabled) continue;
+          if (row.setupIssue) throw new WorkspaceError("not_configured", row.setupIssue);
+          const missing = row.setupRequires?.find(id => !ids.includes(id));
+          if (missing) throw new WorkspaceError("invalid_input", `Select ${found(missing).declaration.name} with ${row.name}.`);
+        }
+      }
       const turned = await repository.atomically(async (store) => {
         const done: { feature: string; uses: { use: string; model: ModelRef }[] }[] = [];
         for (const declared of chosen) {
@@ -608,5 +675,5 @@ export function createFeatures(options: FeatureOptions) {
     }),
   ];
 
-  return { refusal, introduce, capabilities, featureOf: (use: string) => byUse.get(use) };
+  return { refusal, introduce, registerSetupCheck, capabilities, featureOf: (use: string) => byUse.get(use) };
 }

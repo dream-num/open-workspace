@@ -8,7 +8,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { carryAppointment, type HostActs } from "@open-workspace/server-core/agent-delegations";
-import type { CallAgentLoop, CallAgentSession, CallAttendeeNotes, CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { withSpokenPrefix, type CallAgentLoop, type CallAgentSession, type CallAttendeeNotes, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -17,10 +17,11 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
 import type { ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { citationFromPassage } from "./call-answers.ts";
-import { decideTurn, introduceFirstSpeech, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
+import { decideTurn, parseSpokenHostCommand, SpeakingTracker } from "./call-turn.ts";
 import { roleSkillBlock } from "./prompt.ts";
 import type { createRuns } from "./runs.ts";
 import type { Heard } from "./shared-place.ts";
+import { spokenReplyStream } from "./spoken-reply.ts";
 import type { Work } from "./work.ts";
 
 /*
@@ -39,6 +40,9 @@ import type { Work } from "./work.ts";
 export const CALL_TURN_USE = "copilot.callTurn";
 export const CALL_HOST_USE = "copilot.callHost";
 export const CALL_HOSTING_FEATURE = "copilot.callHosting";
+
+// Meet adds one audited identity disclosure after the audience checks.
+const spokenReply = "Meet announces your name, owner and AI role for you. Give only the words to speak, without a self-introduction, speaker label, signature or Markdown.";
 
 const orgScope = { scopes: ["organization"] as ConfigScope[], version: 1, effect: "live" as const };
 export const callHostingSettings: ServerConfigDefinition[] = [
@@ -249,6 +253,24 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       let expectingReply = false;
       let currentTurnAbort: AbortController | undefined;
       let activeTurnStart: number | undefined;
+      let interruptible: { turn: AbortController; delay: number } | undefined;
+      let interruption: ReturnType<typeof setTimeout> | undefined;
+      const awaitingQuiet = new Set<() => void>();
+      // RTC ignores short sounds during playback. Give a phrase about to start
+      // the same protection without starting it over a person.
+      async function waitForQuiet(signal: AbortSignal) {
+        while (activeSpeakers.size && !signal.aborted) {
+          await new Promise<void>(resolve => {
+            const done = () => {
+              awaitingQuiet.delete(done);
+              signal.removeEventListener("abort", done);
+              resolve();
+            };
+            awaitingQuiet.add(done);
+            signal.addEventListener("abort", done, { once: true });
+          });
+        }
+      }
       let pauseTimer: ReturnType<typeof setTimeout> | undefined;
       let pending: { caption: Caption; receivedAt: number } | undefined;
       const unpromptedTurns: number[] = [];
@@ -300,15 +322,17 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = undefined; }
       };
 
-      async function settingsOf(): Promise<{ pauseMs: number; maxShare: number; unpromptedPerHour: number; unpromptedCooldownSeconds: number }> {
+      async function settingsOf(): Promise<{ bargeInMs: number; pauseMs: number; maxShare: number; unpromptedPerHour: number; unpromptedCooldownSeconds: number }> {
         const places = placesOf(session.workspace);
-        const [pauseMs, maxShare, unpromptedPerHour, unpromptedCooldownSeconds] = await Promise.all([
+        const [bargeInMs, pauseMs, maxShare, unpromptedPerHour, unpromptedCooldownSeconds] = await Promise.all([
+          configuration.value<number>("copilot.callBargeInMs", places),
           configuration.value<number>("copilot.callTurnPauseMs", places),
           configuration.value<number>("copilot.callSpeakingShare", places),
           configuration.value<number>("copilot.callUnpromptedPerHour", places),
           configuration.value<number>("copilot.callUnpromptedCooldownSeconds", places),
         ]);
         return {
+          bargeInMs: bargeInMs ?? CALL_AGENT_DEFAULTS.bargeInMs,
           pauseMs: pauseMs ?? CALL_AGENT_DEFAULTS.turnPauseMs,
           maxShare: maxShare ?? CALL_AGENT_DEFAULTS.speakingShare,
           unpromptedPerHour: unpromptedPerHour ?? CALL_AGENT_DEFAULTS.unpromptedPerHour,
@@ -429,7 +453,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           if (p.kind === "agent") agentParticipants.add(p.id);
         }
         const speaker = roster.find((p) => p.id === caption.participant);
-        if (speaker?.kind === "agent") return;
+        if (!speaker || speaker.kind === "agent" || speaker.admission !== "admitted") return;
         // If the utterance is already guaranteed to speak (addressed by name or expectingReply),
         // fetch appointment settings, presentation, agenda, and default hosting skill in one roundtrip (AGH-300).
         const definitelySpeaks = decideTurn({
@@ -527,6 +551,10 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const skillNote = hostingSkill ? roleSkillBlock(hostingSkill, appt?.instructions) : "";
         const roleSkillRef = hostingSkill ? { id: hostingSkill.id, name: hostingSkill.name, source: hostingSkill.source } : undefined;
         const presentationNote = presentationSystemContext(presentation);
+        // No opening, timekeeping or closing script is needed for a listener's ordinary question.
+        const questionOnly = decision.action === "speak" && decision.addressed && !instructs
+          && !agendaNote && !presentation && appt && !appt.instructions
+          && hostingSkill?.source === "workspace" && hostingSkill.role === "host";
 
         // `runs.background` resolves the person's Workspace Agent itself and attaches `actor.agent` to every tool call,
         // while `carryAppointment` preserves the AX1 appointment mark on the run's context.
@@ -536,6 +564,35 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           requestId: randomUUID(),
         });
 
+        // Each phrase enters the ordinary capability with its own request id.
+        // No synthesis or playback is permitted outside the appointment.
+        const speechContext = (run: string) => carryAppointment(acting, {
+          ...acting, requestId: randomUUID(), correlationId: `copilot.run:${run}`,
+        });
+        let streamError: unknown;
+        const stream = questionOnly ? spokenReplyStream(turnSignal, async (run, text, prefix) => {
+          if (activeSpeakers.size) await waitForQuiet(turnSignal);
+          if (turnSignal.aborted || session.held()) {
+            turnAbort.abort("interrupted");
+            return;
+          }
+          const played = await registry.execute("meet.agent.say", {
+            call: session.call.id, text, ...(chosenLanguage ? { language: chosenLanguage } : {}),
+          }, withSpokenPrefix(speechContext(run), prefix), turnSignal) as { interrupted?: string; playedMs?: number };
+          if (played.interrupted || !played.playedMs) turnAbort.abort(played.interrupted ?? "silent");
+        }, error => {
+          if (!turnSignal.aborted) {
+            streamError = error;
+            turnAbort.abort("speech failed");
+          }
+        }) : undefined;
+        if (turnSignal.aborted || session.held() || activeSpeakers.size) return;
+        if (stream) {
+          interruptible = { turn: turnAbort, delay: limits.bargeInMs };
+          turnSignal.addEventListener("abort", () => {
+            if (interruptible?.turn === turnAbort) interruptible = undefined;
+          }, { once: true });
+        }
         const thinkStart = performance.now();
         let outcome;
         try {
@@ -547,8 +604,10 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             maxTurns: 4,
             started: (runId) => session.started(runId),
             ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
+            ...(stream ? { spokenQuestion: { language: chosenLanguage, agent: session.delegation.agent, onDelta: stream.push } } : {}),
             systemExtra: [
-              "You are speaking aloud in a live meeting. Keep replies concise and conversational.",
+              spokenReply,
+              "Answer the current speaker's last question directly. Use earlier turns only as context. For a simple question, give one short sentence, then stop.",
               "When answering from a source returned by the sources tool, briefly name its title in a few words.",
               "Never fabricate any organization figure, date or decision from general knowledge; when no source answers, say you do not know and offer to note the question as open for the minutes.",
               ...(agendaNote ? [agendaNote.trim()] : []),
@@ -563,22 +622,29 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             },
           }, runContext, turnSignal);
         } catch (error) {
+          turnAbort.abort("generation failed");
           if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
           throw error;
         }
         session.timed(turnId, "think", Math.max(0, performance.now() - thinkStart));
-        if (outcome.state === "failed" && outcome.error && /budget/i.test(outcome.error)) {
+        if (stream && outcome.state !== "done") turnAbort.abort("generation stopped");
+        const generated = (outcome.said ?? "").trim();
+        const parts = await stream?.finish(generated);
+        if (stream && !parts && !turnSignal.aborted) turnAbort.abort("answer revised");
+        if (isBudgetExhausted(streamError) || (outcome.state === "failed" && outcome.error && /budget/i.test(outcome.error))) {
           await stopForBudget(acting);
           return;
         }
 
-        if (turnSignal.aborted || session.held() || activeSpeakers.size > 0) {
+        if (streamError) log(streamError, "Hosting agent could not stream its reply");
+        if (stream && activeSpeakers.size) await waitForQuiet(turnSignal);
+        if (turnSignal.aborted || session.held() || activeSpeakers.size > 0 || (stream && !parts)) {
           activeTurnStart = undefined;
           return;
         }
 
         const isZh = Boolean(chosenLanguage?.toLowerCase().startsWith("zh"));
-        let reply = (outcome.said ?? "").trim();
+        let reply = generated;
         let sources = outcome.shared?.checked ?? [];
         const audience = outcome.shared?.revision;
         let status: CallAnswerStatus = "answered";
@@ -593,6 +659,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           citations = await Promise.all(outcome.sharedPassages.map((passage) => citationFromPassage(passage, options.documents)));
         }
         if (!reply) {
+          turnAbort.abort("empty reply");
           activeTurnStart = undefined;
           session.state("listening");
           return;
@@ -601,14 +668,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           status = "unknown";
           offeredOpenQuestion = true;
         }
-        if (!introduced) {
-          reply = introduceFirstSpeech(reply, {
-            agentName: session.delegation.agent.name,
-            ownerName: acting.actor.name,
-            ...(chosenLanguage ? { language: chosenLanguage } : {}),
-          });
-          introduced = true;
-        }
+        introduced = true;
         expectingReply = reply.endsWith("?") || reply.endsWith("\uff1f");
 
         const answerPayload = {
@@ -619,16 +679,16 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           ...(offeredOpenQuestion ? { offeredOpenQuestion: true } : {}),
         };
         const taskId = `copilot.run:${outcome.id}`;
-        const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID(), correlationId: taskId });
+        const sayContext = speechContext(outcome.id);
         try {
           await registry.execute("meet.agent.say", {
             call: session.call.id,
-            text: reply,
+            text: parts?.prefix ? parts.tail : reply,
             ...(sources.length ? { sources } : {}),
             ...(audience ? { audience } : {}),
             ...(chosenLanguage ? { language: chosenLanguage } : {}),
             answer: answerPayload,
-          }, sayContext, turnSignal);
+          }, withSpokenPrefix(sayContext, parts?.prefix), turnSignal);
           if (roleSkillRef && options.work) {
             await options.work.record(runContext, {
               capability: "meet.agent.say", effect: "write", outcome: "done",
@@ -660,6 +720,8 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             log(error, "Hosting agent failed to speak its reply");
             session.state("listening");
           }
+        } finally {
+          if (interruptible?.turn === turnAbort) interruptible = undefined;
         }
       }
 
@@ -694,6 +756,16 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             activeSpeakers.add(event.participant);
             voiceStartedAt.set(event.participant, performance.now());
             clearPause();
+            // RTC handles active playout. Also cancel an outstanding model, a
+            // pending synthesis or a gap between utterances on sustained speech.
+            const current = interruptible;
+            if (current && !interruption) {
+              interruption = setTimeout(() => {
+                interruption = undefined;
+                if (activeSpeakers.size && current.turn === currentTurnAbort) current.turn.abort("voice");
+              }, current.delay);
+              interruption.unref?.();
+            }
           } else {
             activeSpeakers.delete(event.participant);
             const nowPerf = performance.now();
@@ -701,7 +773,12 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             voiceStartedAt.delete(event.participant);
             if (started !== undefined) tracker.recordHuman(Math.max(0, nowPerf - started));
             lastVoiceEndAt.set(event.participant, nowPerf);
-            if (activeSpeakers.size === 0 && pending) void scheduleTurn();
+            if (!activeSpeakers.size) {
+              clearTimeout(interruption);
+              interruption = undefined;
+              for (const resume of awaitingQuiet) resume();
+              if (pending) void scheduleTurn();
+            }
           }
         }
       })();
@@ -770,6 +847,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             started: (runId) => session.started(runId),
             ...(roleSkillRef ? { roleSkill: roleSkillRef } : {}),
             systemExtra: [
+              spokenReply,
               `You are hosting a live meeting by its agenda. Keep replies concise and conversational.${agendaNote}${languageNote}`,
               ...(skillNote ? [skillNote] : []),
             ].join("\n\n"),
@@ -805,14 +883,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           session.state("listening");
           return;
         }
-        if (!introduced) {
-          reply = introduceFirstSpeech(reply, {
-            agentName: session.delegation.agent.name,
-            ownerName: acting.actor.name,
-            ...(chosenLanguage ? { language: chosenLanguage } : {}),
-          });
-          introduced = true;
-        }
+        introduced = true;
         expectingReply = reply.endsWith("?") || reply.endsWith("\uff1f");
 
         const taskId = `copilot.run:${outcome.id}`;
@@ -1001,7 +1072,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
             beside: true,
             maxTurns: 2,
             started: (runId) => session.started(runId),
-            systemExtra: `You are opening a recurring meeting aloud. Briefly welcome everyone and recall the last decisions, open action items and parked items from <place-memory> for this meeting series. Use only <place-memory> and never personal memory.${languageNote}`,
+            systemExtra: `${spokenReply} You are opening a recurring meeting aloud. Briefly welcome everyone and recall the last decisions, open action items and parked items from <place-memory> for this meeting series. Use only <place-memory> and never personal memory.${languageNote}`,
             shared: {
               turn: {
                 place: callRef,
@@ -1017,11 +1088,6 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           reply = options.placeMemory.openingRecap(recalled, chosenLanguage) ?? "";
         }
         if (!reply || turnSignal.aborted || session.held() || activeSpeakers.size > 0 || introduced) return;
-        reply = introduceFirstSpeech(reply, {
-          agentName: session.delegation.agent.name,
-          ownerName: acting.actor.name,
-          ...(chosenLanguage ? { language: chosenLanguage } : {}),
-        });
         introduced = true;
         const sayContext = carryAppointment(acting, { ...acting, requestId: randomUUID() });
         try {
@@ -1042,6 +1108,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         await Promise.all([openingRecall, watchVoices, watchSpoken, watchCaptions, watchPrompts]);
       } finally {
         clearPause();
+        clearTimeout(interruption);
         currentTurnAbort?.abort("ended");
         stopStages?.();
       }

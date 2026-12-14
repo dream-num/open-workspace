@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
+import { withAppointment } from "@open-workspace/server-core/agent-delegations";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { speechCapabilities } from "./speech.ts";
@@ -28,6 +29,8 @@ test("BP65 Scenario 2: Meet voice agent self-announces as AI on first speech onl
     updatedAt: 1,
   };
 
+  let playedMs = 1200;
+  let pendingSignal: AbortSignal | undefined;
   const agents = {
     async get() {
       return {
@@ -36,8 +39,13 @@ test("BP65 Scenario 2: Meet voice agent self-announces as AI on first speech onl
         participant: { id: "p-agent", user: { id: "agent-ada", name: "Ada's Assistant" } },
       };
     },
-    async say(_w: string, _c: string, _d: string, _utterance: unknown) {
-      return { playedMs: 1200 };
+    async say(_w: string, _c: string, _d: string, utterance: { cancelAudio?(): void }) {
+      if (!playedMs) {
+        assert.equal(pendingSignal?.aborted, false);
+        utterance.cancelAudio?.();
+        assert.equal(pendingSignal?.aborted, true);
+      }
+      return { playedMs };
     },
   } as unknown as CallAgents;
 
@@ -45,7 +53,8 @@ test("BP65 Scenario 2: Meet voice agent self-announces as AI on first speech onl
     async available() {
       return { state: "ready" as const };
     },
-    async speakStream(input: { text: string }) {
+    async speakStream(input: { text: string; signal: AbortSignal }) {
+      pendingSignal = input.signal;
       spokenInputs.push(input.text);
       return {
         chunks: (async function* () {
@@ -158,5 +167,29 @@ test("BP65 Scenario 2: Meet voice agent self-announces as AI on first speech onl
     spokenText?: string;
   };
   assert.equal(fourth.announced, undefined);
+  await say.run({ call: "call-1", text: "Let's begin." }, ctx);
+  assert.equal(spokenInputs[4], "Let's begin.");
+  assert.equal(recordedDisclosures.length, 3);
+
+  const host = withAppointment({
+    ...ctx,
+    actor: { ...ctx.actor, agent: { id: delegation.agent.id, name: "Mochi", onItsOwn: true } },
+  }, { id: delegation.id });
+  delegation.agent.name = "Mochi";
+  forgetCall("default", "call-1");
+  playedMs = 0;
+  await say.run({ call: "call-1", text: "Interrupted." }, host);
+  assert.equal(recordedDisclosures.length, 3);
+  playedMs = 1200;
+  for (const [language, label] of [
+    ["en", "I'm Mochi, Ada's AI assistant."],
+    ["zh-CN", "\u6211\u662fAda\u7684 AI \u52a9\u624bMochi\u3002"],
+  ]) {
+    await say.run({ call: "call-1", language, text: "5" }, host);
+    await say.run({ call: "call-1", language, text: "6" }, host);
+    assert.deepEqual(spokenInputs.slice(-2), [`${label} 5`, "6"]);
+    assert.equal((recordedDisclosures.at(-1) as { explicitLabel: string }).explicitLabel, label);
+    forgetCall("default", "call-1");
+  }
   assert.equal(fourth.spokenText, "Hello, I am Ada's Assistant, an AI assistant in this meeting. Ready to begin.");
 });

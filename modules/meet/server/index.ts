@@ -51,10 +51,10 @@ import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { createMeetAssistant } from "./assistant.ts";
 import { meetResourceLinkResolver, meetResourceLinks } from "./resource-links.ts";
 import { meetCapabilities } from "./capabilities.ts";
-import { captionCapabilities } from "./captions.ts";
+import { captionCapabilities, LIVE_CAPTIONS_USE } from "./captions.ts";
 import { createMeetMediaApi } from "./media-api.ts";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
-import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
+import { createCallLiveTranslation, MEET_CAPTION_TRANSLATION_USE, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
@@ -169,8 +169,13 @@ export const meet: ServerModule = {
         description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
       },
       {
+        id: MEET_CAPTION_TRANSLATION_USE, kind: "translation", priority: "interactive", label: "Meeting caption translation",
+        sends: ["messages", "recordings"],
+        description: "Translate the text of live captions into the languages requested by meeting participants.",
+      },
+      {
         id: MEET_INTERPRETATION_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting spoken interpretation",
-        sends: ["typed"],
+        sends: ["typed", "messages", "recordings"],
         description: "Synthesize translated meeting captions as private spoken interpretation audio for listeners who turned it on.",
       },
     ],
@@ -181,9 +186,15 @@ export const meet: ServerModule = {
         uses: [MEET_AGENT_SPEECH_USE], runs: "asked", meter: "meetingHost",
       },
       {
-        id: "meet.interpretation", name: "Meeting spoken interpretation",
+        id: MEET_CAPTION_TRANSLATION_USE, name: "Meeting caption translation",
+        description: "Sends caption text to the chosen translator when a participant requests translated captions or spoken interpretation. Live captions need a separate speech recognition model.",
+        uses: [MEET_CAPTION_TRANSLATION_USE], runs: "asked", proposed: true, setupRequires: [LIVE_CAPTIONS_USE],
+      },
+      {
+        id: MEET_INTERPRETATION_SPEECH_USE, name: "Meeting spoken interpretation",
         description: "Synthesizes translated meeting captions as private spoken audio for participants who enable spoken interpretation.",
-        uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked",
+        uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked", proposed: true,
+        setupRequires: [LIVE_CAPTIONS_USE, MEET_CAPTION_TRANSLATION_USE],
       },
     ], { "zh-CN": featuresZhCN }),
     attentionKinds: [
@@ -631,6 +642,11 @@ export const meet: ServerModule = {
     services.provide(MEETING_SERIES_MEMORY_POLICY, meetPlaceMemoryPolicy({
       repository, calls, delegations, callAgents: () => services.find(CALL_AGENTS),
     }));
+    services.find(MODELS)?.registerSetupCheck?.(MEET_CAPTION_TRANSLATION_USE, async (caller) => {
+      if (!await context.isOn(caller.workspace)) return { state: "not_enabled", reason: "Meet is turned off for this organization." };
+      if (!services.find(TEXT_TRANSLATOR)) return { state: "not_configured", reason: "Meeting captions need the Translation module." };
+      return { state: "ready" };
+    });
     const liveTranslation = createCallLiveTranslation({
       repository,
       calls,

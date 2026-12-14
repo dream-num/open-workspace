@@ -22,7 +22,7 @@ import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
-import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, sharedRules, sharedSources, type SharedOutcome, type SharedRun } from "./shared-place.ts";
+import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, sharedRules, sharedSources, spokenQuestion, type SharedOutcome, type SharedRun } from "./shared-place.ts";
 import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
@@ -154,6 +154,8 @@ export interface BackgroundTask {
   use?: string;
   /** Additional system guidance appended to this background run's system prompt. */
   systemExtra?: string;
+  /** A plain spoken question. The full prompt still applies if the run has tools, policy or place memory. */
+  spokenQuestion?: { language?: string; agent: { id: string; name: string }; onDelta?(run: string, text: string): void };
   /** The active hosting or managing skill used by this background run, recorded on activity and proposals (AX4; AGH-020). */
   roleSkill?: ActivitySkillRef;
   /**
@@ -1379,7 +1381,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return undefined;
   }
 
-  function hooks(live: Live): AgentHooks {
+  function hooks(live: Live, speak?: (run: string, delta: string) => void): AgentHooks {
     const decide = (call: string, answer: GateAnswer) => {
       if (!answer.allow) forgetTaskReads(live.record);
       live.gates.set(call, answer);
@@ -1440,7 +1442,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       },
       event(event) {
         const sources = selectedSources(live.record);
-        // A source can be revoked or a place's audience can change while the model is already writing. Nothing is streamed before the final check.
+        // Only the public, tool-free prompt can stream to the appointed voice.
+        // Never expose these deltas in the shared run's event log or client feed.
+        if (speak && !sources && live.shared && !live.stopping && !live.ended && event.type === "text.delta") {
+          speak(live.record.id, event.delta);
+        }
+        // A source can be revoked or the audience can change while the model writes.
         if ((sources || live.shared) && (event.type === "text.delta" || event.type === "text.done")) return;
         if (event.type === "text.delta") {
           live.texts.set(event.message, (live.texts.get(event.message) ?? "") + event.delta);
@@ -2283,7 +2290,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         ];
         // A run that answers in public is offered the acts its turn may use and nothing else of the catalog, and reads
         // sources through the audience of its place alone.
-        const tools = await toolsFor(live, undefined, shared ? offeredInTurn(shared) : input.tools, "", builtIn.length);
+        // When offeredInTurn cannot admit any catalog entry, avoid resolving
+        // every app's availability on the critical path of a listener's question.
+        const needsCatalog = !shared || shared.forEveryone || (shared.turn.instructs && shared.acts);
+        const tools = needsCatalog
+          ? await toolsFor(live, undefined, shared ? offeredInTurn(shared) : input.tools, "", builtIn.length)
+          : [];
         tools.push(...builtIn);
         if (live.shared) for (const tool of tools) live.shared.offered.add(tool.capability);
         // What the agent remembers about its person is theirs alone: it is not given to a run that answers in public (AGH-012).
@@ -2295,7 +2307,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const placeMemoryBlock = shared?.placeMemory && options.placeMemory && placeNotes.length
           ? options.placeMemory.formatForPrompt(shared.placeMemory.kind, placeNotes)
           : "";
-        const system = [
+        const preferences = profile.items.instructions;
+        const question = input.spokenQuestion && shared && !tools.length && !placeMemoryBlock && !profile.policy
+          && !(preferences.value && preferences.source !== "person")
+          ? spokenQuestion(shared.turn, input.spokenQuestion.agent, input.spokenQuestion.language ?? profile.items.language.value)
+          : undefined;
+        const system = question?.system ?? [
           ...(shared ? [
             instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: [] }, undefined, false),
             `Now: ${new Date(at).toISOString()}${context.localization?.timeZone ? ` (${context.actor.name}'s time zone is ${context.localization.timeZone})` : ""}.`,
@@ -2311,7 +2328,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (live.stopping || signal.aborted) {
           await finish(live, { answer: "", state: "cancelled" });
         } else {
-          live.agent = chosen.start({ system, history: [], prompt: shared ? sharedPrompt(shared.turn) : input.prompt, use: runUse, maxTurns, context }, tools, hooks(live));
+          live.agent = chosen.start({ system, history: [], prompt: question?.prompt ?? (shared ? sharedPrompt(shared.turn) : input.prompt), use: runUse, maxTurns, context },
+            tools, hooks(live, question ? input.spokenQuestion?.onDelta : undefined));
           let result = await live.agent.done.catch((error: unknown) => ({ answer: "", state: "failed" as const, error: error instanceof Error ? error.message : String(error) }));
           // Immediately before the answer is handed on: who is present is read again and every source it was given
           // asked about again. Where one of them is no longer everyone's, the answer is emptied before it is kept.

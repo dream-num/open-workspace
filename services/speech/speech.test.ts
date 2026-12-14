@@ -11,10 +11,11 @@ import test, { type TestContext } from "node:test";
 import { labelPassages, speakerChanges } from "./diarization.ts";
 import { model, whisper, type Recognize, type SpeechSegment } from "./recognizer.ts";
 import { serveSpeech } from "./server.ts";
+import { localVoice, pronounce, voiceModel, type Synthesize } from "./synthesis.ts";
 
-async function setup(t: TestContext, recognize: Recognize, installedModel = model) {
+async function setup(t: TestContext, recognize: Recognize, installedModel = model, synthesize?: Synthesize) {
   const key = randomBytes(32).toString("hex");
-  const server = serveSpeech(key, recognize, installedModel);
+  const server = serveSpeech(key, recognize, installedModel, synthesize);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const bound = server.address();
@@ -50,6 +51,64 @@ test("only the authorized client can list models and occupy the speech slot", as
   assert.equal((await service.transcribe(new Blob([]))).status, 400);
   const oversized = await service.transcribe(new Blob([new Uint8Array(25 * 1024 * 1024 + 1)]));
   assert.equal(oversized.status, 413);
+});
+
+test("the local voice preserves numbers and spoken operators without evaluating the answer", () => {
+  assert.equal(pronounce("Room 014, 7+6=13.", "en-US"), "Room zero one four, seven plus six equals one three.");
+  assert.equal(pronounce("3.5 × 2", "en"), "three point five times two");
+  assert.equal(pronounce("7+6", "zh-CN"), "7 加 6");
+  assert.equal(pronounce("C++"), "C++");
+});
+
+test("the optional voice streams privately without occupying the listening slot", { timeout: 5000 }, async t => {
+  const recognize: Recognize = async () => ({ text: "Hi", language: "en", duration: 1, segments: [] });
+  const disabled = await setup(t, recognize);
+  const finish = Promise.withResolvers<void>();
+  const service = await setup(t, recognize, model, async function* (text) {
+    assert.equal(text, "Hello.");
+    yield Buffer.from([1, 2]);
+    await finish.promise;
+    yield Buffer.from([3, 4]);
+  });
+  const speak = (data: object, target = service, authorized = true) => fetch(target.url + "/audio/speech", {
+    method: "POST", signal: t.signal,
+    headers: { "content-type": "application/json", ...(authorized && target.headers) },
+    body: JSON.stringify({ model: voiceModel, input: "Hello.", response_format: "pcm", ...data }),
+  });
+  const listing = await fetch(service.url + "/models", { headers: service.headers });
+  assert.deepEqual((await listing.json()).data.map((m: { id: string }) => m.id), [model, voiceModel]);
+  assert.equal((await speak({}, disabled)).status, 404);
+  assert.equal((await speak({}, service, false)).status, 401);
+  assert.equal((await speak({ response_format: "opus" })).status, 400);
+  assert.equal((await speak({ language: "fr" })).status, 400);
+  assert.equal((await speak({ input: "x".repeat(4097) })).status, 400);
+  assert.equal((await speak({ input: "x".repeat(65536) })).status, 413);
+  const first = await speak({});
+  assert.equal(first.headers.get("content-type"), "audio/pcm;rate=44100;channels=1");
+  const reader = first.body!.getReader();
+  try {
+    assert.deepEqual(Array.from((await reader.read()).value!), [1, 2]);
+    assert.equal((await speak({})).status, 429);
+    assert.equal((await service.transcribe(new Blob(["audio"]))).status, 200);
+  } finally { finish.resolve(); }
+  assert.deepEqual(Array.from((await reader.read()).value!), [3, 4]);
+  assert.equal((await reader.read()).done, true);
+});
+
+const voiceDirectory = process.env.WORKSPACE_SPEECH_TTS_DIRECTORY;
+test("the installed bilingual voice sends one sentence at a time and stops between sentences", { skip: !voiceDirectory }, async t => {
+  const voice = await localVoice(new URL("./main.ts", import.meta.url), voiceDirectory!, t.signal);
+  const stream = voice("Good morning. 你好。", t.signal)[Symbol.asyncIterator]();
+  const first = await stream.next();
+  assert.ok(!first.done && first.value.some(byte => byte !== 0));
+  const second = await stream.next();
+  assert.ok(!second.done && second.value.some(byte => byte !== 0));
+  assert.equal((await stream.next()).done, true);
+  const interrupted = voice("This long sentence should be interrupted before it reaches the call.", AbortSignal.timeout(10));
+  await assert.rejects(interrupted[Symbol.asyncIterator]().next(), /voice stopped/);
+  const restarted = voice("Hello.", t.signal)[Symbol.asyncIterator]();
+  assert.ok(!(await restarted.next()).done);
+  assert.equal((await restarted.next()).done, true);
 });
 
 const directory = process.env.WORKSPACE_SPEECH_MODEL_DIRECTORY;

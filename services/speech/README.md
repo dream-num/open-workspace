@@ -1,4 +1,4 @@
-# Private speech recognition
+# Private speech recognition and synthesis
 
 The optional service transcribes a recording entirely on the machine where the operator installed its CPU model. Admin can list the model through an OpenAI-compatible connection and select it for voice input or meeting transcription. All requests require the connection's bearer key. Recordings and transcripts are discarded after the request. To read conventional MP4 files, FFmpeg uses its private temporary seek cache over the bounded input pipe. It unlinks the cache on opening where the OS allows it, otherwise on close.
 
@@ -17,6 +17,16 @@ Set `WORKSPACE_SPEECH_MODEL_DIRECTORY` to that directory and `WORKSPACE_SPEECH_S
 The service accepts one WAV, Ogg, WebM or MP4 recording at a time, up to 25 MiB and 30 minutes of decoded audio. Queued callers can retry a busy response. Longer recordings must be split at the source. It returns text in the spoken language and timestamps in seconds. The multilingual variant detects a language per recognition window. A pause of two seconds below −60 dBFS starts another window. A recording with multiple detected languages has the tag `mul`, and each passage carries its own language. An explicit language hint applies to the whole request. Without optional speaker models, each passage has an unknown speaker. The [optional models below](#anonymous-speaker-labels) can distinguish voices on a shared microphone. This model returns text after capture ends; streaming, separating simultaneous words, rapid language changes without a pause and evaluation on representative meeting recordings remain open in [R6](https://github.com/dream-num/open-workspace/issues/46).
 
 `pnpm test` checks discovery, key validation, limits and the transcription endpoint. With the model and its `test_wavs` directory configured, it also recognizes upstream speech as WAV, as an Opus recording whose second passage begins after 32 seconds, and as a conventional AAC MP4 with its sample table at the end.
+
+## Optional local voice for Meet (MA3, AGH-120, AGH-300)
+
+The speech service can also run a single Mandarin and English voice with the same native runtime. It is disabled by default. Download `model.onnx`, `lexicon.txt`, `tokens.txt`, `number.fst` and `LICENSE` from the [pinned MeloTTS conversion](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en/tree/a0d5c6a264c0ef92d70d8661d8cc502d79627cd6) to a private directory. The full precision model is 170,429,550 bytes with SHA-256 `bf30582eb1b012250a35b1a4a80e7dfbcf8485e7bb9de0d95efbbeef0e4ad86d`. Verify the download before enabling it. The optional service never downloads these files.
+
+Set `WORKSPACE_SPEECH_TTS_DIRECTORY` to that directory alongside the recognizer path. Run `node main.ts --check-model` and `node --test speech.test.ts` with that environment. Restart the service, retest the private connection in Admin and choose `sherpa-melo-tts` for Meet agent speech. Leave the voice name empty. Keep the current transcription and chat models or select the private recognizer and [local chat service](../llm/README.md) separately.
+
+The authenticated `POST /v1/audio/speech` accepts JSON with the model id, `input` (up to 4096 characters, the workspace reading limit), `response_format` set to `pcm`, and an optional English or Chinese language tag. The default voice accepts the compatibility alias `alloy`. It streams 44.1 kHz mono signed 16-bit little-endian audio by sentence. A private worker keeps the model in memory and discards native output that could contain words from the request. Synthesis occupies a separate slot from recognition. An interrupted native call is terminated and the next request reloads its voice. Concurrent voice requests receive HTTP 429.
+
+Evaluate the voice with representative names and numbers. English words missing from the [model lexicon](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html) can be dropped. English numbers are read digit by digit. Audio quality and time to the first audible answer depend on the host and answer length. The first turn includes the mandatory introduction.
 
 ## Install beside the workspace
 

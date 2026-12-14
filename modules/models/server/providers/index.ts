@@ -1,5 +1,5 @@
 import { ProviderFailure, failureOf } from "./failures.ts";
-import { supportsReasoningEffort } from "../catalog.ts";
+import { scribeRealtime, supportsReasoningEffort } from "../catalog.ts";
 import type { ModelCapability } from "../repository.ts";
 import { deepLRequest } from "./translation.ts";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -32,6 +32,7 @@ interface ListedModel {
 
 /** OpenRouter lists dedicated speech endpoints and chat model capabilities in the same catalog. */
 function openRouterCapabilities(entry: ListedModel): ModelCapability[] | undefined {
+  if (entry.id === scribeRealtime) return ["transcription", "streaming-transcription"];
   const outputs = entry.architecture?.output_modalities;
   if (outputs?.includes("speech")) return ["speech"];
   if (outputs?.includes("transcription")) return ["transcription"];
@@ -48,6 +49,7 @@ function openRouterCapabilities(entry: ListedModel): ModelCapability[] | undefin
 export interface FoundModel { id: string; name?: string; contextLength?: number; embeds?: boolean; translates?: boolean; capabilities?: ModelCapability[] }
 
 export interface GenerateRequest {
+  preferLowLatency?: boolean;
   messages: Message[];
   tools?: ToolDefinition[];
   output?: JsonSchema;
@@ -190,6 +192,11 @@ export function providerFor(endpoint: Endpoint): Provider {
           data: ListedModel[];
           models: { name: string; displayName?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[];
         };
+        // The HTTP catalog omits the separate WebSocket preview. Show it
+        // disabled until an administrator has obtained workspace access.
+        if (openRouter && body.data.length && !body.data.some(entry => entry.id === scribeRealtime)) {
+          body.data.push({ id: scribeRealtime, name: "Scribe v2 Realtime (preview, live only)" });
+        }
         const models = endpoint.family === "google"
           ? body.models.map((entry) => ({
             id: entry.name.replace(/^models\//, ""), name: entry.displayName, contextLength: entry.inputTokenLimit,
@@ -214,7 +221,11 @@ export function providerFor(endpoint: Endpoint): Provider {
       const tools = request.tools?.length
         ? Object.fromEntries(request.tools.map((tool) => [tool.name, { description: tool.description, inputSchema: jsonSchema(tool.input as never) }])) as ToolSet
         : undefined;
-      const providerOptions = reasoningProviderOptions(endpoint, model, request.reasoningEffort);
+      // Keep the selected model and the organization's fallback order. Only the
+      // upstream provider for a spoken reply is sorted by time to first token.
+      const providerOptions = endpoint.preset === "openrouter" && request.preferLowLatency
+        ? { connection: { provider: { sort: "latency" } } }
+        : reasoningProviderOptions(endpoint, model, request.reasoningEffort);
       const options = {
         model: languageModel(endpoint, model), ...conversation(request.messages), maxRetries: 0, abortSignal: signal,
         ...(tools ? { tools } : {}), ...(request.output ? { output: Output.object({ schema: jsonSchema(request.output as never) }) } : {}),

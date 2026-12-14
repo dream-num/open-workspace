@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
@@ -10,8 +11,9 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { acceptWebSocket } from "@open-workspace/server-core/websocket";
 import { CALL_EXITS, type CallExits } from "@open-workspace/server-core/call-exits";
-import { CALL_VOICE_SESSIONS, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { CALL_AGENTS, CALL_VOICE_SESSIONS, type CallAgents, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { callVoiceStandIn } from "./call-voice.testing.ts";
 import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
@@ -67,13 +69,15 @@ async function workspace(
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44000, last: 44010 }, webRtcServer: true });
   const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target), ...(options.paceMs !== undefined ? { paceMs: options.paceMs } : {}) });
   let exits!: CallExits;
+  let agents!: CallAgents;
   let voiceSessions!: CallVoiceSessions;
   let registry!: CapabilityRegistry;
   const stages: { call: string; utterance: string; stage: string; ms: number }[] = [];
   const observer: ServerModule = {
-    manifest: { id: "speechtestobserver", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALL_EXITS, CALL_VOICE_SESSIONS, CAPABILITIES] },
+    manifest: { id: "speechtestobserver", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALL_EXITS, CALL_AGENTS, CALL_VOICE_SESSIONS, CAPABILITIES] },
     start(_ctx, services) {
       exits = services.get(CALL_EXITS);
+      agents = services.get(CALL_AGENTS);
       voiceSessions = services.get(CALL_VOICE_SESSIONS);
       registry = services.get(CAPABILITIES);
       const stop = voiceSessions.onStage?.((event) => stages.push(event));
@@ -180,7 +184,7 @@ async function workspace(
     return line ? /http:\/\/[^\s]+?\/metrics/.exec(line)?.[0] : undefined;
   }
 
-  return { app, media, voice, exits, registry: () => registry, stages, who, as, meeting, join, eventually, catalogEntry, metricsUrl };
+  return { app, media, voice, exits, agents, registry: () => registry, stages, who, as, meeting, join, eventually, catalogEntry, metricsUrl };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -228,6 +232,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(loopCaption!.byAgent, true);
     assert.equal(loopCaption!.final, true);
+    assert.equal(loopCaption!.text.match(/\bAI\b/gi)?.length, 1, "the call loop and Meet share one introduction");
     assert.match(loopCaption!.text, /Mochi/i, "first call-loop speech names the agent");
     assert.match(loopCaption!.text, /AI/, "first call-loop speech states it is an AI");
     assert.match(loopCaption!.text, /ada/i, "first call-loop speech names its owner");
@@ -249,6 +254,153 @@ for (const engine of ["sqlite", "postgres"] as const) {
       "Bob sees direct meet.agent.say AI caption",
     );
     assert.equal(directCaption!.byAgent, true);
+  });
+
+  test(`${engine}: a public answer plays before generation ends and barge-in drops later sentences`, async t => {
+    const ws = await workspace(t, engine);
+    const { code } = await ws.meeting("ada");
+    const { call } = await ws.join("ada", code);
+    const bob = await ws.join("bob", code);
+    const admin = ws.as("ada");
+    await admin("admin.setting.change", { key: "copilot.callTurnPauseMs", value: 150, expectedVersion: 0 });
+    assert.equal((await admin("meet.agent.appoint", { call, hear: true })).status, 200);
+    await ws.as("bob")("meet.captions.set", { call, on: true });
+    await ws.eventually(() => ws.voice.hears(bob.participant), Boolean, "microphone enabled");
+    await setSpeechSay("Mochi, give two short examples.");
+    await setSpeechDelay({ fixedSpeechMs: 100 });
+    const text = "One is red. The second example is a blue balloon.";
+    await scriptChat("gpt-4.1", [{ text, delayMs: 250 }]);
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(() => ws.voice.spoken()[0]?.done, Boolean, "first phrase");
+    assert.equal(ws.stages.some(event => event.stage === "think"), false, "speech before model completion");
+    const answers = async () => (await admin("meet.sources.list", { call })).body.answers as { answer: string }[];
+    const first = await ws.eventually(answers, rows => rows.length === 1, "one public answer");
+    assert.equal(first[0].answer, text);
+    const requests = (await speechRequests()).filter(entry => entry.input);
+    assert.equal(requests.length, 2);
+    assert.match(requests[0].input!, /AI.*One is red\.$/);
+    assert.equal(requests[1].input, "The second example is a blue balloon.");
+
+    await scriptChat("gpt-4.1", [{ text: "Next is red. This second sentence must never be sent to synthesis.", delayMs: 300 }]);
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(() => ws.voice.spoken()[2]?.done, Boolean, "next phrase");
+    ws.voice.voiceStart(bob.participant);
+    await wait(350);
+    ws.voice.voiceStop(bob.participant);
+    await wait(1900);
+    assert.equal((await speechRequests()).filter(entry => entry.input).length, 3);
+    assert.equal((await answers()).length, 1);
+
+    // The next phrase may already have reached synthesis when the person interrupts.
+    await setSpeechDelay({ fixedSpeechMs: 1800 });
+    await scriptChat("gpt-4.1", [{ text: "Fresh fruit. Pick one today.", delayMs: 30 }]);
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(speechRequests, items => items.filter(item => item.input).length === 5, "prefetched second phrase");
+    await ws.eventually(() => ws.voice.spoken()[3]?.frames, Boolean, "first phrase playing");
+    assert.equal(ws.voice.spoken()[3].done, false);
+    ws.voice.voiceStart(bob.participant);
+    await ws.eventually(() => ws.voice.spoken()[3]?.cleared, Boolean, "first phrase cancelled");
+    ws.voice.voiceStop(bob.participant);
+    await wait(350);
+    assert.equal(ws.voice.spoken().length, 4);
+    assert.equal((await answers()).length, 1);
+  });
+
+  for (const preset of ["google", "openrouter"] as const) test(`${engine}: ${preset} live captions wake the host only on a final address and play streamed PCM`, async (t) => {
+    const ws = await workspace(t, engine);
+    const relay = preset === "openrouter";
+    const recognition = relay ? "elevenlabs/scribe-v2-realtime" : "gemini-transcribe-live-1";
+    const speech = relay ? "fish-audio/s2.1-pro" : "gemini-3.8-flash-lite-tts";
+    const answers: string[] = [];
+    const provider = createServer(async (req, res) => {
+      if (req.url === "/api/v1/models?output_modalities=text,speech,transcription") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ data: [{ id: speech, architecture: { output_modalities: ["speech"] } }] }));
+        return;
+      }
+      if (req.url === "/v1beta/models") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ models: [recognition, speech].map(id => ({ name: "models/" + id })) }));
+        return;
+      }
+      assert.equal(req.url, relay ? "/api/v1/audio/speech" : "/v1beta/interactions");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (relay) {
+        answers.push(JSON.parse(body).input);
+        res.writeHead(200, { "Content-Type": "audio/pcm;rate=24000;channels=1" });
+        res.end(Buffer.alloc(4800));
+        return;
+      }
+      answers.push(JSON.parse(body).input[0].content[0].text);
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const delta = { type: "audio", data: Buffer.alloc(4800).toString("base64") };
+      res.write("data: " + JSON.stringify({ event_type: "step.delta", delta }) + "\n\n");
+      res.end('data: {"event_type":"interaction.completed"}\n\n');
+    });
+    let said = "I sent the agenda to Mochi yesterday.";
+    provider.on("upgrade", (req, socket, head) => {
+      const peer = acceptWebSocket(req, socket, head)!;
+      let started = false;
+      if (relay) peer.send(JSON.stringify({ message_type: "session_started" }));
+      peer.on("message", message => {
+        if (relay) {
+          const { commit } = JSON.parse(message);
+          if (!started) peer.send(JSON.stringify({ message_type: "partial_transcript", text: "Mochi, what is our agenda?" }));
+          started = true;
+          if (commit) peer.send(JSON.stringify({ message_type: "committed_transcript", text: said }));
+          return;
+        }
+        const { setup, realtimeInput } = JSON.parse(message);
+        if (setup) peer.send(JSON.stringify({ setupComplete: {} }));
+        if (realtimeInput?.audio && !started) {
+          started = true;
+          peer.send(JSON.stringify({ serverContent: { interimInputTranscription: { text: "Mochi, what is our agenda?" } } }));
+        }
+        if (realtimeInput?.activityEnd) {
+          peer.send(JSON.stringify({ serverContent: { inputTranscription: { text: said }, turnComplete: true } }));
+        }
+      });
+    });
+    await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+    t.after(() => { provider.close(); });
+    const { port } = provider.address() as AddressInfo;
+    const admin = ws.as("ada");
+    const conn = await admin("models.connection.create", {
+      preset, name: "Live fixture", address: `http://127.0.0.1:${port}/${relay ? "api/v1" : "v1beta"}`, key: "fixture",
+      limits: { concurrency: 16, timeoutMs: 30000 },
+    });
+    assert.equal(conn.status, 200);
+    assert.equal((await admin("models.connection.test", { id: conn.body.id })).body.ok, true);
+    if (relay) {
+      const enable = await admin("models.model.update", { connection: conn.body.id, model: recognition, enabled: true });
+      assert.equal(enable.status, 200);
+    }
+    const listed = await admin("models.feature.list", {});
+    for (const [feature, model] of [["transcription.live", recognition], ["meet.agentSpeech", speech]]) {
+      const current = listed.body.features.find((entry: { id: string }) => entry.id === feature);
+      const enabled = await admin("models.feature.enable", {
+        feature, expectedVersion: current.version, uses: [{ use: feature, model: { connection: conn.body.id, model } }],
+      });
+      assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+    }
+    const { code } = await ws.meeting("ada");
+    const { call } = await ws.join("ada", code);
+    const bob = await ws.join("bob", code);
+    assert.equal((await admin("meet.agent.appoint", { call, hear: true })).status, 200);
+    assert.equal((await ws.as("bob")("meet.captions.set", { call, on: true })).status, 200);
+    await ws.eventually(() => ws.voice.hears(bob.participant), Boolean, "Bob is heard");
+    await scriptChat("gpt-4.1", [{ text: "We are reviewing Q3 targets." }]);
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(() => bob.captions().some(c => c.final && c.text === said), Boolean, "corrected caption");
+    assert.deepEqual(answers, []);
+    said = "Mochi, what is our agenda?";
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(() => ws.voice.spoken()[0]?.done, Boolean, "Agent speech played");
+    assert.equal(ws.voice.spoken()[0].format, "pcm16");
+    assert.equal(answers.length, 1);
+    assert.match(answers[0], /AI/);
+    assert.match(answers[0], /reviewing Q3 targets/);
   });
 
   test(`${engine}: HAT-34: barge-in stops speech within AGH-301 (300 ms); 100 ms short noise does not stop it`, async (t) => {
@@ -289,7 +441,46 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const bargeStage = ws.stages.find((s) => s.stage === "barge");
     assert.ok(bargeStage, "barge stage latency was recorded");
+    assert.ok(bargeStage.ms >= 190, "barge-in latency includes the 200 ms noise filter, allowing for timer precision");
     assert.ok(bargeStage.ms <= 300, `barge-in latency ${bargeStage.ms} ms must be within AGH-301 (300 ms)`);
+  });
+
+  test(`${engine}: HAT-34: a stalled or failed voice stream releases the floor for the next answer`, { timeout: 30000 }, async (t) => {
+    const ws = await workspace(t, engine);
+    const { code } = await ws.meeting("ada");
+    const { call } = await ws.join("ada", code);
+    const bob = await ws.join("bob", code);
+    const appointed = await ws.as("ada")("meet.agent.appoint", { call, hear: true });
+    assert.equal(appointed.status, 200);
+    await ws.eventually(() => ws.voice.hears(bob.participant), Boolean, "listening");
+    const delegation = appointed.body.delegation.id as string;
+    let unblock!: () => void;
+    const cancelled = new Promise<void>((resolve) => { unblock = resolve; });
+    async function* stalled() {
+      yield Buffer.alloc(960);
+      await cancelled;
+    }
+    const first = ws.agents.say("default", call, delegation, {
+      id: randomUUID(), format: "pcm16", sampleRate: 24000, audio: stalled(), cancelAudio: unblock,
+    });
+    await ws.eventually(() => ws.voice.spoken()[0]?.frames, Boolean, "audio before the blocked read");
+    ws.voice.voiceStart(bob.participant);
+    assert.equal((await first).interrupted, "voice");
+    ws.voice.voiceStop(bob.participant);
+    assert.equal(ws.voice.spoken()[0].cleared, true);
+
+    async function* failed() {
+      yield Buffer.alloc(960);
+      throw new Error("Synthetic speech stream failed");
+    }
+    const second = await ws.agents.say("default", call, delegation, {
+      id: randomUUID(), format: "pcm16", sampleRate: 24000, audio: failed(),
+    });
+    assert.equal(second.interrupted, "stopped");
+    assert.equal(ws.voice.spoken()[1].cleared, true);
+    const recovered = await ws.as("ada")("meet.agent.say", { call, text: "The next reply can play." });
+    assert.equal(recovered.status, 200);
+    assert.equal(ws.voice.spoken()[2].done, true);
   });
 
   test(`${engine}: HAT-35 & AGH-302: waits for Carol's pause; hold and stop cut speech at once and refuse further speech`, async (t) => {

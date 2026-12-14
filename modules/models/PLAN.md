@@ -41,6 +41,8 @@ Proves: AI-04 to AI-06, in `apps/api/src/model-policies.test.ts` (HTTP and MCP, 
 
 ## A6: AI features an administrator turns on
 
+First run and Admin use the same readiness rules for quick set-up (SET-013, AI-01, AI-04). Coverage includes role choices and worker availability in `apps/api/src/setup.test.ts`, organization policy and missing call voice in `apps/api/src/meet-live-translation.test.ts`, and explicit selection of live features in `tests/meet-live-translation.spec.ts`.
+
 Needs: A1. [Decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.md).
 
 1. The manifest's `aiFeatures`, by addition in `platform/server-core/src/models.ts` and checked in `manifest.ts`; each module that declares uses declares its features, in a commit of its own. Done
@@ -128,3 +130,11 @@ Needs: A2, A6, AP2, AP4. [Requirements on agent permissions](../../docs/requirem
 R6 uses the existing background speech connection queue for authorized Ogg/Opus tracks. The [recording adapter test](server/calls.test.ts) verifies the original bytes, timestamped provider response and measured usage. Interactive voice capture keeps its PCM/WAV duration checks.
 
 MA2 adds a call's live utterance: `transcribe` takes a `LiveAudio`, Opus in Ogg pages as the call carried it, and sends it to the same file engine at interactive priority and outside any task ([the agent as host](../../docs/design/agent-host.md), section 3). It is refused unless it is one whole stream whose packets last as long as its caller says ([`ogg-opus.ts`](../../platform/core/src/ogg-opus.ts) reads the pages without decoding), and its `authorize` runs immediately before it is sent. The [live utterance test](server/calls.test.ts) verifies the bytes the engine got, the metered seconds, and that nothing is sent once the call stopped being heard.
+
+For OpenRouter, the live utterance asks for plain JSON. Recordings still request timed segments. The call tests check both requests and their distinct responses against the same provider stub.
+
+The [OpenRouter call tests](server/calls.test.ts) cover preview opt-in, HTTP 403 before audio, an interrupted session after audio, one final commit, and provider sorting restricted to hosting. The [Meet test](../../apps/api/src/meet-agent-speech.test.ts) uses the Admin path on SQLite and PostgreSQL. The [isolated voice probe](server/engines/realtime-probe.testing.ts) times a synthetic speech-to-speech request separately from session setup. It paces synthetic PCM in 20 ms frames and tests cancellation both before microphone commit and during a response. It cannot publish speech. Live provider acceptance requires a preview-enabled workspace and a check of the transcript and first voiced frame.
+
+For direct Google connections the [call tests](server/calls.test.ts) cover setup refusal, timeout, correction of an interim address, and a dropped session without replay. The [composed Meet tests](../../apps/api/src/meet-agent-speech.test.ts) assign live transcription and speech separately, then verify a spoken turn on SQLite and PostgreSQL with a local provider fixture (AGH-112, AGH-120, AGH-121, AGH-300). The [speech engine tests](server/engines/speak.test.ts) also check first audio before completion, truncation and invalid events.
+
+MA3 streams OpenRouter call speech as mono PCM. Voices declaring a different sample rate, including 44.1 kHz, are converted to 24 kHz as the bytes arrive. The [speech engine tests](server/engines/speak.test.ts) cover format negotiation, duration and stereo rejection (AGH-120, AGH-300).

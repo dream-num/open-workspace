@@ -4,16 +4,21 @@ import { functions, history, InvalidInput, record, schema } from "./chat.ts";
 import { installedModels } from "./catalog.ts";
 
 const contextSize = 4096;
-export async function localModels(directory: string) {
+export async function localModels(directory: string, metal = false) {
+  const appleSilicon = process.platform === "darwin" && process.arch === "arm64";
+  if (metal && !appleSilicon) throw new Error("Metal inference requires Apple silicon.");
   const entries = await installedModels(directory);
   const { getLlama, LlamaChat } = await import("node-llama-cpp");
-  // Apple silicon ships one Metal-capable binding; zero model layers are offloaded on every host.
-  const llama = await getLlama({ gpu: process.platform === "darwin" && process.arch === "arm64" ? "metal" : false,
+  // The Apple silicon binding supports both modes. Offload only chat, and only when requested.
+  const llama = await getLlama({ gpu: appleSilicon ? "metal" : false,
     build: "never", skipDownload: true, maxThreads: 2 });
   const models = new Map<string, LlamaModel>();
   async function close() { await llama.dispose(); }
   try {
-    for (const entry of entries) models.set(entry.id, await llama.loadModel({ modelPath: entry.path, gpuLayers: 0 }));
+    for (const entry of entries) {
+      const gpuLayers = metal && entry.kind === "chat" ? "max" : 0;
+      models.set(entry.id, await llama.loadModel({ modelPath: entry.path, gpuLayers }));
+    }
   } catch (error) { await close(); throw error; }
   function modelFor(id: unknown, kind: "chat" | "embedding") {
     const entry = entries.find(entry => entry.id === id && entry.kind === kind);

@@ -38,6 +38,10 @@ First-run setup, personal onboarding, and sign-in share a token-backed architect
 | Removing the samples | The completed card offers one action after the editor links, “Move samples to Trash”. After the action it reports how to restore files in Drive. The sample section stays hidden on later visits. | At `390×844` the button measures `195.4×40px` and wraps with the links inside the `358px` card. It can be activated with Enter. |
 | Admin's list | Above the home cards, `24px` below the lead: a card `1040px` wide at most, white, outlined `#dadce0`, radius `8px`, `20px × 24px` padding; title `16/24` medium; a row per step left, `12px` high padding and a line above, its title `14/20` medium, its state and what it keeps absent `12/16` in `#444746`; "Dismiss" as a text button and "Continue" as Admin's outlined button, `36px` high | Radius `12px`; the buttons under the text |
 
+## Model choices and feature confirmation (SUT-03, SUT-06)
+
+Optional roles reuse the model selector and its help text. A main model that accepts images hides the separate vision selector. The speech step offers recognition and synthesis separately. The feature list shows the proposed model, what data it receives and why an unavailable feature cannot be chosen. First run and Admin preselect only ready on-demand recommendations. Removing a prerequisite leaves dependent selections visible with an explanation and disables confirmation until the selection is consistent. Automatic jobs remain unchecked.
+
 ## Browser measurements (SUT-12)
 
 On 2026-11-28, headless Chrome 158 on an Apple M3 Pro opened the production page with a fresh workspace and a test administrator. At 1440×900, computed styles gave a 240px rail, a 560px content column, a 48px gap and 32px of padding inside the step. At 390×844, the single column was 358px wide with a 16px gap and 24px vertical by 16px horizontal padding inside the step. The step radius was 28px and 16px respectively. Both headings measured 28px with a 36px line height.

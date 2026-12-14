@@ -10,7 +10,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { appointmentMark, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
-import type { CallAgents } from "@open-workspace/server-core/call-agents";
+import { spokenPrefixOf, type CallAgents } from "@open-workspace/server-core/call-agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AgentAppointmentRecord, CallAnswerRecord, MeetingRecord } from "./repository.ts";
@@ -58,6 +58,11 @@ export interface SpeechCapabilityOptions {
   onAttendeeSpoke?(workspace: string, call: string, person: string, spokenText: string): Promise<void>;
   recordAnswer?(context: ExecutionContext, record: CallAnswerRecord): Promise<CallAnswerRecord>;
   now?: () => number;
+}
+
+function hostIntroduction(name: string, owner: string, locale?: string): string {
+  if (locale?.toLowerCase().startsWith("zh")) return `\u6211\u662f${owner}\u7684 AI \u52a9\u624b${name}\u3002`;
+  return `I'm ${name}, ${owner}'s AI assistant.`;
 }
 
 export function speechCapabilities(options: SpeechCapabilityOptions): { capabilities: Capability[]; forgetCall(workspace: string, call: string): void } {
@@ -223,13 +228,19 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     const disclosurePolicy = await disclosurePort?.effectivePolicy(context.workspace).catch(() => undefined);
     const interactionEnabled = disclosurePolicy?.interactionEnabled ?? true;
     const announceKey = `${context.workspace}:${input.call}:${delegation.id}`;
-    const alreadyMentionsAi = /^\s*(?:(?:hello|hi)[,!]?\s+i(?:'m|\s+am)\b[^.!?\n]*\bai\s+assistant\b|你好[，,!]?\s*我是[^。！？\n]*ai\s*助手)/i.test(input.text);
-    const shouldAnnounce = interactionEnabled && !announced.has(announceKey) && !alreadyMentionsAi;
-    const announcement = shouldAnnounce
-      ? formatMeetingAnnouncement(place.participant.user.name, language ?? context.localization?.uiLocale)
-      : undefined;
-    const spokenText = announcement ? `${announcement} ${input.text}` : input.text;
+    // AGH-121 applies to hosting turns even when optional interaction labels are off.
+    const hosting = isAppointedAgent && delegation.role === "host";
+    const prefix = hosting ? spokenPrefixOf(context) : undefined;
+    const first = !prefix && (hosting || interactionEnabled) && !announced.has(announceKey);
+    const locale = language ?? context.localization?.uiLocale;
+    const announcement = hosting
+      ? hostIntroduction(delegation.agent.name, place.participant.agent?.forName ?? context.actor.name, locale)
+      : formatMeetingAnnouncement(place.participant.user.name, locale);
+    const shouldAnnounce = first && !input.text.trimStart().startsWith(announcement);
+    const spokenText = shouldAnnounce ? `${announcement} ${input.text}` : input.text;
 
+    const playback = new AbortController();
+    const cancelAudio = () => playback.abort();
     const synthStart = performance.now();
     const synth = await models.speakStream({
       use: MEET_AGENT_SPEECH_USE,
@@ -238,25 +249,42 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       ...(language ? { language } : {}),
       formats: ["opus", "pcm"],
       priority: "interactive",
-      ...(signal ? { signal } : {}),
+      signal: signal ? AbortSignal.any([signal, playback.signal]) : playback.signal,
       authorize,
     }, context);
     const synthMs = Math.max(0, performance.now() - synthStart);
 
+    // With one synthesis ahead, allow the HTTP body to apply backpressure.
+    // Never speak out of order or across a hold, interruption or lost appointment.
+    try {
+      if (prefix) {
+        if (!await prefix.completed) throw new WorkspaceError("conflict", "The preceding phrase was interrupted.");
+        await authorize();
+      }
+      signal?.throwIfAborted();
+    } catch (error) {
+      cancelAudio();
+      throw error;
+    }
     const format = synth.format === "opus" ? "opus" : "pcm16";
     const spoken = await agents.say(context.workspace, input.call, delegation.id, {
       id: utteranceId,
       format,
       ...(synth.sampleRate !== undefined ? { sampleRate: synth.sampleRate } : {}),
       audio: synth.audio,
+      cancelAudio,
       interrupt: input.interrupt,
       text: spokenText,
       ...(language ? { language } : {}),
       synthMs,
-    });
-    if (shouldAnnounce) {
+    }).finally(cancelAudio);
+    // A cancelled utterance that played no audio cannot count as a disclosure.
+    const disclosed = first && spoken.playedMs > 0;
+    if (disclosed) {
       if (announced.size > 10_000) announced.clear();
       announced.add(announceKey);
+    }
+    if (disclosed && interactionEnabled) {
       await disclosurePort?.recordDisclosure({
         workspace: context.workspace,
         resourceType: "rtc.call",
@@ -274,7 +302,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
 
     // Publish structured citations to the call's public Sources panel after speech is authorized and queued (MA6; AGH-151).
     let answerId: string | undefined;
-    if (input.answer && options.recordAnswer) {
+    if (input.answer && options.recordAnswer && !spoken.interrupted && !signal?.aborted) {
       const status = input.answer.status ?? "answered";
       const record: CallAnswerRecord = {
         id: randomUUID(),
@@ -288,7 +316,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
         agentId: delegation.agent.id,
         agentName: place.participant.user.name,
         question: input.answer.question,
-        answer: input.text,
+        answer: (prefix?.text ?? "") + input.text,
         citations: status === "answered" ? (input.answer.citations ?? []) : [],
         ...(input.answer.offeredOpenQuestion ? { offeredOpenQuestion: true } : {}),
         utteranceId,
@@ -302,7 +330,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       utterance: utteranceId,
       ...(answerId ? { answerId } : {}),
       playedMs: spoken.playedMs,
-      ...(shouldAnnounce ? { announced: true } : {}),
+      ...(disclosed && shouldAnnounce ? { announced: true } : {}),
       spokenText,
       ...(spoken.interrupted ? { interrupted: spoken.interrupted } : {}),
     };

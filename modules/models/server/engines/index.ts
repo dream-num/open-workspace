@@ -5,12 +5,15 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_streamTranscribe as streamTranscribe, transcribe } from "ai";
 import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
 import type { ModelEntry } from "../repository.ts";
+import { geminiLiveTranscriber, scribeRealtime } from "../catalog.ts";
+import { liveTranscription } from "./live-transcription.ts";
 import { resampler, secondsOf, wavOf } from "./audio.ts";
 
 /*
  * The speech engines (docs/design/voice-input.md, section 4): what turns audio into text, one adapter per kind of
  * service, behind one interface. With `providers/`, the only place that imports the Vercel AI SDK (decision 0018).
  *
+ * - Gemini Live transcription on a direct Google connection consumes the original 16 kHz PCM.
  * - OpenAI's realtime transcription: a WebSocket session with a streaming transcription model, its turn detection
  *   off, since the page decides when an utterance ends. Words arrive while the person speaks.
  * - Any OpenAI-compatible `/audio/transcriptions`: the whole audio as a WAV file, the text at the end. Groq, a
@@ -27,6 +30,8 @@ const REALTIME_RATE = 24_000;
 
 export interface SpeechRequest {
   model: string;
+  /** Bound a new socket's handshake so an admitted fallback still has time. */
+  setupTimeoutMs?: number;
   /** A language tag; engines are given its language alone (`zh` of `zh-CN`). */
   language?: string;
   /** Names and terms likely to be said, for engines that take them. */
@@ -45,11 +50,11 @@ export interface SpeechStream {
 
 export interface SpeechEngine {
   /** Whether the model gives words while audio arrives; otherwise the text comes at the end. */
-  streams(model: Pick<ModelEntry, "capabilities">): boolean;
+  streams(model: Pick<ModelEntry, "capabilities" | "model">): boolean;
   /** The text of a whole recording: PCM at `ENGINE_RATE`, or a file as it was recorded, whose length the engine may tell. */
-  transcribe(request: SpeechRequest & ({ pcm: Uint8Array } | { file: Uint8Array })): Promise<TranscriptResult>;
-  /** Opens a streaming session. A failure, also of the connection, comes out of `events` as a `ProviderFailure`. */
-  stream(request: SpeechRequest): SpeechStream;
+  transcribe(request: SpeechRequest & ({ pcm: Uint8Array } | { file: Uint8Array; live?: boolean })): Promise<TranscriptResult>;
+  /** Setup may reject before audio is sent. Later failures terminate the event stream. */
+  stream(request: SpeechRequest): SpeechStream | Promise<SpeechStream>;
 }
 
 /** A file-only engine keeps the input in memory while its caller holds the queue slot. */
@@ -143,25 +148,29 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
   const model = (id: string, send?: typeof fetch) => createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "", fetch: send }).transcription(id);
   const refuse = () => new ProviderFailure("refused", "This kind of connection offers no speech recognition the workspace can call: use an OpenAI or OpenAI-compatible one.");
 
+  const scribe = (id: string) => endpoint.preset === "openrouter" && id === scribeRealtime;
   const engine: SpeechEngine = {
-    // Only OpenAI's own service is known to hold realtime transcription sessions; a compatible server answers at the end.
-    streams: (entry) => endpoint.family === "openai" && entry.capabilities.includes("streaming-transcription"),
+    streams: (entry) => entry.capabilities.includes("streaming-transcription") &&
+      (endpoint.family === "openai" || scribe(entry.model) || (endpoint.family === "google" && geminiLiveTranscriber.test(entry.model))),
 
     async transcribe(request) {
+      if (scribe(request.model)) throw new ProviderFailure("refused", "Scribe Realtime only accepts live audio.");
       if (!speaks) throw refuse();
       const language = languageOf(request.language);
       const openRouter = "file" in request && endpoint.preset === "openrouter";
+      // Live captions need only words. Some low-latency endpoints reject recording timestamps.
+      const live = openRouter && request.live;
       const options = { ...(language ? { language } : {}), ...(request.hints?.length ? { prompt: request.hints.join(", ") } : {}),
-        ...(openRouter && { responseFormat: "verbose_json" as const }) };
+        ...(openRouter && { responseFormat: live ? "json" as const : "verbose_json" as const }) };
       let original: Record<string, unknown>[] | undefined;
-      const send: typeof fetch | undefined = openRouter ? (url, init) => openRouterRecording(url, init, segments => { original = segments; }) : undefined;
+      const send: typeof fetch | undefined = openRouter && !live ? (url, init) => openRouterRecording(url, init, segments => { original = segments; }) : undefined;
       try {
         const answer = await transcribe({
           model: model(request.model, send), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,
-          ...("file" in request ? { timestampGranularities: ["segment" as const] } : {}),
+          ...("file" in request && !live ? { timestampGranularities: ["segment" as const] } : {}),
           ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
         });
-        const segments = "file" in request ? recordingSegments(answer, request.model, original) : [];
+        const segments = "file" in request && !live ? recordingSegments(answer, request.model, original) : [];
         return { text: answer.text, ...(segments.length ? { segments } : {}), ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
       } catch (error) {
         throw failureOf(error, request.signal);
@@ -169,6 +178,8 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
     },
 
     stream(request) {
+      if (scribe(request.model)) return liveTranscription(endpoint, request, "scribe");
+      if (endpoint.family === "google" && geminiLiveTranscriber.test(request.model)) return liveTranscription(endpoint, request, "gemini");
       if (!speaks) throw refuse();
       let audio!: ReadableStreamDefaultController<Uint8Array>;
       let open = true;

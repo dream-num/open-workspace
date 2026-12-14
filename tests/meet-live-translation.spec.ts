@@ -61,8 +61,7 @@ async function checkBarNoOverflow(page: Page, width: number, label: string) {
   }, { message: `${label} .mc-bar horizontal overflow at ${width}px`, timeout: 5000 }).toBeLessThanOrEqual(1);
 }
 
-test("each listener chooses a caption language and optional spoken interpretation while the kept transcript keeps the original language (HAT-68, HAT-69)", async ({ browser }, info) => {
-  test.setTimeout(240_000);
+async function translationServer() {
   const closing: (() => unknown)[] = [];
   const fakeContext = { after: (close: () => unknown) => { closing.push(close); } } as unknown as TestContext;
   const mediaSecret = randomBytes(32).toString("hex");
@@ -85,6 +84,59 @@ test("each listener chooses a caption language and optional spoken interpretatio
     WORKSPACE_RTC_CALL_VOICE_SECRET: voiceSecret,
   });
 
+  async function stop() {
+    await server.stop();
+    await speech.close();
+    await model.close();
+    for (const close of closing) await close();
+  }
+  return { server, speech, model, voice, fakeContext, stop };
+}
+
+test("first run recommends the three live language features together and enables only confirmed choices", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { server, model, stop } = await translationServer();
+  try {
+    await signIn(page, server.link);
+    await page.getByLabel("Provider").selectOption({ label: "OpenAI-compatible server" });
+    await page.getByLabel("Address of its API").fill(model.url);
+    await page.getByLabel("API key, if it needs one").fill(STUB_KEY);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: /^Embeddings/ })).toHaveValue(/\/text-embedding-3-small$/);
+    await expect(page.getByRole("combobox", { name: /^Images out/ })).toHaveValue(/\/gpt-image-1$/);
+    await page.getByRole("button", { name: "Confirm the main model" }).click();
+    await expect(page.getByRole("combobox", { name: "Reading-aloud model", exact: true })).toHaveValue(/\/tts-1$/);
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    const captions = page.getByRole("checkbox", { name: "Live captions in calls" });
+    const translation = page.getByRole("checkbox", { name: "Meeting caption translation" });
+    const speech = page.getByRole("checkbox", { name: "Meeting spoken interpretation" });
+    for (const checkbox of [captions, translation, speech]) await expect(checkbox).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Transcribe meeting recordings" })).not.toBeChecked();
+    const confirm = page.getByRole("button", { name: /^Turn on \d+ features$/ });
+    await captions.uncheck();
+    await expect(confirm).toBeDisabled();
+    await expect(page.getByText(/Also select Live captions/)).toBeVisible();
+    const refused = await page.request.post(server.origin + "/workspace-api/capabilities/models.setup.confirm", {
+      data: { features: ["meet.interpretation"] },
+    });
+    expect(refused.status()).toBe(400);
+    await page.getByRole("button", { name: "Recommended", exact: true }).click();
+    await expect(captions).toBeChecked();
+    await confirm.click();
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible();
+    const { features } = await call<{ features: { id: string; enabled: boolean; availability: { state: string } }[] }>(page, server.origin, "models.feature.list", {});
+    for (const id of ["transcription.live", "meet.captionTranslation", "meet.interpretation"]) {
+      expect(features.find(feature => feature.id === id)).toMatchObject({ enabled: true, availability: { state: "ready" } });
+    }
+    expect(features.find(feature => feature.id === "transcription.meetings")?.enabled).toBe(false);
+  } finally {
+    await stop();
+  }
+});
+
+test("each listener chooses a caption language and optional spoken interpretation while the kept transcript keeps the original language (HAT-68, HAT-69)", async ({ browser }, info) => {
+  test.setTimeout(240_000);
+  const { server, speech, model, voice, fakeContext, stop } = await translationServer();
   const hostContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const memberContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const speakerContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -111,9 +163,22 @@ test("each listener chooses a caption language and optional spoken interpretatio
 
     const enabled = await turnOnWithDefaults(
       (id, input) => call(host, server.origin, id, input),
-      ["transcription.live", "translation.chat", "meet.interpretation"],
+      ["transcription.live", "meet.interpretation"],
     );
-    expect(enabled.sort()).toEqual(["meet.interpretation", "transcription.live", "translation.chat"]);
+    expect(enabled.sort()).toEqual(["meet.interpretation", "transcription.live"]);
+
+    // Pin a meeting translator in Admin while leaving Chat off and the shared translation role unchanged.
+    await host.goto(server.origin + "/#/admin/p/models.ai/features");
+    const translation = host.locator('[data-feature="meet.captionTranslation"]');
+    await expect(host.locator('[data-feature="transcription.live"]').getByRole("switch")).toBeChecked();
+    await expect(host.locator('[data-feature="meet.interpretation"]').getByRole("switch")).toBeChecked();
+    await expect(translation.getByRole("switch")).not.toBeChecked();
+    await translation.getByRole("switch").click();
+    const confirm = host.getByRole("dialog", { name: "Turn on Meeting caption translation" });
+    await confirm.getByLabel("Model for Meeting caption translation").selectOption(llmConn.id + "/gpt-4.1");
+    await confirm.getByRole("button", { name: "Turn on", exact: true }).click();
+    await expect(translation).toContainText("Ready");
+    await expect(host.locator('[data-feature="translation.chat"]').getByRole("switch")).not.toBeChecked();
 
     // Invite Grace (reads Chinese captions + spoken interpretation) and Bob (speaks English via synthetic microphone).
     const graceInvite = await call<{ link: string }>(host, server.origin, "organization.invitation.create", {
@@ -242,10 +307,7 @@ test("each listener chooses a caption language and optional spoken interpretatio
     await hostContext.close();
     await memberContext.close();
     await speakerContext.close();
-    await server.stop();
-    await speech.close();
-    await model.close();
-    for (const close of closing) await close();
+    await stop();
   }
 });
 

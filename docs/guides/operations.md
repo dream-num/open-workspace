@@ -289,6 +289,8 @@ People notice at most a retry: a request in flight on a machine that stops is fi
 
 ## 9. Adding and removing machines under load
 
+For high WebSocket traffic, join a trusted machine with a token for `live` alone. Run `ows start --roles live` with the same modules and shared stores as the APIs. Update gateways or regenerate external balancer configurations before shifting traffic. Check `workspace_gateway_upstreams{role="live",state="routable"}` and `workspace_gateway_websocket_connections{role="live"}`. HTTP requests for messages, receipts and unread counts still go to API processes. Measure their latency and the database pool wait before replacing API capacity with live capacity. Drain the live pool to return new connections to the APIs. A single installation needs no change.
+
 1. Make a token for the role on a machine of the cluster: `ows token create --roles api --expires 1h`.
 2. On the new machine: `npm install -g @universpace/ows`, `ows join https://work.example.com --token owj_… --roles api --address 10.0.0.8:3011`, `ows service install`.
 3. Within ten seconds the gateway sends it requests, or `ows lb nginx --out … --watch` writes it into your balancer's configuration. People stay signed in: sessions are in the database, and every machine reads them.

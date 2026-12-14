@@ -9,7 +9,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Work packages | [SR](../docs/roadmap.md), embedded Knowledge search, and [RT1](../modules/chat/PLAN.md#rt1-live-delivery), live routing |
 | Decision | [0006](../docs/decisions/0006-chat-and-meet-built-here.md), which lists the candidates; [0015](../docs/decisions/0015-calls-meetings-and-minutes.md), which records two engines that are not Rust; [0001](../docs/decisions/0001-stack.md) |
 | Depends on | Nothing in the repository |
-| Today | Knowledge uses the [Tantivy binding](search/index.ts) for keyword ranking (SRC-001 to SRC-009, SRC-012, SRC-014). Search nodes can use the same binding for [literal Chat search](#chat-search-capacity) (CHAT-070). The optional [live index](live/src/lib.rs) builds as portable WebAssembly without third-party crates. |
+| Today | Knowledge uses the [Tantivy binding](search/index.ts) for keyword ranking (SRC-001 to SRC-009, SRC-012, SRC-014). Search nodes can use the same binding for [literal Chat search](#chat-search-capacity) (CHAT-070). The optional [live index](live/src/lib.rs) builds as portable WebAssembly without third-party crates. A separate [Node-API experiment](PLAN.md#rt1-portable-live-routing) reuses the workspace's MIT-licensed bindings for local recipient selection. It is excluded from the default build. |
 
 ## Owns
 
@@ -26,7 +26,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | Media and speech | Evaluated in [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup and sherpa-onnx come from npm with prebuilt binaries and run in the optional services `services/media` and `services/speech` ([decision 0016](../docs/decisions/0016-heavy-work-optional-and-queued.md)), not here. A Rust provider of media may come later, as an optional service too | done |
 | Search | Shared Cargo workspace, per-platform Node bindings and native tests | done for Phase 1 |
-| RT1 | [Build and test](PLAN.md#rt1-portable-live-routing) one portable subscription index | done |
+| RT1 | [Build and test](PLAN.md#rt1-portable-live-routing) one portable subscription index with a dense audience fallback | done |
 | Later | Engines for transcoding and the isolated runtime for Workspace Script, each when its module asks for it | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
@@ -36,6 +36,10 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 Prebuilt bindings require Node 24 and no compiler. To work on the native code, use Rust 1.90 or later and run `pnpm build:engines` and `pnpm test:engines` from the repository root. In `engines/`, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo deny check licenses advisories`. The release binding for Windows x64 measured 5,523,968 bytes before compression.
 
 Run `node --experimental-strip-types --test scripts/knowledge-tantivy-10m.ts` for the selective-access benchmark. On Windows x64, 10 million indexed passages with 10,000 readable passages yielded 1.61 ms P95 for native top 50 and 18.14 ms for the authorized API. The [workload and limits](../modules/knowledge/README.md#local-keyword-search) explain how the corpus is constructed.
+
+### RT1 database experiment
+
+The optional `postgres-bench` feature of `ows-live` uses the local PostgreSQL client library for isolated [Chat comparisons](../tests/perf/chat-live.md). It is excluded from release artifacts. See [build and test instructions](PLAN.md#rt1-native-postgresql-transport).
 
 ### Chat search capacity
 

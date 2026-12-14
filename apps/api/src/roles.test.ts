@@ -43,10 +43,17 @@ before(async () => {
 });
 after(() => standIn?.stop());
 
+// The API and worker cleanup hooks must drain their pools before PostgreSQL
+// stops. Each scenario still gets a separate database.
+let postgres: Awaited<ReturnType<typeof startTestPostgres>> | undefined;
+async function testPostgres() {
+  return postgres ??= await startTestPostgres();
+}
+after(() => postgres?.stop());
+
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: a process that runs api apart refuses collaboration, and one that runs collab apart answers only it`, async (t) => {
-    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    if (pg) t.after(() => pg.stop());
+    const pg = engine === "postgres" ? await testPostgres() : undefined;
     const stores: Record<string, string> = pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {};
     const api = await accountsServer(t, { WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "", WORKSPACE_ROLES: "api", ...stores });
     assert.deepEqual([api.config.roles, api.config.worker], [["api"], "off"]);
@@ -60,6 +67,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([session.status, /runs collab without api/.test(session.body.message)], [421, true]);
     assert.equal((await collab.call("GET", "/workspace-api/health/ready")).status, 200, "health is every process's");
     assert.equal((await collab.call("GET", "/universer-api/user/list")).status, 404, "collaboration's own, which this host has no module for");
+
+    const live = await accountsServer(t, { WORKSPACE_DATA: api.data, WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "", WORKSPACE_ROLES: "live", ...stores });
+    assert.deepEqual([live.config.roles, live.config.worker], [["live"], "off"]);
+    assert.equal((await live.call("GET", "/workspace-api/live?check=1")).status, 426);
+    assert.equal((await live.call("GET", "/workspace-api/health/ready")).status, 200);
+    for (const path of ["/workspace-api/session", "/workspace-api/live/other", "/universer-api/user/list"]) {
+      assert.equal((await live.call("GET", path)).status, 421);
+    }
 
     // A worker apart answers nothing: it does not listen, and it says what it runs.
     const worker = await accountsServer(t, { WORKSPACE_DATA: api.data, WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "", WORKSPACE_ROLES: "worker", ...stores });
@@ -83,8 +98,7 @@ function ask(port: number, path: string, headers: Headers = {}) {
 }
 
 test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins is sent requests within ten seconds, one removed or stopped is sent none, and no request fails", async (t) => {
-  const pg = await startTestPostgres();
-  t.after(() => pg.stop());
+  const pg = await testPostgres();
   const stores = {
     WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(),
     WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n5-${Date.now()}`,
@@ -138,6 +152,24 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
   t.after(() => gateway.close());
   assert.deepEqual(gateway.gateway.current().api.map((entry) => entry.name), ["first"]);
   assert.equal((await ask(gateway.port, "/workspace-api/health/ready")).status, 200);
+
+  // A live machine joins through the real control listener. Only the live
+  // path should move, even though both processes support this protocol.
+  const liveMachine = await join_(["live"], "live");
+  const livePort = await freePort();
+  const live = await accountsServer(t, { ...common, WORKSPACE_DATA: liveMachine.data, PORT: String(livePort) }, undefined, { bus: network.connect() });
+  await live.server.app.listen({ port: livePort, host: "127.0.0.1" });
+  await gateway.gateway.reload();
+  assert.deepEqual(gateway.gateway.current().live?.map(entry => entry.node), [liveMachine.node]);
+  const paths: string[] = [];
+  live.server.app.server.on("request", (request: { url?: string }) => paths.push(request.url ?? ""));
+  assert.equal((await ask(gateway.port, "/workspace-api/live")).status, 426);
+  assert.equal((await ask(gateway.port, "/workspace-api/session", olga)).status, 200);
+  assert.deepEqual(paths, ["/workspace-api/live"]);
+  await live.server.close();
+  await gateway.gateway.reload();
+  assert.equal(gateway.gateway.current().live?.length ?? 0, 0);
+  assert.equal((await ask(gateway.port, "/workspace-api/live")).status, 426);
 
   // People work through the gateway all along; every answer is counted.
   const statuses: number[] = [];

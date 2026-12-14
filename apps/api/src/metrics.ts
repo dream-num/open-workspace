@@ -353,7 +353,7 @@ export function gatewayMetrics(metrics: Metrics, about: { version: string; node?
     const now = stats();
     ready.set(undefined, !now.closing && now.routes.api.routable + now.routes.api.passedOver > 0 ? 1 : 0);
     inFlight.set(undefined, now.inFlight);
-    for (const role of ["api", "collab"] as const) {
+    for (const role of ["api", "collab", "live"] as const) {
       sockets.set({ role }, now.sockets[role]);
       upstreams.set({ role, state: "routable" }, now.routes[role].routable);
       upstreams.set({ role, state: "passed_over" }, now.routes[role].passedOver);

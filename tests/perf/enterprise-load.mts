@@ -10,13 +10,20 @@ import { parseArgs } from "node:util";
 import { summarizeLatencies } from "../../apps/api/src/benchmark-300-seats.ts";
 import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
 import { seedEnterprise } from "../../platform/database/src/testing/enterprise.ts";
+import { seedWorkday, workdayQueues } from "../../platform/database/src/testing/enterprise-workday.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
+import { runWorkday, type WorkdayOptions } from "./enterprise-workday.mts";
 
 const { values } = parseArgs({ options: {
   large: { type: "boolean", default: false },
   pool: { type: "string", default: "12" },
   metrics: { type: "boolean", default: false },
+  pgCalls: { type: "boolean", default: false },
   workflowsOnly: { type: "boolean", default: false },
+  workday: { type: "boolean", default: false },
+  profile: { type: "string", default: "office" },
+  baseRate: { type: "string", default: "60" },
+  searchRate: { type: "string", default: "10" },
   compare: { type: "boolean", default: false },
   rates: { type: "string" },
   seconds: { type: "string", default: "30" },
@@ -27,26 +34,47 @@ const { values } = parseArgs({ options: {
   rounds: { type: "string", default: "10" },
 } });
 const seats = Number(values.seats), concurrency = Number(values.concurrency), rounds = Number(values.rounds);
-const active = Number(values.active ?? concurrency), seconds = Number(values.seconds);
+const active = Number(values.active ?? (values.workday ? 10000 : concurrency)), seconds = Number(values.seconds);
 const rates = values.rates?.split(",").map(Number) ?? [];
 const drainRate = values.drainRate === undefined ? undefined : Number(values.drainRate);
-const { large, metrics, compare, workflowsOnly } = values;
+const { large, metrics, pgCalls, compare, workflowsOnly } = values;
+const profile = values.profile;
+assert(profile === "office" || profile === "challenge");
 const pools = values.pool.split(",").map(Number);
 assert(pools.every(pool => Number.isSafeInteger(pool) && pool >= 2));
 assert([seats, concurrency, rounds, seconds, active, ...rates, drainRate ?? 1].every(n => Number.isSafeInteger(n) && n > 0));
 assert(seats > active + 1 && active >= concurrency && concurrency <= 128);
+if (values.workday) {
+  assert(!large && !compare && !workflowsOnly && drainRate === undefined);
+  assert(seats >= 40 && seats % 10 === 0 && active >= 10);
+  assert([values.baseRate, values.searchRate].every(rate => Number.isSafeInteger(Number(rate)) && Number(rate) > 0));
+}
 
-async function startNode(url: string, directory: string, pool: number) {
+async function startNode(url: string, directory: string, pool: number, workday?: { worker: boolean; bus: string }) {
   const child = fork(new URL("./enterprise-node.mts", import.meta.url), [], { silent: false });
   const exited = once(child, "exit");
-  child.send({ url, directory, pool, metrics });
+  child.send({ url, directory, pool, metrics, pgCalls: pgCalls || !!workday, workday });
   const [ready] = await Promise.race([once(child, "message"), exited]);
   if (!ready?.address || (metrics && !ready.scrape)) {
     if (child.connected) child.disconnect();
     await exited;
     throw new Error("API process failed to start its listeners.");
   }
-  return { address: String(ready.address), scrape: ready.scrape as string | undefined, async close() {
+  async function calls(): Promise<number> {
+    const response = once(child, "message");
+    child.send("pgCalls");
+    const [count] = await Promise.race([response, exited.then(() => [])]);
+    assert(Number.isSafeInteger(count), "API process failed to return a query count.");
+    return count;
+  }
+  async function resources(): Promise<{ calls: number; micros: number; rss: number; peakKiB: number }> {
+    const response = once(child, "message");
+    child.send("resources");
+    const [sample] = await Promise.race([response, exited.then(() => [])]);
+    assert(sample && Number.isSafeInteger(sample.calls));
+    return sample;
+  }
+  return { address: String(ready.address), scrape: ready.scrape as string | undefined, calls, resources, async close() {
     if (child.connected) child.disconnect();
     await exited;
   } };
@@ -112,6 +140,7 @@ async function measure(nodes: Node[], sessions: Session[], cycles: number, mixed
   const operations = mixed ? [...reads, "contacts.contact.update"] : reads;
   const samples = operations.map(() => [] as number[]);
   const errors = operations.map(() => 0);
+  const before = pgCalls ? await Promise.all(nodes.map(node => node.calls())) : undefined;
   const started = performance.now();
   await Promise.all(sessions.map(async (session, worker) => {
     for (let step = 0; step < cycles * operations.length; step++) {
@@ -127,8 +156,13 @@ async function measure(nodes: Node[], sessions: Session[], cycles: number, mixed
     }
   }));
   const seconds = (performance.now() - started) / 1000;
+  let postgresCalls: number | undefined;
+  if (before) {
+    const after = await Promise.all(nodes.map(node => node.calls()));
+    postgresCalls = after.reduce((total, calls, i) => total + calls - before[i], 0);
+  }
   const overall = summarizeLatencies(samples.flat(), errors.reduce((a, b) => a + b, 0));
-  const result = { nodes: nodes.length, concurrency: sessions.length, cycles, mixed, phase, seconds, rps: (overall.count - overall.errors) / seconds, overall,
+  const result = { nodes: nodes.length, concurrency: sessions.length, cycles, mixed, phase, seconds, rps: (overall.count - overall.errors) / seconds, postgresCalls, overall,
     operations: Object.fromEntries(operations.map((id, i) => [id, summarizeLatencies(samples[i], errors[i])])) };
   console.log(JSON.stringify(result));
   assert.equal(overall.errors, 0);
@@ -258,7 +292,7 @@ async function trial(url: string, data: Awaited<ReturnType<typeof seedEnterprise
     const all = data.sessions.slice(0, active);
     const probe = data.sessions[active];
     const sessions = Array.from({ length: concurrency }, (_, i) => all[Math.floor(i * active / concurrency)]);
-    console.log(JSON.stringify({ counts, concurrency, rounds, active, large, pool, metrics, compare, workflowsOnly }));
+    console.log(JSON.stringify({ counts, concurrency, rounds, active, large, pool, metrics, pgCalls, compare, workflowsOnly }));
     for (let i = 0; i < 2; i++) {
       const node = await startNode(url, join(directory, String(i)), pool);
       nodes.push(node);
@@ -307,12 +341,43 @@ async function trial(url: string, data: Awaited<ReturnType<typeof seedEnterprise
   }
 }
 
-const postgres = await startTestPostgres();
-try {
-  const url = await postgres.database();
-  const data = await seedEnterprise(url, seats, active + 1, large);
-  // Keep versions and sessions in memory across trials. Never run more than two API processes.
-  for (const pool of pools) await trial(url, data, pool);
-} finally {
-  await postgres.stop();
+export async function workdayTrial(url: string, sessions: Session[], options: WorkdayOptions, pool: number, bus = "memory") {
+  const directory = await mkdtemp(join(tmpdir(), "enterprise-workday-"));
+  const nodes: Node[] = [];
+  try {
+    const started = performance.now();
+    for (let i = 0; i < (bus === "memory" ? 1 : 2); i++) {
+      nodes.push(await startNode(url, join(directory, String(i)), pool, { worker: i === 0, bus }));
+    }
+    console.log(JSON.stringify({ nodes: nodes.length, pool, readyMs: Math.round(performance.now() - started) }));
+    await runWorkday(options, nodes, sessions, {
+      exercise: (i, operation) => exercise(nodes[i % nodes.length], sessions[i], operation),
+      call: (i, operation, input) => call(nodes[i % nodes.length], sessions[i], operation, input),
+      monitor: () => monitor(nodes),
+      queues: () => workdayQueues(url),
+    });
+  } finally {
+    for (const node of nodes.reverse()) await node.close();
+    removeTestDirectory(directory);
+  }
+}
+
+if (import.meta.main) {
+  const postgres = await startTestPostgres();
+  try {
+    const url = await postgres.database();
+    const data = await seedEnterprise(url, seats, active + 1, large);
+    if (values.workday) {
+      const extra = await seedWorkday(url, seats, data.sessions.slice(0, active).map(row => row.person));
+      console.log(JSON.stringify({ counts: { ...data.counts, ...extra } }));
+      const options: WorkdayOptions = { profile, seconds, rates: rates.length ? rates : [30, 200],
+        baseRate: Number(values.baseRate), searchRate: Number(values.searchRate) };
+      for (const pool of pools) await workdayTrial(url, data.sessions, options, pool, process.env.ENTERPRISE_TEST_REDIS);
+    } else {
+      // Keep versions and sessions in memory across trials. Never run more than two API processes.
+      for (const pool of pools) await trial(url, data, pool);
+    }
+  } finally {
+    await postgres.stop();
+  }
 }

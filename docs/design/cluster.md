@@ -38,6 +38,7 @@ One server package, `@open-workspace/server`, runs any of the workspace's roles;
 | Role | Does | Keeps state | Scales by | Behind the load balancer |
 | --- | --- | --- | --- | --- |
 | `api` | The page, the HTTP API, MCP, sign-in, the gateway of call signaling, the live channel | None: sessions are in the database | Adding machines | Yes, any machine |
+| `live` (optional) | WebSocket upgrades on `/workspace-api/live` for every module | Local connections and bounded delivery queues | Concurrent connections and fan-out | Yes, with API fallback |
 | `collab` | Univer collaboration: sessions, rooms, presence, submissions | None that is authoritative: revisions are in the database | Adding machines | Yes; requests of one document best to one machine |
 | `worker` | The queues of W14: conversion, covers, delivery of events, calls to speech and model services, recording's finishing | Claims on tasks, with leases | The length of the queues | No |
 | `media` (optional) | Media of calls, mediasoup | Live rooms, which a lost machine loses | Rooms | No: clients reach the machine their call is placed on |
@@ -47,6 +48,10 @@ One server package, `@open-workspace/server`, runs any of the workspace's roles;
 | `gateway` | The way in: TLS, and every request sent to a machine that runs its role, from the roster (section 9) | None | Two or more, behind a virtual address or DNS | It is the load balancer, unless the company brings its own |
 
 At first `api` and `collab` run together, as today; they are separated when a deployment needs it, with no change to anything else. Each role's process has its own dependency injection container (DI-04).
+
+A dedicated `live` process runs the same module policies and session checks as the API. It accepts health checks and the exact live path. The `chat` role continues to mean the optional Matrix service. The API retains live support for rolling upgrades and fallback. A new route changes only new connections. Existing sockets stay on their process until they reconnect. The shared event channel also feeds non-socket listeners. Recipient hints narrow work locally and every delivery still checks current access. Each publishing process suppresses only its own echo, including when several processes share a machine identity.
+
+Chat charges a sender's rolling allowance to the workspace and person across API processes on the shared Redis bus. The normal one-machine installation keeps its in-process limit. A shared bus failure refuses a new admission. Restore the bus before retrying. A Redis restart without persistence may reset this transient allowance. Keep machine clocks synchronized.
 
 ## 4. What the machines share
 
@@ -69,6 +74,8 @@ The rules every role follows, taken from how the Univer Server SDK keeps collabo
 5. **Caches carry versions.** A cached setting, permission or catalog page names the version it was read at. The bus tells the other machines when something changes; a message that is lost only delays an update until the version is checked again, it never makes one wrong.
 6. **The database's clock.** Leases, expiries and ordering use the database's time, not each machine's.
 7. **Messages on the bus are hints.** Broadcasts may be lost or repeated. A client that missed something asks for what changed since its last revision, as the Univer SDK's clients do.
+
+For authorization, each API or Live process validates retained grants, settings and active roles against [transactional revisions](../decisions/0113-authorization-revisions.md) on the primary on every lookup. A bus notice alone cannot justify access. Configuration and identity lookups can share a pending statement. After it starts, a later request must issue a fresh read. The final decision remains local to the caller and action. See [0112](../decisions/0112-shared-authorization-inputs.md).
 
 ## 6. Collaboration on several machines
 
@@ -120,7 +127,7 @@ openworkspace service install               # a systemd unit, started at boot
 
 | Role | Receives |
 | --- | --- |
-| `api`, `collab`, `worker` | The database's address and credentials, the object store's, the bus's, the secret key, the Univer license of the deployment |
+| `api`, `collab`, `worker`, `live` | The database's address and credentials, the object store's, the bus's, the secret key, the Univer license of the deployment |
 | `media` | The cluster's address for its control RPC, its own certificate, the TURN secret. No database, no object store, no secret key |
 | `recorder` | Its control RPC, and write access to recordings in the object store only |
 | `speech` | Nothing of the cluster's: it only answers requests from the cluster's machines |
@@ -138,9 +145,9 @@ Choosing a role is all a machine is told; everything else it finds through the c
 
 **Three kinds of link.**
 
-1. **Shared stores.** `api`, `collab` and `worker` connect to the same PostgreSQL, bus and object store, given to them at joining. That alone links them: a file saved through one `api` is read through another; a task an `api` writes is claimed by a `worker`, which the bus wakes; a change a `worker` makes reaches the right `api`'s live channel through the bus.
+1. **Shared stores.** `api`, `collab`, `worker` and `live` connect to the same PostgreSQL, bus and object store, given to them at joining. That alone links them: a file saved through one `api` is read through another; a task an `api` writes is claimed by a `worker`, which the bus wakes; a change a `worker` makes reaches the right `api`'s live channel through the bus.
 2. **Control connections.** The optional services do not touch the stores. Each opens a connection to the cluster's address with its certificate, says which roles it runs, and keeps it open; the cluster records it in the roster. When an `api` needs one, a media machine for a call or a recorder, it picks one from the roster by load and calls it at its internal address, over TLS with certificates on both sides.
-3. **The way in.** The `gateway` role reads the roster and sends requests to the machines that can answer: the page and the API round robin among `api` machines, collaboration by consistent hashing on the unit id among `collab` machines, WebSocket upgrades kept where they land. It reloads the roster every few seconds and when the bus says it changed, and stops sending to a machine that drains or goes silent, so adding a machine needs no configuration. Two gateways behind a virtual address or a DNS name leave no single point of failure. A company that has its own load balancer runs `openworkspace lb nginx` (or `haproxy`, `caddy`) to print a configuration from the roster, again when machines change, or in a mode that keeps it current.
+3. **The way in.** The `gateway` role reads the roster and sends requests to the machines that can answer: the page and the API round robin among `api` machines, live upgrades to their own pool when available with API backups, collaboration by consistent hashing on the unit id among `collab` machines, WebSocket upgrades kept where they land. It reloads the roster every few seconds and when the bus says it changed, and stops sending to a machine that drains or goes silent, so adding a machine needs no configuration. Two gateways behind a virtual address or a DNS name leave no single point of failure. A company that has its own load balancer runs `openworkspace lb nginx` (or `haproxy`, `caddy`) to print a configuration from the roster, again when machines change, or in a mode that keeps it current.
 
 **One call, from end to end.** A person opens a meeting: the gateway sends the request to an `api`; the `api` reads the roster, places the call on the `media` machine with the most room, tells it to make the room over the control connection, and gives the browser that machine's address; the browser sends its media straight there. The meeting is recorded: the `api` asks a `recorder` from the roster; when the recording is ready, a task is written to PostgreSQL; a `worker` claims it and calls the speech service; the transcript is written back, and the bus tells the person's `api` to show it.
 

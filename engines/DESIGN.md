@@ -18,6 +18,16 @@ The versioned directory under the data root uses the SHA-256 digest of the works
 
 For SRC-013 the optional `snapshotTo` and `hydrateFrom` hooks describe a future transfer of one workspace's committed snapshot through a caller-supplied blob store. Its checksum and checkpoint identify a consistent copy. Phase 1 stores segments locally and leaves these hooks absent. The engine has no storage connector or network dependency.
 
+## Native PostgreSQL experiment (RT1, CAT-27)
+
+The binding writes numeric fields directly into the result buffer and skips column metadata for empty row sets. The adapter exposes row objects, command and count. Preserve the latter two for empty results. Keep the original SQL borrowed unless the optional prepared statement cache needs a copy.
+
+Compare the existing pg client with PostgreSQL's own libpq through a test-only Node-API binding. libpq already ships in the test fixture under the PostgreSQL License and handles authentication, parameter binding and server errors. A separate Rust SQL stack would add a runtime and a second dependency graph. Keep the database package in charge of statements and connection leases. The engine handles opaque requests, prepared statement lookup and result packing on worker threads. Keep one connection for every operation in a transaction, including its advisory locks and durable events. The experiment does not interpret permissions or replace the final live check. Exclude it from distribution and from the default build.
+
 ## Live routing (RT1)
+
+The optional native experiment maps opaque recipient keys to local socket slots. A second map supports rebinding and removal. Return a sorted, deduplicated typed array for the entire list in one call. The host owns the connection objects and both authorization and delivery. Each live process has an independent index. Unhinted broadcasts use the existing route.
+
+With the optional `route_bounded` export, the host passes half the number of open connections as the candidate budget. Rust checks bucket sizes before copying. A zero pointer discards partial results and selects the ordinary Node scan. Overlapping patterns can trigger this fallback early without affecting correctness. Older artifacts retain the unbounded interface. Both paths run the same final checks.
 
 The live hub owns the [TypeScript adapter](../platform/server-core/src/events/live-router.ts). One Wasm instance per hub indexes opaque local numbers under workspace and subscription keys. The host writes a key into the region returned by `reserve`, calls `subscribe`, `unsubscribe` or `route`, and consumes the returned numbers synchronously before memory can grow again. No identity, grant, payload or network crosses this interface. Overlapping exact, dotted prefix and global matches yield each number once. The last unsubscribe removes the key. See [decision 0101](../docs/decisions/0101-chat-live-delivery.md).

@@ -1,5 +1,6 @@
 import type { Mention } from "@open-workspace/chat-contracts";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request, type WebSocket } from "@playwright/test";
+import { LIVE_ROUTE, readLiveClientMessage } from "../platform/core/src/live.ts";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { openProduct } from "./support/workspace";
 
@@ -78,6 +79,168 @@ test("AT-20: built-in Chat works out of the box, and disabling Chat shows not se
   } finally {
     await setChatProvider("auto");
   }
+});
+
+test("CHAT-174: a group reader list, a direct check and organization control over personal sharing", async () => {
+  test.setTimeout(120_000);
+  const [hedy, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Receipts ${Date.now()}`, people: [ids.grace, ids.hedy] });
+  const direct = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const settings = grace.getByRole("dialog", { name: "Chat settings" });
+  const toggle = settings.getByRole("switch", { name: "Read receipts" });
+  const openSettings = async () => {
+    await grace.getByRole("button", { name: "Chat settings" }).click();
+    await expect(toggle).toBeVisible();
+  };
+  try {
+    const post = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Who has read this?" });
+    await grace.bringToFront();
+    await openConversation(grace, room.id);
+    await expect.poll(async () => (await call<{ readers: { id: string }[] }>(ada, "chat.receipt.list",
+      { conversation: room.id, messages: [post.id] })).readers.map(reader => reader.id)).toContain(ids.grace);
+    await ada.bringToFront();
+    await openConversation(ada, room.id);
+    const own = message(timeline(ada), post.text);
+    const count = own.getByRole("button", { name: "Read by 1", exact: true });
+    await expect(count).toHaveText("1");
+    const bubble = (await own.locator(".ch-bubble").boundingBox())!;
+    const badge = (await count.boundingBox())!;
+    expect(badge.x + badge.width).toBeLessThanOrEqual(bubble.x + 1);
+    expect(badge.y).toBeLessThan(bubble.y + bubble.height);
+    await count.click();
+    const dialog = ada.getByRole("dialog", { name: "Read by", exact: true });
+    const graceRow = dialog.getByRole("button", { name: "Grace Hopper", exact: true });
+    await expect(graceRow.locator(".ch-avatar")).toBeVisible();
+    await graceRow.hover();
+    const card = dialog.getByRole("dialog", { name: "Grace Hopper" });
+    await expect(card).toBeVisible();
+    await expect.poll(() => card.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+    await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+
+    await hedy.bringToFront();
+    await openConversation(hedy, room.id);
+    const incoming = message(timeline(hedy), post.text);
+    await expect(incoming.locator(".ch-receipt")).toHaveCount(0);
+    await incoming.hover();
+    await incoming.getByRole("button", { name: "More options" }).click();
+    await incoming.getByRole("menuitem", { name: "Read by" }).click();
+    const readers = hedy.getByRole("dialog", { name: "Read by" });
+    await expect(readers.getByText("Grace Hopper")).toBeVisible();
+    await expect(readers.getByText("Ada Lovelace")).toHaveCount(0);
+    await readers.getByRole("button", { name: "Close" }).click();
+
+    const dm = await call<Message>(ada, "chat.message.send", { conversation: direct.id, text: `Direct receipt ${Date.now()}` });
+    await openConversation(ada, direct.id);
+    const check = message(timeline(ada), dm.text).getByRole("img", { name: "Read", exact: true });
+    await expect(check).toHaveCount(0);
+    await grace.bringToFront();
+    await openConversation(grace, direct.id);
+    await expect.poll(async () => (await call<{ seen: string[] }>(ada, "chat.receipt.list",
+      { conversation: direct.id, messages: [dm.id] })).seen).toContain(dm.id);
+    await ada.bringToFront();
+    await expect(check).toBeVisible({ timeout: 10_000 });
+    await expect(check).toHaveCSS("border-radius", "50%");
+    await expect(check.locator("svg")).toBeVisible();
+    const ring = (await check.boundingBox())!;
+    const directBubble = (await message(timeline(ada), dm.text).locator(".ch-bubble").boundingBox())!;
+    expect(ring.x + ring.width).toBeLessThanOrEqual(directBubble.x + 1);
+    await expect(message(timeline(grace), dm.text).locator(".ch-receipt")).toHaveCount(0);
+    await openSettings();
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await settings.getByRole("button", { name: "Close" }).click();
+    await ada.bringToFront();
+    await expect(check).toHaveCount(0, { timeout: 10_000 });
+
+    await visit(hedy, "#/admin/p/chat.overview");
+    const panel = hedy.getByRole("region", { name: "Chat policies" });
+    const policy = panel.getByLabel("Read receipts");
+    await expect(policy).toHaveValue("personal");
+    await policy.selectOption("on");
+    await panel.getByRole("button", { name: "Save policies" }).click();
+    await expect(panel.getByText("Chat policies saved.")).toBeVisible();
+    await openSettings();
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeDisabled();
+    await settings.getByRole("button", { name: "Close" }).click();
+    await call(hedy, "chat.policy.update", { readReceipts: "off" });
+    await openSettings();
+    await expect(settings.getByText("Your organization turned off read receipts.")).toBeVisible();
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).not.toBeChecked();
+    await settings.getByRole("button", { name: "Close" }).click();
+  } finally {
+    await call(hedy, "chat.policy.update", { readReceipts: "personal" });
+    await call(grace, "chat.preference.update", { readReceipts: true });
+  }
+});
+
+test("RT1: a focused timeline renders a live text once and fetches richer replies", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Focused ${Date.now()}`, people: [ids.grace] });
+  let focused = false;
+  let pages = 0;
+  const sockets: WebSocket[] = [];
+  const sent = ({ payload }: { payload: string | Buffer }) => {
+    const frame = readLiveClientMessage(String(payload));
+    if ("message" in frame && frame.message.type === "focus") focused = frame.message.view?.subject === room.id;
+  };
+  const watch = (socket: WebSocket) => {
+    if (!socket.url().endsWith(LIVE_ROUTE)) return;
+    sockets.push(socket);
+    socket.on("framesent", sent);
+  };
+  const count = (request: Request) => {
+    if (request.url() !== api("capabilities/chat.message.list")) return;
+    const input = request.postDataJSON();
+    if (input.conversation === room.id && input.after !== undefined) pages++;
+  };
+  grace.on("websocket", watch);
+  grace.on("request", count);
+  try {
+    await grace.bringToFront();
+    await openConversation(grace, room.id);
+    await expect.poll(() => focused).toBe(true);
+    // The initial subscription reconciles the time between opening the page
+    // and connecting. Measure the next arrival once this cursor is visible.
+    await call(ada, "chat.message.send", { conversation: room.id, text: "Initial synchronization" });
+    await expect(message(timeline(grace), "Initial synchronization")).toBeVisible();
+    pages = 0;
+    const post = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Visible on this device" });
+    await expect(message(timeline(grace), post.text)).toBeVisible();
+    await expect.poll(async () => (await call<{ readers: { id: string }[] }>(ada, "chat.receipt.list",
+      { conversation: room.id, messages: [post.id] })).readers.map(reader => reader.id)).toContain(ids.grace);
+    expect(pages).toBe(0);
+    await call(ada, "chat.message.send", { conversation: room.id, quote: post.id, text: "This reply needs a page" });
+    await expect(message(timeline(grace), "This reply needs a page")).toBeVisible();
+    expect(pages).toBeGreaterThan(0);
+  } finally {
+    grace.off("request", count);
+    grace.off("websocket", watch);
+    for (const socket of sockets) socket.off("framesent", sent);
+  }
+});
+
+test("RT1: a live message refreshes activity without fetching the room's people again", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Activity ${Date.now()}`, people: [ids.grace] });
+  await openConversation(grace, room.id);
+  await expect(chatNav(grace).getByRole("link", { name: room.name })).toBeVisible();
+  const activity = grace.waitForResponse(response => {
+    if (response.url() !== api("capabilities/chat.conversation.list")) return false;
+    const filter = response.request().postDataJSON();
+    return filter?.activityOnly && filter.ids?.includes(room.id);
+  });
+  await call(ada, "chat.message.send", { conversation: room.id, text: "Incoming live preview" });
+  await expect(message(timeline(grace), "Incoming live preview")).toBeVisible();
+  const rows = await (await activity).json() as { id: string; people?: unknown }[];
+  const updated = rows.find(row => row.id === room.id);
+  expect(updated).toBeDefined();
+  expect(updated).not.toHaveProperty("people");
 });
 
 test("CHAT-014: quote in reply stays in the selected timeline and follows edits and removal", async () => {
@@ -1302,7 +1465,12 @@ test("CAT-46: without a translator no message offers Translate message and Chat 
     await expect(item.getByRole("toolbar", { name: "Message actions" })).toBeVisible();
     await item.getByRole("button", { name: "More options" }).click();
     await expect(item.getByRole("menuitem", { name: "Translate", exact: true })).toHaveCount(0);
-    await expect(grace.getByRole("button", { name: "Chat settings" })).toHaveCount(0);
+    await grace.keyboard.press("Escape");
+    await grace.getByRole("button", { name: "Chat settings" }).click();
+    const settings = grace.getByRole("dialog", { name: "Chat settings" });
+    await expect(settings.getByRole("switch", { name: "Read receipts" })).toBeVisible();
+    await expect(settings.getByRole("switch", { name: "Automatic translation" })).toHaveCount(0);
+    await settings.getByRole("button", { name: "Close" }).click();
   } finally {
     await withdrawTranslation(grace);
   }

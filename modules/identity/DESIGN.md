@@ -8,7 +8,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Web session inputs (RT1)
 
-On a web lookup PostgreSQL can return deployment administrator status and an organization sign-out time alongside the current session. Bind the time to the session's named organization, or to the default organization when none was selected. Use it only when the membership service selects exactly that organization. Otherwise read the actual organization's sign-out time. Keep lifetime, outstanding sign-in requirements, installation admission and token checks in the service. Discard the inputs after this lookup. See [0112](../../docs/decisions/0112-authorization-revisions.md) for ADP-001 and ADP-003.
+On a web lookup PostgreSQL can return deployment administrator status and an organization sign-out time alongside the current session. Bind the time to the session's named organization, or to the default organization when none was selected. Use it only when the membership service selects exactly that organization. Otherwise read the actual organization's sign-out time. Keep lifetime, outstanding sign-in requirements, installation admission and token checks in the service. Discard the inputs after this lookup. See [0113](../../docs/decisions/0113-authorization-revisions.md) for ADP-001 and ADP-003.
 
 ## Contracts
 

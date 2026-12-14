@@ -6,9 +6,8 @@ import { after, before, test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
 import { teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { flowDslVersion } from "@open-workspace/automation-server/flows";
-import { accountsServer, bearer, type Headers } from "./testing.ts";
+import { accountsServerOn, bearer, type Headers } from "./testing.ts";
 
 /*
  * What is built, accepted and finished (EN1): the scenarios of the first enterprise release that the server answers,
@@ -63,11 +62,7 @@ function logoutToken(subject: string, change: Record<string, unknown> = {}) {
 }
 
 async function on(context: TestContext, engine: Engine, variables: Record<string, string> = {}) {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
-  const server = await accountsServer(context, {
-    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}), ...variables,
-  });
+  const server = await accountsServerOn(context, engine, variables);
   /** An MCP tool's answer, as its JSON, or its refusal. */
   const tool = async (name: string, input: object, who: Headers) => {
     const answer = await server.mcp("tools/call", { name: name.replaceAll(".", "_"), arguments: input }, who);

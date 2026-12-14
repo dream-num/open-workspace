@@ -149,7 +149,7 @@ test("the gateway's metrics: requests by role and status, retries, the processes
   const metrics = createMetrics();
   let closing = false;
   const measured = gatewayMetrics(metrics, { version: "1.2.3", node: "n-gw" }, () => ({
-    routes: { api: { routable: 1, passedOver: 1 }, collab: { routable: 2, passedOver: 0 } }, inFlight: 3, sockets: { api: 4, collab: 5 },
+    routes: { api: { routable: 1, passedOver: 1 }, collab: { routable: 2, passedOver: 0 }, live: { routable: 1, passedOver: 0 } }, inFlight: 3, sockets: { api: 4, collab: 5, live: 6 },
     rosterReadAt: Date.now() - 1500, closing,
   }));
   measured.answered({ role: "api", status: 200, seconds: 0.02, attempts: 2 });

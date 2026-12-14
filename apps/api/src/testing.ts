@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { after, type TestContext } from "node:test";
 import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
@@ -38,6 +39,20 @@ export function kindGrant(kind: string, ...actions: string[]): AuthorizationDeta
  * alone is given everything those scopes cover, so a test of what an app may not do without an item asks this way.
  */
 export const almostNothing: { items: AuthorizationDetail[] } = { items: [kindGrant("identity.grant.item", "read")] };
+
+export async function accountsServerOn(context: TestContext, engine: "sqlite" | "postgres", variables: Record<string, string> = {}) {
+  if (engine === "sqlite") return accountsServer(context, variables);
+  const pg = await startTestPostgres();
+  try {
+    return await accountsServer(context, {
+      WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(), ...variables,
+    });
+  } finally {
+    // Cleanup hooks run in registration order. Closing the server and its
+    // pools still needs the primary, including after a failed assertion.
+    context.after(() => pg.stop());
+  }
+}
 
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1], machine?: Parameters<typeof compose>[3]) {
   const temporary = variables.WORKSPACE_DATA === undefined;

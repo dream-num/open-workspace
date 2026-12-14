@@ -47,6 +47,43 @@ async function client(context: TestContext, url: string, headers: Headers) {
 
 const named = (event: EventEnvelope) => `${event.type} ${event.subject}`;
 
+test("RT1: a focused Chat device receives authorized text without changing the event or another device", async t => {
+  const { url, capability, person } = await listening(t, { WORKSPACE_TESTING: "1" });
+  const ada = await person("ada", "owner");
+  const grace = await person("grace", "member");
+  const room = await capability("chat.conversation.create", { kind: "space", name: "Live", people: ["grace"] }, ada);
+  assert.equal(room.status, 200);
+  const conversation = room.body.id;
+  const opened = await capability("chat.message.list", { conversation }, grace);
+  assert.equal(opened.status, 200);
+  const after = opened.body.messages.at(-1)?.position ?? 0;
+  const foreground = await client(t, url, grace);
+  const other = await client(t, url, grace);
+  const type = "chat.message.created";
+  for (const device of [foreground, other]) {
+    device.say({ type: "subscribe", types: [type] });
+    if (device === foreground) device.say({ type: "focus", view: { type, subject: conversation, after } });
+    // An invalid test frame gives a barrier on the same ordered connection.
+    device.say({ type: "invalid" });
+    await device.until(frames => frames.some(frame => frame.type === "error"));
+    assert.equal(device.received.length, 1);
+  }
+  const post = await capability("chat.message.send", { conversation, text: "Private device view" }, ada);
+  assert.equal(post.status, 200);
+  for (const device of [foreground, other]) await device.until(frames => frames.some(frame => frame.type === "event"));
+  const frame = foreground.received.find(f => f.type === "event");
+  const plain = other.received.find(f => f.type === "event");
+  assert.ok(frame && plain);
+  assert.deepEqual(frame.event, plain.event);
+  assert.equal(plain.view, undefined);
+  assert.ok(!JSON.stringify(frame.event).includes("Private device view"));
+  const view = frame.view as { after: number; message: { id: string; text: string }; activity: { unread: number } };
+  assert.equal(view.after, after);
+  assert.equal(view.message.id, post.body.id);
+  assert.equal(view.message.text, "Private device view");
+  assert.equal(view.activity.unread, 1);
+});
+
 test("a change one person makes reaches another's connection within a second, and one they may not read never does (EVT-01, AUTH-09)", async (context) => {
   const { url, call, capability, person } = await listening(context);
   const ada = await person("ada", "member");

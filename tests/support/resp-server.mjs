@@ -179,6 +179,18 @@ export async function startRespServer(options = {}) {
         emptied(key, entry);
         return encode.integer(removed);
       }
+      case "ZCARD": return encode.integer(of(args[0], "zset", false)?.value.size ?? 0);
+      case "ZREMRANGEBYRANK": {
+        const [key, start, stop] = args;
+        const entry = of(key, "zset", false);
+        if (!entry) return encode.integer(0);
+        const all = sorted(entry);
+        const index = (text) => Number(text) < 0 ? all.length + Number(text) : Number(text);
+        const selected = all.slice(Math.max(0, index(start)), index(stop) + 1);
+        for (const [member] of selected) entry.value.delete(member);
+        emptied(key, entry);
+        return encode.integer(selected.length);
+      }
       case "ZRANGE": {
         const [key, start, stop, ...rest] = args;
         if (rest.some((word) => word.toUpperCase() !== "WITHSCORES")) throw new Failure("ERR syntax error");

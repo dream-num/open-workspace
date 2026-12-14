@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createHistogram } from "node:perf_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
+import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "../../platform/core/src/live.ts";
+import type { KnowledgeSearchPage } from "../../platform/core/src/knowledge.ts";
+import { traffic } from "./chat-traffic.mts";
+
+type Profile = "office" | "challenge";
+export interface WorkdayOptions { seconds: number; baseRate: number; searchRate: number; rates: number[]; profile?: Profile }
+interface Node {
+  address: string;
+  resources(): Promise<{ calls: number; micros: number; rss: number; peakKiB: number }>;
+}
+interface Reader { person: string; cookie: string }
+interface Work {
+  call<T>(i: number, operation: string, input: object): Promise<T>;
+  exercise(i: number, operation: string): Promise<void>;
+  monitor(): (() => Promise<unknown>) | undefined;
+  queues(): Promise<{ queue: string; state: string; count: number }[]>;
+}
+
+const operations = ["calendar.event.list", "todos.item.list", "forms.response.mine", "sites.project.get",
+  "contacts.contact.list", "automation.decision.list", "decisions.decision.list", "contacts.contact.update"];
+
+function distribution() {
+  const samples = createHistogram({ figures: 3 });
+  return {
+    add(ms: number) { samples.record(Math.max(1, Math.round(ms * 1000))); },
+    summary() {
+      const percentile = (p: number) => samples.count ? samples.percentile(p) / 1000 : null;
+      return { count: samples.count, p50: percentile(50), p95: percentile(95), p99: percentile(99) };
+    },
+  };
+}
+
+export function workdayRoom(index: number, rate: number, online: number, profile: Profile = "office") {
+  const { kind, number } = traffic(profile, rate, index);
+  if (kind === "company") return { id: "company", first: 0, size: online };
+  if (kind === "pair") {
+    const first = number % (online - 1);
+    return { id: "pair-" + first, first, size: 2 };
+  }
+  const size = kind === "dept" && online >= 500 ? 500 : 10;
+  const group = number % Math.floor(online / size);
+  return { id: (size === 500 ? "dept-" : "team-") + group, first: group * size, size };
+}
+
+export function checkResults(page: KnowledgeSearchPage, person: string, word: string, positive: boolean) {
+  const types = page.passages.map(row => row.resource.type).sort();
+  assert.deepEqual(types, positive ? ["calendar.event", "todos.item"] : []);
+  assert.ok(!page.nextCursor && !page.unavailableModules?.length);
+  for (const row of page.passages) {
+    assert.equal(row.resource.workspace, "default");
+    assert.equal(row.resource.id, person + "-1");
+    assert.equal(row.text, word);
+  }
+}
+
+async function office(work: Work, i: number, operation: string, person: string) {
+  if (operation === "drive.file.search") {
+    const page = await work.call<{ files: { id: string }[] }>(i, operation, { q: "Site", limit: 10 });
+    assert.deepEqual(page.files.map(row => row.id), [person]);
+  } else if (operation === "chat.conversation.list") {
+    const rooms = await work.call<{ id: string }[]>(i, operation, { limit: 50 });
+    assert(rooms.some(row => row.id === "company"));
+  } else if (operation === "organization.department.members") {
+    const id = "d" + (1 + Math.floor(i / 100));
+    const page = await work.call<{ members: unknown[]; departmentId: string }>(i, operation, { id });
+    assert.equal(page.departmentId, id);
+    assert(page.members.length);
+  } else await work.exercise(i, operation);
+}
+
+// A negative control must use another person's real search term, not a word absent from the index.
+async function search(work: Work, sessions: Reader[], i: number, positive: boolean) {
+  const person = sessions[i].person;
+  const cohort = Math.floor((Number(person.slice(1)) - 1) / 32);
+  const word = "project" + (positive ? cohort : cohort === 0 ? 1 : 0);
+  const page = await work.call<KnowledgeSearchPage>(i, "knowledge.search", { query: word, ranking: "keyword", limit: 20 });
+  checkResults(page, person, word, positive);
+}
+
+interface Broadcast {
+  room: ReturnType<typeof workdayRoom>;
+  received: Set<number>;
+  accept(i: number): void;
+}
+
+export async function runWorkday(options: WorkdayOptions, nodes: Node[], sessions: Reader[], work: Work) {
+  const online = sessions.length - 1;
+  const { seconds, baseRate, searchRate, rates, profile = "office" } = options;
+  assert(online >= 10 && [seconds, baseRate, searchRate, ...rates].every(v => Number.isSafeInteger(v) && v > 0));
+  const sockets: WebSocket[] = [];
+  const pending = new Map<string, Broadcast>();
+  let latest: { id: string; text: string; reader: number; due: number } | undefined;
+  let closed = 0, wrong = 0, resets = 0, duplicate = 0, failures = 0;
+  const connect = async (i: number) => {
+    const node = nodes[i % nodes.length];
+    const ws = new WebSocket(node.address.replace("http:", "ws:") + LIVE_ROUTE, {
+      protocols: [LIVE_PROTOCOL], headers: { cookie: sessions[i].cookie, origin: "http://127.0.0.1:4999" },
+    });
+    sockets.push(ws);
+    ws.onclose = () => { closed++; };
+    ws.onmessage = ({ data }) => {
+      const frame: LiveServerMessage = JSON.parse(String(data));
+      if (frame.type === "reset") resets++;
+      if (frame.type === "error") failures++;
+      if (frame.type !== "event") return;
+      const { event } = frame;
+      if (event.type === "chat.read.changed" || event.type === "chat.notification.created") {
+        if (event.subject !== sessions[i].person) wrong++;
+      }
+      if (event.type !== "chat.message.created") return;
+      const id = (event.data as { message: string }).message;
+      const item = pending.get(id);
+      if (!item || i < item.room.first || i >= item.room.first + item.room.size) { wrong++; return; }
+      if (item.received.has(i)) { duplicate++; return; }
+      item.received.add(i);
+      item.accept(i);
+      if (item.received.size === item.room.size) pending.delete(id);
+    };
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("Live handshake timeout")), 30_000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(Error("Live handshake failed")); };
+    });
+    ws.send(JSON.stringify({ type: "subscribe", types: ["chat.*"] }));
+  };
+  const resources = () => Promise.all(nodes.map(node => node.resources()));
+  const verify = () => assert.deepEqual({ wrong, closed, resets, duplicate, failures }, { wrong: 0, closed: 0, resets: 0, duplicate: 0, failures: 0 });
+  async function stage(name: string, base: number, searches: number, posts: number, duration: number) {
+    const stats = new Map<string, { offered: number; errors: number; missed: number; times: ReturnType<typeof distribution> }>();
+    const jobs = new Set<Promise<void>>();
+    // Only concurrent edits contend for the same expected contact version.
+    const editing = new Set<number>();
+    const push = distribution(), lag = distribution(), ordinary = distribution();
+    let planned = 0, expected = 0, received = 0, sent = 0, ack = 0, read = 0, sending = 0;
+    const skipped = { deadline: 0, requests: 0, senders: 0, broadcasts: 0, session: 0 };
+    const first = await resources();
+    const monitor = work.monitor();
+    const start = performance.now();
+    const record = (id: string) => {
+      let stat = stats.get(id);
+      if (!stat) {
+        stat = { offered: 0, missed: 0, errors: 0, times: distribution() };
+        stats.set(id, stat);
+      }
+      stat.offered++;
+      return stat;
+    };
+    const run = (id: string, due: number, task: () => Promise<void>) => {
+      const stat = record(id);
+      const pendingJob = task().then(() => {
+        const elapsed = performance.now() - due;
+        stat.times.add(elapsed);
+        if (!id.startsWith("chat.message.") && id !== "knowledge.search" && id !== "chat.read.mark") ordinary.add(elapsed);
+      }, error => {
+        if (!stat.errors++) console.error(name, id, error instanceof Error ? error.message.slice(0, 150) : "failed");
+      }).finally(() => jobs.delete(pendingJob));
+      jobs.add(pendingJob);
+    };
+    const send = (index: number, due: number, room: Broadcast["room"]) => {
+      const id = randomUUID();
+      const text = "workday" + id.replaceAll("-", "");
+      const sender = room.first + (index % room.size);
+      const reader = room.first + ((sender - room.first + 1) % room.size);
+      latest = { id, text, reader, due };
+      expected += room.size;
+      sent++;
+      sending++;
+      pending.set(id, { room, received: new Set(), accept(i) {
+        received++;
+        push.add(performance.now() - due);
+        if (i !== reader) return;
+        run("chat.message.list", due, async () => {
+          const page = await work.call<{ messages: { id: string; text: string }[] }>(reader, "chat.message.list", { conversation: room.id, limit: 50 });
+          assert(page.messages.some(m => m.id === id && m.text === text));
+          read++;
+          run("chat.read.mark", due, async () => {
+            await work.call(reader, "chat.read.mark", { conversation: room.id, message: id });
+          });
+        });
+      } });
+      run("chat.message.send", due, async () => {
+        try {
+          const result = await work.call<{ id: string }>(sender, "chat.message.send", { conversation: room.id, id, text });
+          assert.equal(result.id, id);
+          ack++;
+        } finally { sending--; }
+      });
+    };
+
+    // Each traffic stream keeps its own wall schedule even if the others stall.
+    const schedule = async (rate: number, kind: "office" | "search" | "chat") => {
+      for (let index = 0; index < duration * rate; index++) {
+        const due = start + index * 1000 / rate;
+        while (performance.now() < due) await sleep(Math.max(1, due - performance.now()));
+        const now = performance.now();
+        lag.add(now - due);
+        const i = (index * 7919 + (kind === "search" ? 17 : 0)) % online;
+        const op = kind === "search" ? "knowledge.search" : kind === "chat" ? "chat.message.send"
+          : index % 32 === 0 ? "drive.file.search" : index % 32 === 9 ? "chat.conversation.list"
+          : index % 32 === 18 ? "organization.department.members" : operations[index % operations.length];
+        const room = kind === "chat" ? workdayRoom(index, posts, online, profile) : undefined;
+        if (room) planned += room.size;
+        const reason = now >= start + duration * 1000 ? "deadline" : jobs.size >= 128 ? "requests"
+          : room && sending >= 32 ? "senders" : room && pending.size >= 96 ? "broadcasts"
+          : op === "contacts.contact.update" && editing.has(i) ? "session" : undefined;
+        if (reason) {
+          skipped[reason]++;
+          record(op).missed++;
+        } else if (room) send(index, due, room);
+        else {
+          if (op === "contacts.contact.update") editing.add(i);
+          run(op, due, async () => {
+            try {
+              if (kind === "search") await search(work, sessions, i, index % 5 !== 4);
+              else await office(work, i, op, sessions[i].person);
+            } finally { if (op === "contacts.contact.update") editing.delete(i); }
+          });
+        }
+      }
+    };
+    await Promise.all([schedule(base, "office"), schedule(searches, "search"), schedule(posts, "chat")]);
+    await sleep(Math.max(0, start + duration * 1000 - performance.now()));
+    const cutoff = { ack, received, read, inFlight: jobs.size, incomplete: pending.size };
+    const stop = performance.now();
+    const used = await resources();
+    while ((jobs.size || pending.size) && performance.now() - stop < 30_000) await sleep(20);
+    const drained = await resources();
+    const health = await monitor?.();
+    const summary = Object.fromEntries([...stats].map(([key, { times, ...stat }]) => [key, { ...stat, ...times.summary() }]));
+    const drainMs = Math.round(performance.now() - stop);
+    const queues = await work.queues();
+    const report = { name, profile, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
+      wrong, duplicate, resets, failures, closed, drainMs, health, queues,
+      calls: drained.reduce((total, node, i) => total + node.calls - first[i].calls, 0),
+      cores: used.map((sample, i) => (sample.micros - first[i].micros) / (stop - start) / 1000),
+      rssMiB: used.map(sample => Math.round(sample.rss / 1048576)), peakMiB: drained.map(sample => Math.round(sample.peakKiB / 1024)),
+      lag: lag.summary(), ordinary: ordinary.summary(), push: push.summary(), operations: summary };
+    console.log(JSON.stringify(report));
+    verify();
+    if (queues.some(row => row.state === "failed" && row.count)) process.exitCode = 1;
+    assert.equal(jobs.size + pending.size, 0, "Timed out draining outstanding work");
+    assert.equal(received, expected);
+    assert.equal(sent, ack);
+    assert.equal(read, sent);
+    for (const { errors, missed } of stats.values()) if (errors || missed) process.exitCode = 1;
+    if (name === "warm") assert.equal(ack, 1);
+  }
+
+  try {
+    const began = performance.now();
+    for (let i = 0; i < sessions.length; i += 32) {
+      await Promise.all(sessions.slice(i, i + 32).map((_, j) => connect(i + j)));
+    }
+    console.log(JSON.stringify({ connected: sockets.length, connectMs: Math.round(performance.now() - began) }));
+    await search(work, sessions, 0, true);
+    await search(work, sessions, 1, false);
+    await stage("warm", 0, 0, 1, 1);
+    await stage("office", baseRate, 0, 0, seconds);
+    await stage("search", baseRate, searchRate, 0, seconds);
+    for (const rate of rates) await stage("mixed", baseRate, searchRate, rate, seconds);
+    await stage("recovery", baseRate, 0, 0, seconds);
+    // Drained sockets do not imply a current search index. Check the last admitted
+    // message from the recipient and from an employee outside all active rooms.
+    assert(latest);
+    const { reader, id, text, due } = latest;
+    const find = (i: number) => work.call<KnowledgeSearchPage>(i, "knowledge.search", { query: text, ranking: "keyword" });
+    const result = await find(reader);
+    const outside = await find(online);
+    const indexed = result.passages.some(hit => hit.resource.type === "chat.message" && hit.resource.id === id && hit.text === text);
+    console.log(JSON.stringify({ indexed, checkedAfterMs: Math.round(performance.now() - due), outside: outside.passages.length }));
+    assert(!result.unavailableModules?.length && !outside.unavailableModules?.length);
+    assert.equal(outside.passages.length, 0);
+    if (!indexed) process.exitCode = 1;
+    verify();
+  } finally {
+    for (const socket of sockets) socket.close();
+  }
+}

@@ -65,7 +65,7 @@ export function serveJoin(app: FastifyInstance, cluster: Cluster) {
 
 /**
  * This machine as a member of its cluster, when its node file says it is one and its roles hold the stores: its
- * heartbeat in the roster, where this process answers people's requests for `api` and `collab` (N5), and its control
+ * heartbeat in the roster, where this process answers people's requests for `api`, `live` and `collab` (N5), and its control
  * listener at its address. A machine may run its roles in several processes; the one that runs the first of the
  * machine's roles that hold the stores runs the control listener. `removed` is told when it was removed, `state` the
  * machine's state at each heartbeat, and `load` adds what the process counts of itself to each heartbeat.
@@ -84,7 +84,7 @@ export async function joinRoster(config: Config, cluster: Cluster, removed: () =
   const host = split(node.address).host;
   const reached = host.includes(":") ? `[${host}]:${config.port}` : `${host}:${config.port}`;
   const owner = node.roles.find((role) => (storeRoles as readonly string[]).includes(role));
-  const entries = config.worker === "only" ? [] : config.roles.filter((role): role is "api" | "collab" => role === "api" || role === "collab").map((role) => ({ role, address: reached }));
+  const entries = config.worker === "only" ? [] : config.roles.filter((role): role is "api" | "collab" | "live" => role === "api" || role === "collab" || role === "live").map((role) => ({ role, address: reached }));
   return await startMember({
     cluster, identity: node, ...(search ? { search } : {}), ...(owner && (config.roles as readonly string[]).includes(owner) ? { listen: split(node.address) } : {}),
     serves: { process: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`, entries }, removed, onError, ...(state ? { state } : {}), ...(load ? { load } : {}),

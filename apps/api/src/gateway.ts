@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { routes } from "@open-workspace/core/api";
 import { storeRoles } from "@open-workspace/core/cluster";
 import type { NodeIdentity } from "@open-workspace/server-core/cluster/control";
 import { callNode, startAgent } from "@open-workspace/server-core/cluster/control";
@@ -16,6 +18,18 @@ import { createMetrics, gatewayMetrics, processMetrics, serveMetrics } from "./m
  * (server-core/src/cluster/gateway.ts). Where WORKSPACE_METRICS says, it has a metrics listener of its own, as every
  * process has (N7): what it sent where and how it was answered.
  */
+
+const writes = new Set(["chat.message.send", "chat.read.mark", "chat.unread.mark"].map(routes.capability));
+
+/** A routing hint only. The selected API still validates and authorizes the original bytes. */
+export function conversationAffinity(request: Pick<IncomingMessage, "url" | "method" | "headers">, body: Buffer) {
+  if (request.method !== "POST" || !writes.has((request.url ?? "").split("?", 1)[0])
+    || request.headers["content-encoding"] || request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") return;
+  try {
+    const id = JSON.parse(body.toString("utf8"))?.conversation;
+    if (typeof id === "string" && id) return id;
+  } catch { /* Forward malformed input unchanged to the usual error handler. */ }
+}
 
 /** The release, from the workspace's package as server.ts reads it, without loading the server. */
 const release = () => (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -68,6 +82,7 @@ export async function startGatewayProcess(config: Config, log: { error(error: un
   let scraped: Awaited<ReturnType<typeof serveMetrics>> | undefined;
   try {
     gateway = await startGateway({
+      apiAffinity: config.chatWriters ? conversationAffinity : undefined, affinityLimit: config.chatWriters,
       routes: rosterRoutes(node, () => agent.control()), tls: config.gatewayTls, onError: (error) => log.error(error), onAnswered: measured.answered,
       watch(changed) {
         changes.add(changed);

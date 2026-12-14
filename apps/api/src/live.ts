@@ -51,8 +51,16 @@ export function serveLive(context: ServerContext, options: {
     // The connection may fail while who is calling is asked.
     socket.on("error", () => socket.destroy());
     const own = fromOwnPage(request, page, trustedProxy);
+    const checkedAt = performance.now();
     const principal = own ? await identify(request).catch((error: unknown) => { app.log.error(error); return undefined; }) : undefined;
     if (socket.destroyed) return;
+    // Wait for Redis before the client can subscribe. A failed reservation
+    // leaves the upgrade unopened so the client can retry without a gap.
+    if (principal?.workspace && options.events.reserveLive) {
+      const release = await options.events.reserveLive(principal.workspace.id, principal.user.id);
+      if (socket.destroyed) return release();
+      socket.once("close", release);
+    }
     const websocket = acceptWebSocket(request, socket, head, { protocols: [LIVE_PROTOCOL], maxMessageBytes: LIVE_LIMITS.bytes });
     if (!websocket) return;
     sockets.add(websocket);
@@ -65,10 +73,10 @@ export function serveLive(context: ServerContext, options: {
     // Connections opened with the same session or token are asked about together; the hash keeps the token itself out of the hub.
     const credentials = createHash("sha256").update(`${request.headers.cookie ?? ""}\n${request.headers.authorization ?? ""}`).digest("base64url");
     const connection = hub.open(principal, {
-      send: (text) => { websocket.send(text); },
+      send: (text, broadcast) => { websocket.send(text, broadcast); },
       buffered: () => websocket.buffered,
       close: (code, reason) => websocket.close(code, reason),
-    }, { channel: request.headers.authorization ? "http" : "page", credentials, again: () => identify(request) });
+    }, { channel: request.headers.authorization ? "http" : "page", credentials, checkedAt, again: () => identify(request) });
     if (!connection) return;
     // A connection that has not answered the last ping by the next one is gone.
     let answered = true;

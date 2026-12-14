@@ -152,6 +152,12 @@ Decisions so far:
 | [0105](decisions/0105-native-rust-mail-engine.md) | Native Apache-2.0 Rust mail engine (`open-workspace-mail` in `services/mail`): sole self-hosted mail backend alongside Gmail, Microsoft 365 and IMAP/SMTP — clean-room multi-tenant store, SMTP inbound/outbound, IMAP4rev1/Submission, permanent delivery tracing, and cluster alignment with 0017 behind `SelfHostedMailBackend` |
 | [0106](decisions/0106-search-replicas.md) | Dedicated full Tantivy replicas for workspace and Chat keyword candidates, with authenticated cluster routing and database fallback |
 | [0107](decisions/0107-interface-packs-slack-and-organization-choice.md) | Interface packs in Phase 1: Slack pack before Microsoft 365, organization-level pack choice with personal light/dark and lockable multi-palette presets (default Blue), two-tier persistent regions, CSS `@layer`, native `<select>` with `base-select`, standalone zero-inter-pack-dep installs with O(1) lazy loading, and full `@material/web` removal (amends 0084) |
+| [0108](decisions/0108-chat-scoped-writers.md) | Proposed concurrent Chat writes for independent conversations with ordered cursor publication |
+| [0109](decisions/0109-live-pool-and-chat-admission.md) | Proposed dedicated live processes, API fallback and shared Chat sender limits |
+| [0110](decisions/0110-chat-read-batches.md) | Proposed Chat read batching, private catch-up and cache consistency |
+| [0111](decisions/0111-chat-reader-rules-and-write-batches.md) | Proposed primary validation of cached reader rules, writer placement and read mark coalescing |
+| [0112](decisions/0112-shared-authorization-inputs.md) | Proposed reuse of authorization inputs across modules, transaction isolation and final checks |
+| [0113](decisions/0113-authorization-revisions.md) | Proposed transactional revisions for authorization inputs and scoped web session reads |
 
 ## Rules
 

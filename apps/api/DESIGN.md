@@ -37,7 +37,11 @@ The speaker-link integration tests inject the clock and a recorder for private r
 
 ## Live routing (RT1)
 
-The API hands its configured local artifact path to the hub. Authentication, origin checks, ping, session rechecks and socket backpressure stay on the existing endpoint. [Installation](../../docs/guides/installation.md#optional-live-routing) covers selection and rollback.
+The API composition names the Chat events eligible for directed delivery. A WebSocket upgrade waits for its workspace and actor reservation on the shared bus when enabled. The built-in gateway extracts a conversation key only from buffered JSON writes. Its [routing policy](../../docs/decisions/0109-live-pool-and-chat-admission.md) leaves final decisions to the API and database.
+
+A dedicated `live` process uses the regular server composition and checks the same sessions and permissions as an API process. It exposes the shared WebSocket path and health probes. A process-local publisher id keeps the bus from suppressing commits made by a sibling on the same joined machine.
+
+The API hands its configured local artifact path to the hub. The hub can pass an opaque per-broadcast key to reuse identical unmasked WebSocket frames. The socket still checks writability at send time. The key expires with the delivery queues. Authentication, origin checks, ping, session rechecks and socket backpressure stay on the existing endpoint. [Installation](../../docs/guides/installation.md#optional-live-routing) covers selection and rollback.
 
 ## Open
 

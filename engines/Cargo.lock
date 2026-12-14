@@ -678,6 +678,11 @@ dependencies = [
 [[package]]
 name = "ows-live"
 version = "0.1.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+]
 
 [[package]]
 name = "pin-project-lite"

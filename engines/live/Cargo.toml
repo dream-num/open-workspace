@@ -8,3 +8,14 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
+
+[features]
+postgres-bench = ["native-bench"]
+native-bench = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
+
+[dependencies]
+napi = { workspace = true, optional = true }
+napi-derive = { workspace = true, optional = true }
+
+[build-dependencies]
+napi-build = { workspace = true, optional = true }

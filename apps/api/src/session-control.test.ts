@@ -4,8 +4,7 @@ import { test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { sessionCapabilities, sessionEvents, type MemberSession } from "@open-workspace/core/session-control";
 import { ssoAppCapabilities } from "@open-workspace/core/sign-in-service";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
+import { accountsServerOn, bearer, PAGE, type Headers } from "./testing.ts";
 
 /*
  * Session control (BP18), through HTTP and MCP, on SQLite and on PostgreSQL.
@@ -29,9 +28,7 @@ const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.
 const PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 
 async function on(context: TestContext, engine: Engine) {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
-  const server = await accountsServer(context, pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {});
+  const server = await accountsServerOn(context, engine);
   const { database, call, capability, mcp } = server;
   /** A session of `user` that began `hoursAgo`, as signing in from `agent` leaves it, working in `workspace` when given. */
   async function session(user: string, hoursAgo: number, agent?: string, workspace?: string): Promise<Headers> {

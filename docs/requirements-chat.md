@@ -1,7 +1,7 @@
 # Open Workspace supplementary requirements: Chat
 
-Version: 1.4
-Date: 2026-12-09
+Version: 1.7
+Date: 2026-12-13
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
 
@@ -18,6 +18,8 @@ Version 1.4, of 2026-12-09, extends CHAT-012, CHAT-040 to CHAT-045, CHAT-070 and
 Version 1.5, of 2026-12-10, adds CAP-001, CAP-004 and CHAT-163 to CHAT-173 with CHAT-AT-163, CHAT-AT-168 and CHAT-AT-169 (work packages CP1 and VM1; [decision 0096](decisions/0096-chat-captures-beyond-google-chat.md)): one capture source shared with Meet, screenshots with an annotator, screen recordings and video messages from the composer, their settings, and what a capture leaves in the composer and on the clipboard.
 
 Version 1.6, of 2026-12-11, builds CHAT-166 (work package VM1) and adds CHAT-AT-166: the video message is recorded from its own button beside the microphone, whose menu already chooses between dictation and a voice message; the dialog, the clip, the two settings and the server's checks are as CHAT-166 says.
+
+Version 1.7 adds CHAT-174 for the owner's read receipt controls, direct check mark and group reader list at the `discuss` stage.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -124,6 +126,10 @@ A thread has a link of its own (conversation and root), and a reply has one insi
 **CHAT-030 P0 Read positions**
 Each person has a read position for the main timeline and one for each thread. Reading the main timeline leaves unread replies in threads unread; opening a thread marks read only the replies reached there. Read positions follow the person to their other devices within 2 seconds and survive a reconnect.
 
+**CHAT-174 P0 Shared read receipts**
+
+The organization follows personal choices by default. Each person's choice starts on. An administrator may require sharing or turn it off for everyone. The personal switch shows the effective value and the reason when locked. Restoring personal choice restores the saved preference. For right-aligned outgoing messages a circle sits at the lower left of the bubble. It shows a check when a direct recipient shares a receipt or the shared reader count for a group or space. Clicking the count opens a paged list of avatars and names with person cards on hover or focus. Anyone allowed to read that group message can open the list through More options. The author is excluded. Private read positions and unread counts remain private.
+
 **CHAT-031 P0 Unread marks and counts**
 A conversation with unread messages in its main timeline is marked unread; one where only a followed thread has unread replies shows a thread badge; a mention shows a mention badge. The conversation list can show only unread conversations. The app's count in the launcher counts conversations, each once, including those with only unread followed threads.
 
@@ -212,6 +218,7 @@ An organization administrator approves an app for the organization, with the act
 | A message posted, edited or removed | Delivered to an app that holds both read access to the conversation and the subscription. The event carries its type, its version and authorized references; the app reads the text through the API within its grant |
 | An app mentioned | Delivered only to the app mentioned, only in a conversation where it is enabled. A task starts only from a new message by a person that mentions the app by reference (CHAT-011) |
 | A task's progress | Only the worker running a task updates it. The app shows the state in the thread it came from while it may post there; the task's details and results open under the reader's own access |
+| Shared receipts (CHAT-174) | Available only to people who can currently read the message |
 | Read positions and notification settings | Seen and changed only by the person themselves |
 
 **CHAT-082 P1 Delivery**

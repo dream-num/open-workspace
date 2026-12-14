@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { CHAT_REPOSITORY, type ChatRepository } from "@open-workspace/chat-server/repository";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -86,10 +86,13 @@ interface LocateView {
   reason?: string;
 }
 
+// Keep the embedded database available until the API's own cleanup finishes.
+let pg: Awaited<ReturnType<typeof startTestPostgres>> | undefined;
+after(() => pg?.stop());
+
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: CL3 classified search, pinning, personal clear, and edit/delete windows (CHAT-AT-153 to CHAT-AT-156)`, { timeout: 180_000 }, async (t) => {
-    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    if (pg) t.after(() => pg.stop());
+    pg = engine === "postgres" ? await startTestPostgres() : undefined;
 
     let clockMs = Date.now();
     let events!: Events;
@@ -200,6 +203,28 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const adaMcp = await server.app("CL3 Ada MCP", ada, "read write administer", "default", undefined, { trust: "PT8H" });
     const bobMcp = await server.app("CL3 Bob MCP", bob, "read write", "default", undefined, { trust: "PT8H" });
+
+    await t.test("CHAT-174: HTTP and MCP share read receipts and enforce the same personal and organization choices", async () => {
+      const room = await okHttp<ConversationView>("chat.conversation.create", { kind: "space", name: "Read receipts", people: ["bob"] }, ada);
+      const conversation = room.id;
+      const message = await okHttp<ChatMessage>("chat.message.send", { conversation, text: "Receipt check" }, ada);
+      const input = { conversation, messages: [message.id] };
+      await okHttp("chat.read.mark", { conversation, message: message.id }, bob);
+      const page = await okHttp<{ readers: { id: string }[] }>("chat.receipt.list", input, ada);
+      assert.deepEqual(page.readers.map(reader => reader.id), ["bob"]);
+      assert.deepEqual(await okMcp("chat.receipt.list", input, adaMcp.headers), page);
+      const summary = { ...input, summary: true };
+      const expected = { disabled: false, seen: [], readers: [], counts: [{ message: message.id, count: 1 }] };
+      assert.deepEqual(await okHttp("chat.receipt.list", summary, ada), expected);
+      assert.deepEqual(await okMcp("chat.receipt.list", summary, adaMcp.headers), expected);
+      await okHttp("chat.preference.update", { readReceipts: false }, bob);
+      assert.deepEqual(await okMcp("chat.receipt.list", input, adaMcp.headers), { disabled: false, readers: [], seen: [] });
+      await okHttp("chat.policy.update", { readReceipts: "on" }, ada);
+      assert.equal((await callMcp("chat.preference.update", { readReceipts: true }, bobMcp.headers)).error, true);
+      await okHttp("chat.policy.update", { readReceipts: "personal" }, ada);
+      assert.equal((await okHttp<{ readReceipts: boolean }>("chat.preference.update", {}, bob)).readReceipts, false);
+      await okHttp("chat.preference.update", { readReceipts: true }, bob);
+    });
 
     // =========================================================================
     // 1. Classified search & bounded resumable backfill (CHAT-070, CHAT-153, CHAT-AT-153)

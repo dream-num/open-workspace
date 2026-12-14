@@ -244,7 +244,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const loaded = config.modules ? buildable.filter((module) => config.modules!.includes(module.manifest.id)) : [...buildable];
 
   // A machine that joined for a role without the stores runs that service's own package, not this server (N2).
-  if (config.node && !config.node.roles.some((role) => ["api", "collab", "worker", "search"].includes(role))) {
+  if (config.node && !config.node.roles.some((role) => ["api", "collab", "worker", "search", "live"].includes(role))) {
     throw new SettingError(`This machine joined its cluster as ${config.node.roles.join(", ")}, which the workspace server does not run: start that service with the node file in ${config.data}.`);
   }
   const storage = openBlobStores(config.storage, config.data);
@@ -418,7 +418,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // this process, so that two processes of one machine never share a lease.
   const keptOpen = keptConnections({ leases: database.cluster, holder: `${node}/${randomUUID()}`, ...machine.keptConnections,
     onError: (error) => log.error("A kept connection failed.", errorFields(error)) });
-  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
+  // Multiple processes on one joined machine share its node id. Only the
+  // publishing process has already told its listeners about the commit.
+  const publisher = randomUUID();
+  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: {
+    bus: machines, node: publisher,
+    directTypes: config.liveDirect ? ["chat.message.created", "chat.read.changed", "chat.notification.created"] : undefined,
+    log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)),
+  } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(hasAccounts ? accounts : [localAgents])]) events.declare(module.manifest.id, module.manifest.events ?? []);

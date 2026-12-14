@@ -150,6 +150,8 @@ Two ways, both for the reader alone (CHAT-016, [decision 0053](../decisions/0053
 
 Where no administrator configured a translation service or a model, neither the action nor the switch is shown. Previews on Home, in Mentions and in notifications stay as written. Google Chat has no page for a phone browser, which is sent to the app's download page ([references.md](references.md#what-google-serves-to-a-phone-browser)), so there is nothing at 390×844 to compare with.
 
+**OWS read receipts (CHAT-174).** The gear opens the existing Message & Media card even without a translator. A managed switch explains who set it. The owner chose [Feishu's read states](https://www.feishu.cn/hc/zh-CN/articles/360045201453) as the reference. OWS places the marker at the lower left of a right-aligned outgoing bubble with a 2px gap. A 16px hollow circle gains a 14px check on confirmation. Groups show the exact shared count in a circle at least 20px across with a 32px minimum button target. The 360px reader dialog shows up to 50 rows with 32px avatars, a 12px gap and the shared person card on hover, focus or click. Incoming posts keep the action in More options. These dimensions are OWS choices.
+
 **Today.** A3 built the action and A5 the rest: the switch in Chat settings › Message & Media, the shared control under a translated message, and neither drawn where no translator serves Chat. They are built from Google's measures above; the built page has not been measured beside Google Chat, and Chat settings hold only Message & Media.
 
 ## Voice messages

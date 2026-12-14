@@ -60,7 +60,11 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 ## RT1 Live routing
 
-Pass the trusted optional artifact path from server configuration into the hub. Test the same WebSocket endpoint in the [built-in Chat probe](../../tests/perf/chat-builtin.mts) with either routing mode.
+Check gateway routing against malformed input, roster permutations, backup APIs and ordinary reads. Exercise subscription acknowledgement and final authorization on a split API and live deployment.
+
+Run the API, live and worker roles apart against the same database and bus. Check health probes, cross-process Chat delivery, HTTP refusal on the live process and draining.
+
+Pass the trusted optional artifact path from server configuration into the hub. Test the same WebSocket endpoint in the [built-in Chat probe](../../tests/perf/chat-builtin.mts) with either routing mode. Check repeated frames, a changed payload with the same key, independent sockets and backpressure.
 
 ## Every step
 

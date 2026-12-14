@@ -1,5 +1,7 @@
 # Enterprise API load
 
+For a simultaneous office, Chat, Live, indexing and global search drill, see the [enterprise workday](enterprise-workday.md). It has its own traffic schedule, correctness probes and recovery checks.
+
 Run from the repository root with Node 24 after `pnpm install`. The driver uses signed-in member sessions and real workspace HTTP capabilities. The defaults are 100,000 employees, 16 concurrent clients and ten rounds per client.
 
 ```sh
@@ -50,3 +52,39 @@ After the two-node passes, both nodes race to edit the same contact version. Exa
 - With `--metrics`, each API enables its loopback metrics endpoint. The driver samples the pool and event loop once per second during fixed-rate stages. Each entry in `resources` gives a node's sample count, scrape errors, peak sampled busy connections and waiting calls, and the highest sampled P99 event loop delay in milliseconds. The event loop monitor has 20 ms resolution. Brief spikes between samples can go unseen.
 - Compare like-for-like datasets, hardware, traffic and topology. Short rate stages locate overload. To test sustained load, rerun an individual rate for the required interval, for example `--rates 1000 --seconds 1800`. Keep the combined stages within the 12-hour test session lifetime.
 - Two processes on one machine share CPU, disk and one primary. Cluster registration and database failover simulations have separate tests in `apps/api/src/cluster.test.ts` and `platform/database/src/postgres/cluster-database.test.ts`. Multi-host scaling and production availability need independent infrastructure.
+
+## Shared authorization and configuration reads (RT1)
+
+Use `--pgCalls` to add `postgresCalls` to each closed stage. The counter sums driver calls in the participating API processes, including transaction control and background work during the interval. It records no SQL, arguments or results. Read the counters outside the timed loop. Divide by `overall.count` for calls per request when there are no errors. A call can carry several statements.
+
+```sh
+node --experimental-strip-types tests/perf/enterprise-load.mts --seats 10000 --active 1000 --concurrency 16 --rounds 50 --compare --pgCalls
+```
+
+On 2026-12-13 the baseline was the RT1 worktree rebased on `871170770`, before [0112](../../docs/decisions/0112-shared-authorization-inputs.md). It already included the main branch's identity and configuration changes and the RT1 live reader cache. The candidate added combined grant and setting reads to ordinary checks and lists, and batched independent configuration scope lists. Both used a local PostgreSQL primary and 12 pool slots per API. The closed workload sampled 16 sessions from 1,000 active accounts in a 10,000-person dataset. It exercised seven reads and one contact update per cycle.
+
+The first pair ran the candidate first with temporary driver counters that also classified queries. The second ran the baseline first with the built-in counter. Each pair ran one, two, two and one serving APIs in that order in each version. Only the forward and reverse windows are included. Rates divide total successes by combined elapsed time. Each p95 is for a separate window, in run order.
+
+| Rounds | APIs | Requests per version | Calls/request before → after | Successful requests/s before → after | p95 ms before → after |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 26 | 1 | 6,656 | 10.44 → 9.43 | 1,117 → 1,244 | 22.58 / 19.44 → 21.92 / 18.41 |
+| 26 | 2 | 6,656 | 11.89 → 11.21 | 1,477 → 1,568 | 21.99 / 16.19 → 20.43 / 16.43 |
+| 50 | 1 | 12,800 | 10.54 → 9.48 | 1,244 → 1,234 | 21.43 / 19.40 → 22.89 / 19.18 |
+| 50 | 2 | 12,800 | 11.92 → 11.15 | 1,738 → 1,648 | 17.87 / 15.14 → 19.86 / 14.91 |
+
+After serializing joined authorization reads on one transaction client, the same 50-round command ran again with the built-in counter on the final code. One API made 121,318 calls for 12,800 requests (9.48 per request) at 1,286 requests/s, with p95 of 20.18 and 18.08 ms. Two APIs made 142,609 calls for 12,800 requests (11.14 per request) at 1,725 requests/s, with p95 of 17.78 and 14.35 ms. This repeat had no simultaneous control.
+
+In the 26-round pair the temporary counter classified calls by the first table in each query. Calls attributed to grants or resource settings fell from 5,352 to 2,737 on one API and from 6,252 to 3,118 on two APIs. Configuration calls fell from 10,510 to 7,304 and from 11,862 to 10,447 respectively. A combined statement still queries both authorization tables. These counts measure driver traffic and say nothing about rows scanned or primary CPU.
+
+All comparison windows had zero errors. Every edit race yielded one success and one conflict. The surviving API saw the winning version. Calls per request fell in both pairs. The throughput and p95 changes varied with run order. The digest still costs primary CPU and separate API processes see less overlap. These short windows establish no latency guarantee. A Chat broadcast, a large grant set and sustained multi-host traffic require separate tests.
+
+## Transactional revisions and session inputs (RT1)
+
+On 2026-12-13 repeat the 50-round command above on the same development host with [0113](../../docs/decisions/0113-authorization-revisions.md), including the sign-out lookup for the default workspace and batched group and department lookups. The comparison uses the previous 50-round repeat of 0112. This is a sequential diagnostic, with no simultaneous control.
+
+| APIs | Requests per build | Calls/request before → after | Requests/s before → after | p95 ms before → after |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 12,800 | 9.48 → 8.22 | 1,286 → 1,142 | 20.18 / 18.08 → 22.85 / 29.42 |
+| 2 | 12,800 | 11.14 → 9.48 | 1,725 → 1,718 | 17.78 / 14.35 → 18.65 / 16.30 |
+
+The candidate made 105,167 and 121,375 client calls respectively. There were no request errors in these windows. The concurrent edits returned 200 and 409 and the surviving API read the winner. Both topologies made fewer calls. Single-API latency rose, especially in the reverse window. The run cannot establish a general response-time improvement. See the [separate Chat measurements](chat-live.md#transactional-revisions-and-web-sessions-rt1-auth-09-adp-003-chat-031) for delivery, read marks and admission under load.

@@ -20,7 +20,7 @@ export interface Away { node: string; name: string; reason: string }
 
 /**
  * Whether this machine may be upgraded now: every other machine heard from within thirty seconds, none leaving, none
- * with a process stopping, and each that joined for api or collab serving from at least one process.
+ * with a process stopping, and each that joined for api, live or collab serving from at least one process.
  */
 export async function upgradeTurn(repository: Pick<ClusterRepository, "nodes" | "endpoints" | "now">, self: string): Promise<{ ok: boolean; away: Away[] }> {
   const at = await repository.now();
@@ -37,8 +37,8 @@ export async function upgradeTurn(repository: Pick<ClusterRepository, "nodes" | 
       away.push({ node: node.id, name: node.name, reason: `${node.name} has not been heard from for ${Math.round((at - heard) / 1000)} s: it may be being upgraded or stopped. Wait until it is back, or remove it with ows node remove ${node.id}.` });
     } else if (routes.some((entry) => entry.state === "draining")) {
       away.push({ node: node.id, name: node.name, reason: `A process of ${node.name} is stopping: wait until it serves again.` });
-    } else if (node.roles.some((role) => role === "api" || role === "collab") && !routes.some((entry) => entry.state === "ready")) {
-      // A machine of api or collab that answers no one is between two processes: being restarted, most likely.
+    } else if (node.roles.some((role) => role === "api" || role === "collab" || role === "live") && !routes.some((entry) => entry.state === "ready")) {
+      // A machine of api, live or collab that answers no one is between two processes: being restarted, most likely.
       away.push({ node: node.id, name: node.name, reason: `${node.name} serves nothing now: it may be restarting. Wait until it serves again.` });
     }
   }

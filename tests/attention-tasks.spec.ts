@@ -148,7 +148,7 @@ test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive cre
 
     // Task appears in Calendar's full-screen Tasks view (#/calendar/tasks)!
     await visit(hedy, "#/calendar/tasks");
-    await expect(hedy.getByText(taskTitle)).toBeVisible({ timeout: 15_000 });
+    await expect(hedy.getByRole("button", { name: taskTitle, exact: true })).toBeVisible({ timeout: 15_000 });
 
     // And due-today task automatically surfaced as a P1 Attention item!
     const inbox = await call<{ items: { title: string; level: string; kind: string }[] }>(

@@ -10,6 +10,7 @@ import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-worksp
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import { aiopsCapabilities, type SettingExplanation } from "@open-workspace/core/aiops";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
@@ -507,6 +508,7 @@ function ConsoleShell({ app, search, navigation, page, children }: {
     chrome={{ bodyClassName: "ad-body" }}
     overlays={phone && nav ? <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : undefined}
   >
+    {phone && <div className="ad-notices" ref={attentionCardHost}/>}
     <main ref={main} className="ad-main">{children}</main>
   </PageSurface>;
 }

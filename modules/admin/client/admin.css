@@ -183,6 +183,8 @@ select.ad-input { padding-inline-end: 36px; }
     .ph-bar, .ph-bar .ph-bar-start, .ph-bar .ph-bar-end { gap: 0; padding-inline: 0; }
     .ph-search:not(:focus-within) { width: 40px; }
   }
+  .ad-body:has(> .ad-notices) { flex-direction: column; }
+  .ad-notices:not(:empty) { flex: none; max-height: 35dvh; overflow: auto; padding: 8px 16px 0; }
   .ad-main { padding: 16px 16px 32px; background: var(--ow-color-page); overflow-wrap: anywhere; }
   .ad-cards { grid-template-columns: minmax(0, 1fr); width: 100%; margin-inline: auto; }
   .ad-card { border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }

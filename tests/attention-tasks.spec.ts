@@ -104,6 +104,37 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
   }
 });
 
+for (const pack of ["google", "slack"]) {
+  test(`${pack} keeps phone creation actions reachable while an urgent card is open`, async ({ browser }) => {
+    const [page] = await prepareAccounts(browser);
+    try {
+      await clearNotifications(page);
+      await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+      await page.setViewportSize({ width: 320, height: 760 });
+      await visit(page, "?pack=" + pack + "#/sites");
+      const create = page.getByRole("button", { name: "Create new site" });
+      await expect(create).toBeVisible();
+      await call(page, "notifications.attention.create", {
+        kind: "admin.incident.open",
+        title: "Review the service incident",
+        level: "P0",
+        levelReason: "Blocking production delivery",
+        decision: false,
+      });
+      const card = page.getByTestId("attention-card");
+      await expect(card).toHaveAttribute("data-inline", "", { timeout: 15_000 });
+      await create.click({ trial: true });
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await expect(card).toBeVisible();
+      await expect(card).not.toHaveAttribute("data-inline", "");
+    } finally {
+      await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: false }).catch(() => undefined);
+      await clearNotifications(page);
+      await closeAccounts([page]);
+    }
+  });
+}
+
 test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive creates a document-linked task visible in Calendar Tasks and Attention inbox", async ({ browser }) => {
   test.setTimeout(120_000);
   const [hedy] = await prepareAccounts(browser);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as flush } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { createBusNetwork } from "../bus/bus.ts";
 import { memoryTasks } from "../tasks/memory.ts";
@@ -141,6 +142,42 @@ test("RT1: recipient channels retain other listeners, multiple devices and the c
   assert.deepEqual(peer.slice(-2), ["room", "room"]);
   grace();
   other();
+});
+
+for (const resumed of [false, true]) test(`RT1: a failed publication retries the oldest gap ${resumed ? "after an earlier resume" : "without disconnecting"}`, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 100;
+  const bus = createBusNetwork().connect();
+  let resume!: (since: number) => void;
+  const notices: number[] = [];
+  const events = createEvents({
+    outbox: memoryOutbox(), tasks: createTasks({ repository: memoryTasks() }), now: () => now,
+    bus: { node: "api", bus: {
+      ...bus,
+      onResume(listener) { resume = listener; return () => {}; },
+      async publish(_channel, text) {
+        const { replaySince } = JSON.parse(text);
+        if (replaySince === undefined) {
+          if (resumed && now === 100) resume(90);
+          return false;
+        }
+        notices.push(replaySince);
+        return notices.length > 1;
+      },
+    } },
+  });
+  events.declare("notes", [{ type: "notes.note.added", version: 1, description: "A note was added.", data: { type: "object" } }]);
+  await events.publish(ada("acme"), "notes.note.added", {});
+  now = 200;
+  await events.publish(ada("acme"), "notes.note.added", {});
+  await flush();
+  t.mock.timers.tick(250);
+  await flush();
+  assert.deepEqual(notices, [100]);
+  t.mock.timers.tick(500);
+  await flush();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(notices, [100, 100]);
 });
 
 test("RT1: a failed recipient reservation releases the subscription before retry", async () => {

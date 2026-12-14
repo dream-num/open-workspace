@@ -151,17 +151,43 @@ export function createEvents(options: {
   }
   // A publisher can lose its link while other machines stay connected. Only
   // that publisher gets a local resume signal. Tell peers to check the outbox.
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let replaying = false;
+  let delay = 250;
   function rememberGap(since: number) {
     unpublished = Math.min(unpublished ?? since, since);
+    // A command can time out on a healthy connection, or fail after the resume signal.
+    if (retry || replaying || relay?.bus.state() !== "up") return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      void replay();
+    }, delay);
+    retry.unref();
+  }
+  async function replay() {
+    if (!relay || replaying || unpublished === undefined || relay.bus.state() !== "up") return;
+    const replaySince = unpublished;
+    unpublished = undefined;
+    replaying = true;
+    let sent = false;
+    try {
+      sent = await relay.bus.publish(busChannels.events, JSON.stringify({ from: relay.node, replaySince }));
+    } catch (error) {
+      relay.log?.(error);
+    } finally {
+      replaying = false;
+      delay = sent ? 250 : Math.min(5_000, delay * 2);
+      if (!sent) rememberGap(replaySince);
+      else if (unpublished !== undefined) rememberGap(unpublished);
+    }
   }
   relay?.bus.onResume(since => {
     missed(since);
     if (unpublished === undefined) return;
-    const replaySince = Math.min(since, unpublished);
-    unpublished = undefined;
-    void relay.bus.publish(busChannels.events, JSON.stringify({ from: relay.node, replaySince }))
-      .then(ok => { if (!ok) rememberGap(replaySince); })
-      .catch(error => { rememberGap(replaySince); relay.log?.(error); });
+    unpublished = Math.min(since, unpublished);
+    clearTimeout(retry);
+    retry = undefined;
+    void replay();
   });
 
   // What other machines committed: their own listeners heard it already, and this one's hear it now.

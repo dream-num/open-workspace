@@ -43,6 +43,10 @@ A single API with an embedded worker used fresh clones for each search mode. The
 
 None of the 100/s or 200/s configurations qualified for the 30-minute run. Require all scheduled operations to start, verify access and delivery, and check the age and growth of every queue before extending the run. Keep cold rebuild measurements separate from steady-state native ranking.
 
+A cold PostgreSQL change feed exposed two independent issues. The database sorted equal versions by its locale while the writer compared keys as bytes. A page from the exact committed cursor now follows source order within the version. The native test covers both a legitimate inversion and a stale writer. An interrupted page also gets a single deferred retry. A discrepancy between disk and SQL on that retry leaves the index untouched until a fresh notification or poll.
+
+The full union of content, erasure and access changes could scan the entire backlog to serve a page. Each stream now limits its ordered candidates before the final merge. In a read-only PostgreSQL repeatable-read snapshot, 32 consecutive pages of 128 starting at version 1 took 3,639 and 3,440 ms with the original query and 10.06 and 9.32 ms with the bounded query. The experiment ran original, bounded, bounded, original and matched the rolling digest of all 4,096 ordered rows in each pass. This measures server-side cursor reads and digesting only. It excludes export, projection, native commits and request latency. The load tables above predate this query change and the interrupted-page retry.
+
 ## Deployment qualification
 
 With a shared bus and `--httpGateway`, compare `--apiCount 2 --primaryWriter` with `--apiCount 2 --writers 2` at the same total connection budget. The latter uses the gateway's production conversation routing. Check `gatewayWrites` for the actual distribution of forwarded writes, including read markers. One hot conversation still has one owner. Use `--splitForms` with the suite to place Forms on the second API while keeping the Office sheet and interactive agent on the first. Compare one to four APIs and adjust the per-API pool for each trial.

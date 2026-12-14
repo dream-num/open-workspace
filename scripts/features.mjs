@@ -267,16 +267,66 @@ export function choose(features, selected, { stdin, stdout } = process, locale =
   });
 }
 
+function formatFeaturesHelp() {
+  return [
+    "Usage: pnpm features [options]",
+    "",
+    "Inspect or customize which Open Workspace features are enabled in this checkout.",
+    "Choices are stored in git-ignored workspace.features.json (core features always stay enabled).",
+    "",
+    "Options:",
+    "  --list              Show all features and whether each is installed (default)",
+    "  --all               Install every built feature",
+    "  --only <a,b>        Install core plus only the named comma-separated features",
+    "  --without <a,b>     Omit the named comma-separated features (and any that require them)",
+    "  --interactive       Open the interactive feature checklist in a terminal",
+    "  --help, -h          Show this help message",
+    "",
+    "Environment:",
+    "  WORKSPACE_FEATURES=office,mail   Override enabled features for one run (or \"all\")",
+  ].join("\n");
+}
+
 async function main(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(formatFeaturesHelp());
+    return;
+  }
+  const knownFlags = new Set(["--list", "--all", "--interactive", "--install", "--only", "--without"]);
+  const parsed = { list: false, all: false, interactive: false, install: false, only: undefined, without: undefined };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") continue;
+    if (arg === "--only") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) throw new Error("--only requires a comma-separated list of feature IDs (for example: pnpm features --only office,mail).");
+      parsed.only = value;
+    } else if (arg.startsWith("--only=")) {
+      const value = arg.slice("--only=".length);
+      if (!value) throw new Error("--only requires a comma-separated list of feature IDs (for example: pnpm features --only office,mail).");
+      parsed.only = value;
+    } else if (arg === "--without") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) throw new Error("--without requires a comma-separated list of feature IDs (for example: pnpm features --without chat,meet).");
+      parsed.without = value;
+    } else if (arg.startsWith("--without=")) {
+      const value = arg.slice("--without=".length);
+      if (!value) throw new Error("--without requires a comma-separated list of feature IDs (for example: pnpm features --without chat,meet).");
+      parsed.without = value;
+    } else if (knownFlags.has(arg)) {
+      parsed[arg.slice(2)] = true;
+    } else {
+      throw new Error(`Unknown option: ${arg}. Run \`pnpm features --help\` for usage.`);
+    }
+  }
   const language = installerLanguage(environmentLocale());
   const text = featureMenuMessages[language];
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const option = (name) => { const at = argv.indexOf(`--${name}`); return at >= 0 ? argv[at + 1] ?? "" : undefined; };
   const features = loadFeatures(root);
   const stored = readSelection(root);
   const variable = process.env.WORKSPACE_FEATURES;
   const current = resolveSelection(features, { stored, variable });
-  const interactive = argv.includes("--interactive");
+  const interactive = parsed.interactive;
   const asking = interactive ? terminal() : undefined;
   const ask = async () => {
     try {
@@ -293,11 +343,11 @@ async function main(argv) {
   };
 
   let next;
-  let showList = argv.includes("--list");
-  if (argv.includes("--all")) next = complete(features, features.map((feature) => feature.id));
-  else if (option("only") !== undefined) next = complete(features, named(option("only")));
-  else if (option("without") !== undefined) next = named(option("without")).reduce((choice, id) => without(features, choice, id), current.selected);
-  else if (argv.includes("--install")) {
+  let showList = parsed.list;
+  if (parsed.all) next = complete(features, features.map((feature) => feature.id));
+  else if (parsed.only !== undefined) next = complete(features, named(parsed.only));
+  else if (parsed.without !== undefined) next = named(parsed.without).reduce((choice, id) => without(features, choice, id), current.selected);
+  else if (parsed.install) {
     // Default `pnpm install` installs every built feature with zero interactive prompts.
     // Existing explicit selections in workspace.features.json stay intact while auto-adding new features.
     if (stored && current.undecided.length) next = current.selected;

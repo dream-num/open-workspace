@@ -18,6 +18,26 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+  console.log([
+    "Usage: pnpm new:module <id> [--server] [--client \"<App name>\"] [options]",
+    "",
+    "Scaffold a new workspace module under modules/<id>/ with package manifests and docs.",
+    "",
+    "Options:",
+    "  --server                     Create modules/<id>/server/ package",
+    "  --client \"<App name>\"        Create modules/<id>/client/ package with display title",
+    "  --planned                    Mark both sides as planned stubs",
+    "  --order <n>                  Launcher/feature sort order (default: 100)",
+    "  --icon <Icon>                Material Symbol icon name from scripts/icons.mjs",
+    "  --color <#hex>               App brand color (default: #1a73e8)",
+    "  --name \"<Feature name>\"      Feature display name for module.json",
+    "  --description \"<text>\"       One-sentence feature description",
+    "  --zh-name \"<name>\"           Simplified Chinese feature name",
+    "  --zh-description \"<text>\"    Simplified Chinese feature description",
+  ].join("\n"));
+  process.exit(0);
+}
 const id = args.find((arg) => !arg.startsWith("--") && !args[args.indexOf(arg) - 1]?.match(/^--(client|order|icon|color|name|description|zh-name|zh-description|root)$/));
 const option = (name) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : undefined; };
 const flag = (name) => args.includes(`--${name}`);

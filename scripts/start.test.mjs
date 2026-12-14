@@ -369,6 +369,7 @@ test("findFreePort skips an occupied port and throws when range is exhausted", a
 test("parseDevArgs and resolveDevEnv stay backwards compatible and support --accounts, --fresh, --open", () => {
   const plain = parseDevArgs(["--host", "--strictPort"]);
   assert.deepEqual(plain, {
+    help: false,
     accounts: false,
     local: false,
     fresh: false,
@@ -377,6 +378,8 @@ test("parseDevArgs and resolveDevEnv stay backwards compatible and support --acc
     vitePort: 5173,
     viteArgs: ["--host", "--strictPort"],
   });
+  assert.equal(parseDevArgs(["--help"]).help, true);
+  assert.equal(parseDevArgs(["-h"]).help, true);
   assert.equal(parseDevArgs(["--no-covers"]).noCovers, true);
   const plainEnv = resolveDevEnv({ args: plain, env: { FOO: "bar" }, envFile: {} });
   assert.deepEqual(plainEnv, { env: { FOO: "bar" }, auth: "local" });

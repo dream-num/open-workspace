@@ -438,14 +438,14 @@ export function parseLicenseArgs(argv = []) {
       options.file = arg;
       continue;
     }
-    throw new Error(`Unknown option: ${arg}. Run \`pnpm license --help\` for usage.`);
+    throw new Error(`Unknown option: ${arg}. Run \`pnpm license:set --help\` for usage.`);
   }
   return { command: command ?? (options.help ? "help" : "status"), options };
 }
 
 export function formatHelp() {
   return [
-    "Usage: pnpm license <set|status|clear> [options]",
+    "Usage: pnpm license:<set|status|clear> [options]",
     "",
     "Quickly add, update, inspect, or clear a local Univer deployment license.",
     "Secrets are written to git-ignored .env.local (mode 0600) and never printed.",
@@ -462,7 +462,7 @@ export function formatHelp() {
     "  --browser-license-file <path>    Optional separate browser license file for VITE_UNIVER_LICENSE",
     "  --stdin                          Read license JSON or ZIP from standard input",
     "  --target <path>                  Target dotenv file (default: .env.local)",
-    "  --data <dir>                     Also write <dir>/license.json (mode 0600) for open-workspace start",
+    "  --data <dir>                     Also write <dir>/license.json (mode 0600) for ows start",
     "  --build                          Rebuild dist/ after saving so static assets embed the updated license",
     "  --no-verify                      Skip SDK verification before writing",
     "  --json                           Print machine-readable status (never prints secrets)",
@@ -595,7 +595,7 @@ async function main() {
     return;
   }
 
-  throw new Error(`Unknown command: ${command}. Run \`pnpm license --help\` for usage.`);
+  throw new Error(`Unknown command: ${command}. Run \`pnpm license:set --help\` for usage.`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

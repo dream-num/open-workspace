@@ -6,8 +6,25 @@
 //   WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5433/workspace pnpm serve
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import EmbeddedPostgres from "embedded-postgres";
-import pg from "pg";
+
+if (process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h")) {
+  console.log([
+    "Usage: pnpm postgres [database-name ...]",
+    "",
+    "Start a persistent local PostgreSQL instance (embedded-postgres) for development or E2E tests.",
+    "Creates databases named on the command line (default: workspace, workspace_accounts) in .data/postgres.",
+    "",
+    "Environment:",
+    "  WORKSPACE_POSTGRES_PORT  TCP port on 127.0.0.1 (default: 5433)",
+    "  WORKSPACE_DATA           Parent directory for postgres/ data (default: .data)",
+  ].join("\n"));
+  process.exit(0);
+}
+
+const [{ default: EmbeddedPostgres }, { default: pg }] = await Promise.all([
+  import("embedded-postgres"),
+  import("pg"),
+]);
 
 const port = Number(process.env.WORKSPACE_POSTGRES_PORT ?? 5433);
 const names = process.argv.slice(2).length ? process.argv.slice(2) : ["workspace", "workspace_accounts"];

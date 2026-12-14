@@ -3,8 +3,12 @@ import { resolve } from "node:path";
 import { parseExtension } from "../platform/core/src/extensions.ts";
 import { changeExtension, checkExtensionId, extensionInstallations } from "../platform/server-core/src/extension-installation.ts";
 
-const usage = "extensions <list|install|upgrade|enable|disable|uninstall> --data <workspace-data> [manifest.json|module-id] [current-version]";
+const usage = "Usage: pnpm extensions <list|install|upgrade|enable|disable|uninstall> --data <workspace-data> [manifest.json|module-id] [current-version]";
 async function run(args: string[]) {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`${usage}\n\nManage installed workspace extensions inside a deployment's data directory.`);
+    return;
+  }
   const [operation, option, directory, target, expectedVersion, ...extra] = args;
   if (option !== "--data" || !directory || extra.length) throw new Error(usage);
   const data = resolve(directory);

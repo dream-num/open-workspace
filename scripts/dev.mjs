@@ -20,9 +20,29 @@ import {
 
 const DEFAULT_VITE_PORT = 5173;
 
+export function formatDevHelp() {
+  return [
+    "Usage: pnpm dev [options] [vite options]",
+    "",
+    "Starts the workspace API server and Vite dev server together with hot reload.",
+    "",
+    "Options:",
+    "  --accounts         Run in multi-user accounts mode (WORKSPACE_AUTH=accounts)",
+    "  --local            Run in single-user local mode (WORKSPACE_AUTH=local)",
+    "  --fresh            Use a clean temporary data directory under .data/fresh-*",
+    "  --open             Open the setup link or workspace URL in your browser",
+    "  --no-covers        Skip starting the local file covers companion service",
+    "  --port, -p <port>  Port for the Vite dev server (default: 5173)",
+    "  --help, -h         Show this help message",
+    "",
+    "Any additional Vite options (for example --host) are forwarded directly to Vite.",
+  ].join("\n");
+}
+
 /** Parses wrapper options for `scripts/dev.mjs` while forwarding all Vite flags unchanged. */
 export function parseDevArgs(argv = []) {
   const result = {
+    help: false,
     accounts: false,
     local: false,
     fresh: false,
@@ -35,7 +55,9 @@ export function parseDevArgs(argv = []) {
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === "--") continue;
-    if (arg === "--accounts") {
+    if (arg === "--help" || arg === "-h") {
+      result.help = true;
+    } else if (arg === "--accounts") {
       result.accounts = true;
     } else if (arg === "--local") {
       result.local = true;
@@ -120,6 +142,10 @@ async function main() {
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
+  }
+  if (args.help) {
+    console.log(formatDevHelp());
+    return;
   }
 
   // The lists of modules follow the modules and this copy's features, which may have changed since `pnpm install`.

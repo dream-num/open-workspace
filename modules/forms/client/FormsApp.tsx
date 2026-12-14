@@ -205,6 +205,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
       mode="workspace"
       app={app}
       className="fm-home"
+      chrome={{ bodyClassName: "fm-content" }}
       barSearch={<SurfaceSearchBox label={t("forms.home.searchPlaceholder")} value={search} onChange={setSearch}/>}
     >
 

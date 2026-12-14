@@ -690,23 +690,23 @@
 }
 
 /* Phone drawer (<= 767px / data-form-factor="mobile") */
-.ow-slack-drawer-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 95;
-  background: var(--ow-color-scrim);
-}
-.ow-slack-drawer {
-  position: fixed;
+.app-dialog.ow-slack-drawer {
   inset-block: 0;
-  inset-inline-start: 0;
-  z-index: 96;
+  inset-inline: 0 auto;
+  translate: none;
   width: min(280px, 84vw);
-  display: flex;
-  flex-direction: column;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ow-radius-0);
   background: var(--ow-color-chrome);
   color: var(--ow-color-on-chrome);
   box-shadow: var(--ow-elevation-drawer);
+}
+.ow-slack-drawer > nav {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 .ow-slack-drawer-head {
   display: flex;
@@ -763,22 +763,37 @@
   color: var(--ow-color-on-chrome);
 }
 
-@media (max-width: 767px) {
-  .ow-slack-app { --ow-frame-start: 0px; --ow-frame-height: calc(100dvh - 40px); }
-  .ow-slack-bar { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 6px; }
-  .ow-slack-rail { display: none; }
-  .ow-slack-stage { padding: 0; gap: 0; }
-  .ow-slack-root, .ow-slack-surface { border-radius: var(--ow-radius-0); }
-  .ow-slack-sidebar { display: none; }
+/* The same compact state controls the rail, the app's navigation and its primary action. */
+.ow-slack-app[data-compact] { --ow-frame-start: 0px; --ow-frame-height: calc(100dvh - 40px); }
+.ow-slack-app[data-compact] .ow-slack-bar { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 6px; }
+.ow-slack-app[data-compact] .ow-slack-stage { padding: 0; gap: 0; }
+.ow-slack-app[data-compact] :is(.ow-slack-root, .ow-slack-surface, .ow-slack-sheet) { border-radius: var(--ow-radius-0); }
+.ow-slack-compact-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.ow-slack-app[data-compact] .ow-slack-sheet-head {
+  height: auto;
+  min-height: 49px;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding-inline: 8px;
 }
-:root[data-form-factor="mobile"] .ow-slack-app { --ow-frame-start: 0px; --ow-frame-height: calc(100dvh - 40px); }
-:root[data-form-factor="mobile"] .ow-slack-rail { display: none; }
-:root[data-form-factor="mobile"] .ow-slack-stage { padding: 0; gap: 0; }
-:root[data-form-factor="mobile"] .ow-slack-root,
-:root[data-form-factor="mobile"] .ow-slack-surface { border-radius: var(--ow-radius-0); }
+.ow-slack-app[data-compact] .ow-slack-sheet-nav {
+  order: 1;
+  flex-basis: 100%;
+  padding-block: 6px;
+  overflow: visible;
+}
+.ow-slack-app[data-compact] .ow-slack-sheet-start:empty,
+.ow-slack-app[data-compact] .ow-slack-sheet-end:empty { display: none; }
+@media (max-width: 480px) {
+  .ow-slack-bar:has(.ow-slack-bar-search > *) .ow-slack-bar-home { display: none; }
+  .ow-slack-bar-end { gap: 2px; }
+  .ow-slack-bar .ow-slack-bar-search form { gap: 2px; padding-inline: 2px; }
+  .ow-slack-bar .ow-slack-bar-search form button { width: 28px; margin: 0; }
+  .ow-slack-bar .ow-slack-bar-search form input { margin: 0; padding: 0; text-overflow: ellipsis; }
+}
 
 @media print {
-  .ow-slack-bar, .ow-slack-rail, .ow-slack-sidebar, .ow-slack-drawer, .ow-slack-drawer-scrim, .side-panel { display: none !important; }
+  .ow-slack-bar, .ow-slack-rail, .ow-slack-sidebar, .ow-slack-drawer, .side-panel { display: none !important; }
   .ow-slack-app, .ow-slack-body, .ow-slack-stage, .ow-slack-main, .ow-slack-root, .ow-slack-surface, .ow-slack-sheet, .ow-slack-sheet-body {
     display: block; height: auto; overflow: visible; padding: 0; border-radius: var(--ow-radius-0); background: var(--ow-color-surface);
   }
@@ -1115,7 +1130,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 /* Dialogs, snackbars, tooltips, quick overlay panels */
 .toast { position: fixed; z-index: 12; inset-inline-start: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-44); padding: 0 16px; border-radius: var(--ow-radius-md); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font-size: var(--ow-font-size-14); box-shadow: var(--ow-elevation-menu); }
 .app-dialog { position: fixed; top: 50%; left: 50%; /* physical: centred with translate */ z-index: 101; translate: -50% -50%; box-sizing: border-box; overflow: auto; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-lg); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); box-shadow: var(--ow-elevation-dialog); }
-:root[data-theme="dark"] .app-dialog { background: var(--ow-color-surface-container-high); }
+:root[data-theme="dark"] .app-dialog:not(.ow-slack-drawer) { background: var(--ow-color-surface-container-high); }
 :where(.app-dialog) { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; }
 .app-dialog-backdrop { position: fixed; inset: 0; z-index: 100; background: var(--ow-color-scrim); }
 .app-dialog * { box-sizing: border-box; }

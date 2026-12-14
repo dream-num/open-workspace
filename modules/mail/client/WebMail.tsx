@@ -2,7 +2,7 @@ import { activityCalendar } from "@open-workspace/client-core/model";
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { currentPack } from "@open-workspace/client-core/interface";
+import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -595,6 +595,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
 
 export default function WebMail({ app, route }: AppPageProps) {
   const t = useT();
+  const headerAction = useSidebarHeaderAction();
   const locale = useLocale();
   const who = useSession();
   const me = who?.principal?.user.id ?? "local-user";
@@ -1182,7 +1183,6 @@ export default function WebMail({ app, route }: AppPageProps) {
   const total = list?.total ?? 0;
   const back = routeOf({ ...place, mailbox: address, message: undefined });
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
-  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   return <PageSurface
     {...mailSurface}
     className={`ml-page ${drawer ? "" : "folded"}`}

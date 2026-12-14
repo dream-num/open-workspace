@@ -27,6 +27,8 @@
   color: var(--ow-color-on-surface);
 }
 
+.fm-content { min-width: 0; overflow: auto; }
+
 .fm-gallery-band {
   background: var(--ow-color-surface-container-low);
   padding-block: 24px 28px;

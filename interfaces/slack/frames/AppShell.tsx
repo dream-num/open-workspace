@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { appName, type AppManifest } from "@open-workspace/client-core/apps";
 import { useBrand } from "@open-workspace/client-core/brand";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import type { AppShellProps } from "@open-workspace/client-core/frames/places";
 import { setAppShellElement, ShellSlot, syncOuterFrameInsets } from "@open-workspace/client-core/frames/shell-store";
+import { CompactNavigation } from "@open-workspace/client-core/interface";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
   appPath,
+  Modal,
   PopoverPlacement,
   ProductIcon,
   useOfferedWorkspaceEntries,
@@ -17,13 +19,14 @@ import {
 } from "@open-workspace/client-core/shell";
 import {
   AtSign,
+  Building,
   CalendarDays,
   ClipboardList,
   File,
   FileText,
   FolderClosed,
+  LayoutGrid,
   ListChecks,
-  Menu,
   MessageSquare,
   PinOff,
   Presentation,
@@ -32,6 +35,12 @@ import {
   Table,
   X,
 } from "@open-workspace/client-core/ui/icons";
+
+const narrow = typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)") : undefined;
+function subscribeWidth(listener: () => void) {
+  narrow?.addEventListener("change", listener);
+  return () => narrow?.removeEventListener("change", listener);
+}
 
 const FILE_RAIL_COLLAPSED_KEY = "ow.slack.fileRailCollapsed";
 const FLYOUT_OPEN_DELAY_MS = 130;
@@ -255,7 +264,10 @@ export function AppShell({
   const t = useT();
   const brand = useBrand();
   const form = useFormFactor();
-  const phone = form === "mobile";
+  const small = useSyncExternalStore(subscribeWidth, () => narrow?.matches ?? false, () => false);
+  const phone = form === "mobile" || small;
+  const drawerTitle = useId();
+  const closeButton = useRef<HTMLButtonElement>(null);
   const immersive = mode === "immersive";
   const fileMode = mode === "file";
 
@@ -317,16 +329,28 @@ export function AppShell({
   }, [immersive, railHidden]);
 
   useEffect(() => {
-    if (!drawerOpen && !flyout) return;
+    if (!phone) setDrawerOpen(false);
+    else closeFlyout();
+  }, [phone, closeFlyout]);
+
+  // The Apps and Account menus navigate inside the persistent shell, including within the same app.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const close = () => setDrawerOpen(false);
+    window.addEventListener("hashchange", close);
+    return () => window.removeEventListener("hashchange", close);
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!flyout) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setDrawerOpen(false);
         closeFlyout();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen, flyout, closeFlyout]);
+  }, [flyout, closeFlyout]);
 
   const offered = useOfferedWorkspaceEntries();
   const rail = useRailPinActions(offered);
@@ -359,6 +383,7 @@ export function AppShell({
     <div
       ref={ref}
       className="ow-app ow-slack-app"
+      data-compact={phone || undefined}
       data-shell-mode={mode}
       data-rail-collapsed={fileMode && fileRailCollapsed ? "true" : undefined}
     >
@@ -369,13 +394,13 @@ export function AppShell({
             <button
               type="button"
               className="ow-slack-bar-btn"
-              aria-label={t("workspace.mainMenu")}
-              title={t("workspace.mainMenu")}
+              aria-label={t("workspace.interface.workspaceNav")}
+              title={t("workspace.interface.workspaceNav")}
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((open) => !open)}
               data-testid="slack-phone-menu"
             >
-              <Menu size={18}/>
+              <LayoutGrid size={18}/>
             </button>
           )}
           {!phone && fileMode && (
@@ -404,7 +429,6 @@ export function AppShell({
           {panels}
           {status}
           {adminApp && (() => {
-            const AdminIcon = adminApp.icon ?? File;
             const label = appName(adminApp);
             return (
               <a
@@ -415,7 +439,7 @@ export function AppShell({
                 aria-current={currentAppId === "admin" ? "page" : undefined}
                 data-testid="slack-topbar-admin"
               >
-                <AdminIcon size={18} filled={currentAppId === "admin"}/>
+                <Building size={18} filled={currentAppId === "admin"}/>
               </a>
             );
           })()}
@@ -457,7 +481,9 @@ export function AppShell({
           </nav>
         )}
         <div className="ow-slack-stage">
-          <div className="ow-app-body ow-slack-main">{children}</div>
+          <div className="ow-app-body ow-slack-main">
+            <CompactNavigation.Provider value={phone}>{children}</CompactNavigation.Provider>
+          </div>
           {aside}
         </div>
       </div>
@@ -473,17 +499,17 @@ export function AppShell({
         />
       )}
       {phone && drawerOpen && (
-        <>
-          <div className="ow-slack-drawer-scrim" onClick={() => setDrawerOpen(false)} aria-hidden/>
-          <aside className="ow-slack-drawer" aria-label={t("workspace.interface.workspaceNav")} data-testid="slack-phone-drawer">
+        <Modal className="ow-slack-drawer" labelledBy={drawerTitle} focus={closeButton} onClose={() => setDrawerOpen(false)}>
+          <nav aria-label={t("workspace.interface.workspaceNav")} data-testid="slack-phone-drawer">
             <div className="ow-slack-drawer-head">
-              <a className="ow-slack-workspace-badge" href={homeHref} onClick={() => setDrawerOpen(false)}>
+              <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brand?.name ?? "Open Workspace"} onClick={() => setDrawerOpen(false)}>
                 {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={20}/>}
               </a>
-              <span className="ow-slack-drawer-brand">{brand?.name ?? "Open Workspace"}</span>
+              <span id={drawerTitle} className="ow-slack-drawer-brand">{brand?.name ?? "Open Workspace"}</span>
               <button
                 type="button"
                 className="ow-slack-bar-btn"
+                ref={closeButton}
                 aria-label={t("workspace.close")}
                 onClick={() => setDrawerOpen(false)}
               >
@@ -511,8 +537,8 @@ export function AppShell({
               {apps}
               {account}
             </div>
-          </aside>
-        </>
+          </nav>
+        </Modal>
       )}
       {overlays}
     </div>

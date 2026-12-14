@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { CompactNavigation } from "@open-workspace/client-core/interface";
 import type { PageSurfaceProps } from "@open-workspace/client-core/frames/places";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppDisplayName, appPath } from "@open-workspace/client-core/shell";
@@ -31,6 +33,7 @@ export function PageSurface({
   chrome,
   children,
 }: PageSurfaceProps) {
+  const compact = useContext(CompactNavigation) && mode === "workspace";
   const Tag = chrome?.as ?? "div";
 
   if (mode === "immersive" || mode === "outside") {
@@ -74,7 +77,7 @@ export function PageSurface({
       data-template={template}
     >
       <div className="ow-slack-surface" data-template={template} data-app={app?.id}>
-        {hasSidebar && (
+        {hasSidebar && !compact && (
           <aside className="ow-slack-sidebar" data-width={sidebarWidth ?? "default"}>
             <div className="ow-slack-sidebar-head">
               {sidebarHeader ?? (resolvedTitle ? (
@@ -90,7 +93,7 @@ export function PageSurface({
             <header className="ow-slack-sheet-head">
               <div className="ow-slack-sheet-start">
                 {barLeading}
-                {!hasSidebar && resolvedTitle && (
+                {(!hasSidebar || (compact && barLeading)) && resolvedTitle && (
                   <a className="ow-slack-sheet-title" href={titleHref}>{resolvedTitle}</a>
                 )}
               </div>
@@ -102,7 +105,8 @@ export function PageSurface({
               </div>
             </header>
           )}
-          <div className="ow-slack-sheet-body">
+          <div className={compact && chrome?.bodyClassName ? "ow-slack-compact-body " + chrome.bodyClassName : "ow-slack-sheet-body"}>
+            {compact && sidebar}
             {children}
             {aside}
           </div>

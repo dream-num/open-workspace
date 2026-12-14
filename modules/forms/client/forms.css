@@ -1616,9 +1616,15 @@
   }
 
   .fm-ai-bar {
+    flex-wrap: wrap;
+    justify-content: flex-end;
     max-width: 100%;
     min-width: 0;
     width: 100%;
+  }
+
+  .fm-ai-bar input {
+    flex-basis: 200px;
   }
 
   .fm-topbar-row {

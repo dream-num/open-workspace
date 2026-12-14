@@ -377,6 +377,8 @@ test("a person receives private agent messages and continues the same Chat conve
       .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
 
     await page.goto("/#/drive");
+    // Chat's bell stays visible until Drive is ready. Its popover closes when Chat unmounts.
+    await expect(page.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible();
     await script([{ text: "The intake review is ready." }]);
     await api("copilot.agent.wake", { task: "Review the intake plan and tell me when you finish." });
     await page.getByRole("button", { name: /^Notifications/ }).click();

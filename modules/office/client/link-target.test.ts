@@ -5,6 +5,7 @@ import {
   findHeadingOffset,
   normalizeOfficeLinkHash,
   parseSheetRangeTarget,
+  readCommentId,
   readCommentTarget,
   readOfficeLinkTarget,
   watchOfficeLinkTarget,
@@ -17,6 +18,14 @@ test("a comment link preserves opaque subunit and thread IDs without introducing
   assert.equal(readOfficeLinkTarget(`#/file/deck?${query}`, "deck"), undefined);
   for (const invalid of ["range=A1", "commentThread=t", "subUnit=s&commentThread=", query + "&subUnit=s", query + "&commentThread=t"]) {
     assert.equal(readCommentTarget(new URLSearchParams(invalid)), undefined);
+  }
+});
+
+test("notification targets name one comment and cannot override a copied thread link", () => {
+  assert.equal(readCommentId(new URLSearchParams("commentId=a%26b%2Fc")), "a&b/c");
+  for (const query of ["commentId=", "commentId=a&commentId=b", "commentId=a&subUnit=s&commentThread=t"]) {
+    assert.equal(readCommentId(new URLSearchParams(query)), undefined);
+    assert.equal(readCommentTarget(new URLSearchParams(query)), undefined);
   }
 });
 

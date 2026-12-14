@@ -345,17 +345,44 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
   await pastTheDelay(adaPage);
   expect(await told(gracePage)).toEqual([]);
 
-  // In a reply, with Tab.
+  // A quick confirmation after changing the search must not pick the previous person or submit the reply.
   await openComments(adaPage);
   await reply(card(adaPage, "Check with soon"), "Check with soon");
-  await adaPage.keyboard.type("@gra");
-  await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
+  await adaPage.keyboard.type("@ada");
+  await expect(person(adaPage, /Ada Lovelace/)).toBeVisible();
+  const pending = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const search = api("capabilities/organization.people.search");
+  await adaPage.route(search, async route => {
+    if (route.request().postDataJSON()?.query === "gra") {
+      pending.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  try {
+    for (const key of "ada") await adaPage.keyboard.press("Backspace");
+    await adaPage.keyboard.type("gra");
+    await pending.promise;
+    await adaPage.keyboard.press("Enter");
+    await expect(person(adaPage, /Ada Lovelace/)).toHaveCount(0);
+    await expect(panel(adaPage)).toBeVisible();
+    release.resolve();
+    await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
+  } finally {
+    release.resolve();
+    await adaPage.unroute(search);
+  }
   await adaPage.keyboard.press("Tab");
   await expect(panel(adaPage)).toHaveCount(0);
   await adaPage.keyboard.type("please");
   await card(adaPage, "Check with soon").getByRole("button", { name: "Reply", exact: true }).last().click();
   await expect.poll(() => kept(adaPage, book.id), { timeout: 20_000 }).toEqual([[{ text: "Check with soon", mentions: [] }, { text: "@Grace Hopper please", mentions: [grace] }]]);
   await expect.poll(() => told(gracePage), { timeout: 40_000 }).toEqual(["Ada Lovelace mentioned you in a comment"]);
+
+  await gracePage.bringToFront();
+  await gracePage.getByRole("button", { name: /^Notifications: [1-9]/ }).click();
+  await gracePage.getByRole("list", { name: "Notifications" }).getByText("Ada Lovelace mentioned you in a comment").click();
+  await expect(gracePage.locator('[data-u-comp="sidebar"] [data-comment-active="true"]')).toContainText("please", { timeout: 20_000 });
 });
 
 test("an edited comment tells only whom it newly names; the SDK's own Reply button mentions the comment's author", async () => {

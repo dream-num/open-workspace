@@ -1,3 +1,4 @@
+import { isOfficeMentionId } from "@open-workspace/core/office-mention";
 import type { ResourceLinkDeclaration, ResourceLinkTarget } from "@open-workspace/core/resource-links";
 
 /*
@@ -48,6 +49,12 @@ export function watchOfficeLinkRoutes(
 
 export type OfficeLinkTarget = Pick<ResourceLinkTarget, "range" | "slide" | "heading">;
 
+/** Notification links identify the exact comment, which may be a reply on any page. */
+export function readCommentId(query: URLSearchParams) {
+  const ids = query.getAll("commentId");
+  if (ids.length === 1 && isOfficeMentionId(ids[0]) && !query.has("subUnit") && !query.has("commentThread")) return ids[0];
+}
+
 export function commentLinkQuery(subUnitId: string, threadId: string): string {
   return new URLSearchParams({ subUnit: subUnitId, commentThread: threadId }).toString();
 }
@@ -56,7 +63,7 @@ export function commentLinkQuery(subUnitId: string, threadId: string): string {
 export function readCommentTarget(query: URLSearchParams) {
   const subUnits = query.getAll("subUnit");
   const threads = query.getAll("commentThread");
-  if (subUnits.length !== 1 || threads.length !== 1) return;
+  if (query.has("commentId") || subUnits.length !== 1 || threads.length !== 1) return;
   const [subUnitId] = subUnits, [threadId] = threads;
   if (!subUnitId || !threadId || subUnitId.length > 256 || threadId.length > 256) return;
   return { subUnitId, threadId };

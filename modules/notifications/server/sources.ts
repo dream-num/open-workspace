@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import type { NotificationRequest } from "@open-workspace/core/notification";
-import { mentionKeyKind } from "@open-workspace/core/office-mention";
+import { isOfficeMentionId, mentionKeyKind, officeMentionAnchorOf } from "@open-workspace/core/office-mention";
 import type { MentionHolds, MentionToHold } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
 
@@ -41,7 +41,14 @@ export const appOf = (module: string) => APPS[module] ?? module;
 const placeKey = (type: string, id: string, anchor?: { kind: string; id: string }) => `place:${type}:${id}${anchor ? `:${mentionKeyKind(anchor.kind)}:${anchor.id}` : ""}`;
 /** Where a resource opens in the page, for the types whose address is known; else its app. */
 function linkOf(module: string, resource: { type: string; id: string }, anchor?: { kind: string; id: string }): string {
-  if (resource.type === "drive.file") return `/d/${encodeURIComponent(resource.id)}`;
+  if (resource.type === "drive.file") {
+    const file = encodeURIComponent(resource.id);
+    const at = module === "office" && officeMentionAnchorOf(anchor);
+    if (at && at.place === "comment" && at.unit === resource.id && isOfficeMentionId(at.mentionId)) {
+      return `/#/file/${file}?${new URLSearchParams({ commentId: at.mentionId })}`;
+    }
+    return `/d/${file}`;
+  }
   if (resource.type === "chat.conversation") return `/#/chat/c/${encodeURIComponent(resource.id)}${anchor?.kind === "message" ? `/m/${encodeURIComponent(anchor.id)}` : ""}`;
   return `/#/${appOf(module)}`;
 }

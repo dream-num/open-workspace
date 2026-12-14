@@ -27,7 +27,7 @@ import {
 import { documentRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate, type Locale } from "@open-workspace/client-core/i18n";
-import { readCommentTarget } from "./link-target";
+import { readCommentId, readCommentTarget } from "./link-target";
 import type { EditorSession } from "./session";
 
 const COMMENT_RESOURCES: Record<string, string> = {
@@ -821,7 +821,8 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     const nativeRevParam = search.get("nativeRevision") ?? undefined;
 
     const comment = readCommentTarget(search);
-    if (!comment && (!id || !revision) && !rawQuote) return;
+    const commentId = readCommentId(search);
+    if (!comment && !commentId && (!id || !revision) && !rawQuote) return;
 
     const urlQuote = normalizeAnchorQuote(
       rawQuote ? { exact: rawQuote, ...(prefix ? { prefix } : {}), ...(suffix ? { suffix } : {}) } : undefined,
@@ -836,8 +837,10 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
       return;
     }
 
-    if (comment) {
-      const opened = await openCommentTarget(session, kind, file, comment.subUnitId, comment.threadId, undefined, controller.signal);
+    if (comment || commentId) {
+      const target = comment ?? await session.commands.threadOfComment?.(file, commentId!, controller.signal).catch(() => undefined);
+      if (!isAlive(request)) return;
+      const opened = target && await openCommentTarget(session, kind, file, target.subUnitId, target.threadId, undefined, controller.signal);
       if (isAlive(request) && !opened) {
         status = renderStatusBanner(container, locale, { status: "unavailable", reason: "not_found" });
       }

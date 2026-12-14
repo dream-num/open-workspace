@@ -21,7 +21,7 @@ import { createRenderer, loadRenderer } from "./render.ts";
 import type { NotificationsRepository } from "./repository.ts";
 import { createNotifications } from "./service.ts";
 import { notificationSettings } from "./settings.ts";
-import { handleEvent, listenedTypes } from "./sources.ts";
+import { handleEvent, listenedTypes, requestOf } from "./sources.ts";
 
 /*
  * A mention held before its person is told (MN1, decision 0094, points 2 and 3), on the stores in memory with a clock
@@ -51,6 +51,14 @@ const removal = (user: string, comment = "c1") => envelope("exchange", "exchange
 /** Chat asks for a mention's own alert apart from the message, which it delivered at once. */
 const chatAlert = (user: string, message = "m1", more: Partial<EventEnvelope> = {}) =>
   envelope("chat", "chat.alert.requested", { conversation: "room", thread: null, message, person: user }, { subject: "room", ...more });
+test("only a comment anchor in the same Office file links to its comment", () => {
+  const link = (comment: string, module = "office") => requestOf(mention("bob", { module, comment }))?.link;
+  assert.equal(link("f1/a%26b%2Fc"), "/#/file/f1?commentId=a%26b%2Fc");
+  assert.equal(link("f2/c1"), "/d/f1");
+  assert.equal(link("f1/%zz"), "/d/f1");
+  assert.equal(link("f1/c1", "exchange"), "/d/f1");
+});
+
 /** Chat's mention event of the same message, which the request that sent it publishes beside the alert. */
 const chatMention = (user: string, message = "m1", more: Partial<EventEnvelope> = {}) => envelope("chat", "chat.mention.created", {
   mention: { kind: "person", id: user, resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: message } }, author: { id: "ada", kind: "person" }, readable: true,

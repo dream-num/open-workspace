@@ -143,7 +143,7 @@ test(database + ": a person mentioned in a sent comment is told once after the d
     ["bob", { kind: "comment", id: `${doc.id}/${root.replies[0].replyId}` }, "ada"], ["carol", { kind: "comment", id: `${doc.id}/${root.replies[0].replyId}` }, "ada"],
   ]);
   const [first] = await until(() => told(bob), (found) => found.length === 1);
-  assert.deepEqual([first.title, first.app, first.link], ["ada mentioned you in a comment", "office", `/d/${doc.id}`]);
+  assert.deepEqual([first.title, first.app, first.link], ["ada mentioned you in a comment", "office", `/#/file/${doc.id}?commentId=${root.replies[0].replyId}`]);
 
   // Bob, who may only comment, answers and names Dan; an edit of Ada's comment keeps Bob in it.
   await comment(doc.id, "reply", { threadId: root.threadId, content: content(picked("dan"), " knows") }, bob);

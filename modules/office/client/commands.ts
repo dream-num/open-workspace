@@ -16,6 +16,22 @@ export function commandBridge(univer: Univer): CommandBridge {
   return {
     has: (id) => service.hasCommand(id),
     execute: (id, params) => service.executeCommand(id, params),
+    async threadOfComment(unitId, commentId, signal) {
+      const { ThreadCommentModel } = await import("@univerjs/thread-comment");
+      if (signal.aborted) return;
+      const model = injector.get(ThreadCommentModel);
+      const thread = model.getUnit(unitId).find(({ root, children }) => root.id === commentId || children.some(reply => reply.id === commentId));
+      if (thread) return { subUnitId: thread.subUnitId, threadId: thread.threadId };
+      // On cold opens, check only the updated subunit as each thread arrives.
+      return firstValueFrom(model.commentUpdate$.pipe(
+        filter(update => update.unitId === unitId),
+        map(({ subUnitId }) => {
+          const comment = model.getComment(unitId, subUnitId, commentId);
+          return comment && { subUnitId, threadId: comment.threadId };
+        }),
+        filter(Boolean), takeUntil(merge(fromEvent(signal, "abort"), timer(8_000))),
+      ), { defaultValue: undefined });
+    },
     async openComment(kind, unitId, subUnitId, threadId, locate, signal) {
       const command = commentPanels[kind];
       if (!command || signal?.aborted) return false;

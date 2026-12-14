@@ -211,6 +211,12 @@ export interface AppManifest {
   prepareChatDraft?(input: { workspace: string; user: string; conversation: string; thread?: string; text: string; revision: string }): Promise<string | undefined>;
   /** Draws a supplied agent identity with the workspace's avatar engine. */
   AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState; still?: boolean }>;
+  /** The identity editor owns presentation only. Each host authorizes and saves its own changes. */
+  AgentIdentityFields?: ComponentType<{
+    seed: string; label: string; name: string; face: AgentFace; first: AgentFace;
+    disabled?: boolean; still?: boolean; thinking?: boolean; children?: ReactNode;
+    onName(name: string): void; onFace(face: AgentFace): void;
+  }>;
   /** An entry the app offers on the company home to the current member. */
   companyHome?: ComponentType;
   /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */

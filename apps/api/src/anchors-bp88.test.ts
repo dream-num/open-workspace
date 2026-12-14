@@ -299,7 +299,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     assert.deepEqual(await ok<KnowledgePassage>("knowledge.passage.get", { id: bobEventHit.id }, bob), bobEventHit);
 
-    // MCP check for calendarEvent
+    // Bob’s person filter reads live occurrences. The unfiltered MCP query needs the indexed series.
+    const [seriesHit] = await indexed("Zephyr Quarterly", { module: "calendar" }, ada);
+    assert.equal(seriesHit.resource.id, series.id);
     const calMcp = await api.mcp("tools/call", {
       name: "knowledge_search",
       arguments: { query: "Zephyr Quarterly", module: "calendar", ranking: "keyword" },

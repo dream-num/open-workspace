@@ -33,6 +33,7 @@ import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@o
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { DECISION_RIGHTS_REPOSITORY } from "@open-workspace/authorization-server/decision-rights-repository";
+import { GOAL_INITIATION_POLICY_REPOSITORY } from "@open-workspace/authorization-server/goal-policy-repository";
 import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repository";
 import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repository";
 import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/evidence-repository";
@@ -41,6 +42,7 @@ import { DECISION_BRIEFS_REPOSITORY } from "@open-workspace/decisions-server/bri
 import { DECISIONS_GOVERNANCE_REPOSITORY } from "@open-workspace/decisions-server/governance-repository";
 import { DECISION_TIME_REPOSITORY } from "@open-workspace/decisions-server/time-service";
 import { DECISIONS_POLICIES_REPOSITORY } from "@open-workspace/decisions-server/policy-repository";
+import { DECISION_GOALS_REPOSITORY } from "@open-workspace/decisions-server/goal-repository";
 import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
 import { createFeatureSuitesService, FEATURE_SUITES, FEATURE_SUITES_REPOSITORY } from "@open-workspace/server-core/feature-suites";
 import { PRODUCT_FEEDBACK_REPOSITORY } from "@open-workspace/server-core/product-feedback";
@@ -616,6 +618,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISIONS_GOVERNANCE_REPOSITORY, database.decisionsGovernance)
     .bind(DECISION_TIME_REPOSITORY, database.decisionTime)
     .bind(DECISIONS_POLICIES_REPOSITORY, database.decisionsPolicies)
+    .bind(DECISION_GOALS_REPOSITORY, database.decisionGoals)
     .bind(EVIDENCE_EXTRACTION_REPOSITORY, database.evidenceExtraction)
     .bind(FEATURE_SUITES_REPOSITORY, database.featureSuites)
     .bind(FEATURE_SUITES, featureSuites)
@@ -633,6 +636,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(DECISION_RIGHTS_REPOSITORY, database.decisionRights)
+    .bind(GOAL_INITIATION_POLICY_REPOSITORY, database.goalInitiationPolicy)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(SETUP_REPOSITORY, database.setup)
     .bind(SETUP_PROBES, setupProbes())

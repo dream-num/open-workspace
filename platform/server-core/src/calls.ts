@@ -210,6 +210,14 @@ export interface MeetAttendeeSync {
   applySchedule?(context: ExecutionContext, meeting: string, schedule: LinkedMeetingSchedule): Promise<void>;
   syncFromEvent(context: ExecutionContext, input: { meeting: string; enabled: boolean; update?: string }): Promise<{ allowed: true; agentName?: string } | { allowed: false; reason: string }>;
   meetingAllowance(workspace: string, meeting: string): Promise<{ allowed: boolean; reason?: string }>;
+  /** Checks the dual gate (admin attending feature enabled + AI model configured + active personal agent) for reminders and incoming-call ringing (ADR 0117). */
+  attendingAvailability?(context: ExecutionContext, meeting?: string): Promise<{
+    available: boolean;
+    adminEnabled: boolean;
+    modelConfigured: boolean;
+    agentName?: string;
+    reason?: string;
+  }>;
 }
 
 export const MEET_ATTENDEE_SYNC = token<MeetAttendeeSync>("meet.attendee-sync", "syncs Calendar 'Send my agent' RSVPs with a linked Meet meeting", "on-use");

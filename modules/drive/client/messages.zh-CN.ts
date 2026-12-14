@@ -516,6 +516,7 @@ export default {
   "drive.approvals.requestedBy": "发起人：{who}",
   "drive.approvals.decidedBy": "审批人：{who}",
   "drive.approvals.versionHistory": "版本历史",
+  "drive.approvals.viewVersion": "查看此版",
   "drive.teamDrives.governance.title": "组织治理与审批规则",
   "drive.teamDrives.governance.ownerDepartment": "归属部门",
   "drive.teamDrives.governance.ownerDeptNone": "无（全组织共享）",

@@ -248,3 +248,8 @@ export { Heart } from "./Heart";
 export { Flag } from "./Flag";
 export { Pin } from "./Pin";
 export { PinOff } from "./PinOff";
+export { Target } from "./Target";
+export { FactCheck } from "./FactCheck";
+export { Share2 } from "./Share2";
+export { Radar } from "./Radar";
+export { SupportAgent } from "./SupportAgent";

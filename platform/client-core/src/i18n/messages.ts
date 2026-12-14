@@ -1469,4 +1469,11 @@ export default {
   "workspace.interface.createSlide": "Presentation",
   "workspace.interface.createForm": "Form",
   "workspace.interface.createFiles": "Browse Drive",
+  "workspace.decisionGoal.switchLabel": "Active Decision Goal",
+  "workspace.decisionGoal.activeHeading": "Active Decision Goals",
+  "workspace.decisionGoal.openDashboard": "Open goal dashboard",
+  "workspace.decisionGoal.role.owner": "Owner",
+  "workspace.decisionGoal.role.decider": "Decider",
+  "workspace.decisionGoal.role.contributor": "Contributor",
+  "workspace.decisionGoal.role.observer": "Observer",
 } satisfies Record<string, string>;

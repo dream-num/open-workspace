@@ -106,8 +106,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
     "office_review_get", "office_review_update", "office_minutes_create",
-    // Default branded documents and organization template gallery (BP30).
+    // Default branded documents and organization template gallery (BP30) + ADR 0117 read-only historical version snapshot viewer.
     "office_branding_defaults_get", "office_template_org_list", "office_template_org_use",
+    "office_version_current", "office_version_snapshot",
     // Organization interface pack and personal appearance preferences (U8).
     "admin_appearance_get", "admin_appearance_update",
     "admin_brand_color_check", "admin_brand_get",
@@ -283,8 +284,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
     // The agent that hosts a meeting (MA1) and floor coordination across several agents (AX5): appointed, read, changed, held, resumed, stopped and granted the floor by programs as by the page.
     "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop", "meet_agent_floor",
-    // Attending agent planning and strictly private post-meeting notes (MA10).
-    "meet_attendee_agent_set", "meet_attendee_notes_get", "meet_attendee_notes_list",
+    // Attending agent planning, strictly private post-meeting notes (MA10), and dual-gated reminder/ringer availability (ADR 0117).
+    "meet_attendee_agent_availability", "meet_attendee_agent_set", "meet_attendee_notes_get", "meet_attendee_notes_list", "meet_call_answer_agent",
     // Presenting a workspace file in a call (MA4): start, stop, view and get over HTTP, MCP, CLI and flows.
     "meet_present_start", "meet_present_stop", "meet_present_view", "meet_present_get",
     // Live caption translation preferences per listener (MA11); translated captions and spoken interpretation require configured models.
@@ -392,6 +393,16 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "decisions_review_complete", "decisions_review_get", "decisions_review_list", "decisions_review_schedule", "decisions_review_triggerDue",
     // BP83-Lite: Lightweight decision time controls (deadline, option closing, validity windows, supersession, task links; decisions.core).
     "decisions_time_checkDue", "decisions_time_get", "decisions_time_linkTask", "decisions_time_set",
+    // ADR 0117: Decision Goals, Shared Decision Identity, Asynchronous Advisor, Post-Decision Watches, and Flexible Goal Reports.
+    "authorization_goal_policy_get", "authorization_goal_policy_set",
+    "decisions_identity_me",
+    "decisions_goal_create", "decisions_goal_get", "decisions_goal_list", "decisions_goal_update",
+    "decisions_goal_participants_set", "decisions_goal_share_list", "decisions_goal_share_grant", "decisions_goal_share_revoke",
+    "decisions_goal_bind", "decisions_goal_unbind", "decisions_goal_approval_start",
+    "decisions_goal_archive", "decisions_goal_reopen",
+    "decisions_goal_advisor_run", "decisions_goal_advisor_list", "decisions_goal_advisor_update",
+    "decisions_goal_watch_create", "decisions_goal_watch_list", "decisions_goal_watch_evaluate", "decisions_goal_watch_dismiss",
+    "decisions_goal_report_generate", "decisions_goal_report_list", "decisions_goal_report_resource",
     // BP84-Lite: decisions_policy_* (`policies`, default OFF under BP93) is omitted until enabled.
     // BP92: decisions_extraction_inbox (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     // Outside subscriptions are the host's, as tasks are (X1).

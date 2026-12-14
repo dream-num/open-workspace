@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { FileApprovalStatus, FileApprovalView } from "@open-workspace/core/drive-approvals";
+import type { FileApprovalStatus, FileApprovalView, FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
 import { token } from "./module.ts";
 
 /*
@@ -30,6 +30,8 @@ export interface DriveApprovalsPort {
   ): Promise<FileApprovalView>;
   /** Cancels a pending file approval request on behalf of the requester or file manager. */
   cancel(context: ExecutionContext, id: string, reason?: string): Promise<FileApprovalView>;
+  /** Lists a file's version history and approval stamps visible to the caller (ADR 0117). */
+  versions?(context: ExecutionContext, fileId: string): Promise<FileVersionsAndApprovals>;
   /** Registers a resolver for `role` approver targets (used by Wave 2 organization roles, BP57B). */
   registerRoleResolver(resolver: ApprovalRoleResolver): void;
 }

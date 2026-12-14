@@ -99,6 +99,7 @@ export interface DecisionsServiceOptions {
   authorization?: Authorization;
   notifications?: Notifications;
   memberships?: Memberships;
+  isManagerVisibilityEnabled?: (workspace: string) => Promise<boolean>;
   decisionRights?: () => DecisionRightsPort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
   isOn?: (workspace: string) => Promise<boolean>;
@@ -449,6 +450,69 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   const now = options.now ?? Date.now;
   const providers = new Map<DecisionSourceKind, DecisionSourceProvider>();
 
+  async function reportingSubtreeIdsOf(context: ExecutionContext): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (!options.memberships || context.actor.kind === "system" || context.role === "guest" || context.actor.kind === "service") {
+      return out;
+    }
+    if (options.isManagerVisibilityEnabled) {
+      const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => true);
+      if (!enabled) return out;
+    }
+    if (options.memberships.memberProfiles) {
+      const profiles = await options.memberships.memberProfiles(context.workspace).catch(() => undefined);
+      if (profiles) {
+        const children = new Map<string, string[]>();
+        for (const p of profiles.values()) {
+          const mgr = p.managerId?.trim();
+          if (!mgr || mgr === p.userId) continue;
+          const list = children.get(mgr) ?? [];
+          list.push(p.userId);
+          children.set(mgr, list);
+        }
+        const queue = [...(children.get(context.actor.id) ?? [])];
+        const visited = new Set<string>([context.actor.id]);
+        while (queue.length > 0) {
+          const uid = queue.shift()!;
+          if (visited.has(uid)) continue;
+          visited.add(uid);
+          out.add(uid);
+          for (const child of children.get(uid) ?? []) {
+            if (!visited.has(child)) queue.push(child);
+          }
+        }
+        return out;
+      }
+    }
+    return out;
+  }
+
+  async function isOrgManagerOfOwner(context: ExecutionContext, ownerId: string): Promise<boolean> {
+    if (!options.memberships || !ownerId || ownerId === context.actor.id) return false;
+    if (context.actor.kind === "system" || context.role === "guest" || context.actor.kind === "service") return false;
+    if (options.isManagerVisibilityEnabled) {
+      const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => true);
+      if (!enabled) return false;
+    }
+    if (options.memberships.memberProfiles) {
+      const subtree = await reportingSubtreeIdsOf(context);
+      return subtree.has(ownerId);
+    }
+    if (options.memberships.managerOf) {
+      let current: string | undefined = ownerId;
+      const seen = new Set<string>([ownerId]);
+      for (let depth = 0; depth < 12 && current; depth++) {
+        const mgr: string | undefined = await options.memberships.managerOf(context.workspace, current).catch(() => undefined);
+        if (!mgr) return false;
+        if (mgr === context.actor.id) return true;
+        if (seen.has(mgr)) return false;
+        seen.add(mgr);
+        current = mgr;
+      }
+    }
+    return false;
+  }
+
   // Register boundary-aware resolvers in the single authorization service for both decisions and proposals.
   authorization?.register({
     type: DECISION_RESOURCE,
@@ -467,7 +531,16 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         }
         const rightsRole = await resolveRightsRole(context, d);
         if (!canReadDecision(context, d) && !rightsRole) {
-          placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, hidden: true } });
+          if (await isOrgManagerOfOwner(context, d.ownerId)) {
+            placements.set(id, {
+              owner: d.ownerId,
+              parents: [],
+              boundary: { id, role: "viewer", actions: { read: true, comment: false, edit: false } },
+            });
+            continue;
+          }
+          // Leave unhidden without boundary role so explicit unified authorization grants (e.g. group/department goal shares) apply cleanly.
+          placements.set(id, { owner: d.ownerId, parents: [] });
           continue;
         }
         if (canManageGovernance(context, d) || rightsRole === "decider") {
@@ -1064,11 +1137,24 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
   async function requireReadableDecision(context: ExecutionContext, decisionId: string): Promise<StoredDecision> {
     const stored = await repository.getDecision(context.workspace, decisionId);
-    if (!stored || (!canReadDecision(context, stored) && (await resolveRightsRole(context, stored)) === null)) {
+    if (!stored) {
       throw new WorkspaceError("not_found", "Decision not found.");
     }
     if (authorization && context.actor.kind !== "system") {
-      await authorization.check(context, { workspace: context.workspace, type: DECISION_RESOURCE, id: stored.id }, "read");
+      try {
+        await authorization.check(context, { workspace: context.workspace, type: DECISION_RESOURCE, id: stored.id }, "read");
+        return stored;
+      } catch (err) {
+        if (err instanceof WorkspaceError && err.code === "forbidden") throw err;
+        throw new WorkspaceError("not_found", "Decision not found.");
+      }
+    }
+    if (
+      !canReadDecision(context, stored)
+      && (await resolveRightsRole(context, stored)) === null
+      && !(await isOrgManagerOfOwner(context, stored.ownerId))
+    ) {
+      throw new WorkspaceError("not_found", "Decision not found.");
     }
     return stored;
   }
@@ -1379,6 +1465,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
     }
     const lookup = options.decisionRights?.()?.forListing?.(context);
+    const [sharedDecisionIds, teamReportIds] = await Promise.all([
+      authorization && context.actor.kind !== "system"
+        ? authorization.sharedWith(context, DECISION_RESOURCE).then((ids) => new Set(ids)).catch(() => new Set<string>())
+        : Promise.resolve(new Set<string>()),
+      reportingSubtreeIdsOf(context),
+    ]);
     const projects = new Map<string | null, DecisionProjectCounts>();
     let nextCursor: string | undefined;
     for (let rounds = 0; ; rounds++) {
@@ -1404,7 +1496,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           }
           return cachedRole;
         };
-        if (!canReadDecision(context, d) && (await checkRightsRole()) === null) continue;
+        if (
+          !canReadDecision(context, d)
+          && !teamReportIds.has(d.ownerId)
+          && !sharedDecisionIds.has(d.id)
+          && (await checkRightsRole()) === null
+        ) continue;
         if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
         if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
         let waitingForCaller = false;
@@ -3379,9 +3476,6 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     canReadDecisionAsync: async (context: ExecutionContext, d: StoredDecision) => {
       if (d.workspaceId !== context.workspace) return false;
       if (context.actor.kind === "system") return true;
-      if (!canReadDecision(context, d) && (await resolveRightsRole(context, d)) === null) {
-        return false;
-      }
       if (authorization) {
         try {
           await authorization.check(
@@ -3389,9 +3483,17 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
             { workspace: context.workspace, type: DECISION_RESOURCE, id: d.id },
             "read",
           );
+          return true;
         } catch {
           return false;
         }
+      }
+      if (
+        !canReadDecision(context, d)
+        && (await resolveRightsRole(context, d)) === null
+        && !(await isOrgManagerOfOwner(context, d.ownerId))
+      ) {
+        return false;
       }
       return true;
     },

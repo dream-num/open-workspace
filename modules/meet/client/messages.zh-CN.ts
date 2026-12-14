@@ -868,4 +868,11 @@ export default {
   "meet.float.presenting": "{name} 正在演示",
   "meet.float.unsupported": "画中画仅适用于电脑上的 Chrome。",
   "meet.float.refused": "画中画未能自动打开。请从“更多选项”中打开。",
+  "meet.decision.markMoment": "标记关键时刻",
+  "meet.decision.momentSaved": "已记录关键时刻",
+  "meet.decision.momentPlaceholder": "记录关键条件或决策要点…",
+  "meet.decision.saveMoment": "保存",
+  "meet.decision.meetingFallback": "会议",
+  "meet.ring.sendAgent": "让 {agent} 代我参会",
+  "meet.ring.inCallAgentHint": "您当前正在另一个通话中，让 {agent} 代参不会打断当前会议。",
 } satisfies Record<string, string>;

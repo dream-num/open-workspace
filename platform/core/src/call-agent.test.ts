@@ -160,8 +160,8 @@ test("every capability and event is named by the rules, its schemas compile, and
   assert.ok(ajv.validate(say.input, { call: "c", text: "It is 12 percent.", sources: [{ workspace: "acme", type: "drive.file", id: "plan" }], audience: "r7" }));
   assert.deepEqual(Object.values(callAgentCapabilities).map((definition) => definition.id).sort(), [
     "meet.agent.appoint", "meet.agent.ask", "meet.agent.floor", "meet.agent.get", "meet.agent.hold", "meet.agent.resume", "meet.agent.say", "meet.agent.stop", "meet.agent.update",
-    "meet.attendee.agent.set", "meet.attendee.notes.get", "meet.attendee.notes.list",
-    "meet.captions.list", "meet.captions.set", "meet.listening.set", "meet.openquestion.add", "meet.sources.list",
+    "meet.attendee.agent.availability", "meet.attendee.agent.set", "meet.attendee.notes.get", "meet.attendee.notes.list",
+    "meet.call.answer.agent", "meet.captions.list", "meet.captions.set", "meet.listening.set", "meet.openquestion.add", "meet.sources.list",
   ]);
   assert.ok(ajv.validate(appoint.input, { call: "c", role: "attending", update: "Design review is ready." }), "attending agents may join alongside the host with a prepared update");
   assert.ok(ajv.validate(callAgentCapabilities.attendeeSet.input, { meeting: "m", enabled: true, update: "Shipping Friday." }));

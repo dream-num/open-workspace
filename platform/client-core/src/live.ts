@@ -1,21 +1,21 @@
 import { useEffect, useRef } from "react";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { session, sessionEnded, sessionScope, useSession } from "./account";
-import type { LiveChannel } from "./live/channel";
+import { session, sessionEnded, sessionScope, useSession } from "./account.ts";
+import type { LiveChannel } from "./live/channel.ts";
 
 /*
  * The live channel for apps (K2): `useLiveEvents` in a component, or `liveChannel()` outside one. The connection
  * itself (live/channel.ts) loads with the first listener, and only where a workspace server is there.
  */
 
-export type { LiveChannel, LiveOptions } from "./live/channel";
+export type { LiveChannel, LiveOptions } from "./live/channel.ts";
 
 let shared: { scope: string | undefined; channel: Promise<LiveChannel> } | undefined;
 
 function channelFor(scope: string | undefined, workspace: string | undefined) {
   if (shared && shared.scope === scope) return shared.channel;
   const previous = shared?.channel;
-  const channel: Promise<LiveChannel> = import("./live/channel").then(({ connectLive }) => {
+  const channel: Promise<LiveChannel> = import("./live/channel.ts").then(({ connectLive }) => {
     const refresh = async () => {
       const who = await sessionEnded();
       if (!who) return false;

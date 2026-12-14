@@ -3,6 +3,7 @@ import { useFeatureSuite } from "@open-workspace/client-core/account";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { registerDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
+import { registerEditorGoalSlot, type EditorGoalSlotProps } from "@open-workspace/client-core/decision-identity";
 import {
   registerDecisionStanceRenderer,
   type DecisionStanceProposalTarget,
@@ -17,6 +18,19 @@ registerMessages("decisions", {
 });
 
 const LazyDecisionStanceBar = lazy(() => import("./DecisionStanceBar"));
+const LazyEditorGoalBar = lazy(() => import("./EditorGoalBar"));
+
+function LazyEditorGoalSlotRenderer(props: EditorGoalSlotProps) {
+  const coreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore);
+  if (!coreEnabled) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyEditorGoalBar {...props} />
+    </Suspense>
+  );
+}
+
+registerEditorGoalSlot(LazyEditorGoalSlotRenderer);
 
 function LazyDecisionStanceSlotRenderer({ target }: { target: DecisionStanceProposalTarget }) {
   const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);

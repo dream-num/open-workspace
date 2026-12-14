@@ -22,6 +22,12 @@ type Delivery = Saved & { recurrenceId: string; start: string };
 export function eventReminders(deps: {
   repository: CalendarRepository; tasks: Tasks; events: Events; notifications: Notifications; time: ITimeService;
   access: CalendarAccess; resolve?: LocalizationResolver; enabled(workspace: string): Promise<boolean>;
+  attendingAvailability?: (context: ExecutionContext, meeting?: string) => Promise<{
+    available: boolean;
+    adminEnabled: boolean;
+    modelConfigured: boolean;
+    agentName?: string;
+  }>;
 }) {
   const { repository, tasks, events, notifications, time, access } = deps;
   const available = async (workspace: string) => await notifications.available?.(workspace) ?? true;
@@ -118,6 +124,23 @@ export function eventReminders(deps: {
       const at = epochMilliseconds(input.start);
       const row = occurrences(record, zone, at, instant(at + 1), 1000).find(o => o.recurrenceId === input.recurrenceId && o.start === input.start);
       if (!row || !eligible(row) || now() < at - pref.minutes * 60_000 || now() > at + (pref.minutes ? 0 : 60_000)) return;
+      // Evaluate the strict dual gate (admin enabled + AI model configured) outside the Calendar DB transaction (ADR 0117).
+      const linkedMeeting = record.attachments.find((item) => item.type === "meet.meeting");
+      const recipientContext: ExecutionContext = {
+        ...context,
+        actor: { kind: "person", id: pref.person, name: pref.person },
+        channel: "automation",
+      };
+      const existingResponse = (record.responses ?? []).find(
+        (entry) => entry.person === pref.person && (entry.recurrenceId ?? "") === (row.recurrenceId ?? ""),
+      )?.response;
+      const canOfferAgentAttend =
+        Boolean(deps.attendingAvailability)
+        && existingResponse !== "agent"
+        && (Boolean(linkedMeeting) || record.attendees.length > 0);
+      const agentCheck = canOfferAgentAttend
+        ? await deps.attendingAvailability!(recipientContext, linkedMeeting?.id).catch(() => undefined)
+        : undefined;
       const commit = repository.deliverAtomically ?? repository.atomically;
       await commit(async store => {
         const fresh = await store.event(context.workspace, record.id, "update");
@@ -126,11 +149,33 @@ export function eventReminders(deps: {
         const allowed = access.authorization?.withTransactionReads ? await access.authorization.withTransactionReads(recheck) : await recheck();
         if (!allowed?.(row)) return;
         const date = time.toLocal(row.start, zone).slice(0, 10);
+        const sendAgentActions = agentCheck?.available && agentCheck.agentName
+          ? [{
+              id: "send-agent",
+              label: `Send ${agentCheck.agentName} to attend`,
+              capability: "calendar.event.respond",
+              input: {
+                event: record.id,
+                ...(row.recurrenceId ? { recurrenceId: row.recurrenceId } : {}),
+                response: "agent",
+              },
+              fingerprint: `calendar-reminder-agent:${record.id}:${row.recurrenceId}:${pref.person}`,
+              primary: true,
+              style: "tonal" as const,
+            }]
+          : undefined;
         await notifications.notify(context, { recipients: [pref.person], includeActor: true, app: "calendar", category: "reminder",
           key: JSON.stringify(["calendar.reminder", record.id, pref.person, row.recurrenceId, row.start]),
           title: { id: "calendar.reminder.title", params: { title: record.title, named: record.title ? "yes" : "no" } },
           body: { id: "calendar.reminder.when", params: { start: { instant: row.start, style: row.time.kind === "allDay" ? "date" : "dateTime", timeZone: zone }, allDay: row.time.kind === "allDay" ? "yes" : "no" } },
           link: "/#/calendar/day/" + date, resource: { type: "calendar.event", id: record.id },
+          ...(sendAgentActions ? {
+            attention: {
+              kind: "calendar.reminder",
+              actions: sendAgentActions,
+              requiresDetailReview: false,
+            },
+          } : {}),
         });
       });
     },

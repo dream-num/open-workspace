@@ -737,7 +737,23 @@ export const calendar: ServerModule = {
     notifications?.catalog("calendar", invitationTexts);
     const localization = services.find(LOCALIZATION);
     const tasks = services.find(TASKS);
-    const reminders = notifications && tasks && eventReminders({ repository, access, events: services.get(EVENTS), tasks, time, notifications, resolve: localization?.resolve, enabled: workspace => context.isOn(workspace, { fresh: true }) });
+    const reminders = notifications && tasks && eventReminders({
+      repository,
+      access,
+      events: services.get(EVENTS),
+      tasks,
+      time,
+      notifications,
+      resolve: localization?.resolve,
+      enabled: workspace => context.isOn(workspace, { fresh: true }),
+      attendingAvailability: async (ctx, meetingId) => {
+        const sync = services.find(MEET_ATTENDEE_SYNC);
+        if (!sync?.attendingAvailability) {
+          return { available: false, adminEnabled: false, modelConfigured: false };
+        }
+        return sync.attendingAvailability(ctx, meetingId);
+      },
+    });
     const invitations = notifications && createInvitations({
       notifications, time, ...(localization ? { resolve: localization.resolve } : {}),
       // Addresses for the iTIP object an invitation carries by mail (RFC 5546).

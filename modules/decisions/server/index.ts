@@ -1,6 +1,8 @@
 import { pinnedAnchorSchema, type PinnedAnchor } from "@open-workspace/core/anchors";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { translateSettings, type ConfigScope } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { DECISION_GOAL_EVENTS, DECISION_GOAL_RESOURCE_TYPE } from "@open-workspace/core/decision-goals";
 import {
   DECISION_ACTION_KINDS,
   DECISION_CAPABILITIES,
@@ -42,13 +44,17 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import {
   DECISIONS_PORT,
   DECISION_AGENT_REVIEW_PORT,
   DECISION_EVIDENCE_PORT,
+  DECISION_IDENTITY_PORT,
   DECISION_RIGHTS_PORT,
   DECISION_SOURCE_PORT,
   DECISION_TRACE_EXPORT_PORT,
+  GOAL_INITIATION_POLICY_PORT,
   type DecisionProposalOptionInput,
   type DecisionSourceKind,
 } from "@open-workspace/server-core/decisions";
@@ -128,6 +134,14 @@ import {
 import { createPoliciesService, POLICY_EVENTS, type PoliciesService } from "./policy-service.ts";
 import { createDecisionPolicyCapabilities, decisionPolicyEvents } from "./policy-capabilities.ts";
 import { registerPolicyRoutes } from "./policy-routes.ts";
+import { DECISION_GOALS_REPOSITORY, memoryDecisionGoalsRepository } from "./goal-repository.ts";
+import { createDecisionGoalsService } from "./goal-service.ts";
+import { createGoalAdvisorService } from "./goal-advisor-service.ts";
+import { createGoalWatchService } from "./goal-watch-service.ts";
+import { createGoalReportService } from "./report-service.ts";
+import { createGoalPassageSource } from "./goal-knowledge.ts";
+import { createDecisionGoalCapabilities, decisionGoalEvents } from "./goal-capabilities.ts";
+import { registerGoalRoutes } from "./goal-routes.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -404,6 +418,20 @@ const memberAvailability = (context: ExecutionContext): Availability => {
   return { state: "ready" };
 };
 
+const decisionSettings: ServerConfigDefinition[] = [
+  {
+    key: "decisions.managerVisibility",
+    scopes: ["organization"] as ConfigScope[],
+    version: 1,
+    effect: "live",
+    type: "boolean",
+    default: true,
+    narrows: true,
+    label: "Managers view team Decision Goals & decisions (read-only)",
+    description: "Whether org-chart managers (direct and indirect via managerId) may inspect their team's Decision Goals and linked decisions in read-only mode. Underlying Drive files, snapshots, and approvals always enforce live caller permissions.",
+  },
+];
+
 export const decisions: ServerModule = {
   manifest: {
     id: "decisions",
@@ -417,14 +445,17 @@ export const decisions: ServerModule = {
       DECISION_AGENT_REVIEW_PORT,
       DECISION_TRACE_EXPORT_PORT,
       DECISION_EXTRACTION_INTAKE_PORT,
+      DECISION_IDENTITY_PORT,
     ],
     optional: [
+      CONFIGURATION,
       DECISION_EVIDENCE_REPOSITORY,
       DECISION_STANCES_REPOSITORY,
       DECISION_BRIEFS_REPOSITORY,
       DECISIONS_GOVERNANCE_REPOSITORY,
       DECISION_TIME_REPOSITORY,
       DECISIONS_POLICIES_REPOSITORY,
+      DECISION_GOALS_REPOSITORY,
       EVIDENCE_EXTRACTION_REPOSITORY,
       CROSS_SYSTEM_OUTCOMES_REPOSITORY,
       AUTHORIZATION,
@@ -440,6 +471,7 @@ export const decisions: ServerModule = {
       { ...RETENTION_PORT, lookup: "on-use" },
       { ...LEARNING_GOVERNANCE, lookup: "on-use" },
       { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
+      { ...GOAL_INITIATION_POLICY_PORT, lookup: "on-use" },
       { ...PENDING_CHANGES_PORT, lookup: "on-use" },
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...AUDIT_LOG, lookup: "on-use" },
@@ -489,13 +521,22 @@ export const decisions: ServerModule = {
         },
       },
     ),
+    configuration: translateSettings(decisionSettings, {
+      "zh-CN": {
+        "decisions.managerVisibility": {
+          label: "允许组织架构上级只读查看下属决策目标与关联决策",
+          description: "开启后，组织架构中的直属与隔级上级可以只读查看团队成员的决策目标及关联决策，便于统筹进展与复盘；所有关联云盘文件、历史快照与 OA 审批仍严格遵循查看者本人的实时访问权限。",
+        },
+      },
+    }),
     privileges: [
       {
         id: ADMIN_DECISIONS_PRIVILEGE,
         name: "Decisions configuration, measures & legal holds",
-        description: "Manages organization decision types, seeds starter templates, places and releases decision/project legal holds, checks decision retention, and reads aggregate S.1-protected decision value measures.",
+        description: "Manages organization decision types, seeds starter templates, places and releases decision/project legal holds, checks decision retention, configures manager team visibility, and reads aggregate S.1-protected decision value measures.",
         acts: ["read", "create", "edit", "delete", "set_policy", "revoke"],
         resourceKinds: [DECISION_TYPE_RESOURCE, DECISION_HOLD_RESOURCE, DECISION_MEASURES_RESOURCE, POLICY_RESOURCE],
+        settingPrefixes: ["decisions."],
         departmentScopable: false,
       },
     ],
@@ -510,8 +551,33 @@ export const decisions: ServerModule = {
       ...decisionTimeEvents,
       ...decisionExtractionEvents,
       ...decisionPolicyEvents,
+      ...decisionGoalEvents,
     ],
     knowledge: {
+      types: [
+        {
+          id: "decisions.DecisionGoal",
+          description: "A first-class Decision Goal grouping linked decisions, OA/file approvals, bound workspace artifacts, advisor findings, watches, and executive reports.",
+          kindOf: "Project",
+        },
+        {
+          id: "decisions.Approval",
+          description: "An OA workflow approval request or Drive file approval linked to a Decision Goal.",
+        },
+      ],
+      relations: [
+        {
+          id: "decisions.governs",
+          description: "A Decision Goal governs a decision, bound document, meeting, conversation, or approval.",
+          from: ["decisions.DecisionGoal"],
+        },
+        {
+          id: "decisions.producedReport",
+          description: "A Decision Goal produced an executive Briefing Site, Smart Doc, Document, or Slide deck.",
+          from: ["decisions.DecisionGoal"],
+          to: ["Site", "Document"],
+        },
+      ],
       facts: [
         {
           event: DECISION_EVENTS.decisionDecided,
@@ -530,6 +596,62 @@ export const decisions: ServerModule = {
           source: { resource: POLICY_RESOURCE, id: "policyId" },
           relations: [
             { type: "supersedes", from: { type: "Policy", resource: POLICY_RESOURCE, id: "policyId" }, to: { type: "Policy", resource: POLICY_RESOURCE, id: "supersedesPolicyId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.goalCreated,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "id" },
+          relations: [
+            { type: "owns", from: { actor: true }, to: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "id" } },
+            { type: "decisions.governs", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "id" }, to: { type: "Decision", resource: DECISION_RESOURCE, id: "primaryDecisionId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.resourceBound,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" },
+          when: { field: "resourceType", in: ["drive.file"] },
+          relations: [
+            { type: "decisions.governs", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" }, to: { type: "Document", resource: "drive.file", id: "resourceId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.resourceBound,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" },
+          when: { field: "resourceType", in: ["meet.meeting"] },
+          relations: [
+            { type: "decisions.governs", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" }, to: { type: "Meeting", resource: "meet.meeting", id: "resourceId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.resourceBound,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" },
+          when: { field: "resourceType", in: ["chat.conversation"] },
+          relations: [
+            { type: "decisions.governs", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" }, to: { type: "Conversation", resource: "chat.conversation", id: "resourceId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.resourceBound,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" },
+          when: { field: "resourceType", in: ["approvals.request"] },
+          relations: [
+            { type: "decisions.governs", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" }, to: { type: "decisions.Approval", resource: "approvals.request", id: "resourceId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.reportGenerated,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" },
+          when: { field: "resourceType", in: ["sites.site"] },
+          relations: [
+            { type: "decisions.producedReport", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" }, to: { type: "Site", resource: "sites.site", id: "resourceId" } },
+          ],
+        },
+        {
+          event: DECISION_GOAL_EVENTS.reportGenerated,
+          source: { resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" },
+          when: { field: "resourceType", in: ["drive.file"] },
+          relations: [
+            { type: "decisions.producedReport", from: { type: "decisions.DecisionGoal", resource: DECISION_GOAL_RESOURCE_TYPE, id: "goalId" }, to: { type: "Document", resource: "drive.file", id: "resourceId" } },
           ],
         },
       ],
@@ -592,6 +714,16 @@ export const decisions: ServerModule = {
           { role: "viewer", coreRole: "viewer", description: "Read applicable in-force organization and department policies." },
           { role: "owner", coreRole: "editor", description: "Draft and maintain policy versions." },
           { role: "manager", coreRole: "manager", description: "Approve, lock, and supersede immutable policy versions." },
+        ],
+      },
+      {
+        resourceKind: DECISION_GOAL_RESOURCE_TYPE,
+        label: "Decision Goal",
+        roles: [
+          { role: "observer", coreRole: "viewer", description: "Observe a Decision Goal, its dashboard, and reports under live resource rights." },
+          { role: "contributor", coreRole: "commenter", description: "Collect evidence, bind resources, and run advisor checks for a Decision Goal." },
+          { role: "decider", coreRole: "editor", description: "Decide and archive a Decision Goal and approve bound artifacts." },
+          { role: "owner", coreRole: "manager", description: "Manage a Decision Goal, its participants, bindings, watches, and lifecycle." },
         ],
       },
     ],
@@ -666,6 +798,11 @@ export const decisions: ServerModule = {
     const timeRepository = services.find(DECISION_TIME_REPOSITORY) ?? memoryDecisionTimeRepository();
     const policiesRepository = services.find(DECISIONS_POLICIES_REPOSITORY) ?? memoryDecisionsPoliciesRepository();
     const authorization = services.find(AUTHORIZATION);
+    const configuration = services.find(CONFIGURATION);
+    const isManagerVisibilityEnabled = async (workspace: string): Promise<boolean> => {
+      if (!configuration) return true;
+      return (await configuration.value<boolean>("decisions.managerVisibility", placesOf(workspace))) ?? true;
+    };
     const events = services.get(EVENTS);
     const getCapabilities = () => services.find(CAPABILITIES);
     const getDecisionRights = () => services.find(DECISION_RIGHTS_PORT);
@@ -796,6 +933,7 @@ export const decisions: ServerModule = {
       authorization,
       notifications,
       memberships: services.find(MEMBERSHIPS),
+      isManagerVisibilityEnabled,
       decisionRights: getDecisionRights,
       capabilities: getCapabilities,
       isOn,
@@ -1132,6 +1270,153 @@ export const decisions: ServerModule = {
       capabilities: () => services.find(CAPABILITIES),
       featureSuites: () => services.find(FEATURE_SUITES),
     });
+
+    const goalsRepository = services.find(DECISION_GOALS_REPOSITORY) ?? memoryDecisionGoalsRepository();
+    const goalsService = createDecisionGoalsService({
+      goalsRepository,
+      decisionsRepository,
+      decisionsService: service,
+      evidenceService,
+      events,
+      authorization,
+      capabilities: getCapabilities,
+      memberships: services.find(MEMBERSHIPS),
+      isManagerVisibilityEnabled,
+      goalPolicy: () => services.find(GOAL_INITIATION_POLICY_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      now: server.now,
+    });
+    const goalAdvisorService = createGoalAdvisorService({
+      goalsRepository,
+      goalsService,
+      decisionsRepository,
+      decisionsService: service,
+      evidenceService,
+      stanceService,
+      policyService,
+      precedentService,
+      models: () => services.find(MODELS),
+      capabilities: getCapabilities,
+      events,
+      now: server.now,
+    });
+    const goalWatchService = createGoalWatchService({
+      goalsRepository,
+      goalsService,
+      advisorService: goalAdvisorService,
+      decisionsRepository,
+      reviewService,
+      events,
+      now: server.now,
+    });
+    const goalReportService = createGoalReportService({
+      goalsRepository,
+      goalsService,
+      decisionsService: service,
+      evidenceService,
+      advisorService: goalAdvisorService,
+      watchService: goalWatchService,
+      capabilities: getCapabilities,
+      models: () => services.find(MODELS),
+      memberships: services.find(MEMBERSHIPS),
+      events,
+      now: server.now,
+    });
+    goalsService.attachAdvisorHook(goalAdvisorService.recordAdvisorFinding);
+    goalsService.attachWatchHook(goalWatchService.onResourceChanged);
+    services.provide(DECISION_IDENTITY_PORT, goalsService.identityPort);
+    services.find(PASSAGE_SOURCES)?.register(
+      DECISION_GOAL_RESOURCE_TYPE,
+      createGoalPassageSource({ goalsRepository, goalsService }),
+    );
+
+    // Subscribe to OA Approval workflow lifecycle events so bound approvals flow back into Decision Goals automatically.
+    events.subscribe({
+      name: "decisions.goal-approvals-sync",
+      types: ["approvals.request.completed", "approvals.request.returned", "approvals.request.withdrawn"],
+      async handle(event) {
+        const data = (event.data ?? {}) as Record<string, unknown>;
+        const requestId = typeof data.requestId === "string" ? data.requestId : undefined;
+        if (!requestId) return;
+        const bindings = await goalsRepository.findBindingsByResource(event.workspace, "approvals.request", requestId);
+        if (bindings.length === 0) return;
+
+        const outcome =
+          event.type === "approvals.request.completed"
+            ? String(data.outcome ?? "approved")
+            : event.type === "approvals.request.returned"
+              ? "returned"
+              : "withdrawn";
+        const isRisk = outcome !== "approved";
+        const detailNote =
+          typeof data.comment === "string" && data.comment.trim()
+            ? data.comment.trim()
+            : typeof data.reason === "string" && data.reason.trim()
+              ? data.reason.trim()
+              : "";
+        const systemCtx: ExecutionContext = {
+          workspace: event.workspace,
+          actor: { kind: "system", id: "decisions.approvals-sync", name: "Decision Approvals Sync" },
+          role: "owner",
+          scopes: ["read", "write"],
+          channel: "automation",
+          requestId: event.id,
+        };
+        const anchor: PinnedAnchor = {
+          resource: { workspace: event.workspace, type: "approvals.request", id: requestId },
+          anchor: { kind: "source", href: `#/approvals/${encodeURIComponent(requestId)}` },
+        };
+
+        for (const binding of bindings) {
+          const label = binding.title || requestId;
+          if (isRisk) {
+            await goalAdvisorService
+              .recordAdvisorFinding(systemCtx, {
+                goalId: binding.goalId,
+                kind: "policy_breach",
+                severity: "high",
+                title: `OA approval "${label}" was ${outcome}`,
+                summary: detailNote
+                  ? `Linked OA approval workflow ended as "${outcome}": ${detailNote}`
+                  : `Linked OA approval workflow "${label}" transitioned to "${outcome}" and needs attention.`,
+                anchors: [anchor],
+                sourcePath: "rule",
+              })
+              .catch(() => undefined);
+            await goalWatchService
+              .onResourceChanged(
+                event.workspace,
+                { workspace: event.workspace, type: "approvals.request", id: requestId },
+                {
+                  eventType: event.type,
+                  actorId: event.actorid,
+                  summary: `OA approval "${label}" was ${outcome}${detailNote ? `: ${detailNote}` : ""}`,
+                },
+              )
+              .catch(() => undefined);
+          } else {
+            await goalAdvisorService
+              .recordAdvisorFinding(systemCtx, {
+                goalId: binding.goalId,
+                kind: "attending_agent_recap",
+                severity: "info",
+                title: `OA approval "${label}" approved`,
+                summary: `Linked OA approval workflow "${label}" completed with outcome "approved".`,
+                anchors: [anchor],
+                sourcePath: "rule",
+              })
+              .catch(() => undefined);
+          }
+        }
+      },
+    });
+    if (server.app) {
+      registerGoalRoutes({
+        app: server.app,
+        allow: server.allow,
+        capabilities: getCapabilities,
+      });
+    }
 
     const define = <Input,>(
       definition: CapabilityDefinition,
@@ -1876,6 +2161,13 @@ export const decisions: ServerModule = {
         }),
         ...createDecisionPolicyCapabilities({
           policyService,
+          memberAvailability,
+        }),
+        ...createDecisionGoalCapabilities({
+          goalsService,
+          advisorService: goalAdvisorService,
+          watchService: goalWatchService,
+          reportService: goalReportService,
           memberAvailability,
         }),
       ],

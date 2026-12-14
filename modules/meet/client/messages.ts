@@ -863,4 +863,11 @@ export default {
   "meet.float.presenting": "{name} is presenting",
   "meet.float.unsupported": "Picture-in-picture is available in Chrome on a computer.",
   "meet.float.refused": "Picture-in-picture didn't open by itself. Open it from More options.",
+  "meet.decision.markMoment": "Mark key moment",
+  "meet.decision.momentSaved": "Key moment saved",
+  "meet.decision.momentPlaceholder": "Note key condition or decision point…",
+  "meet.decision.saveMoment": "Save",
+  "meet.decision.meetingFallback": "Meeting",
+  "meet.ring.sendAgent": "Send {agent} to attend",
+  "meet.ring.inCallAgentHint": "You are already in a call — sending {agent} will not interrupt it.",
 } satisfies Record<string, string>;

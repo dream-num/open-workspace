@@ -1471,4 +1471,11 @@ export default {
   "workspace.interface.createSlide": "新建演示文稿",
   "workspace.interface.createForm": "新建表单",
   "workspace.interface.createFiles": "浏览云盘",
+  "workspace.decisionGoal.switchLabel": "当前决策目标",
+  "workspace.decisionGoal.activeHeading": "活跃决策目标",
+  "workspace.decisionGoal.openDashboard": "打开目标仪表盘",
+  "workspace.decisionGoal.role.owner": "发起人",
+  "workspace.decisionGoal.role.decider": "决策人",
+  "workspace.decisionGoal.role.contributor": "协作者",
+  "workspace.decisionGoal.role.observer": "知情人",
 } satisfies Record<string, string>;

@@ -20,6 +20,8 @@ import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresDecisionRights, sqliteDecisionRights } from "../authorization-decision-rights.ts";
+import { postgresGoalInitiationPolicy, sqliteGoalInitiationPolicy } from "../authorization-goal-policy.ts";
+import { postgresDecisionGoals, sqliteDecisionGoals } from "../decisions-goals.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresScim } from "../postgres/scim.ts";
 import { postgresSso } from "../postgres/sso.ts";
@@ -1628,6 +1630,100 @@ async function seeded() {
     workspaceId: "default", formId: "form-move", sheetFileId: "sheet",
     lastSyncedAt: now + 8, syncedCount: 1, rowMap: { "resp-move": 2 },
   });
+  // ADR 0117 Decision Goal initiation policy and Decision Goals tables (migrations 853–855).
+  await sqliteGoalInitiationPolicy(database).put({
+    workspaceId: "default",
+    mode: "scoped",
+    groupIdsJson: JSON.stringify([]),
+    departmentIdsJson: JSON.stringify([]),
+    userIdsJson: JSON.stringify(["u-ada"]),
+    updatedBy: "u-ada",
+    updatedAt: now + 8,
+    version: 0,
+  }, 0);
+  const goalRepo = sqliteDecisionGoals(database);
+  await goalRepo.insertGoal(
+    {
+      id: "goal-move-1",
+      workspaceId: "default",
+      title: "Approve Q4 Quote",
+      summary: "Seeded Decision Goal for SQLite-to-PostgreSQL move verification.",
+      state: "active",
+      ownerId: "u-ada",
+      deadlineAt: now + 86_400_000,
+      primaryDecisionId: null,
+      archiveSnapshotJson: null,
+      archivedBy: null,
+      archivedAt: null,
+      createdBy: "u-ada",
+      createdAt: now + 8,
+      updatedAt: now + 8,
+      version: 1,
+    },
+    [{ workspaceId: "default", goalId: "goal-move-1", userId: "u-ada", role: "owner", addedBy: "u-ada", addedAt: now + 8 }],
+    [{
+      id: "bind-move-1",
+      workspaceId: "default",
+      goalId: "goal-move-1",
+      resourceType: "drive.file",
+      resourceId: "sheet",
+      bindingRole: "primary_artifact",
+      title: "Budget",
+      pinnedRevision: "v1",
+      pinnedNativeRevision: 1,
+      addedBy: "u-ada",
+      addedAt: now + 8,
+    }],
+  );
+  await goalRepo.insertFinding({
+    id: "find-move-1",
+    workspaceId: "default",
+    goalId: "goal-move-1",
+    kind: "consistency_mismatch",
+    severity: "high",
+    title: "Discount mismatch",
+    summary: "Discussion cited 15% vs sheet 12%.",
+    anchorsJson: "[]",
+    status: "open",
+    sourcePath: "rule",
+    resolvedBy: null,
+    resolvedAt: null,
+    createdAt: now + 8,
+    updatedAt: now + 8,
+  });
+  await goalRepo.insertWatch({
+    id: "watch-move-1",
+    workspaceId: "default",
+    goalId: "goal-move-1",
+    decisionId: null,
+    kind: "file_change",
+    targetJson: JSON.stringify({ fileId: "sheet" }),
+    conditionSummary: "Re-review if modified after sign-off.",
+    status: "watching",
+    triggeredAt: null,
+    triggerDetailJson: null,
+    linkedReviewId: null,
+    createdBy: "u-ada",
+    createdAt: now + 8,
+    updatedAt: now + 8,
+  });
+  await goalRepo.insertReport({
+    id: "rep-move-1",
+    workspaceId: "default",
+    goalId: "goal-move-1",
+    format: "smartdoc",
+    resourceType: "drive.file",
+    resourceId: "sheet",
+    title: "Q4 Quote Memo",
+    audience: "Executive Committee",
+    prompt: null,
+    companionReportIdsJson: "[]",
+    evidenceRefsJson: "[]",
+    generatedByKind: "template",
+    href: "#/file/sheet",
+    createdBy: "u-ada",
+    createdAt: now + 8,
+  });
   database.close();
   return { directory, now };
 }
@@ -1652,6 +1748,7 @@ function expectedTables() {
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 1 }, { table: "automation_connector_links", rows: 0 }, { table: "automation_connection_usage", rows: 1 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "resource_parts", rows: 1 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     { table: "authorization_decision_rights_rules", rows: 1 }, { table: "authorization_agent_decision_caps", rows: 1 }, { table: "authorization_agent_decision_usage", rows: 1 }, { table: "authorization_agent_decision_delegations", rows: 1 },
+    { table: "authorization_goal_initiation_policy", rows: 1 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
@@ -1814,6 +1911,12 @@ function expectedTables() {
     { table: "workspace_policies", rows: 1 },
     { table: "decision_policy_pins", rows: 1 },
     { table: "policy_user_views", rows: 1 },
+    { table: "decision_goals", rows: 1 },
+    { table: "decision_goal_participants", rows: 1 },
+    { table: "decision_goal_bindings", rows: 1 },
+    { table: "decision_goal_advisor_findings", rows: 1 },
+    { table: "decision_goal_watches", rows: 1 },
+    { table: "decision_goal_reports", rows: 1 },
     { table: "evidence_extraction_places", rows: 1 },
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
@@ -1879,6 +1982,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(movedTargets, await sqliteChatTargets(source).list("default"));
   assert.deepEqual(await postgresForms(target).getForm("default", "form-move"), await sqliteForms(source).getForm("default", "form-move"));
   assert.deepEqual(await postgresForms(target).listResponses("default", "form-move"), await sqliteForms(source).listResponses("default", "form-move"));
+  assert.deepEqual(await postgresGoalInitiationPolicy(target).get("default"), await sqliteGoalInitiationPolicy(source).get("default"));
+  assert.deepEqual(await postgresDecisionGoals(target).getGoal("default", "goal-move-1"), await sqliteDecisionGoals(source).getGoal("default", "goal-move-1"));
   assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
   assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));
   assert.equal(movedTargets.find(row => row.id === "target-channel")?.write, undefined);

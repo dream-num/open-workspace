@@ -18,8 +18,8 @@ New workspaces start calm and progressive with three default suites active (plus
 - **On by default**:
   - `workspace.core` (locked ON): Drive, Office, Chat, Mail, Calendar, Tasks, Contacts, Meet, Help Centre, and Send feedback.
   - `automation.flows`: Approvals, Forms, Flows, External Connections, Cross-System Traces, and OCEL 2.0 / XES / BPMN 2.0 standards.
-  - `decisions.core`: Working decisions, options, anchored evidence, `"Use as evidence"` menus, rationale, precedents, `"One-off: this case only"` scope, deadlines, 1-line execution status, and review reminders.
-  - `ai.assistant` (auto-hidden when no AI model is configured): Copilot, Secretary, Meeting Minutes, Decision Brief, and Rationale Draft.
+  - `decisions.core`: **Decision Goals** & shared **Decision Identity** (configurable `everyone` vs `scoped` initiation in `Admin › Apps › Decisions › Decision rights`), working decisions, options, anchored evidence, `"Use as evidence"` menus, read-only historical Univer version snapshots (`office.version.snapshot`), Univer Edit History agent attribution, asynchronous **Decision Advisor**, post-decision review watches, and one-click or secretary-prompt **Briefing Site / Smart Doc / Doc / Slides** reports with clickable `[E#]` evidence chains.
+  - `ai.assistant` (auto-hidden when no AI model is configured): Copilot, Secretary, Meeting Minutes, dual-gated reminder/ringer attending agent, Decision Brief, Rationale Draft, and model-synthesized Goal Reports.
 - **Off by default (enable progressively during weeks 2–4)**:
   - `decisions.governance` (requires `decisions.core`): Decision rights matrix, bounded autonomous agent decisions, 11-type catalog, S.1 decision reporting, legal holds, one-action stances, PROV-O lineage, and bitemporal `"As known at"` outcome editor.
   - `policies`: Approved locked Policies in Force with effective dates, `"My policies"`, and decision policy pinning.

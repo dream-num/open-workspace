@@ -1162,6 +1162,51 @@ export const callAgentCapabilities = {
       properties: { notes: { type: "array", items: attendeeNotesViewSchema } },
     },
   },
+  attendeeAvailability: {
+    ...all, id: "meet.attendee.agent.availability", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "meet.session" }],
+    description: "Checks whether the signed-in member may send their personal Workspace Agent to attend a meeting or answer an incoming call on their behalf: requires both organization admin enablement and a configured AI model (ADR 0117).",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        meeting: { ...meeting, description: "Optional meeting id to also verify host allowance on that specific meeting." },
+      },
+    },
+    output: {
+      type: "object", additionalProperties: false, required: ["available", "adminEnabled", "modelConfigured"],
+      properties: {
+        available: { type: "boolean" },
+        adminEnabled: { type: "boolean" },
+        modelConfigured: { type: "boolean" },
+        agentName: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  callAnswerAgent: {
+    ...all, ...inPerson, id: "meet.call.answer.agent", kind: "command", effect: "write", idempotent: false, audited: true, requires: { scopes: ["write"] },
+    acts: [
+      { act: "read", resource: "rtc.call", target: "call" },
+      { act: "enable", resource: "copilot.agent" },
+    ],
+    description: "Answers a ringing incoming call or meeting invitation by sending your own Workspace Agent to attend on your behalf without interrupting any call you are already in (ADR 0097, ADR 0117). Requires both organization admin enablement and a configured AI model." + inPersonSentence,
+    input: {
+      type: "object", required: ["call"], additionalProperties: false,
+      properties: {
+        call,
+        update: { type: "string", maxLength: CALL_ATTEND_DEFAULTS.maxUpdateCharacters, description: "Optional short prepared update for your attending agent to share in the call." },
+      },
+    },
+    output: {
+      type: "object", additionalProperties: false, required: ["call", "delegation", "agentName", "dismissedRing"],
+      properties: {
+        call,
+        delegation: agentDelegationSchema,
+        agentName: { type: "string" },
+        dismissedRing: { type: "boolean" },
+      },
+    },
+  },
 } satisfies Record<string, CapabilityDefinition>;
 
 const ref = { type: "string", description: "The call's id; read it with rtc.call.get." } as const;

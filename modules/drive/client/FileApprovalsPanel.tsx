@@ -310,22 +310,43 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
     {data && data.versions.length > 0 && <div className="dr-versions-section">
       <h4><History size={16}/>{t("drive.approvals.versionHistory")}</h4>
       <ul className="dr-versions-list">
-        {data.versions.map((ver) => <li key={ver.id} className="dr-version-item">
-          <div className="dr-version-head">
-            <strong>{t("drive.approvals.versionTag", { version: String(ver.versionNumber) })}</strong>
-            <span className="dr-version-meta">
-              {ver.createdBy
-                ? <><PersonChip id={ver.createdBy} name={ver.createdByName} size={16}/>{" · "}</>
-                : ver.createdByName ? `${ver.createdByName} · ` : ""}
-              {when(ver.createdAt)}
-            </span>
-          </div>
-          {ver.approvals.map((stamp) => (
-            <div key={stamp.approvalId} className="dr-approval-stamp">
-              <CircleCheck size={14}/><span><UserText>{stamp.summary}</UserText></span>
+        {data.versions.map((ver) => {
+          const collabMatch = ver.note ? /\bcollab:(\d+)\b/.exec(ver.note) : null;
+          const displayNote = ver.note
+            ? ver.note.replace(/\bcollab:\d+\s*(?:·\s*)?/, "").trim()
+            : "";
+          const params = new URLSearchParams({
+            viewSnapshot: "1",
+            docVersion: String(ver.versionNumber),
+            revision: String(ver.contentRevision),
+          });
+          if (collabMatch?.[1]) params.set("nativeRevision", collabMatch[1]);
+          const snapshotHref = `#/file/${encodeURIComponent(file.id)}?${params.toString()}`;
+          return <li key={ver.id} className="dr-version-item">
+            <div className="dr-version-head">
+              <strong>{t("drive.approvals.versionTag", { version: String(ver.versionNumber) })}</strong>
+              <span className="dr-version-meta">
+                {ver.createdBy
+                  ? <><PersonChip id={ver.createdBy} name={ver.createdByName} size={16}/>{" · "}</>
+                  : ver.createdByName ? `${ver.createdByName} · ` : ""}
+                {when(ver.createdAt)}
+                {displayNote ? ` · ${displayNote}` : ""}
+              </span>
+              <a
+                className="dr-version-open-link"
+                href={snapshotHref}
+                data-testid={`drive-version-open-${ver.versionNumber}`}
+              >
+                {t("drive.approvals.viewVersion")}
+              </a>
             </div>
-          ))}
-        </li>)}
+            {ver.approvals.map((stamp) => (
+              <div key={stamp.approvalId} className="dr-approval-stamp">
+                <CircleCheck size={14}/><span><UserText>{stamp.summary}</UserText></span>
+              </div>
+            ))}
+          </li>;
+        })}
       </ul>
     </div>}
   </section>;

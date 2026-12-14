@@ -800,11 +800,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    let outside = live.setup || live.bounded || live.flowProposal || live.shared ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
-    const nodes = live.setup || live.bounded || live.flowProposal || live.shared || connector || sources
-      ? []
-      : await dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep);
-    if (nodes.length) outside = [...outside, ...nodes];
+    const localOnly = live.setup || live.bounded || live.flowProposal || live.shared;
+    const [connections, nodes] = await Promise.all([
+      localOnly ? [] : outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection")),
+      localOnly || connector || sources ? [] : dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep),
+    ]);
+    let outside = [...connections, ...nodes];
     const budget = Math.max(0, MAX_TOOLS - reserve);
     if (sources && outside.length > budget - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
@@ -1797,11 +1798,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
-      const profile = await profiles.inEffect(context);
-      // The time the prompt is read in, fixed now and kept with the run (G8).
-      const timing = await timeOf(input, prompt, context, target);
-      // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
-      const chosen = bounded || connectorMention || identity || sources ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
+      // Resolve independent inputs for this turn under the same caller. No model selection
+      // or tool authorization is reused across turns.
+      const [profile, timing, chosen] = await Promise.all([
+        profiles.inEffect(context),
+        timeOf(input, prompt, context, target),
+        bounded || connectorMention || identity || sources ? undefined : options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined),
+      ]);
       const used = chosen?.used.length ? { skills: chosen.used } : {};
       const preferences = profile.items.instructions;
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text

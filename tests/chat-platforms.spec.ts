@@ -106,6 +106,9 @@ for (const viewport of chatViewports) {
       await expect(main.getByText("Off", { exact: true })).toBeVisible();
       await main.getByRole("button", { name: "Turn on" }).click();
       await expect(main.getByText("Receiving", { exact: true })).toBeVisible();
+      // The revocation alert can cover Remove on a phone. Dismiss only this installation's notification.
+      const alert = page.getByTestId("attention-card").filter({ hasText: team });
+      await page.addLocatorHandler(alert, card => card.getByRole("button", { name: "Dismiss", exact: true }).click());
       await bot.fill("test-revoked");
       await main.getByRole("button", { name: "Save credentials" }).click();
       await expect(main.getByText("Off", { exact: true })).toBeVisible();
@@ -121,6 +124,7 @@ for (const viewport of chatViewports) {
       await main.getByRole("button", { name: "Remove" }).click();
       await dialog.getByRole("button", { name: "Remove" }).click();
       await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
+      await page.unrouteAll({ behavior: "wait" });
       expect(disclosed, "a credential appeared in a response or browser output").toBe(false);
     } finally { await closeAccounts(pages); }
   });

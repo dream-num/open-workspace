@@ -70,6 +70,12 @@ describe("call turn-taking rules", () => {
     assert.equal(parseSpokenHostCommand("Mochi, leave the call", "Mochi"), "stop");
     assert.equal(parseSpokenHostCommand("Mochi, stop", "Mochi"), "stop");
     assert.equal(parseSpokenHostCommand("stop", "Mochi"), undefined);
+    assert.equal(parseSpokenHostCommand("Mochi, start the lecture", "Mochi"), "lecture");
+    assert.equal(parseSpokenHostCommand("Mochi\uff0c\u7ee7\u7eed\u521a\u624d\u7684\u6f14\u8bb2\u3002", "Mochi"), "resumeLecture");
+    assert.equal(parseSpokenHostCommand("Mochi, pause lecture", "Mochi"), "pauseLecture");
+    assert.equal(parseSpokenHostCommand("Mochi, stop lecture", "Mochi"), "stopLecture");
+    assert.equal(parseSpokenHostCommand("start the lecture", "Mochi"), undefined);
+    assert.equal(parseSpokenHostCommand("Mochi, do not start the lecture", "Mochi"), undefined);
     assert.equal(parseSpokenHostCommand("Yes, go ahead", "Mochi"), "approve");
     assert.equal(parseSpokenHostCommand("Mochi, approve", "Mochi"), "approve");
     assert.equal(parseSpokenHostCommand("No, cancel", "Mochi"), "decline");
@@ -103,6 +109,10 @@ describe("call turn-taking rules", () => {
       { id: "c-6", participant: "p-bob", text: "Mochi, resume hosting", final: true, startAt: 600 },
       // Appointer ("ada") resumes -> MUST EXECUTE meet.agent.resume!
       { id: "c-7", participant: "p-ada", text: "Mochi, resume hosting", final: true, startAt: 700 },
+      { id: "c-x", participant: "p-cho", text: "Mochi, start the lecture", final: true, startAt: 720 },
+      { id: "c-y", participant: "p-bob", text: "Mochi, resume lecture", final: true, startAt: 730 },
+      { id: "c-z", participant: "p-ada", text: "Mochi, start the lecture", final: true, startAt: 740 },
+      { id: "c-r", participant: "p-ada", text: "Mochi, continue the lecture", final: true, startAt: 750 },
       // Appointer ("ada") stops -> MUST EXECUTE meet.agent.stop!
       { id: "c-8", participant: "p-ada", text: "Mochi, stop hosting", final: true, startAt: 800 },
     ];
@@ -130,6 +140,7 @@ describe("call turn-taking rules", () => {
       workspace: "default",
       call: { id: "call-1" },
       delegation: { id: "dlg-1", appointedBy: "ada", agent: { id: "agent-1", name: "Mochi" } },
+      listening: () => true,
       participant: { id: "p-agent" },
       signal: controller.signal,
       held: () => isHeld,
@@ -160,6 +171,8 @@ describe("call turn-taking rules", () => {
       { capability: "workspace.request.decide", input: { id: "req-1", decision: "approve" }, actorId: "ada" },
       { capability: "meet.agent.hold", input: { call: "call-1" }, actorId: "bob" },
       { capability: "meet.agent.resume", input: { call: "call-1" }, actorId: "ada" },
+      { capability: "meet.present.narrate", input: { call: "call-1", action: "lecture" }, actorId: "ada" },
+      { capability: "meet.present.narrate", input: { call: "call-1", action: "resume" }, actorId: "ada" },
       { capability: "meet.agent.stop", input: { call: "call-1" }, actorId: "ada" },
     ]);
   });

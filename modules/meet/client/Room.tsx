@@ -617,7 +617,10 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
             mirror={own.facing !== "environment"} filter={videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment)}/></div>
         </div>
       </>}/>}
-    {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
+    {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host}
+      agent={hosting.agent} me={account?.principal?.user.id}
+      listening={currentListening.some(entry => entry.participant === hosting.agent?.participant?.id)}
+      onStarted={refreshAll} onError={setProblem} onClose={() => setPresentDialog(false)}/>}
   </div>
   {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}
   {floating && createPortal(<FloatingCall

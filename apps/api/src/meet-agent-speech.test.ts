@@ -312,7 +312,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const recognition = relay ? "elevenlabs/scribe-v2-realtime" : "gemini-transcribe-live-1";
     const speech = relay ? "fish-audio/s2.1-pro" : "gemini-3.8-flash-lite-tts";
     const answers: string[] = [];
+    const liveModel = relay ? "qwen3.8-omni-flash-realtime" : "gemini-4-live";
+    let liveTurns = 0;
+    let received = 0;
     const provider = createServer(async (req, res) => {
+      if (req.url === "/compatible-mode/v1/models") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ data: [{ id: "qwen-plus" }] }));
+        return;
+      }
       if (req.url === "/api/v1/models?output_modalities=text,speech,transcription") {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ data: [{ id: speech, architecture: { output_modalities: ["speech"] } }] }));
@@ -320,7 +328,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
       if (req.url === "/v1beta/models") {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ models: [recognition, speech].map(id => ({ name: "models/" + id })) }));
+        res.end(JSON.stringify({ models: [recognition, speech].map(id => ({ name: "models/" + id })), nextPageToken: "next" }));
+        return;
+      }
+      if (req.url === "/v1beta/models?pageToken=next") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ models: [{ name: "models/" + liveModel }] }));
         return;
       }
       assert.equal(req.url, relay ? "/api/v1/audio/speech" : "/v1beta/interactions");
@@ -342,9 +355,27 @@ for (const engine of ["sqlite", "postgres"] as const) {
     provider.on("upgrade", (req, socket, head) => {
       const peer = acceptWebSocket(req, socket, head)!;
       let started = false;
-      if (relay) peer.send(JSON.stringify({ message_type: "session_started" }));
+      let native = false;
+      if (req.url === "/api-ws/v1/realtime?model=" + liveModel) {
+        const send = (type: string, fields: object = {}) => peer.send(JSON.stringify({ type, ...fields }));
+        peer.on("message", message => {
+          const event = JSON.parse(message);
+          if (event.type === "session.update") send("session.updated");
+          if (event.type === "input_audio_buffer.append") received += Buffer.from(event.audio, "base64").length;
+          if (event.type === "response.create") {
+            if (++liveTurns > 1) return send("error");
+            send("response.audio_transcript.delta", { delta: "Native audio reply." });
+            send("response.audio.delta", { delta: Buffer.alloc(4800).toString("base64") });
+            send("response.done", { response: { status: "completed" } });
+          }
+        });
+        send("session.created");
+        return;
+      }
+      const scribe = req.url?.includes("/alpha/realtime");
+      if (scribe) peer.send(JSON.stringify({ message_type: "session_started" }));
       peer.on("message", message => {
-        if (relay) {
+        if (scribe) {
           const { commit } = JSON.parse(message);
           if (!started) peer.send(JSON.stringify({ message_type: "partial_transcript", text: "Mochi, what is our agenda?" }));
           started = true;
@@ -352,7 +383,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
           return;
         }
         const { setup, realtimeInput } = JSON.parse(message);
-        if (setup) peer.send(JSON.stringify({ setupComplete: {} }));
+        if (setup) {
+          native = setup.model === "models/" + liveModel;
+          peer.send(JSON.stringify({ setupComplete: {} }));
+        }
+        if (native) {
+          if (realtimeInput?.audio) received += Buffer.from(realtimeInput.audio.data, "base64").length;
+          if (realtimeInput?.activityEnd) {
+            liveTurns++;
+            if (liveTurns > 1) return peer.send(JSON.stringify({ error: { code: 503 } }));
+            peer.send(JSON.stringify({ serverContent: {
+              modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: Buffer.alloc(4800).toString("base64") } }] },
+              outputTranscription: { text: "Native audio reply." }, turnComplete: true,
+            } }));
+          }
+          return;
+        }
         if (realtimeInput?.audio && !started) {
           started = true;
           peer.send(JSON.stringify({ serverContent: { interimInputTranscription: { text: "Mochi, what is our agenda?" } } }));
@@ -376,11 +422,37 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const enable = await admin("models.model.update", { connection: conn.body.id, model: recognition, enabled: true });
       assert.equal(enable.status, 200);
     }
+    // Ordinary recognition and synthesis stay on OpenRouter while Bailian handles native answers.
+    const native = relay ? await admin("models.connection.create", {
+      preset: "qwen", name: "Live voice", address: `http://127.0.0.1:${port}/compatible-mode/v1`, key: "fixture",
+      limits: { concurrency: 16, timeoutMs: 30000 },
+    }) : conn;
+    if (relay) assert.equal((await admin("models.connection.test", { id: native.body.id })).body.ok, true);
+    const enable = await admin("models.model.update", { connection: native.body.id, model: liveModel, enabled: true });
+    assert.equal(enable.status, 200, JSON.stringify(enable.body));
     const listed = await admin("models.feature.list", {});
-    for (const [feature, model] of [["transcription.live", recognition], ["meet.agentSpeech", speech]]) {
+    if (relay) {
+      const feature = "meet.liveInterpretation";
+      const translation = "qwen3.8-livetranslate-flash-realtime";
+      const connection = native.body.id;
+      const current = listed.body.features.find((entry: { id: string }) => entry.id === feature);
+      const bind = (model: string) => admin("models.feature.enable", {
+        feature, expectedVersion: current.version, uses: [{ use: feature, model: { connection, model } }],
+      });
+      assert.notEqual((await bind(liveModel)).status, 200, "an assistant cannot serve as a speech translator");
+      assert.notEqual((await bind(translation)).status, 200, "direct audio must be enabled explicitly");
+      assert.equal((await admin("models.model.update", { connection, model: translation, enabled: true })).status, 200);
+      const enabled = await bind(translation);
+      assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+    }
+    for (const [feature, model, connection] of [
+      ["transcription.live", recognition, conn.body.id],
+      ["meet.agentSpeech", speech, conn.body.id],
+      ["meet.agentLive", liveModel, native.body.id],
+    ]) {
       const current = listed.body.features.find((entry: { id: string }) => entry.id === feature);
       const enabled = await admin("models.feature.enable", {
-        feature, expectedVersion: current.version, uses: [{ use: feature, model: { connection: conn.body.id, model } }],
+        feature, expectedVersion: current.version, uses: [{ use: feature, model: { connection, model } }],
       });
       assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
     }
@@ -401,6 +473,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(answers.length, 1);
     assert.match(answers[0], /AI/);
     assert.match(answers[0], /reviewing Q3 targets/);
+    assert.equal(liveTurns, 0, "no microphone released for a mention or before AI disclosure");
+
+    said = "Mochi, what is the capital of Italy?";
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(() => bob.captions().some(c => c.final && c.text === "Native audio reply."), Boolean, "native answer caption");
+    assert.ok(received > 0);
+    assert.equal(liveTurns, 1);
+    assert.equal(answers.length, 1, "native audio bypasses ordinary TTS");
+    await ws.eventually(() => ws.voice.spoken()[1]?.done, Boolean, "native audio played");
+    await scriptChat("gpt-4.1", [{ text: "Fallback answer." }]);
+    said = "Mochi, what is the capital of France?";
+    ws.voice.speak(bob.participant, 600);
+    await ws.eventually(() => ws.voice.spoken()[2]?.done, Boolean, "ordinary speech after live failure");
+    assert.equal(liveTurns, 2);
+    assert.match(answers[1], /Fallback answer/);
   });
 
   test(`${engine}: HAT-34: barge-in stops speech within AGH-301 (300 ms); 100 ms short noise does not stop it`, async (t) => {

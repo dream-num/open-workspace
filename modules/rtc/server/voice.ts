@@ -8,7 +8,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { exitAddressAllowed, loopbackAddress, type MediaSrtpParameters } from "@open-workspace/core/media-service";
 import { withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import type { Bus } from "@open-workspace/server-core/bus";
-import type { CallAgentLoop, CallAgentSession, CallHearing, CallHearingSession, Heard, Spoken } from "@open-workspace/server-core/call-agents";
+import type { CallCaptionTranslator, CallAgentLoop, CallAgentSession, CallHearing, CallHearingSession, Heard, Spoken } from "@open-workspace/server-core/call-agents";
 import type { CallExits, CallTrack } from "@open-workspace/server-core/call-exits";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -237,6 +237,9 @@ interface LoopHandle {
   abort: AbortController;
   held: boolean;
   listening: boolean;
+  liveVoice?: boolean;
+  voiceLease?: AbortController;
+  question?: { id: string; participant: string; pcm: Uint8Array; signal: AbortSignal };
   captions: ReturnType<typeof queueOf<Caption>>;
   voices: ReturnType<typeof queueOf<{ participant: string; speaking: boolean; at: number }>>;
   spoken: ReturnType<typeof queueOf<Spoken>>;
@@ -249,6 +252,7 @@ export interface SayInput {
   sampleRate?: number;
   audio: AsyncIterable<Uint8Array>;
   cancelAudio?(): void;
+  transcript?(): string;
   interrupt?: boolean;
   text?: string;
   language?: string;
@@ -266,7 +270,7 @@ export interface CallVoiceOptions {
   bus?: Pick<Bus, "publish" | "subscribe">;
   memberships?: Pick<Memberships, "of" | "people">;
   delegations(): Pick<AgentDelegations, "inForce" | "bind"> | undefined;
-  parts(): { hearing?: CallHearing; loop?: CallAgentLoop };
+  parts(): { hearing?: CallHearing; loop?: CallAgentLoop; translator?: CallCaptionTranslator };
   callsAvailable(context: ExecutionContext): Promise<Availability>;
   setState(workspace: string, call: string, delegation: string, state: AgentState, detail?: { utterance?: string; blocked?: AgentBlock }): Promise<void>;
   wake(workspace: string, call: string): Promise<void>;
@@ -779,6 +783,13 @@ export function createCallVoice(options: CallVoiceOptions) {
       const hearingSession: CallHearingSession = {
         workspace, call: callView(record), fence, signal: hSignal,
         timed(utterance, stage, ms) { emitStage({ call, utterance, stage, ms }); },
+        canHearPcm: conn.node.hears.includes("pcm16"),
+        liveVoice() {
+          const host = [...loops.values()].find(handle => handle.liveVoice && handle.listening && !handle.held);
+          if (!host) return;
+          host.voiceLease ??= new AbortController();
+          return host.voiceLease.signal;
+        },
         async hearIn(next) {
           if (!conn.node.hears.includes(next)) throw new WorkspaceError("unsupported", "The call voice service hears tracks as Opus only: it has no codec.");
           const changed = next !== hearFormat;
@@ -797,8 +808,22 @@ export function createCallVoice(options: CallVoiceOptions) {
             heardWake = undefined;
           }
         },
-        async caption(caption: Caption) {
+        async caption(caption, pcm, uses) {
           currentKept = await hearing.keptSource(repository, workspace, call).catch(() => undefined);
+          if (pcm?.length && pcm.length <= 960000 && caption.final && !caption.byAgent && !hSignal.aborted) {
+            for (const handle of loops.values()) {
+              if (!handle.voiceLease || !handle.listening || handle.held) continue;
+              const item = { id: caption.id, participant: caption.participant, pcm, signal: AbortSignal.any([hSignal, handle.voiceLease.signal]) };
+              if (uses?.questions) {
+                handle.question = item;
+                setTimeout(() => { if (handle.question === item) handle.question = undefined; }, 5000).unref();
+              }
+              if (uses?.interpret) parts().translator?.offerAudio?.(workspace, call, caption, {
+                signal: item.signal,
+                read: () => item.signal.aborted || !handle.listening || handle.held ? undefined : item.pcm,
+              });
+            }
+          }
           await captions.publish(workspace, call, fence, caption);
         },
         kept: () => currentKept,
@@ -1001,7 +1026,16 @@ export function createCallVoice(options: CallVoiceOptions) {
           const durationMs = utterance.format === "opus" ? (opusPacketMs(payload) ?? 20) : 20;
           timestamp = (timestamp + Math.round(durationMs * 48)) >>> 0;
         }
-        if (!speech.abort.signal.aborted && conn.stream.open) conn.stream.send({ type: "end", utterance: num });
+        if (!speech.abort.signal.aborted && conn.stream.open) {
+          conn.stream.send({ type: "end", utterance: num });
+          const text = utterance.transcript?.();
+          if (firstSent && text) {
+            await captions.publish(workspace, call, fence, {
+              id: utterance.id, participant: agent.participant, byAgent: true, text, final: true,
+              ...(utterance.language ? { language: utterance.language } : {}), startAt: now(),
+            }).catch(error => log(error, "Publishing live speech captions failed"));
+          }
+        }
       } catch (error) {
         if (!speech.abort.signal.aborted) {
           // A failed provider cannot send end. Clear this utterance so the floor is released.
@@ -1124,11 +1158,17 @@ export function createCallVoice(options: CallVoiceOptions) {
       for (const [delegationId, handle] of loops) {
         const agent = loopAgents.get(delegationId);
         if (!agent) {
+          handle.voiceLease?.abort();
           handle.abort.abort("left");
           loops.delete(delegationId);
         } else {
           handle.held = agent.held;
           handle.listening = listeningSet.has(agent.participant);
+          if (!handle.listening || agent.held) {
+            handle.voiceLease?.abort();
+            handle.voiceLease = undefined;
+            handle.question = undefined;
+          }
         }
       }
 
@@ -1175,6 +1215,15 @@ export function createCallVoice(options: CallVoiceOptions) {
           async roster(): Promise<ParticipantView[]> {
             const [ps, eps] = await Promise.all([repository.participants(workspace, call), repository.endpoints(workspace, call)]);
             return ps.filter((p) => p.admission === "admitted").map((p) => participantView(p, eps));
+          },
+          listening: () => handle.listening,
+          enableLiveVoice() { if (delegation.role === "host") handle.liveVoice = true; },
+          takeQuestion(id, participant) {
+            const item = handle.question;
+            if (!item || item.id !== id || item.participant !== participant || !handle.listening || handle.held) return;
+            handle.question = undefined;
+            const signal = AbortSignal.any([lSignal, item.signal]);
+            return { signal, read: () => signal.aborted || !handle.listening || handle.held ? undefined : item.pcm };
           },
           captions: () => handle.captions.iterate(),
           captionsAfter: async (after = 0, limit) => handle.listening ? captions.kept(workspace, call, after, limit) : [],

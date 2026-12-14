@@ -53,6 +53,7 @@ import { meetResourceLinkResolver, meetResourceLinks } from "./resource-links.ts
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities, LIVE_CAPTIONS_USE } from "./captions.ts";
 import { createMeetMediaApi } from "./media-api.ts";
+import { LIVE_INTERPRETATION_USE, LIVE_VOICE_USE } from "@open-workspace/server-core/call-agents";
 import { MEET_AGENT_SPEECH_USE, speechCapabilities } from "./speech.ts";
 import { createCallLiveTranslation, MEET_CAPTION_TRANSLATION_USE, MEET_INTERPRETATION_SPEECH_USE } from "./translation.ts";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
@@ -164,6 +165,16 @@ export const meet: ServerModule = {
     ],
     models: [
       {
+        id: LIVE_VOICE_USE, kind: "speech", priority: "interactive", needs: ["live-voice"],
+        label: "Meeting voice Q&A", sends: ["recordings", "messages"],
+        description: "Answer a public spoken question with a native audio model.",
+      },
+      {
+        id: LIVE_INTERPRETATION_USE, kind: "speech", priority: "interactive", needs: ["live-interpretation"],
+        label: "Direct speech translation", sends: ["recordings"],
+        description: "Translate a spoken turn into private audio for listeners.",
+      },
+      {
         id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",
         sends: ["typed", "messages", "documents"],
         description: "Synthesize speech for a meeting's hosting agent so everyone in the call hears it.",
@@ -180,6 +191,16 @@ export const meet: ServerModule = {
       },
     ],
     aiFeatures: translateFeatures([
+      {
+        id: LIVE_VOICE_USE, name: "Meeting voice Q&A",
+        description: "Send an addressed public microphone turn to the selected model for an audio answer after the host introduction. Keep the regular meeting agent voice configured for fallback.",
+        uses: [LIVE_VOICE_USE], runs: "asked", meter: "meetingHost",
+      },
+      {
+        id: LIVE_INTERPRETATION_USE, name: "Direct speech translation",
+        description: "When the host agent is listening, send a speaker’s audio to the chosen model for private interpretation. Keep translated captions and spoken interpretation enabled for fallback.",
+        uses: [LIVE_INTERPRETATION_USE], runs: "asked", setupRequires: [MEET_INTERPRETATION_SPEECH_USE],
+      },
       {
         id: "meet.agentSpeech", name: "Meeting host agent voice",
         description: "Synthesizes the hosting agent's spoken replies into the call using the chosen speech model.",

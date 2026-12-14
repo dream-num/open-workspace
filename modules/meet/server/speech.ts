@@ -10,7 +10,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { appointmentMark, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
-import { spokenPrefixOf, type CallAgents } from "@open-workspace/server-core/call-agents";
+import { LIVE_VOICE_FALLBACK, LIVE_VOICE_USE, liveQuestionOf, spokenPrefixOf, type CallAgents } from "@open-workspace/server-core/call-agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AgentAppointmentRecord, CallAnswerRecord, MeetingRecord } from "./repository.ts";
@@ -237,26 +237,42 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       ? hostIntroduction(delegation.agent.name, place.participant.agent?.forName ?? context.actor.name, locale)
       : formatMeetingAnnouncement(place.participant.user.name, locale);
     const shouldAnnounce = first && !input.text.trimStart().startsWith(announcement);
-    const spokenText = shouldAnnounce ? `${announcement} ${input.text}` : input.text;
+    const live = liveQuestionOf(context);
+    if (live && (!hosting || first || prefix || input.sources?.length || !input.answer)) {
+      throw new WorkspaceError("unavailable", LIVE_VOICE_FALLBACK);
+    }
+    const pcm = live?.read();
+    if (live && !pcm) throw new WorkspaceError("forbidden", "Live hearing has ended.");
+    let spokenText = shouldAnnounce ? `${announcement} ${input.text}` : input.text;
 
     const playback = new AbortController();
     const cancelAudio = () => playback.abort();
     const synthStart = performance.now();
     const synth = await models.speakStream({
-      use: MEET_AGENT_SPEECH_USE,
+      use: live ? LIVE_VOICE_USE : MEET_AGENT_SPEECH_USE,
+      ...(pcm ? { liveQuestion: pcm } : {}),
       text: spokenText,
       ...(voice ? { voice } : {}),
       ...(language ? { language } : {}),
       formats: ["opus", "pcm"],
       priority: "interactive",
       signal: signal ? AbortSignal.any([signal, playback.signal]) : playback.signal,
-      authorize,
-    }, context);
+      authorize: async () => {
+        await authorize();
+        if (live && !live.read()) throw new WorkspaceError("forbidden", "Live hearing has ended.");
+      },
+    }, context).catch(error => {
+      if (live && error instanceof WorkspaceError && ["unavailable", "not_enabled", "not_configured"].includes(error.code)) {
+        throw new WorkspaceError("unavailable", LIVE_VOICE_FALLBACK);
+      }
+      throw error;
+    });
     const synthMs = Math.max(0, performance.now() - synthStart);
 
     // With one synthesis ahead, allow the HTTP body to apply backpressure.
     // Never speak out of order or across a hold, interruption or lost appointment.
     try {
+      if (live) await authorize();
       if (prefix) {
         if (!await prefix.completed) throw new WorkspaceError("conflict", "The preceding phrase was interrupted.");
         await authorize();
@@ -274,10 +290,11 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       audio: synth.audio,
       cancelAudio,
       interrupt: input.interrupt,
-      text: spokenText,
+      ...(live ? { transcript: synth.transcript } : { text: spokenText }),
       ...(language ? { language } : {}),
       synthMs,
     }).finally(cancelAudio);
+    if (live) spokenText = synth.transcript?.() ?? "";
     // A cancelled utterance that played no audio cannot count as a disclosure.
     const disclosed = first && spoken.playedMs > 0;
     if (disclosed) {
@@ -302,7 +319,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
 
     // Publish structured citations to the call's public Sources panel after speech is authorized and queued (MA6; AGH-151).
     let answerId: string | undefined;
-    if (input.answer && options.recordAnswer && !spoken.interrupted && !signal?.aborted) {
+    if (spokenText && input.answer && options.recordAnswer && !spoken.interrupted && !signal?.aborted) {
       const status = input.answer.status ?? "answered";
       const record: CallAnswerRecord = {
         id: randomUUID(),
@@ -316,7 +333,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
         agentId: delegation.agent.id,
         agentName: place.participant.user.name,
         question: input.answer.question,
-        answer: (prefix?.text ?? "") + input.text,
+        answer: live ? spokenText : (prefix?.text ?? "") + input.text,
         citations: status === "answered" ? (input.answer.citations ?? []) : [],
         ...(input.answer.offeredOpenQuestion ? { offeredOpenQuestion: true } : {}),
         utteranceId,

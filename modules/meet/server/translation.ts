@@ -9,7 +9,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { canonicalize } from "@open-workspace/intl/negotiate";
-import type { CallAgents, CallCaptionTranslator } from "@open-workspace/server-core/call-agents";
+import { LIVE_INTERPRETATION_USE, type LiveQuestion, type CallAgents, type CallCaptionTranslator } from "@open-workspace/server-core/call-agents";
 import type { Calls } from "@open-workspace/server-core/calls";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -90,6 +90,8 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
   /** Bounded in-memory interpretation audio cache (entry count + total byte cap; never written to DB/disk; evicted on call end). */
   const audioCache = new Map<string, { value: SpokenInterpretation; bytes: number }>();
   let audioCacheBytes = 0;
+  // One lease per active call, never available to replay or a historical caption request.
+  const recent = new Map<string, { id: string; participant: string; turn: LiveQuestion }>();
 
   function evictOldestAudio() {
     const oldest = audioCache.entries().next().value as [string, { value: SpokenInterpretation; bytes: number }] | undefined;
@@ -116,6 +118,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
   }
 
   function forgetCall(workspace: string, call: string) {
+    recent.delete(JSON.stringify([workspace, call]));
     const prefix = `${workspace}\0${call}\0`;
     for (const [key, entry] of [...audioCache.entries()]) {
       if (key.startsWith(prefix)) {
@@ -246,6 +249,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     voice?: string,
     signal?: AbortSignal,
     authorize?: () => Promise<void>,
+    live?: LiveQuestion,
   ): Promise<SpokenInterpretation | undefined> {
     const canonical = parseLanguage(targetLanguage);
     if (!caption.text.trim()) return undefined;
@@ -269,7 +273,19 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
         const translated = await translateCaption(workspace, call, caption, canonical, context, undefined, authorize);
         spokenText = translated?.text ?? caption.text;
       }
-      const spoken = await modelService.speak({
+      const pcm = live?.read();
+      const native = live && pcm && await modelService.supports?.(LIVE_INTERPRETATION_USE, "live-interpretation", context)
+        ? await modelService.speak({
+          use: LIVE_INTERPRETATION_USE, text: caption.text, language: canonical, liveInterpretation: pcm,
+          signal: live.signal, priority: "interactive",
+          async authorize() {
+            if (!live.read()) throw new WorkspaceError("forbidden", "Live hearing has ended.");
+          },
+        }, context).catch(() => undefined)
+        : undefined;
+      if (live?.signal.aborted) return undefined;
+      if (native?.transcript) spokenText = native.transcript;
+      const spoken = native ?? await modelService.speak({
         use: MEET_INTERPRETATION_SPEECH_USE,
         text: spokenText,
         language: canonical,
@@ -350,6 +366,13 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
 
   /** Hook registered with RTC signaling so live final captions are translated & interpreted per listener. */
   const hook: CallCaptionTranslator = {
+    offerAudio(workspace, call, caption, turn) {
+      if (turn.signal.aborted || caption.byAgent || !caption.final) return;
+      const key = JSON.stringify([workspace, call]);
+      const item = { id: caption.id, participant: caption.participant, turn };
+      recent.set(key, item);
+      setTimeout(() => { if (recent.get(key) === item) recent.delete(key); }, 5000).unref();
+    },
     // Saved listener choices can outlive an administrator's decision to disable a feature.
     // Check before even reading the cache, once per target language, outside the media path.
     async translateCaption(workspace, call, caption, targetLanguage) {
@@ -360,7 +383,9 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     async interpretCaption(workspace, call, caption, targetLanguage) {
       const context = systemContext(workspace, call);
       if ((await interpretationAvailability(context)).state !== "ready") return undefined;
-      return interpretCaption(workspace, call, caption, targetLanguage, context);
+      const item = recent.get(JSON.stringify([workspace, call]));
+      const live = item && item.id === caption.id && item.participant === caption.participant ? item.turn : undefined;
+      return interpretCaption(workspace, call, caption, targetLanguage, context, undefined, undefined, undefined, live);
     },
   };
 
@@ -470,7 +495,7 @@ export function createCallLiveTranslation(options: CallLiveTranslationOptions) {
     hook,
     enrichForCaller,
     forgetCall,
-    close() { audioCache.clear(); audioCacheBytes = 0; inFlightTranslations.clear(); inFlightInterpretations.clear(); },
+    close() { recent.clear(); audioCache.clear(); audioCacheBytes = 0; inFlightTranslations.clear(); inFlightInterpretations.clear(); },
     capabilities: [get, set, captions, interpret] as Capability[],
   };
 }

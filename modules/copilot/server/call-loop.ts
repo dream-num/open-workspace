@@ -8,7 +8,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { carryAppointment, type HostActs } from "@open-workspace/server-core/agent-delegations";
-import { withSpokenPrefix, type CallAgentLoop, type CallAgentSession, type CallAttendeeNotes, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
+import { LIVE_VOICE_FALLBACK, withLiveQuestion, withSpokenPrefix, type CallAgentLoop, type CallAgentSession, type CallAttendeeNotes, type CallVoiceSessions } from "@open-workspace/server-core/call-agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -244,6 +244,7 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
       if (session.delegation.role === "attendee") {
         return runAttendeeLoop(session);
       }
+      session.enableLiveVoice?.();
       const activeSpeakers = new Set<string>();
       const voiceStartedAt = new Map<string, number>();
       const lastVoiceEndAt = new Map<string, number>();
@@ -569,6 +570,33 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
         const speechContext = (run: string) => carryAppointment(acting, {
           ...acting, requestId: randomUUID(), correlationId: `copilot.run:${run}`,
         });
+        if (turnSignal.aborted || session.held() || activeSpeakers.size) return;
+        // Only this participant's turn is eligible. No tools, history or workspace sources accompany it.
+        const question = questionOnly && speaker?.admission === "admitted" && introduced && caption.final && !expectingReply
+          ? session.takeQuestion?.(caption.id, caption.participant) : undefined;
+        if (question && !question.signal.aborted) {
+          interruptible = { turn: turnAbort, delay: limits.bargeInMs };
+          try {
+            const liveSignal = AbortSignal.any([turnSignal, question.signal]);
+            const result = await registry.execute("meet.agent.say", {
+              call: session.call.id, text: caption.text,
+              ...(chosenLanguage ? { language: chosenLanguage } : {}),
+              answer: { question: caption.text, askedBy: said.by, status: "answered", citations: [] },
+            }, withLiveQuestion(speechContext(turnId), question), liveSignal) as { spokenText?: string; interrupted?: string };
+            if (turnSignal.aborted || session.held() || result.interrupted) return;
+            expectingReply = /[?\uff1f]$/.test(result.spokenText ?? "");
+            activeTurnStart = undefined;
+            session.state("listening");
+            return;
+          } catch (error) {
+            if (isBudgetExhausted(error)) { await stopForBudget(acting); return; }
+            if (turnSignal.aborted || question.signal.aborted || session.held() || activeSpeakers.size) return;
+            // Only a failure before the first packet can enter the ordinary text + speech path.
+            if (!isWorkspaceError(error) || error.code !== "unavailable" || error.message !== LIVE_VOICE_FALLBACK) throw error;
+          } finally {
+            if (interruptible?.turn === turnAbort) interruptible = undefined;
+          }
+        }
         let streamError: unknown;
         const stream = questionOnly ? spokenReplyStream(turnSignal, async (run, text, prefix) => {
           if (activeSpeakers.size) await waitForQuiet(turnSignal);
@@ -969,6 +997,19 @@ export function callAgentLoop(options: CallLoopOptions): CallAgentLoop {
           channel: "page",
           requestId: randomUUID(),
         };
+        if (command === "lecture" || command === "pauseLecture" || command === "resumeLecture" || command === "stopLecture") {
+          // Never let an unauthorized control fall through to a tool-using model.
+          if (!isAppointer || session.held() || !session.listening?.()) return true;
+          clearPause();
+          pending = undefined;
+          currentTurnAbort?.abort("lecture");
+          activeTurnStart = undefined;
+          const action = { lecture: "lecture", pauseLecture: "pause", resumeLecture: "resume", stopLecture: "stop" }[command];
+          await registry.execute("meet.present.narrate", { call: session.call.id, action }, personContext, session.signal).catch(error => {
+            if (!session.signal.aborted) log(error, "Spoken lecture control failed");
+          });
+          return true;
+        }
         if (command === "hold") {
           if (!isHostOrCohost) return false;
           clearPause();

@@ -15,7 +15,7 @@ import type { AgentAppointmentRecord } from "./repository.ts";
 import { createBusNetwork, type Bus } from "@open-workspace/server-core/bus";
 import { createPresentationService } from "./presentation.ts";
 
-function harness(bus?: Bus) {
+function harness(bus?: Bus, speech?: (text: string, signal?: AbortSignal) => Promise<{ utterance: string; interrupted?: "voice" }>) {
   let clock = 1_000_000;
   const listeners: Array<(event: EventEnvelope) => void> = [];
   const emitted: Array<{ type: string; data: Record<string, unknown> }> = [];
@@ -118,6 +118,12 @@ function harness(bus?: Bus) {
   } as unknown as Documents;
 
   const collab: PresentationCollab = {
+    async readPages(_caller, fileId) {
+      return { fileId, name: "Demo", kind: "slide", pages: [
+        { id: "s1", number: 1, text: "", notes: "First sentence. Second sentence." },
+        { id: "s2", number: 2, text: "", notes: "Final slide." },
+      ] };
+    },
     async ensureUnit(_caller, fileId) { ensured.push(fileId); return { revision: 1 }; },
     async publishOperation(input) { publishedOps.push(input); },
     async evictUnauthorized(workspace, unitID, userIDs) { evicted.push({ workspace, unitID, userIDs }); },
@@ -140,6 +146,15 @@ function harness(bus?: Bus) {
 
   const service = createPresentationService({
     calls, bus,
+    ...(speech ? {
+      models: () => ({ async available() { return { state: "ready" }; } }) as never,
+      capabilities: () => ({
+        async execute(id: string, input: { text: string }, _ctx: ExecutionContext, signal?: AbortSignal) {
+          assert.equal(id, "meet.agent.say");
+          return speech(input.text, signal);
+        },
+      }) as never,
+    } : {}),
     documents: () => documents,
     collab: () => collab,
     events,
@@ -154,6 +169,72 @@ function harness(bus?: Bus) {
     advance: (ms: number) => { clock += ms; },
   };
 }
+
+test("a lecture survives client disconnect, pauses on a voice and resumes at the unfinished sentence", { timeout: 3000 }, async () => {
+  const heard: string[] = [];
+  const h = harness(undefined, async text => {
+    heard.push(text);
+    return heard.length === 2 ? { utterance: "second", interrupted: "voice" } : { utterance: "spoken" };
+  });
+  const call = "call-1";
+  const host = h.ctx("ada");
+  const snapshot = () => h.service.port.get("ws-1", call)?.narration;
+  await h.service.start(host, { call, file: "deck-1" });
+  await assert.rejects(h.service.narrate(host, { call, action: "lecture", file: "sheet-1" }), /file changed/);
+  await assert.rejects(h.service.narrate(h.ctx("bob"), { call, action: "lecture" }), /Only the appointed/);
+  await assert.rejects(h.service.narrate(h.ctx("ada", { id: "agent-ada", name: "Mochi" }), { call, action: "lecture" }), /in person/);
+  const request = new AbortController();
+  assert.equal((await h.service.narrate(host, { call, action: "lecture" }, request.signal)).narration.lecture, "playing");
+  request.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(snapshot()?.lecture, "paused");
+  assert.equal(snapshot()?.ended, "barge_in");
+  assert.doesNotMatch(JSON.stringify([snapshot(), h.emitted]), /sentence/);
+  h.setHeld(true);
+  await assert.rejects(h.service.narrate(host, { call, action: "resume" }), /held/);
+  h.setHeld(false);
+  await h.service.narrate(host, { call, action: "resume" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ["First sentence.", "Second sentence.", "Second sentence.", "Final slide."]);
+  assert.equal(snapshot()?.lecture, undefined);
+  assert.equal(snapshot()?.pageId, "s2");
+  assert.equal(snapshot()?.ended, "completed");
+});
+
+test("stopping before synthesis produces audio is a clean interruption", { timeout: 3000 }, async () => {
+  const h = harness(undefined, async (_text, signal) => {
+    await new Promise(resolve => signal!.addEventListener("abort", resolve, { once: true }));
+    throw new Error("Synthesis cancelled");
+  });
+  const call = "call-1";
+  const host = h.ctx("ada");
+  await h.service.start(host, { call, file: "deck-1" });
+  const response = h.service.narrate(host, { call });
+  await new Promise(resolve => setImmediate(resolve));
+  await h.service.narrate(host, { call, action: "stop" });
+  assert.equal((await response).interrupted, "stopped");
+});
+
+test("pause cuts live lecture speech and stop discards the checkpoint", { timeout: 3000 }, async () => {
+  const signals: AbortSignal[] = [];
+  const h = harness(undefined, async (_text, signal) => {
+    signals.push(signal!);
+    await new Promise(resolve => signal!.addEventListener("abort", resolve, { once: true }));
+    return { utterance: "cancelled" };
+  });
+  const call = "call-1";
+  const host = h.ctx("ada");
+  await h.service.start(host, { call, file: "deck-1" });
+  await h.service.narrate(host, { call, action: "lecture" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await h.service.narrate(host, { call, action: "pause" })).narration.lecture, "paused");
+  assert.ok(signals[0].aborted);
+  await h.service.narrate(host, { call, action: "resume" });
+  await new Promise(resolve => setImmediate(resolve));
+  await h.service.narrate(host, { call, action: "stop" });
+  assert.ok(signals[1].aborted);
+  await assert.rejects(h.service.narrate(host, { call, action: "resume" }), /No paused lecture/);
+});
 
 test("presenter starts, broadcasts whitelisted operations, enforces single presenter, and supports host takeover", async () => {
   const h = harness();

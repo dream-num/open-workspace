@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { namesAgent, personInPerson, type AgentDelegation } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE, callAllows, callOver, hosts, type CallView, type ParticipantView } from "@open-workspace/core/call";
 import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
@@ -55,7 +55,19 @@ interface ActiveNarration {
   endedReason?: PresentationNarrationEnd;
 }
 
+/** Server-only. A paused checkpoint never leaves the active presentation or its appointment. */
+interface Lecture {
+  state: "playing" | "paused";
+  delegation: string;
+  pages: string[];
+  index: number;
+  sentence: number;
+  language?: string;
+  draft?: { hash: string; source: PresentationNarrationSource; text: string };
+}
+
 interface ActivePresentation {
+  lecture?: Lecture;
   workspace: string;
   call: string;
   /** Title of the meeting/call presenting this file, used for Office history notes (AGH-136). */
@@ -81,7 +93,8 @@ interface ActivePresentation {
 
 export interface NarrateInput {
   call: string;
-  action?: "narrate" | "stop";
+  file?: string;
+  action?: "narrate" | "stop" | "lecture" | "pause" | "resume";
   pageId?: string;
   pageNumber?: number;
   advance?: boolean;
@@ -132,7 +145,7 @@ function snapshotOf(entry: ActivePresentation, orgViewOnly = false): CallPresent
     since: entry.since,
     ...(entry.viewOnly || orgViewOnly ? { viewOnly: true } : {}),
     ...(entry.view ? { view: { ...entry.view, operations: { ...entry.view.operations } } } : {}),
-    ...(entry.narration ? { narration: { ...entry.narration } } : {}),
+    ...(entry.narration ? { narration: { ...entry.narration, ...(entry.lecture ? { lecture: entry.lecture.state } : {}) } } : {}),
   };
 }
 
@@ -259,16 +272,16 @@ export function createPresentationService(options: PresentationServiceOptions) {
     reason: PresentationNarrationEnd,
     clearVoice: boolean,
     eventContext?: ExecutionContext,
+    pause = reason === "held",
   ): Promise<boolean> {
     const active = entry.activeNarration;
-    const wasActive = Boolean(active || entry.narration?.active);
+    const wasActive = Boolean(active || entry.narration?.active || entry.lecture);
+    // Replace the cursor before yielding. A late completion cannot advance a paused or restarted lecture.
+    entry.lecture = pause && entry.lecture && entry.lecture.index < entry.lecture.pages.length ? { ...entry.lecture, state: "paused" } : undefined;
     if (active) {
       entry.activeNarration = undefined;
       active.endedReason = reason;
       active.abort.abort(reason);
-      if (clearVoice) {
-        await options.agents?.()?.clear(entry.workspace, entry.call, active.delegationId).catch(() => undefined);
-      }
     }
     if (wasActive) {
       entry.narration = {
@@ -277,6 +290,9 @@ export function createPresentationService(options: PresentationServiceOptions) {
         ended: reason,
         updatedAt: now(),
       };
+      if (active && clearVoice) {
+        await options.agents?.()?.clear(entry.workspace, entry.call, active.delegationId).catch(() => undefined);
+      }
       if (eventContext) {
         await emitNarrationEvent(eventContext, entry, entry.narration);
       }
@@ -462,7 +478,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     }
     const prevPageId = activePresentationPageId(existing.file.kind, existing.view);
     const nextPageId = pageSwitchTarget(checked.operation);
-    if (nextPageId && nextPageId !== prevPageId && existing.activeNarration && existing.activeNarration.pageId !== nextPageId) {
+    if (nextPageId && nextPageId !== prevPageId && (existing.lecture || (existing.activeNarration && existing.activeNarration.pageId !== nextPageId))) {
       // Switching to another slide/page immediately yields the previous slide's narration (AGH-133).
       await cancelNarration(existing, "slide_changed", true, context);
     }
@@ -587,14 +603,34 @@ export function createPresentationService(options: PresentationServiceOptions) {
     return models.available(MEET_AGENT_SPEECH_USE, context);
   }
 
-  /**
-   * Narrates the current (or requested/next) slide or page of the active presentation aloud via `meet.agent.say`,
-   * or stops active narration immediately when `action === "stop"` (MA4; AGH-133, HAT-39).
-   */
+  // The HTTP request starts the lecture. A browser reconnect reads its progress from the call snapshot.
+  // Re-enter narration for every page so a changed appointment, file grant or hold still takes effect.
+  async function runLecture(context: ExecutionContext, entry: ActivePresentation, lecture: Lecture) {
+    try {
+      while (entry.lecture === lecture && lecture.index < lecture.pages.length) {
+        const result = await narrate(context, {
+          call: entry.call, pageId: lecture.pages[lecture.index], language: lecture.language,
+        }, undefined, lecture);
+        if (entry.lecture !== lecture || result.interrupted) return;
+      }
+    } catch {
+      // A failed delivery is not proof of playback. Keep the unfinished sentence for explicit resume.
+    } finally {
+      if (entry.lecture === lecture) {
+        if (lecture.index === lecture.pages.length) entry.lecture = undefined;
+        else lecture.state = "paused";
+        entry.narration = { ...entry.narration, active: false, updatedAt: now() };
+        await emitNarrationEvent(context, entry, entry.narration);
+      }
+    }
+  }
+
+  /** Narrate one page via the existing appointment and speech pipeline (MA4, AGH-133, HAT-39). */
   async function narrate(
     context: ExecutionContext,
     input: NarrateInput,
     signal?: AbortSignal,
+    lecture?: Lecture,
   ): Promise<NarrateResult> {
     bindLate();
     const call = await calls.get(context, input.call);
@@ -603,6 +639,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
 
     const entry = byCall.get(callKey(context.workspace, input.call));
     if (!entry) throw new WorkspaceError("conflict", "No file is currently being presented in this call.");
+    if (input.file && input.file !== entry.file.id) throw new WorkspaceError("conflict", "The presented file changed.");
 
     const current = await options.inForce?.(context.workspace, input.call);
     if (!current) throw new WorkspaceError("not_found", "No hosting agent is appointed to this call.");
@@ -617,11 +654,12 @@ export function createPresentationService(options: PresentationServiceOptions) {
     const isHostInPerson = personInPerson(context) && Boolean(participant && participant.admission === "admitted" && hosts(participant.role));
 
     const action = input.action ?? "narrate";
-    if (action === "stop") {
+    if (action === "stop" || action === "pause") {
       if (!isAppointedAgent && !isAppointer && !isHostInPerson) {
         throw new WorkspaceError("forbidden", "Only the appointed hosting agent or a host acting in person may stop narration.");
       }
-      const had = await cancelNarration(entry, "stopped", true, context);
+      if (action === "pause" && !entry.lecture) throw new WorkspaceError("conflict", "No lecture is in progress.");
+      const had = await cancelNarration(entry, "stopped", true, context, action === "pause");
       if (!had) {
         entry.narration = {
           ...(entry.narration ?? { updatedAt: now() }),
@@ -630,13 +668,21 @@ export function createPresentationService(options: PresentationServiceOptions) {
           updatedAt: now(),
         };
       }
-      return { narration: { ...entry.narration! } };
+      return { narration: snapshotOf(entry).narration! };
     }
 
     if (!isAppointedAgent && !isAppointer) {
       throw new WorkspaceError("forbidden", "Only the appointed hosting agent or the host who appointed it may narrate this presentation.");
     }
 
+    const continuous = action === "lecture" || action === "resume" || !!lecture;
+    if (continuous && (!isAppointer || participant?.admission !== "admitted")) {
+      throw new WorkspaceError("forbidden", "Only the host who appointed this agent can start or resume a lecture in person.");
+    }
+    if (continuous && input.script !== undefined) throw new WorkspaceError("invalid_input", "Custom scripts are for single-page narration.");
+    if (action === "resume" && (input.pageId || input.pageNumber || input.advance || input.language)) {
+      throw new WorkspaceError("invalid_input", "Resume uses the existing lecture's page and language.");
+    }
     const presentedByAgentOrAppointer =
       (entry.presenter.kind === "agent" && entry.presenter.user === delegation.agent.id) ||
       entry.presenter.user === delegation.appointedBy;
@@ -734,8 +780,32 @@ export function createPresentationService(options: PresentationServiceOptions) {
     const page = doc.pages[targetIndex];
     const totalPages = doc.pages.length;
 
-    // Cancel any in-flight narration before switching slides or starting a new utterance.
-    if (entry.activeNarration) {
+    function checkCurrent() {
+      signal?.throwIfAborted();
+      if (byCall.get(callKey(context.workspace, input.call)) !== entry ||
+          (lecture && (entry?.lecture !== lecture || lecture.delegation !== delegation.id))) {
+        throw new WorkspaceError("conflict", "This presentation or lecture has ended.");
+      }
+    }
+    checkCurrent();
+    if (action === "lecture" || action === "resume") {
+      const previous = entry.lecture;
+      if (entry.activeNarration || previous?.state === "playing") throw new WorkspaceError("conflict", "Stop the active narration first.");
+      if (action === "resume" && (!previous || previous.delegation !== delegation.id)) {
+        throw new WorkspaceError("conflict", "No paused lecture is available.");
+      }
+      const next: Lecture = action === "resume" && previous
+        ? { ...previous, state: "playing" }
+        : { state: "playing", delegation: delegation.id, pages: doc.pages.slice(targetIndex).map(p => p.id),
+            index: 0, sentence: 0, language: input.language };
+      entry.lecture = next;
+      entry.narration = { active: true, pageId: next.pages[next.index], totalPages, updatedAt: now() };
+      const narration = snapshotOf(entry).narration!;
+      void runLecture(context, entry, next);
+      return { narration };
+    }
+
+    if (!lecture && (entry.activeNarration || entry.lecture)) {
       await cancelNarration(entry, page.id !== currentPageId ? "slide_changed" : "stopped", true);
     }
 
@@ -758,6 +828,8 @@ export function createPresentationService(options: PresentationServiceOptions) {
       }
     }
 
+    checkCurrent();
+    if (!lecture && entry.lecture) throw new WorkspaceError("conflict", "A lecture has started.");
     const narrationId = randomUUID();
     const narrationAbort = new AbortController();
     const activeRun: ActiveNarration = {
@@ -779,7 +851,14 @@ export function createPresentationService(options: PresentationServiceOptions) {
     const language = input.language ?? row.settings.language ?? meeting?.languages?.caption ?? meeting?.languages?.transcription;
     let source: PresentationNarrationSource;
     let text: string;
-    if (input.script?.trim()) {
+    const hash = lecture ? createHash("sha256").update(JSON.stringify([page, language])).digest("hex") : "";
+    if (lecture?.draft && lecture.draft.hash !== hash) {
+      lecture.draft = undefined;
+      lecture.sentence = 0;
+    }
+    if (lecture?.draft) {
+      ({ source, text } = lecture.draft);
+    } else if (input.script?.trim()) {
       source = "script";
       text = input.script.trim().slice(0, CALL_AGENT_DEFAULTS.sayCharacters);
     } else if (page.notes?.trim()) {
@@ -814,7 +893,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
         ended: reason,
         updatedAt: now(),
       };
-      if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration) {
+      if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration && entry.lecture === lecture) {
         entry.narration = state;
       }
       return { narration: state, interrupted: reason === "barge_in" ? "voice" : reason === "completed" ? "stopped" : reason };
@@ -842,7 +921,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
         ended: reason,
         updatedAt: now(),
       };
-      if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration) {
+      if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration && entry.lecture === lecture) {
         entry.narration = state;
       }
       return { narration: state, interrupted: reason === "barge_in" ? "voice" : reason === "completed" ? "stopped" : reason };
@@ -871,18 +950,39 @@ export function createPresentationService(options: PresentationServiceOptions) {
           });
         })();
 
-    let said: { utterance: string; interrupted?: "voice" | "held" | "stopped" | "replaced" };
+    let said: { utterance: string; playedMs?: number; interrupted?: "voice" | "held" | "stopped" | "replaced" };
     try {
-      said = await registry.execute("meet.agent.say", {
-        call: input.call,
-        text,
-        interrupt: true,
-        ...(!entry.hostAuthorized && !isAppointer
-          ? { sources: [{ workspace: context.workspace, type: "drive.file", id: entry.file.id }] }
-          : {}),
-        ...(language ? { language } : {}),
-      }, sayContext, combinedSignal) as { utterance: string; interrupted?: "voice" | "held" | "stopped" | "replaced" };
+      if (lecture) lecture.draft = { hash, source, text };
+      const sentences = lecture
+        ? Array.from(new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text), part => part.segment.trim()).filter(Boolean)
+        : [text];
+      let index = lecture?.sentence ?? 0;
+      do {
+        combinedSignal.throwIfAborted();
+        checkCurrent();
+        said = await registry.execute("meet.agent.say", {
+          call: input.call,
+          text: sentences[index],
+          interrupt: true,
+          ...(!entry.hostAuthorized && !isAppointer
+            ? { sources: [{ workspace: context.workspace, type: "drive.file", id: entry.file.id }] }
+            : {}),
+          ...(language ? { language } : {}),
+        }, carryAppointment(sayContext, { ...sayContext, requestId: randomUUID() }), combinedSignal) as typeof said;
+        if (said.interrupted || combinedSignal.aborted || !lecture) break;
+        if (said.playedMs === 0) throw new WorkspaceError("unavailable", "Lecture audio did not play.");
+        lecture.sentence = ++index;
+      } while (index < sentences.length);
     } catch (error) {
+      // Stopping during synthesis can cancel the provider before RTC has an utterance.
+      // The control already published the final state. Do not report that as a failed call.
+      if (narrationAbort.signal.aborted && activeRun.endedReason) {
+        const ended = activeRun.endedReason;
+        return {
+          narration: { active: false, pageId: page.id, pageNumber: page.number, totalPages, source, ended, updatedAt: now() },
+          interrupted: ended === "barge_in" ? "voice" : ended === "completed" ? undefined : ended,
+        };
+      }
       if (entry.activeNarration === activeRun) {
         entry.activeNarration = undefined;
         const reason = activeRun.endedReason ?? (narrationAbort.signal.aborted ? "stopped" : undefined);
@@ -915,6 +1015,12 @@ export function createPresentationService(options: PresentationServiceOptions) {
           : "stopped";
     }
 
+    // Commit completion before publishing it. A pause while the event is in flight resumes on the next page.
+    if (lecture && entry.lecture === lecture && ended === "completed") {
+      lecture.index++;
+      lecture.sentence = 0;
+      lecture.draft = undefined;
+    }
     const finalState: PresentationNarrationState = {
       active: false,
       pageId: page.id,
@@ -929,7 +1035,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     if (entry.activeNarration === activeRun) {
       entry.activeNarration = undefined;
     }
-    if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration) {
+    if (byCall.get(callKey(context.workspace, input.call)) === entry && !entry.activeNarration && entry.lecture === lecture) {
       entry.narration = finalState;
       await emitNarrationEvent(context, entry, finalState);
     }
@@ -1001,7 +1107,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     if (!entry) return;
     if (entry.presenter.kind === "agent" && entry.presenter.user === delegation.agent.id) {
       void endPresentation(systemContext(delegation.workspace), delegation.workspace, delegation.place.id, "appointment_ended");
-    } else if (entry.activeNarration) {
+    } else if (entry.activeNarration || entry.lecture) {
       void cancelNarration(entry, "stopped", true, systemContext(delegation.workspace));
     }
   }
@@ -1032,7 +1138,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     } else if (event.type === "meet.agent.held" && data?.held) {
       void cancelNarration(entry, "held", true, systemContext(event.workspace));
     } else if (event.type === "meet.agent.stopped") {
-      if (entry.activeNarration) void cancelNarration(entry, "stopped", true, systemContext(event.workspace));
+      if (entry.activeNarration || entry.lecture) void cancelNarration(entry, "stopped", true, systemContext(event.workspace));
     } else if (event.type === "rtc.participant.left" || event.type === "rtc.participant.removed") {
       if (data?.participant === entry.presenter.participant) {
         void endPresentation(systemContext(event.workspace), event.workspace, callId, "presenter_left");
@@ -1134,6 +1240,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
       boundDelegations = undefined;
       boundHostActs = undefined;
       for (const entry of byCall.values()) {
+        entry.lecture = undefined;
         entry.activeNarration?.abort.abort("stopped");
       }
       byCall.clear();

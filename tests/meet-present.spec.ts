@@ -297,23 +297,24 @@ test("presenting with an appointed hosting agent shows spoken narration controls
       ],
     });
 
-    // Create a meeting, appoint Mochi in the lobby, and join.
+    // Join without appointing or enabling hearing, then opt in from the file picker.
     const { meeting } = await callAt<{ meeting: { id: string; code: string; link: string } }>(page, server.origin, "meet.meeting.create", { title: "Launch review" });
     await page.goto(new URL(meeting.link, server.origin).href);
-    await page.locator(".mg-agent-card").getByRole("button", { name: "Appoint" }).click();
-    await expect(page.locator(".mg-agent")).toContainText("will host this meeting");
     await page.getByRole("button", { name: "Join now" }).click();
-    await expect(page.locator('[data-kind="agent"][data-testid="tile"]')).toHaveCount(1, { timeout: 30_000 });
-    await expect(page.locator('[data-kind="agent"][data-testid="tile"]').getByRole("status")).toHaveText("Ready", { timeout: 30_000 });
 
     // Start presenting "Q4 Launch Brief".
     await page.getByTestId("present-file-button").click();
     await expect(page.getByTestId("present-file-dialog")).toBeVisible();
+    await page.getByLabel("Start an AI lecture when I choose a file").check();
+    await expect(page.getByLabel("Let the agent listen to the meeting for voice controls")).not.toBeChecked();
     await page.locator(`[data-file-id="${deckId}"]`).click();
 
     const stage = page.getByTestId("presentation-stage");
     await expect(stage).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("presentation-slide-counter")).toHaveText("1 / 2", { timeout: 30_000 });
+    await expect(page.getByTestId("presentation-lecture")).toHaveText("Pause lecture", { timeout: 15_000 });
+    await expect.poll(() => voice.spoken().length).toBeGreaterThan(0);
+    await page.getByTestId("presentation-narration-stop").click();
 
     // Host sees the enabled "Narrate this slide" button and zero overflow on desktop (1440×900) & phone (390×844).
     const narrateBtn = page.getByTestId("presentation-narrate");
@@ -327,20 +328,31 @@ test("presenting with an appointed hosting agent shows spoken narration controls
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Trigger spoken narration -> server enters active narration (200), live "Narrating 1 / 2" badge & "Stop narration" appear, and stopping cuts audio immediately.
+    const beforeNarration = voice.spoken().length;
     const narrateResponsePromise = page.waitForResponse((res) =>
       res.url().includes("/workspace-api/capabilities/meet.present.narrate") && res.request().method() === "POST",
     );
     await narrateBtn.click();
     await expect(page.getByTestId("presentation-narrating")).toContainText("Narrating 1 / 2", { timeout: 15_000 });
     await expect(page.getByTestId("presentation-narration-stop")).toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => voice.spoken().length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => voice.spoken().length, { timeout: 15_000 }).toBeGreaterThan(beforeNarration);
     await page.getByTestId("presentation-narration-stop").click();
     const narrateRes = await narrateResponsePromise;
     expect(narrateRes.status(), await narrateRes.text()).toBe(200);
     await expect(page.getByTestId("presentation-narrating")).toHaveCount(0, { timeout: 15_000 });
     await expect(page.getByTestId("presentation-narrate")).toBeVisible({ timeout: 15_000 });
-    expect(voice.spoken().length).toBeGreaterThanOrEqual(1);
-    expect(voice.spoken()[0].cleared).toBe(true);
+    expect(voice.spoken()[beforeNarration].cleared).toBe(true);
+
+    const lecture = page.getByTestId("presentation-lecture");
+    await expect(lecture).toHaveText("Start AI lecture");
+    await lecture.click();
+    await expect(lecture).toHaveText("Pause lecture");
+    await lecture.click();
+    await expect(lecture).toHaveText("Resume lecture");
+    await lecture.click();
+    await expect(lecture).toHaveText("Pause lecture");
+    await page.getByTestId("presentation-narration-stop").click();
+    await expect(lecture).toHaveText("Start AI lecture");
 
     // Holding the agent disables the narration button with an explicit reason (never faked).
     const info = await callAt<{ meeting: { call: { id: string } } }>(page, server.origin, "meet.meeting.get", { code: meeting.code });

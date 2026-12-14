@@ -498,6 +498,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(ws.voice.spoken()[spokenBeforeBarge].cleared, true, "barge-in cleared active narration audio");
     assert.ok(ws.voice.spoken()[spokenBeforeBarge].playedMs < ws.voice.spoken()[spokenBeforeBarge].totalMs);
 
+    // A lecture runs beyond its starting request. A fresh read must recover the paused checkpoint.
+    const lectureIndex = ws.voice.spoken().length;
+    const lecture = await ws.as("ada")("meet.present.narrate", { call, action: "lecture", pageNumber: 1 });
+    assert.equal(lecture.status, 200, JSON.stringify(lecture.body));
+    assert.equal(lecture.body.narration.lecture, "playing");
+    await ws.eventually(() => ws.voice.spoken().length > lectureIndex, Boolean, "lecture audio");
+    ws.voice.voiceStart(bob.participant);
+    const currentLecture = async () => (await ws.as("ada")("meet.present.get", { call })).body.presentation.narration.lecture;
+    await ws.eventually(currentLecture, state => state === "paused", "lecture paused on voice");
+    ws.voice.voiceStop(bob.participant);
+    assert.equal((await ws.as("bob")("meet.present.narrate", { call, action: "resume" })).status, 403);
+    assert.equal((await ws.as("ada")("meet.present.narrate", { call, action: "resume" })).status, 200);
+    await ws.eventually(() => ws.voice.spoken().length > lectureIndex + 1, Boolean, "resumed lecture audio");
+    assert.equal((await ws.as("ada")("meet.present.narrate", { call, action: "pause" })).status, 200);
+    assert.equal(await currentLecture(), "paused");
+    assert.equal((await ws.as("ada")("meet.present.narrate", { call, action: "stop" })).status, 200);
+    assert.equal(await currentLecture(), undefined);
+
     // 5. Explicit stop (`action: "stop"`) cuts active narration immediately.
     const spokenBeforeStop = ws.voice.spoken().length;
     const stoppingNarration = ws.as("ada")("meet.present.narrate", { call, pageNumber: 1 });

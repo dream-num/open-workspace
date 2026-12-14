@@ -312,6 +312,12 @@ The panel shows the meeting goal, progress bar, item list with allocated budgets
 
 Verified in production Chrome on both viewports by [`tests/meet-sources.spec.ts`](../../tests/meet-sources.spec.ts) (HAT-47 to HAT-50), which attaches desktop and phone captures. No new Google Meet measurement was taken because Google Meet has no room-wide shared Sources panel.
 
+## Continuous AI lecture (MA4)
+
+The existing file picker includes an opt-in lecture group above the file list. It uses a 12px inset and radius, an 8px gap, 14px labels and 12px disclosure text. The secondary listening control appears only for a lecture and defaults off. The primary selection discloses both co-host appointment and public reading of notes. The desktop and phone widths are exercised by `tests/meet-present.spec.ts`.
+
+The presenting host's file bar reuses the existing 32px controls with a 16px radius, 14px horizontal padding and an 8px gap. Start AI lecture sits beside single-page narration. During a lecture the primary action changes between Pause and Resume. Stop discards progress. This workspace-specific control uses the same wrapping group on phones. The isolated presentation case in `tests/meet-present.spec.ts` exercises these transitions.
+
 ## Live caption translation and spoken interpretation
 
 [Google Meet's translated captions and speech translation guides](https://support.google.com/meet/answer/16221730) let each participant select a target caption language and optional speech translation without affecting other participants, keeping the speaker's audio low underneath spoken interpretation.

@@ -84,7 +84,7 @@ export function splitSentences(text: string): string[] {
  * Parsed purely by rule before any model call so Take over, Resume, Stop and spoken Yes/No land immediately.
  * Callers MUST verify the speaker's track identity matches the appointer (or a host for hold/stop).
  */
-export type SpokenHostCommand = "hold" | "resume" | "stop" | "approve" | "decline";
+export type SpokenHostCommand = "hold" | "resume" | "stop" | "approve" | "decline" | "lecture" | "pauseLecture" | "resumeLecture" | "stopLecture";
 
 const HOLD_PHRASES = new Set([
   "take over", "i'll take over", "i will take over", "let me take over", "i'll take it from here", "i will take it from here",
@@ -124,6 +124,13 @@ export function parseSpokenHostCommand(text: string, agentName?: string): Spoken
   const addressed = agentName ? addressedTask(agentName, trimmed) : undefined;
   const normalized = normalizeCommand(addressed ?? trimmed);
   if (!normalized) return undefined;
+  // A presentation can disclose speaker notes to the room. Require a direct, exact address.
+  if (addressed !== undefined) {
+    if (/^(?:start (?:the |an )?(?:ai )?lecture|(?:\u8bf7)?\u5f00\u59cb\s*(?:ai\s*)?\u6f14\u8bb2)$/u.test(normalized)) return "lecture";
+    if (/^(?:pause (?:the )?lecture|\u6682\u505c\u6f14\u8bb2)$/u.test(normalized)) return "pauseLecture";
+    if (/^(?:(?:resume|continue) (?:the )?lecture|(?:\u8bf7)?\u7ee7\u7eed(?:\u521a\u624d\u7684)?\u6f14\u8bb2)$/u.test(normalized)) return "resumeLecture";
+    if (/^(?:stop (?:the )?lecture|(?:\u505c\u6b62|\u7ed3\u675f)\u6f14\u8bb2)$/u.test(normalized)) return "stopLecture";
+  }
   if (HOLD_PHRASES.has(normalized)) return "hold";
   if (RESUME_PHRASES.has(normalized)) return "resume";
   if (STOP_PHRASES.has(normalized) || (addressed !== undefined && ADDRESSED_STOP_PHRASES.has(normalized))) return "stop";

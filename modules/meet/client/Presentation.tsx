@@ -17,6 +17,7 @@ import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import {
   intersectFollowerCapabilities, openInEditorHash, presenterSheetPosition, presenterSlideNumber,
 } from "./presentation-helpers";
+import type { HostingAgent } from "./AgentTile";
 import { MEET_EVENTS } from "./common";
 
 const capability = (id: string) => id;
@@ -46,6 +47,10 @@ interface PresentDialogProps {
   call: string;
   presenting?: CallPresentation;
   host: boolean;
+  agent?: HostingAgent;
+  me?: string;
+  listening: boolean;
+  onError(message: string): void;
   onStarted(): void;
   onClose(): void;
 }
@@ -56,11 +61,25 @@ const iconForKind = (kind: PresentableKind) =>
     : <FileText size={18}/>;
 
 /** Modal picker that lets an admitted participant choose a workspace file to present in the call. */
-export function PresentFileDialog({ call, presenting, host, onStarted, onClose }: PresentDialogProps) {
+export function PresentFileDialog({ call, presenting, host, agent, me, listening, onError, onStarted, onClose }: PresentDialogProps) {
   const t = useT();
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [problem, setProblem] = useState<string>();
   const [starting, setStarting] = useState<string>();
+  const [lecture, setLecture] = useState(false);
+  const [hear, setHear] = useState(false);
+  const [unavailable, setUnavailable] = useState<string>();
+  const canLecture = host && (agent?.delegation ? agent.delegation.appointedBy === me : agent?.appoint?.allowed);
+  const refusal = host && !agent?.delegation && agent?.appoint && !agent.appoint.allowed
+    ? t(`meet.hosting.refusal.${agent.appoint.reason ?? "not_host"}`) : undefined;
+  useEffect(() => {
+    if (!canLecture) return;
+    let active = true;
+    void narrationAvailability().then(reason => {
+      if (active && reason !== undefined) setUnavailable(reason || t("meet.present.narrateUnavailable"));
+    }, () => undefined);
+    return () => { active = false; };
+  }, [canLecture, t]);
   const [orgViewOnly, setOrgViewOnly] = useState(false);
   const [viewOnly, setViewOnly] = useState(false);
 
@@ -90,6 +109,7 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
   }, [call]);
 
   const choose = async (file: WorkspaceFile) => {
+    if (lecture && (!canLecture || unavailable || agent?.state === "held")) return;
     setStarting(file.id);
     setProblem(undefined);
     try {
@@ -99,6 +119,17 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
         ...(presenting && host ? { takeover: true } : {}),
         ...(orgViewOnly || viewOnly ? { viewOnly: true } : {}),
       });
+      // Start only the file the host explicitly chose. Keep ordinary presenting available
+      // if appointment, microphone consent or speech becomes unavailable in the meantime.
+      if (lecture) {
+        try {
+          if (!agent?.delegation) await callCapability("meet.agent.appoint", { call, hear });
+          else if (hear && !listening) await callCapability("meet.listening.set", { call, on: true });
+          await callCapability(PRESENT_NARRATE, { call, action: "lecture", file: file.id });
+        } catch (error) {
+          onError(errorText(error));
+        }
+      }
       onStarted();
       onClose();
     } catch (error) {
@@ -111,9 +142,27 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
   return <div className="mh-dialog mc-present-dialog" role="dialog" aria-modal="true" aria-label={t("meet.present.pickTitle")} data-testid="present-file-dialog">
     <header className="mc-present-dialog-head">
       <h2>{t("meet.present.pickTitle")}</h2>
-      <button type="button" onClick={onClose} aria-label={t("meet.close")}><X size={20}/></button>
+      <button type="button" onClick={onClose} disabled={!!starting} aria-label={t("meet.close")}><X size={20}/></button>
     </header>
     {presenting && host && <p className="mc-present-dialog-note">{t("meet.present.takeoverNote", { name: presenting.presenter.name })}</p>}
+    {(canLecture || lecture || refusal) && <div className="mc-present-ai">
+      <label>
+        <input type="checkbox" checked={lecture} disabled={!!starting || (!lecture && (!canLecture || !!unavailable || agent?.state === "held"))}
+          onChange={event => setLecture(event.target.checked)} />
+        {t("meet.present.lectureChoice")}
+      </label>
+      {agent?.state === "held" || unavailable || refusal
+        ? <small>{agent?.state === "held" ? t("meet.present.narrateHeld") : refusal ?? unavailable}</small>
+        : lecture && <>
+          <small>{t(agent?.delegation ? "meet.present.lectureNotice" : "meet.present.lectureAppoint")}</small>
+          {!listening && <label>
+            <input type="checkbox" checked={hear} disabled={!!starting} onChange={event => setHear(event.target.checked)} />
+            {t("meet.present.voiceChoice")}
+          </label>}
+          {(listening || hear) && <small>{t("meet.present.voiceHint")}</small>}
+        </>}
+      {starting && lecture && <small role="status">{t("meet.present.preparingLecture")}</small>}
+    </div>}
     <label className="mc-present-viewonly" data-testid="present-view-only-option">
       <input
         type="checkbox"
@@ -130,7 +179,7 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
     {files && files.length === 0 && <p className="mc-present-dialog-empty">{t("meet.present.noFiles")}</p>}
     {files && files.length > 0 && <ul className="mc-present-file-list">
       {files.map((file) => <li key={file.id}>
-        <button type="button" className="mc-present-file-item" disabled={!!starting} data-file-id={file.id} onClick={() => void choose(file)}>
+        <button type="button" className="mc-present-file-item" disabled={!!starting || (lecture && (!canLecture || !!unavailable || agent?.state === "held"))} data-file-id={file.id} onClick={() => void choose(file)}>
           <span className="mc-present-file-icon">{iconForKind(file.kind as PresentableKind)}</span>
           <span className="mc-present-file-name">{file.name}</span>
           <span className="mc-present-file-kind">{t(`meet.present.kind.${file.kind}`)}</span>
@@ -208,7 +257,8 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
     hostingAgent.isAppointer &&
     (isPresenter || presenting.presenter.kind === "agent"),
   );
-  const isNarrating = Boolean(presenting.narration?.active || narratingLocal);
+  const lecture = presenting.narration?.lecture;
+  const isNarrating = Boolean(presenting.narration?.active || narratingLocal || lecture === "playing");
 
   useEffect(() => {
     if (!canTriggerNarration) return;
@@ -408,10 +458,10 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
     }
   }, [call, onChanged, onError]);
 
-  const stopNarration = useCallback(async () => {
+  const controlNarration = useCallback(async (action: "lecture" | "pause" | "resume" | "stop") => {
     setBusy(true);
     try {
-      await callCapability(PRESENT_NARRATE, { call, action: "stop" });
+      await callCapability(PRESENT_NARRATE, { call, action });
       setNarratingLocal(false);
       onChanged();
     } catch (error) {
@@ -523,8 +573,20 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
             <Volume2 size={14}/>{narratingText}
           </span>
         )}
-        {canTriggerNarration && (isNarrating ? (
-          <button type="button" className="mc-file-btn" disabled={busy} data-testid="presentation-narration-stop" onClick={() => void stopNarration()}>
+        {canTriggerNarration && (lecture || !isNarrating) && (
+          <button
+            type="button"
+            className="mc-file-btn primary"
+            disabled={busy || (lecture !== "playing" && !!narrateDisabledReason)}
+            title={lecture !== "playing" ? narrateDisabledReason : undefined}
+            data-testid="presentation-lecture"
+            onClick={() => void controlNarration(lecture === "playing" ? "pause" : lecture === "paused" ? "resume" : "lecture")}
+          >
+            {lecture === "playing" ? t("meet.present.pauseLecture") : lecture === "paused" ? t("meet.present.resumeLecture") : t("meet.present.startLecture")}
+          </button>
+        )}
+        {canTriggerNarration && (isNarrating || lecture ? (
+          <button type="button" className="mc-file-btn" disabled={busy} data-testid="presentation-narration-stop" onClick={() => void controlNarration("stop")}>
             <StopCircle size={16}/>{t("meet.present.stopNarration")}
           </button>
         ) : (

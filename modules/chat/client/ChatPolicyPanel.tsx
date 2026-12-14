@@ -1,3 +1,4 @@
+import { Select } from "@open-workspace/client-core/ui/Select";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   DEFAULT_HISTORY_OFF_EXPIRY_HOURS, defaultEphemeralPolicy,
@@ -196,11 +197,11 @@ export function ChatPolicyPanel() {
       <div className="ch-policy-grid">
         <label className="ch-policy-field">
           <span>{t("chat.receipts.title")}</span>
-          <select value={readReceipts} onChange={event => setReadReceipts(event.target.value as ChatPolicyView["readReceipts"])}>
+          <Select value={readReceipts} onChange={event => setReadReceipts(event.target.value as ChatPolicyView["readReceipts"])}>
             <option value="personal">{t("chat.receipts.personal")}</option>
             <option value="on">{t("chat.receipts.on")}</option>
             <option value="off">{t("chat.receipts.off")}</option>
-          </select>
+          </Select>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.historyDefault")}</span>

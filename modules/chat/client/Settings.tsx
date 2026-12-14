@@ -1,3 +1,4 @@
+import { Switch } from "@open-workspace/client-core/ui/Switch";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Image, X } from "@open-workspace/client-core/ui/icons";
@@ -81,9 +82,8 @@ export function ChatSettings({ automatic, onChanged, onClose }: { automatic?: Au
             <span id="ch-receipts-label">{t("chat.receipts.title")}</span>
             <small id="ch-receipts-note">{receiptNote}</small>
           </div>
-          <button type="button" role="switch" className={`ch-setting-switch ${preferences?.readReceipts ? "on" : ""}`}
-            aria-checked={Boolean(preferences?.readReceipts)} aria-labelledby="ch-receipts-label" aria-describedby="ch-receipts-note"
-            disabled={savingReceipt || preferences?.receiptPolicy !== "personal"} onClick={() => void toggleReceipts()}><span/></button>
+          <Switch checked={Boolean(preferences?.readReceipts)} aria-label={t("chat.receipts.title")}
+            disabled={savingReceipt || preferences?.receiptPolicy !== "personal"} onCheckedChange={() => void toggleReceipts()}/>
         </div>
         {automatic && <div className="ch-settings-row">
           <div>

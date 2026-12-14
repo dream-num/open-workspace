@@ -1,3 +1,5 @@
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -116,9 +118,9 @@ export function MessageReceipt({ message, direct, open }: { message: ChatMessage
   return <span className="ch-receipt" ref={ref} data-receipt={message.id} data-thread={message.thread} data-read={Boolean(count)}>
     {!disabled && (direct
       ? <span className="ch-receipt-ring" role="img" aria-label={label} title={label}>{!!count && <Check size={14}/>}</span>
-      : <button type="button" aria-label={label} title={label} aria-haspopup="dialog" onClick={open}>
+      : <Button size="sm" aria-label={label} title={label} aria-haspopup="dialog" onClick={open}>
         <span className="ch-receipt-ring">{count ?? "…"}</span>
-      </button>)}
+      </Button>)}
   </span>;
 }
 
@@ -147,7 +149,7 @@ export function Readers({ conversation, message, close }: { conversation: string
   return <Modal className="ch-readers" labelledBy="ch-readers-title" onClose={close}>
     <header className="ch-settings-head">
       <h2 id="ch-readers-title">{t("chat.receipts.show")}</h2>
-      <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={close}><X size={20}/></button>
+      <IconButton className="ch-icon-button" icon={X} label={t("chat.close")} onClick={close}/>
     </header>
     {disabled || page?.disabled ? <p>{t("chat.receipts.forcedOff")}</p> : <>
       {page && (page.readers.length
@@ -160,8 +162,8 @@ export function Readers({ conversation, message, close }: { conversation: string
         : <p>{t("chat.receipts.empty")}</p>)}
       {error && <p className="ch-error" role="alert">{error}</p>}
       {busy ? <p role="status">{t("chat.loading")}</p> : (after || page?.next) && <footer>
-        {after && <button type="button" className="ch-readers-more" onClick={() => setCursors(cursors.slice(0, -1))}>{t("chat.receipts.previous")}</button>}
-        {page?.next && <button type="button" className="ch-readers-more" onClick={() => setCursors([...cursors, page.next!])}>{t("chat.receipts.more")}</button>}
+        {after && <Button size="sm" className="ch-readers-more" onClick={() => setCursors(cursors.slice(0, -1))}>{t("chat.receipts.previous")}</Button>}
+        {page?.next && <Button size="sm" className="ch-readers-more" onClick={() => setCursors([...cursors, page.next!])}>{t("chat.receipts.more")}</Button>}
       </footer>}
     </>}
   </Modal>;

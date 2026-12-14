@@ -1,3 +1,4 @@
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, type ChatInvitationView, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { CHAT_MESSAGE_PRESENTATION } from "@open-workspace/core/interface";
@@ -300,7 +301,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
       {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={24}/></button>}
     </form> : undefined,
-    barActions: ready && <button type="button" className="ch-icon-button" aria-label={t("chat.settings.title")} title={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}><Settings size={24}/></button>,
+    barActions: ready && <IconButton className="ch-icon-button" icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
     accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined,
     accountItems: quietMenu,
   };

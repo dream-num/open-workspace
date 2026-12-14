@@ -62,10 +62,11 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       [queue, [...changed]]);
       return { ...result.rows[0], inserted };
     },
-    async failedKeys(on, queue, workspace, kind, keys) {
-      const found = await on.query<{ id: string }>(`SELECT id FROM tasks WHERE queue=$1 AND workspace_id=$2
-        AND kind=$3 AND state='failed' AND idempotency_key=ANY($4::text[])`, [queue, workspace, kind, keys]);
-      return found.rows.map(row => row.id);
+    async retryFailedKeys(on, queue, workspace, kind, keys, at) {
+      const result = await on.query(`UPDATE tasks SET state='queued', attempts=0, run_after=$5, error=NULL, ended_at=NULL, cancel_requested=0
+        WHERE queue=$1 AND workspace_id=$2 AND kind=$3 AND state='failed' AND idempotency_key=ANY($4::text[])`,
+      [queue, workspace, kind, keys, at]);
+      return result.rowCount ?? 0;
     },
     async add(on, task) {
       // Joined publishers can hold different stores' locks. Order them by queue before
@@ -137,14 +138,23 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       UNION ALL
       (SELECT * FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until < $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
     ) AS due_tasks ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
-    async running(on, queue, now) {
+    async running(on, queue, now, inspect) {
       // Heartbeats and retries run outside the scheduling transaction. Lock just the expired
       // leases through selection and takeover. If a heartbeat won, count its new lease.
-      const found = await on.query<{ workspace_id: string; n: number }>(
-        `SELECT workspace_id, COUNT(*)::integer AS n FROM tasks AS candidate
+      const live = `FROM tasks AS candidate
           WHERE queue = $1 AND state = 'running' AND CASE WHEN lease_until >= $2 THEN true ELSE
             (SELECT lease_until >= $2 FROM tasks WHERE id = candidate.id AND state = 'running' FOR NO KEY UPDATE)
-          END GROUP BY workspace_id`, [queue, now]);
+          END`;
+      if (inspect) {
+        const counts: Record<string, number> = {};
+        for (const task of await rows(on, `SELECT * ${live}`, [queue, now])) {
+          inspect(task);
+          counts[task.workspace] = (counts[task.workspace] ?? 0) + 1;
+        }
+        return counts;
+      }
+      const found = await on.query<{ workspace_id: string; n: number }>(
+        `SELECT workspace_id, COUNT(*)::integer AS n ${live} GROUP BY workspace_id`, [queue, now]);
       return Object.fromEntries(found.rows.map((row) => [row.workspace_id, row.n]));
     },
     async take(on, id, owner, now, leaseUntil, queue) {
@@ -220,7 +230,7 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     partOf(method, args) {
       switch (method) {
         case "add": case "admission": return (args[0] as TaskRecord).queue;
-        case "running": case "due": case "waiting": case "addDeliveries": case "failedKeys": case "completeMany": return args[0] as string;
+        case "running": case "due": case "waiting": case "addDeliveries": case "retryFailedKeys": case "completeMany": return args[0] as string;
         case "take": return args[4] as string | undefined;
         case "takeMany": case "finishAndGet": return args[3] as string | undefined;
         default: return undefined;
@@ -289,14 +299,14 @@ export function outboxInsert(entries: FreshEvents, values: unknown[], conditions
 
 export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
   const envelopes = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ envelope: string }>(text, values)).rows.map(envelopeOf);
-  const delivered = credentialReads<EventEnvelope>(database.primary, async (on, _partition, ids) => {
+  const delivered = credentialReads<string>(database.primary, async (on, _partition, ids) => {
     if (ids.length === 1) await lockResource(on, "outbox", ids[0]);
     else {
       const keys = [...new Set(ids.map(keyOf))].sort((a, b) => a - b);
       await on.query("SELECT pg_advisory_xact_lock($1, key) FROM unnest($2::integer[]) AS locks(key)", [eventLocks, keys]);
     }
-    const events = await envelopes(on, "SELECT envelope FROM outbox WHERE id=ANY($1::text[])", [ids]);
-    return new Map(events.map(event => [event.id, event]));
+    const events = await on.query<{ id: string; envelope: string }>("SELECT id, envelope FROM outbox WHERE id=ANY($1::text[])", [ids]);
+    return new Map(events.rows.map(row => [row.id, row.envelope]));
   });
   const repository = repositoryOf<BatchOutbox>(database, {
     async add(on, event: EventEnvelope, at) {
@@ -343,7 +353,10 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       }
       return found;
     },
-    get: (on, id) => delivered(on, "outbox", id),
+    async get(on, id) {
+      const envelope = await delivered(on, "outbox", id);
+      return envelope === undefined ? undefined : envelopeOf({ envelope });
+    },
     async position(on, workspace, id) { return (await on.query<{ position: string }>("SELECT seq::text AS position FROM outbox WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]?.position; },
     async purge(on, before) { await on.query("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", [before]); },
     list(on, { workspace, type, before, since, limit, reader }) {

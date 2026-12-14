@@ -51,10 +51,12 @@ export function memoryTasks(): TaskRepository {
         && ((waitingStates.includes(task.state) && task.runAfter <= now) || (task.state === "running" && (task.leaseUntil ?? 0) < now)))
         .sort(order).slice(0, limit).map(copy);
     },
-    async running(queue, now) {
+    async running(queue, now, inspect) {
       const counts: Record<string, number> = {};
       for (const task of tasks.values()) {
-        if (task.queue === queue && task.state === "running" && (task.leaseUntil ?? 0) >= now) counts[task.workspace] = (counts[task.workspace] ?? 0) + 1;
+        if (task.queue !== queue || task.state !== "running" || (task.leaseUntil ?? 0) < now) continue;
+        inspect?.(copy(task));
+        counts[task.workspace] = (counts[task.workspace] ?? 0) + 1;
       }
       return counts;
     },

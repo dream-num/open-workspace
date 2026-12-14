@@ -77,7 +77,13 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       const sat = JSON.stringify(saturated);
       return (due.all(queue, now, sat, queue, now, sat, queue, now, sat, queue, now, sat, limit) as TaskRow[]).map(taskRow);
     },
-    running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
+    running(queue, now, inspect) {
+      if (inspect) {
+        const active = sql("SELECT * FROM tasks WHERE queue = ? AND state = 'running' AND lease_until >= ?");
+        for (const row of active.all(queue, now) as TaskRow[]) inspect(taskRow(row));
+      }
+      return Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n]));
+    },
     take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),
     saveCheckpoint: (id, owner, now, value) => checkpoint.run(json(value), id, owner, now).changes > 0,
     releaseHeld: (owner, at) => Number(releaseHeld.run(at - 1, owner, owner).changes),

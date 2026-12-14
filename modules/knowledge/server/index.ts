@@ -479,7 +479,15 @@ export const knowledge: ServerModule = {
     // Let one page of independent originals reach a bulk publisher. SQLite and
     // adapters that publish one at a time keep their original scheduler.
     const pageSize = store.publish && tasks.enqueuePage ? 8 : 1;
-    tasks.defineQueue({ name: "knowledge.index", concurrency: 2 * pageSize, organizationShare: pageSize, backgroundShare: 1,
+    tasks.defineQueue({ name: "knowledge.index", concurrency: 2 * pageSize, organizationShare: pageSize,
+      ...(pageSize > 1 && {
+        backgroundShare: 1,
+        serialKey(kind: string, input: unknown) {
+          if (kind !== "knowledge.resource.index" && kind !== "knowledge.acl.refresh") return;
+          const ref = input as ResourceRef;
+          return JSON.stringify([ref.type, ref.id, ref.source?.connection, ref.source?.id]);
+        },
+      }),
       pageCompletions: true, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
@@ -552,9 +560,8 @@ export const knowledge: ServerModule = {
       for (let offset = 0; offset < entries.length; offset += 32) {
         const page = entries.slice(offset, offset + 32);
         signal?.throwIfAborted();
-        if (tasks.enqueuePage && (priority === "interactive" || page.length > 1)) {
-          const failed = await tasks.enqueuePage(kind, page, context, priority);
-          if (priority === "batch") for (const id of failed) await tasks.retry(id);
+        if (tasks.enqueuePage) {
+          await tasks.enqueuePage(kind, page, context, priority);
           continue;
         }
         for (const { input, key } of page) {

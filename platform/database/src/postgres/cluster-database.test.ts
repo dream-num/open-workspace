@@ -113,6 +113,10 @@ test("postgres: outbox batches reserve every subscriber once and roll back toget
     return events;
   }
   for (const id of ["a", "b"]) await outbox.add(event(id), 1);
+  const [left, right] = await Promise.all([outbox.get("a"), outbox.get("a")]);
+  assert(left && right);
+  Object.assign(left.data as object, { changed: true });
+  assert.deepEqual(right.data, event("a").data);
   await assert.rejects(worker(database, 3).dispatch(), { code: "rate_limited" });
   assert.equal(await queue.waiting("events"), 0);
   assert.equal((await outbox.undispatched(10)).length, 2);
@@ -141,14 +145,70 @@ test("postgres: index pages keep each key, enforce quota and identify failed rep
   await assert.rejects(first.enqueuePage!("index.item", [...page, { key: "c", input: {} }], context, "batch"), { code: "rate_limited" });
   const repository = postgresTasks(database);
   assert.equal(await repository.waiting("index"), 0);
-  assert.deepEqual(await Promise.all([admit(first), admit(second)]), [[], []]);
+  await Promise.all([admit(first), admit(second)]);
   assert.equal(await repository.waiting("index"), 2);
   await first.tick();
   await first.idle();
   const failed = await repository.byKey("default", "index.item", "a");
   assert.equal(failed?.state, "failed");
   assert.equal((await repository.byKey("default", "index.item", "b"))?.state, "done");
-  assert.deepEqual(await admit(second), [failed.id]);
+  await first.enqueuePage!("index.item", ["c", "d"].map(key => ({ key, input: { id: key } })), context, "batch");
+  await assert.rejects(admit(second), { code: "rate_limited" });
+  assert.equal((await repository.get(failed.id))?.state, "failed");
+  await first.tick();
+  await first.idle();
+  await admit(second);
+  assert.equal((await repository.get(failed.id))?.state, "queued");
+  assert.equal(await repository.waiting("index"), 1);
+});
+
+test("postgres: index workers serialize one original and retain all eight facts while backfill progresses", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const context: ExecutionContext = { workspace: "default", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: "serial" };
+  const held = gate(), began = gate();
+  const facts = new Set<number>();
+  let busy = false;
+  const worker = (on: PostgresDatabase) => {
+    const tasks = createTasks({ repository: postgresTasks(on) });
+    tasks.defineQueue({ name: "index", concurrency: 8, organizationShare: 8, maxWaiting: 32, maxWaitingPerOrganization: 16,
+      backgroundShare: 1, timeoutMs: 5000, serialKey: (_kind, input) => (input as { id: string }).id });
+    tasks.define({ kind: "index.item", queue: "index", description: "Keep event facts", maxAttempts: 1,
+      async run(input: { id: string; fact: number }) {
+        if (input.id === "other") return;
+        assert.equal(busy, false);
+        busy = true;
+        began.open();
+        await held.opened;
+        facts.add(input.fact);
+        busy = false;
+      } });
+    return tasks;
+  };
+  const a = worker(database), b = worker(other);
+  const repository = postgresTasks(database);
+  await a.enqueuePage!("index.item", Array.from({ length: 8 }, (_, fact) => ({
+    input: { id: "one", fact }, key: "event-" + fact,
+  })), context, "interactive");
+  await a.tick();
+  await began.opened;
+  try {
+    await b.enqueuePage!("index.item", [{ key: "background", input: { id: "other" } }], context, "batch");
+    await b.tick();
+    await b.idle();
+    assert.equal((await repository.byKey("default", "index.item", "background"))?.state, "done");
+    assert.equal(await repository.waiting("index"), 7);
+  } finally { held.open(); }
+  await a.idle();
+  for (let i = 0; i < 7; i++) {
+    await Promise.all([a.tick(), b.tick()]);
+    await Promise.all([a.idle(), b.idle()]);
+  }
+  assert.equal(facts.size, 8);
+  const all = await repository.list({ queue: "index", limit: 10 });
+  assert.equal(all.length, 9);
+  assert(all.every(item => item.state === "done" && item.attempts === 1));
 });
 
 test("postgres: independent queues can advance while a scheduler holds one queue (W14)", { timeout: LIMIT }, async () => {

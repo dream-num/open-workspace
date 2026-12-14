@@ -14,6 +14,7 @@ import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/c
 import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
 import { openPostgres } from "@open-workspace/database/postgres/database";
 import { workspaceMigrations } from "@open-workspace/database/schema";
+import { moveToPostgres } from "@open-workspace/database/tools/move";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -467,6 +468,22 @@ test("CL-13: a local SDK file alone stops cluster check and conversion and leave
   await assert.rejects(runCluster(args, env, terminal), /contains SDK data/);
   assert.equal(readNodeFile(data), undefined);
   assert.deepEqual(await sdk.files.get(FileId, ctx), file);
+});
+
+test("CL-13: a matching cluster id cannot authorize reuse of an earlier SQLite copy", async t => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const { app, data, olga } = await alone(t);
+  assert.equal((await app.capability("workspace.cluster.get", {}, olga)).status, 200);
+  await app.server.close();
+  const url = await pg.database();
+  await moveToPostgres({ directory: data, url });
+  // Simulate a source edit without changing the row count between two offline moves.
+  await app.database.accounts.putUser({ id: "olga", name: "Edited", email: "olga@example.com" }, Date.now(), true);
+  const config = readConfig({ WORKSPACE_DATA: data });
+  const checks = await checkTarget(config, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url });
+  assert.ok(checks.some(check => check.store === "database" && !check.ok && check.detail.includes("previous copy")));
+  assert.equal(readNodeFile(data), undefined);
 });
 
 test("on the command line, with the server stopped, the move is made at once; a server that runs is not moved under it", async (t) => {

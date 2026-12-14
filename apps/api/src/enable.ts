@@ -160,9 +160,11 @@ export async function checkTarget(config: Config, environment: Record<string, st
         checks.push({ store: "database", ok: true, detail: "PostgreSQL answers and keeps the existing workspace." });
       } else {
         const holds = await databaseHolds(target.databaseUrl, clusterHere(config.data));
-        checks.push(holds === "other"
-          ? { store: "database", ok: false, detail: "The PostgreSQL database holds another workspace's data. Move into an empty database." }
-          : { store: "database", ok: true, detail: holds === "ours" ? "PostgreSQL answers and holds this installation's data from an earlier move, which is used as it is." : "PostgreSQL answers and is empty." });
+        checks.push(holds === "empty"
+          ? { store: "database", ok: true, detail: "PostgreSQL answers and is empty." }
+          : { store: "database", ok: false, detail: holds === "ours"
+            ? "A previous copy of this installation may be out of date. Keep it for recovery and move into an empty database."
+            : "The PostgreSQL database holds another workspace's data. Move into an empty database." });
       }
     } catch (error) {
       checks.push({ store: "database", ok: false, detail: `PostgreSQL preflight failed: ${reason(error)}` });
@@ -238,18 +240,18 @@ export async function enableCluster(config: Config, target: EnableTarget, option
       await opened.stores.close();
     }
   }
-  // The data, in one transaction, unless an earlier run moved it already.
+  // A matching cluster id says nothing about edits since the last copy. Recheck emptiness under the move's locks.
   if (config.database !== "postgres" && settings.databaseUrl) {
     const holds = await databaseHolds(settings.databaseUrl, clusterHere(config.data));
-    if (holds === "other") throw new WorkspaceError("precondition_failed", "The PostgreSQL database now holds another workspace. The source installation was kept.");
-    if (holds === "empty") {
-      const destination = openBlobStores(settings.storage, config.data);
-      try {
-        const report = await moveToPostgres({ directory: config.data, url: settings.databaseUrl, objects: destination.objects });
-        moved.rows = report.tables.reduce((sum, table) => sum + table.rows, 0);
-        log(`Data: ${moved.rows} rows in ${report.tables.length} tables in PostgreSQL.`);
-      } finally { await destination.stores.close(); }
-    } else log("Data: in PostgreSQL from an earlier run.");
+    if (holds !== "empty") throw new WorkspaceError("precondition_failed", holds === "ours"
+      ? "The PostgreSQL database now holds a previous copy. Move into an empty database."
+      : "The PostgreSQL database now holds another workspace. The source installation was kept.");
+    const destination = openBlobStores(settings.storage, config.data);
+    try {
+      const report = await moveToPostgres({ directory: config.data, url: settings.databaseUrl, objects: destination.objects });
+      moved.rows = report.tables.reduce((sum, table) => sum + table.rows, 0);
+      log(`Data: ${moved.rows} rows in ${report.tables.length} tables in PostgreSQL.`);
+    } finally { await destination.stores.close(); }
   }
 
   // This machine, the roster's first, on the stores it moved to; its settings in the node file, last.
@@ -264,16 +266,17 @@ export async function enableCluster(config: Config, target: EnableTarget, option
       stores: { database: settings.database, objects: settings.storage.kind, bus: settings.bus.kind }, handOver: handOver(settings, key),
     });
     const keys = makeNodeKeys();
-    const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address, publicKey: keys.publicKey }, options.actor);
-    const context: ExecutionContext = { workspace: "default", actor: options.actor, scopes: ["read", "write", "admin"], channel: options.channel, requestId: randomUUID() };
-    await database.work.audit.add({
-      id: randomUUID(), workspace: "default", at: await database.cluster.now(), actor: options.actor, channel: options.channel, capability: clusterCapabilities.enable.id,
-      outcome: "done", requestId: context.requestId, operation: { service: "workspace", cluster: { node: first.node.id, name } },
-    });
-    await events.publish(context, "workspace.cluster.enabled", { id: first.cluster.id, node: first.node.id, name }, { subject: first.cluster.id });
-    writeNodeFile(config.data, {
-      cluster: first.cluster.id, node: first.node.id, name, roles: first.node.roles, address, certificate: first.node.certificate, privateKey: keys.privateKey,
-      authority: first.authority, control: [], url, environment, joinedAt: new Date().toISOString(),
+    const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address, publicKey: keys.publicKey }, options.actor, async first => {
+      const context: ExecutionContext = { workspace: "default", actor: options.actor, scopes: ["read", "write", "admin"], channel: options.channel, requestId: randomUUID() };
+      await database.work.audit.add({
+        id: randomUUID(), workspace: "default", at: await database.cluster.now(), actor: options.actor, channel: options.channel, capability: clusterCapabilities.enable.id,
+        outcome: "done", requestId: context.requestId, operation: { service: "workspace", cluster: { node: first.node.id, name } },
+      });
+      await events.publish(context, "workspace.cluster.enabled", { id: first.cluster.id, node: first.node.id, name }, { subject: first.cluster.id });
+      writeNodeFile(config.data, {
+        cluster: first.cluster.id, node: first.node.id, name, roles: first.node.roles, address, certificate: first.node.certificate, privateKey: keys.privateKey,
+        authority: first.authority, control: [], url, environment, joinedAt: new Date().toISOString(),
+      });
     });
     return {
       state: "enabled", checks, cluster: first.cluster.id, node: first.node.id, moved,

@@ -141,6 +141,8 @@ export interface Config {
   gatewayTls?: { certificate: string; key: string };
   /** Reverse proxy IPs or CIDR ranges whose X-Forwarded-Proto header this server trusts (WORKSPACE_TRUSTED_PROXIES). */
   trustedProxies?: string[];
+  /** Keep outbound proxy credentials out of serialized configuration and diagnostics. */
+  modelNetwork?: () => { profiles?: string; httpsProxy?: string; noProxy?: string };
   /**
    * Who this machine is in its cluster, when `ows init` or `join` made it a member (N2): its node file in
    * the data directory, whose settings were read beneath the environment's. Absent on a machine that runs alone.
@@ -518,6 +520,11 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
     drainMs: Math.max(0, Number(env.WORKSPACE_DRAIN_SECONDS?.trim() || 30) || 0) * 1000,
     gatewayTls: gatewayTlsOf(env.WORKSPACE_GATEWAY_TLS_CERT, env.WORKSPACE_GATEWAY_TLS_KEY),
+    modelNetwork: () => ({
+      profiles: env.WORKSPACE_MODEL_PROXIES,
+      httpsProxy: env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY,
+      noProxy: env.no_proxy ?? env.NO_PROXY,
+    }),
     trustedProxies: trustedProxiesOf(env.WORKSPACE_TRUSTED_PROXIES, deploymentFile),
     journal: journalOf(env.WORKSPACE_JOURNAL),
     ...(env.WORKSPACE_MAIL_BACKUP_DIR?.trim() ? { mailBackupDir: resolve(env.WORKSPACE_MAIL_BACKUP_DIR.trim()) } : {}),

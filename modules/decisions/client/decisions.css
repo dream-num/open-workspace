@@ -652,6 +652,123 @@
   padding: 0 12px !important;
   font-size: var(--ow-font-size-12);
 }
+.dg-btn-xs {
+  height: 28px;
+  padding: 0 10px !important;
+  font-size: var(--ow-font-size-12);
+  gap: 5px;
+}
+.dg-hero-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.dg-share-pill {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px 0 8px !important;
+  border-radius: var(--ow-radius-pill) !important;
+  border: 1px solid var(--ow-color-outline-variant) !important;
+  background: var(--ow-color-surface) !important;
+  color: var(--ow-color-on-surface) !important;
+  font-size: var(--ow-font-size-13);
+  font-weight: var(--ow-font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dg-share-pill:hover {
+  border-color: var(--ow-color-outline) !important;
+  background: var(--ow-color-surface-tonal) !important;
+}
+.dg-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.dg-avatar-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+  border: 2px solid var(--ow-color-surface);
+  font-size: 11px;
+  font-weight: var(--ow-font-weight-medium);
+  margin-inline-start: -6px;
+}
+.dg-avatar-dot:first-child {
+  margin-inline-start: 0;
+}
+.dg-avatar-more {
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant);
+}
+
+/* Sidebar Library Divider & Inbox Tabs */
+.dc-nav-divider {
+  display: flex;
+  align-items: center;
+  margin: 10px 10px 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ow-color-outline-variant);
+  font-size: 11px;
+  font-weight: var(--ow-font-weight-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ow-color-on-surface-variant);
+}
+.dc-inbox-tabs {
+  margin-bottom: 14px;
+}
+
+/* Unified Right Rail Sub-sections & Collapsible Advisor Disclosure */
+.dg-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dg-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dg-subhead-label {
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface-variant);
+}
+.dg-card-divider {
+  border: 0;
+  border-top: 1px solid var(--ow-color-outline-variant);
+  margin: 2px 0;
+}
+.dg-disclosure-wrap {
+  padding-top: 4px;
+  border-top: 1px solid var(--ow-color-outline-variant);
+}
+.dg-disclosure-btn {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px !important;
+  border-radius: var(--ow-radius-8) !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--ow-color-on-surface-variant) !important;
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  cursor: pointer;
+}
+.dg-disclosure-btn:hover {
+  background: var(--ow-color-surface-tonal) !important;
+  color: var(--ow-color-on-surface) !important;
+}
 .dg-btn-ghost {
   border: 1px solid var(--ow-color-outline-variant) !important;
   background: var(--ow-color-surface) !important;

@@ -11,6 +11,8 @@ import {
   ArrowLeft,
   Building,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleCheckBig,
   Clock3,
   Copy,
@@ -49,15 +51,13 @@ import { decisionsApi } from "./api";
 import { goalApi, type DecisionGoalListScope, type TeamMemberSummary } from "./goal-api";
 
 /*
- * Refined Human-Friendly Executive Decision Goal Workspace (ADR 0117).
+ * Ultra-Clean Single-Screen Executive Decision Goal Workspace (ADR 0117).
  *
- * Four non-overlapping, plain-language executive panels:
- *   1. Advisor alerts & risk checks (left, deduplicated high-signal issues)
- *   2. Decision & approval chain (left, unified Decisions + Drive Approvals + OA Approvals)
- *   3. Executive briefings (left, Sites + Smart Doc + Slides with verified [E#] links)
- *   4. Right governance rail:
- *      - Linked files & integrity watch (merged file bindings + inline post-approval watch status)
- *      - Access & sharing (unified authorization across People, Groups, and Departments)
+ * Compact hero header (avatar stack + Share, Generate briefing modal, Archive)
+ * above a 2-column, 3-block executive layout:
+ *   1. Advisor focus (left top — high-risk & AI Advisor insights, merged tamper alerts, quiet/resolved folded)
+ *   2. Decision & approval chain (left bottom — Decisions + Drive lock snapshots + OA Approvals)
+ *   3. Files & briefings (right rail — linked files with inline tamper status + generated briefings)
  */
 
 const APPROVAL_REQUEST_TYPE = ["approvals", "request"].join(".");
@@ -715,6 +715,162 @@ function StartOaApprovalModal({
   );
 }
 
+interface DisplayFinding {
+  id: string;
+  ids: string[];
+  kind: GoalAdvisorFinding["kind"];
+  severity: GoalAdvisorFinding["severity"];
+  status: GoalAdvisorFinding["status"];
+  sourcePath: GoalAdvisorFinding["sourcePath"];
+  title: string;
+  summary: string;
+  anchors: GoalAdvisorFinding["anchors"];
+}
+
+function initialOf(name: string | undefined, fallback: string): string {
+  const clean = (name || fallback).trim();
+  return clean ? clean.slice(0, 1).toUpperCase() : "?";
+}
+
+function buildDisplayFindings(findings: GoalAdvisorFinding[]): {
+  focus: DisplayFinding[];
+  other: DisplayFinding[];
+} {
+  const openWatchTriggers = findings.filter((f) => f.status === "open" && f.kind === "watch_triggered");
+  const focus: DisplayFinding[] = [];
+  const other: DisplayFinding[] = [];
+
+  if (openWatchTriggers.length > 0) {
+    const primary = openWatchTriggers[0]!;
+    const mergedDetails = [...new Set(openWatchTriggers.map((f) => f.summary.trim()).filter(Boolean))].join(" · ");
+    const mergedAnchors = openWatchTriggers.flatMap((f) => f.anchors).slice(0, 4);
+    focus.push({
+      id: primary.id,
+      ids: openWatchTriggers.map((f) => f.id),
+      kind: "watch_triggered",
+      severity: "high",
+      status: "open",
+      sourcePath: primary.sourcePath,
+      title: primary.title,
+      summary: mergedDetails || primary.summary,
+      anchors: mergedAnchors,
+    });
+  }
+
+  for (const f of findings) {
+    if (f.status === "open" && f.kind === "watch_triggered") continue;
+    const item: DisplayFinding = {
+      id: f.id,
+      ids: [f.id],
+      kind: f.kind,
+      severity: f.severity,
+      status: f.status,
+      sourcePath: f.sourcePath,
+      title: f.title,
+      summary: f.summary,
+      anchors: f.anchors,
+    };
+    const isFocus = f.status === "open" && (f.severity === "high" || f.severity === "warning" || f.sourcePath === "model");
+    if (isFocus) focus.push(item);
+    else other.push(item);
+  }
+  return { focus, other };
+}
+
+function GenerateBriefingModal({
+  busy,
+  audience,
+  prompt,
+  onAudienceChange,
+  onPromptChange,
+  onGenerate,
+  onClose,
+}: {
+  busy: string;
+  audience: string;
+  prompt: string;
+  onAudienceChange: (value: string) => void;
+  onPromptChange: (value: string) => void;
+  onGenerate: (format: GoalReportFormat) => Promise<void>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="dg-modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="dg-modal" role="dialog" aria-modal="true" aria-label={t("decisions.goals.reportsHeading")} data-testid="goal-report-modal">
+        <div className="dg-modal-head">
+          <h2 className="dg-card-heading">
+            <AppWindow size={18} aria-hidden />
+            <span>{t("decisions.goals.reportsHeading")}</span>
+          </h2>
+          <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose} aria-label={t("decisions.goals.cancel")}>
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+        <p className="dg-item-meta">{t("decisions.goals.reportsLead")}</p>
+
+        <div className="dc-form">
+          <label className="dc-field">
+            <span>{t("decisions.goals.reportAudienceLabel")}</span>
+            <input
+              type="text"
+              className="dg-input"
+              value={audience}
+              placeholder={t("decisions.goals.reportAudiencePlaceholder")}
+              data-testid="goal-report-audience-input"
+              onChange={(e) => onAudienceChange(e.target.value)}
+            />
+          </label>
+          <label className="dc-field">
+            <span>{t("decisions.goals.reportPromptLabel")}</span>
+            <input
+              type="text"
+              className="dg-input"
+              value={prompt}
+              placeholder={t("decisions.goals.reportPromptPlaceholder")}
+              data-testid="goal-report-prompt-input"
+              onChange={(e) => onPromptChange(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <div className="dg-report-actions">
+          <button
+            type="button"
+            className="dc-primary dg-btn"
+            disabled={busy !== ""}
+            data-testid="goal-generate-site-btn"
+            onClick={() => void onGenerate("site")}
+          >
+            <AppWindow size={16} aria-hidden />
+            <span>{busy === "report-site" ? t("decisions.goals.generating") : t("decisions.goals.generateSite")}</span>
+          </button>
+          <button
+            type="button"
+            className="dg-btn dg-btn-ghost"
+            disabled={busy !== ""}
+            data-testid="goal-generate-smartdoc-btn"
+            onClick={() => void onGenerate("smartdoc")}
+          >
+            <FileText size={16} aria-hidden />
+            <span>{busy === "report-smartdoc" ? t("decisions.goals.generating") : t("decisions.goals.generateSmartDoc")}</span>
+          </button>
+          <button
+            type="button"
+            className="dg-btn dg-btn-ghost"
+            disabled={busy !== ""}
+            data-testid="goal-generate-slide-btn"
+            onClick={() => void onGenerate("slide")}
+          >
+            <Slideshow size={16} aria-hidden />
+            <span>{busy === "report-slide" ? t("decisions.goals.generating") : t("decisions.goals.generateSlide")}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function GoalsListView({
   locale,
   workspaceId,
@@ -925,15 +1081,16 @@ export function GoalDashboard({
   const [reports, setReports] = useState<GoalReportArtifact[]>([]);
   const [shares, setShares] = useState<GoalShareGrantView[]>([]);
   const [driveFiles, setDriveFiles] = useState<DriveFileSummary[]>([]);
-  const [groupNames, setGroupNames] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  // Modals & collapsible forms
+  // Modals & collapsible disclosures
   const [shareOpen, setShareOpen] = useState(false);
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [otherFindingsOpen, setOtherFindingsOpen] = useState(false);
   const [bindFormOpen, setBindFormOpen] = useState(false);
   const [watchFormOpen, setWatchFormOpen] = useState(false);
 
@@ -965,7 +1122,7 @@ export function GoalDashboard({
       setShares(sRes.grants);
 
       const approvalBindings = g.bindings.filter((b) => b.resource.type === APPROVAL_REQUEST_TYPE);
-      const [decs, approvalsResolved, groupsList] = await Promise.all([
+      const [decs, approvalsResolved] = await Promise.all([
         Promise.all(g.decisionIds.map((dId) => decisionsApi.get(dId).catch(() => undefined))),
         Promise.all(
           approvalBindings.map(async (b): Promise<LiveOaApproval> => {
@@ -991,11 +1148,9 @@ export function GoalDashboard({
             }
           }),
         ),
-        callCapability<DirectoryGroup[]>("organization.group.list", {}).catch(() => []),
       ]);
       setLinkedDecisions(decs.filter((d): d is DecisionRecord => Boolean(d)));
       setOaApprovals(approvalsResolved);
-      setGroupNames(new Map((Array.isArray(groupsList) ? groupsList : []).map((grp) => [grp.id, grp.name])));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -1052,6 +1207,7 @@ export function GoalDashboard({
           ...(reportPrompt.trim() ? { prompt: reportPrompt.trim() } : {}),
           ...(companionIds.length ? { companionReportIds: companionIds } : {}),
         });
+        setReportModalOpen(false);
       },
       t("decisions.goals.reportGeneratedNotice"),
     );
@@ -1068,26 +1224,90 @@ export function GoalDashboard({
   if (!goal) return <p className="dc-error" role="alert">{error || t("decisions.goals.notFound")}</p>;
 
   const fileAndCollabBindings = goal.bindings.filter((b) => b.resource.type !== APPROVAL_REQUEST_TYPE);
-  const openFindingsCount = findings.filter((f) => f.status === "open").length;
-  const highFindingsCount = findings.filter((f) => f.status === "open" && f.severity === "high").length;
-  const triggeredWatchesCount = watches.filter((w) => w.status === "triggered").length;
+  const { focus: focusFindings, other: otherFindings } = buildDisplayFindings(findings);
   const standaloneWatches = watches.filter(
     (w) => !fileAndCollabBindings.some((b) => watchMatchesBinding(w, b)),
   );
   const sharedGroupsAndDepts = shares.filter((s) => s.subject.kind !== "user");
+  const visibleAvatars = goal.participants.slice(0, 3);
+  const extraCollaborators = Math.max(0, goal.participants.length - visibleAvatars.length) + sharedGroupsAndDepts.length;
+
+  const renderFindingCard = (f: DisplayFinding) => (
+    <article key={f.id} className={`dg-finding dg-finding-${f.severity}`} data-testid={`goal-finding-${f.kind}`}>
+      <div className="dg-finding-head">
+        <div className="dg-finding-title-wrap">
+          <h3 className="dg-finding-title">{f.title}</h3>
+          <div className="dc-chip-row">
+            <span className={severityBadgeClass(f.severity)}>
+              {f.severity === "high" && <TriangleAlert size={12} aria-hidden />}
+              <span>{t(`decisions.goals.severity.${f.severity}`)}</span>
+            </span>
+            {f.sourcePath === "model" && (
+              <span className="dg-badge dg-badge-ai" data-testid="goal-finding-source-ai">
+                {t("decisions.goals.sourceAi")}
+              </span>
+            )}
+            <span className="dg-badge dg-badge-neutral">{t(`decisions.goals.findingKind.${f.kind}`)}</span>
+            {f.status !== "open" && (
+              <span className={f.status === "resolved" ? "dg-badge dg-badge-ok" : "dg-badge dg-badge-neutral"}>
+                {t(`decisions.goals.findingStatus.${f.status}`)}
+              </span>
+            )}
+          </div>
+        </div>
+        {canCollect && f.status === "open" && (
+          <div className="dg-finding-actions">
+            <button
+              type="button"
+              className="dg-btn dg-btn-sm dg-btn-ghost"
+              disabled={busy !== ""}
+              onClick={() => void runBusy(`find-${f.id}`, async () => {
+                for (const fid of f.ids) await goalApi.updateFindingStatus(goal.id, fid, "acknowledged");
+              })}
+            >
+              {t("decisions.goals.acknowledge")}
+            </button>
+            <button
+              type="button"
+              className="dg-btn dg-btn-sm dg-btn-ghost"
+              disabled={busy !== ""}
+              onClick={() => void runBusy(`find-${f.id}`, async () => {
+                for (const fid of f.ids) await goalApi.updateFindingStatus(goal.id, fid, "resolved");
+              })}
+            >
+              {t("decisions.goals.resolve")}
+            </button>
+          </div>
+        )}
+      </div>
+      <p className="dg-finding-body">{f.summary}</p>
+      {f.anchors.length > 0 && (
+        <div className="dc-chip-row">
+          {f.anchors.map((a, idx) => {
+            const href = passageAnchorHref(a.resource, a.anchor, a.revision ? { revision: a.revision } : undefined);
+            return href ? (
+              <a key={idx} href={href} className="dg-source-chip">
+                <LinkIcon size={12} aria-hidden />
+                <span>{t("decisions.goals.openSourceLink")} #{idx + 1}</span>
+              </a>
+            ) : null;
+          })}
+        </div>
+      )}
+    </article>
+  );
 
   return (
     <section className="dg-dashboard" data-testid="goal-dashboard" aria-labelledby="goal-dash-title">
-      {/* Executive Hero Header */}
+      {/* Compact Executive Header — zero duplicate KPI tiles */}
       <header className="dg-hero">
         <div className="dg-hero-main">
           <button type="button" className="dg-back-link" onClick={onBack}>
-            <ArrowLeft size={16} aria-hidden />
+            <ArrowLeft size={15} aria-hidden />
             <span>{t("decisions.goals.backToGoals")}</span>
           </button>
-          <h1 id="goal-dash-title" className="dg-hero-title" data-testid="goal-dashboard-title">{goal.title}</h1>
-          {goal.summary && <p className="dg-hero-summary">{goal.summary}</p>}
-          <div className="dc-chip-row">
+          <div className="dg-hero-title-row">
+            <h1 id="goal-dash-title" className="dg-hero-title" data-testid="goal-dashboard-title">{goal.title}</h1>
             <span className={goalStateBadgeClass(goal.state)} data-testid="goal-dashboard-state">
               {t(`decisions.goals.state.${goal.state}`)}
             </span>
@@ -1108,46 +1328,45 @@ export function GoalDashboard({
               </span>
             )}
           </div>
+          {goal.summary && <p className="dg-hero-summary">{goal.summary}</p>}
         </div>
 
         <div className="dg-hero-actions">
-          {isOwner ? (
+          <button
+            type="button"
+            className="dg-share-pill"
+            data-testid={isOwner ? "goal-share-btn" : "goal-participants-btn"}
+            onClick={() => setShareOpen(true)}
+            title={t("decisions.goals.participantsHeading")}
+          >
+            <span className="dg-avatar-stack" aria-hidden>
+              {visibleAvatars.map((p) => (
+                <span key={p.userId} className="dg-avatar-dot">{initialOf(p.name, p.userId)}</span>
+              ))}
+              {extraCollaborators > 0 && (
+                <span className="dg-avatar-dot dg-avatar-more">+{extraCollaborators}</span>
+              )}
+            </span>
+            <Share2 size={14} aria-hidden />
+            <span>{isOwner ? t("decisions.goals.shareButton") : t("decisions.goals.accessButton")}</span>
+          </button>
+
+          {canCollect && (
             <button
               type="button"
-              className="dg-btn dg-btn-ghost"
-              data-testid="goal-share-btn"
-              onClick={() => setShareOpen(true)}
-            >
-              <Share2 size={16} aria-hidden />
-              <span>{t("decisions.goals.shareButton")}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="dg-btn dg-btn-ghost"
-              data-testid="goal-copy-link-btn"
-              onClick={() => void handleCopyGoalLink()}
-            >
-              <Copy size={16} aria-hidden />
-              <span>{t("decisions.goals.shareCopyLink")}</span>
-            </button>
-          )}
-          {canCollect && goal.state === "active" && (
-            <button
-              type="button"
-              className="dg-btn dg-btn-ghost"
+              className="dc-primary dg-btn"
               disabled={busy !== ""}
-              data-testid="goal-run-advisor-btn"
-              onClick={() => void runBusy("advisor", async () => { await goalApi.runAdvisor(goal.id); }, t("decisions.goals.advisorCompleted"))}
+              data-testid="goal-open-report-modal-btn"
+              onClick={() => setReportModalOpen(true)}
             >
-              <FactCheck size={16} aria-hidden />
-              <span>{t("decisions.goals.runAdvisor")}</span>
+              <AppWindow size={16} aria-hidden />
+              <span>{t("decisions.goals.generateReportCta")}</span>
             </button>
           )}
           {canDecide && goal.state === "active" && (
             <button
               type="button"
-              className="dc-primary dg-btn"
+              className="dg-btn dg-btn-ghost"
               disabled={busy !== ""}
               data-testid="goal-archive-btn"
               onClick={() => void runBusy("archive", async () => { await goalApi.archiveGoal(goal.id); }, t("decisions.goals.archivedNotice"))}
@@ -1168,117 +1387,93 @@ export function GoalDashboard({
               <span>{t("decisions.goals.reopenButton")}</span>
             </button>
           )}
+          {!isOwner && !canCollect && (
+            <button
+              type="button"
+              className="dg-btn dg-btn-ghost"
+              data-testid="goal-copy-link-btn"
+              onClick={() => void handleCopyGoalLink()}
+            >
+              <Copy size={15} aria-hidden />
+              <span>{t("decisions.goals.shareCopyLink")}</span>
+            </button>
+          )}
         </div>
       </header>
 
       {notice && <p className="dc-status" role="status" data-testid="goal-dashboard-notice" style={{ margin: 0 }}>{notice}</p>}
       {error && <p className="dc-error" role="alert" data-testid="goal-dashboard-error" style={{ margin: 0 }}>{error}</p>}
 
-      {/* 4 Clean Non-Duplicated Executive Summary Tiles */}
-      <div className="dg-kpi-grid">
-        <div className="dg-kpi">
-          <span className="dg-kpi-label"><ListChecks size={15} aria-hidden />{t("decisions.goals.kpiDecisions")}</span>
-          <strong className="dg-kpi-value">{linkedDecisions.length + oaApprovals.length}</strong>
-        </div>
-        <div className={`dg-kpi ${highFindingsCount > 0 ? "dg-kpi-alert" : openFindingsCount > 0 ? "dg-kpi-warn" : ""}`}>
-          <span className="dg-kpi-label"><FactCheck size={15} aria-hidden />{t("decisions.goals.kpiAlerts")}</span>
-          <strong className="dg-kpi-value">{openFindingsCount}</strong>
-        </div>
-        <div className={`dg-kpi ${triggeredWatchesCount > 0 ? "dg-kpi-alert" : ""}`}>
-          <span className="dg-kpi-label"><Radar size={15} aria-hidden />{t("decisions.goals.kpiWatches")}</span>
-          <strong className="dg-kpi-value">{fileAndCollabBindings.length}</strong>
-        </div>
-        <div className="dg-kpi">
-          <span className="dg-kpi-label"><AppWindow size={15} aria-hidden />{t("decisions.goals.kpiReports")}</span>
-          <strong className="dg-kpi-value">{reports.length}</strong>
-        </div>
-      </div>
-
-      {/* Modern Two-Column Executive Layout (4 Plain-Language Blocks Total) */}
+      {/* Single-Screen 2-Column, 3-Block Executive Workspace */}
       <div className="dg-grid">
-        {/* LEFT MAIN COLUMN: 1. Risk & Advisor Alerts  2. Decision & Approval Chain  3. Executive Briefings */}
+        {/* LEFT MAIN COLUMN: ① Advisor Focus  ② Decision & Approval Chain */}
         <div className="dg-col">
-          {/* Block 1: Advisor Alerts & Risk Checks (single deduplicated alert inbox) */}
+          {/* Block 1: Advisor Focus (high-signal open risks & AI Advisor upfront; quiet/resolved folded) */}
           <section className="dg-card" data-testid="goal-advisor-section">
             <div className="dg-card-head">
               <div>
                 <h2 className="dg-card-heading">
                   <FactCheck size={18} aria-hidden />
-                  <span>{t("decisions.goals.advisorHeading")}</span>
+                  <span>{t("decisions.goals.advisorFocusHeading")}</span>
                 </h2>
-                <p className="dg-item-meta" style={{ marginTop: "4px" }}>{t("decisions.goals.advisorSubtitle")}</p>
               </div>
-              <span className={openFindingsCount > 0 ? "dg-badge dg-badge-danger" : "dg-badge dg-badge-ok"}>
-                {t("decisions.goals.openFindingsBadge", { count: openFindingsCount })}
-              </span>
+              <div className="dc-chip-row">
+                {focusFindings.length > 0 && (
+                  <span className="dg-badge dg-badge-danger">
+                    {t("decisions.goals.focusCountBadge", { count: focusFindings.length })}
+                  </span>
+                )}
+                {canCollect && goal.state === "active" && (
+                  <button
+                    type="button"
+                    className="dg-btn dg-btn-sm dg-btn-ghost"
+                    disabled={busy !== ""}
+                    data-testid="goal-run-advisor-btn"
+                    onClick={() => void runBusy("advisor", async () => { await goalApi.runAdvisor(goal.id); }, t("decisions.goals.advisorCompleted"))}
+                  >
+                    <RotateCw size={13} aria-hidden />
+                    <span>{t("decisions.goals.runAdvisorShort")}</span>
+                  </button>
+                )}
+              </div>
             </div>
-            {findings.length === 0 ? (
+
+            {focusFindings.length === 0 && otherFindings.length === 0 ? (
               <p className="dg-item-meta">{t("decisions.goals.advisorEmpty")}</p>
             ) : (
-              <div className="dg-list">
-                {findings.map((f) => (
-                  <article key={f.id} className={`dg-finding dg-finding-${f.severity}`} data-testid={`goal-finding-${f.kind}`}>
-                    <div className="dg-finding-head">
-                      <div className="dg-finding-title-wrap">
-                        <h3 className="dg-finding-title">{f.title}</h3>
-                        <div className="dc-chip-row">
-                          <span className={severityBadgeClass(f.severity)}>
-                            {f.severity === "high" && <TriangleAlert size={12} aria-hidden />}
-                            <span>{t(`decisions.goals.severity.${f.severity}`)}</span>
-                          </span>
-                          {f.sourcePath === "model" && (
-                            <span className="dg-badge dg-badge-ai" data-testid="goal-finding-source-ai">
-                              {t("decisions.goals.sourceAi")}
-                            </span>
-                          )}
-                          <span className="dg-badge dg-badge-neutral">{t(`decisions.goals.findingKind.${f.kind}`)}</span>
-                          <span className={f.status === "resolved" ? "dg-badge dg-badge-ok" : "dg-badge dg-badge-neutral"}>
-                            {t(`decisions.goals.findingStatus.${f.status}`)}
-                          </span>
-                        </div>
-                      </div>
-                      {canCollect && f.status === "open" && (
-                        <div className="dg-finding-actions">
-                          <button
-                            type="button"
-                            className="dg-btn dg-btn-sm dg-btn-ghost"
-                            disabled={busy !== ""}
-                            onClick={() => void runBusy(`find-${f.id}`, async () => { await goalApi.updateFindingStatus(goal.id, f.id, "acknowledged"); })}
-                          >
-                            {t("decisions.goals.acknowledge")}
-                          </button>
-                          <button
-                            type="button"
-                            className="dg-btn dg-btn-sm dg-btn-ghost"
-                            disabled={busy !== ""}
-                            onClick={() => void runBusy(`find-${f.id}`, async () => { await goalApi.updateFindingStatus(goal.id, f.id, "resolved"); })}
-                          >
-                            {t("decisions.goals.resolve")}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <p className="dg-finding-body">{f.summary}</p>
-                    {f.anchors.length > 0 && (
-                      <div className="dc-chip-row">
-                        {f.anchors.map((a, idx) => {
-                          const href = passageAnchorHref(a.resource, a.anchor, a.revision ? { revision: a.revision } : undefined);
-                          return href ? (
-                            <a key={idx} href={href} className="dg-source-chip">
-                              <LinkIcon size={12} aria-hidden />
-                              <span>{t("decisions.goals.openSourceLink")} #{idx + 1}</span>
-                            </a>
-                          ) : null;
-                        })}
+              <>
+                {focusFindings.length === 0 ? (
+                  <p className="dg-item-meta">{t("decisions.goals.advisorAllClear")}</p>
+                ) : (
+                  <div className="dg-list">
+                    {focusFindings.map(renderFindingCard)}
+                  </div>
+                )}
+
+                {otherFindings.length > 0 && (
+                  <div className="dg-disclosure-wrap">
+                    <button
+                      type="button"
+                      className="dg-disclosure-btn"
+                      aria-expanded={otherFindingsOpen}
+                      data-testid="goal-advisor-other-toggle"
+                      onClick={() => setOtherFindingsOpen((v) => !v)}
+                    >
+                      {otherFindingsOpen ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+                      <span>{t("decisions.goals.advisorOtherToggle", { count: otherFindings.length })}</span>
+                    </button>
+                    {otherFindingsOpen && (
+                      <div className="dg-list" style={{ marginTop: "10px" }}>
+                        {otherFindings.map(renderFindingCard)}
                       </div>
                     )}
-                  </article>
-                ))}
-              </div>
+                  </div>
+                )}
+              </>
             )}
           </section>
 
-          {/* Block 2: Unified Decision & Approval Chain (Decisions + Drive Approvals + OA Workflows) */}
+          {/* Block 2: Decision & Approval Chain (Decisions + Drive Lock Snapshots + OA Approvals) */}
           <section className="dg-card" data-testid="goal-decisions-section">
             <div className="dg-card-head">
               <div>
@@ -1286,7 +1481,6 @@ export function GoalDashboard({
                   <ListChecks size={18} aria-hidden />
                   <span>{t("decisions.goals.linkedDecisionsHeading")}</span>
                 </h2>
-                <p className="dg-item-meta" style={{ marginTop: "4px" }}>{t("decisions.goals.linkedDecisionsSubtitle")}</p>
               </div>
               {canCollect && goal.state === "active" && (
                 <button
@@ -1360,411 +1554,312 @@ export function GoalDashboard({
               </div>
             )}
           </section>
-
-          {/* Block 3: Executive Briefings (Sites + SmartDoc + Slides) */}
-          <section className="dg-card" data-testid="goal-reports-section">
-            <div className="dg-card-head">
-              <div>
-                <h2 className="dg-card-heading">
-                  <AppWindow size={18} aria-hidden />
-                  <span>{t("decisions.goals.reportsHeading")}</span>
-                </h2>
-                <p className="dg-item-meta" style={{ marginTop: "4px" }}>{t("decisions.goals.reportsLead")}</p>
-              </div>
-              <span className="dg-badge dg-badge-neutral">
-                {t("decisions.goals.reportsCount", { count: reports.length })}
-              </span>
-            </div>
-            {canCollect && (
-              <>
-                <div className="dg-input-grid">
-                  <input
-                    type="text"
-                    className="dg-input"
-                    value={reportAudience}
-                    placeholder={t("decisions.goals.reportAudiencePlaceholder")}
-                    data-testid="goal-report-audience-input"
-                    onChange={(e) => setReportAudience(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="dg-input"
-                    value={reportPrompt}
-                    placeholder={t("decisions.goals.reportPromptPlaceholder")}
-                    data-testid="goal-report-prompt-input"
-                    onChange={(e) => setReportPrompt(e.target.value)}
-                  />
-                </div>
-                <div className="dg-report-actions">
-                  <button
-                    type="button"
-                    className="dc-primary dg-btn"
-                    disabled={busy !== ""}
-                    data-testid="goal-generate-site-btn"
-                    onClick={() => void handleGenerateReport("site")}
-                  >
-                    <AppWindow size={16} aria-hidden />
-                    <span>{busy === "report-site" ? t("decisions.goals.generating") : t("decisions.goals.generateSite")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dg-btn dg-btn-ghost"
-                    disabled={busy !== ""}
-                    data-testid="goal-generate-smartdoc-btn"
-                    onClick={() => void handleGenerateReport("smartdoc")}
-                  >
-                    <FileText size={16} aria-hidden />
-                    <span>{busy === "report-smartdoc" ? t("decisions.goals.generating") : t("decisions.goals.generateSmartDoc")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dg-btn dg-btn-ghost"
-                    disabled={busy !== ""}
-                    data-testid="goal-generate-slide-btn"
-                    onClick={() => void handleGenerateReport("slide")}
-                  >
-                    <Slideshow size={16} aria-hidden />
-                    <span>{busy === "report-slide" ? t("decisions.goals.generating") : t("decisions.goals.generateSlide")}</span>
-                  </button>
-                </div>
-              </>
-            )}
-
-            {reports.length === 0 ? (
-              <p className="dg-item-meta">{t("decisions.goals.reportsEmpty")}</p>
-            ) : (
-              <div className="dg-list">
-                {reports.map((r) => (
-                  <article key={r.id} className="dg-item" data-testid={`goal-report-card-${r.format}`}>
-                    <div className="dg-item-top">
-                      <div className="dc-chip-row" style={{ minWidth: 0 }}>
-                        <ReportFormatIcon format={r.format} />
-                        <a href={r.href} className="dg-item-title" data-testid={`goal-report-link-${r.format}`}>
-                          {r.title}
-                        </a>
-                        <span className="dg-badge dg-badge-primary">{t(`decisions.goals.reportFormat.${r.format}`)}</span>
-                        <span className="dg-badge dg-badge-neutral">
-                          {t("decisions.goals.evidenceRefsCount", { count: r.evidenceRefs.length })}
-                        </span>
-                      </div>
-                      <span className="dg-item-meta" style={{ whiteSpace: "nowrap" }}>{formatWhen(r.createdAt, locale)}</span>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
         </div>
 
-        {/* RIGHT GOVERNANCE RAIL (Only 2 Clean Cards: Merged Files+Integrity & Unified Access/Sharing) */}
+        {/* RIGHT RAIL: ③ Unified Core Files & Briefings */}
         <aside className="dg-col">
-          {/* Block 4: Merged Linked Files & Post-Approval Integrity Watch */}
-          <section className="dg-card" data-testid="goal-bindings-section">
+          <section className="dg-card" data-testid="goal-materials-section">
             <div className="dg-card-head">
               <div>
                 <h2 className="dg-card-heading">
                   <Radar size={18} aria-hidden />
-                  <span>{t("decisions.goals.bindingsHeading")}</span>
+                  <span>{t("decisions.goals.materialsAndBriefingsHeading")}</span>
                 </h2>
-                <p className="dg-item-meta" style={{ marginTop: "4px" }}>{t("decisions.goals.bindingsSubtitle")}</p>
               </div>
             </div>
 
-            {canCollect && (
-              <div className="dc-chip-row">
-                {goal.state === "active" && (
-                  <button
-                    type="button"
-                    className="dg-btn dg-btn-sm dg-btn-ghost"
-                    onClick={() => setBindFormOpen((v) => !v)}
-                  >
-                    <Plus size={14} aria-hidden />
-                    <span>{t("decisions.goals.addResourceToggle")}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="dg-btn dg-btn-sm dg-btn-ghost"
-                  disabled={busy !== ""}
-                  data-testid="goal-evaluate-watches-btn"
-                  onClick={() => void runBusy("eval-watch", async () => { await goalApi.evaluateWatches(goal.id); })}
-                >
-                  {t("decisions.goals.evaluateWatches")}
-                </button>
-                <button
-                  type="button"
-                  className="dg-btn dg-btn-sm dg-btn-ghost"
-                  aria-label={t("decisions.goals.addWatchToggle")}
-                  title={t("decisions.goals.addWatchToggle")}
-                  onClick={() => setWatchFormOpen((v) => !v)}
-                >
-                  <Plus size={14} aria-hidden />
-                  <span>{t("decisions.goals.addWatchToggle")}</span>
-                </button>
-              </div>
-            )}
-
-            <div data-testid="goal-watches-section" className="dg-list">
-              {fileAndCollabBindings.length === 0 ? (
-                <p className="dg-item-meta">{t("decisions.goals.bindingsEmpty")}</p>
-              ) : (
-                fileAndCollabBindings.map((b) => {
-                  const href = bindingHref(b);
-                  const fileWatches = watches.filter((w) => watchMatchesBinding(w, b));
-                  const triggeredWatch = fileWatches.find((w) => w.status === "triggered");
-                  const activeWatch = fileWatches.find((w) => w.status === "watching");
-                  const primaryWatch = triggeredWatch ?? activeWatch;
-                  return (
-                    <div
-                      key={b.id}
-                      className={`dg-item ${triggeredWatch ? "dg-item-triggered" : ""}`}
-                      data-testid={`goal-binding-${b.resource.id}`}
+            {/* Section A: Linked Files & Integrity Watch */}
+            <div data-testid="goal-bindings-section" className="dg-subblock">
+              <div className="dg-subhead">
+                <span className="dg-subhead-label">{t("decisions.goals.bindingsHeading")}</span>
+                {canCollect && (
+                  <div className="dc-chip-row">
+                    {goal.state === "active" && (
+                      <button
+                        type="button"
+                        className="dg-btn dg-btn-xs dg-btn-ghost"
+                        onClick={() => setBindFormOpen((v) => !v)}
+                      >
+                        <Plus size={13} aria-hidden />
+                        <span>{t("decisions.goals.addResourceShort")}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="dg-btn dg-btn-xs dg-btn-ghost"
+                      disabled={busy !== ""}
+                      data-testid="goal-evaluate-watches-btn"
+                      onClick={() => void runBusy("eval-watch", async () => { await goalApi.evaluateWatches(goal.id); })}
                     >
-                      <div className="dg-item-top">
-                        {href ? (
-                          <a href={href} className="dg-item-title" data-testid={`goal-binding-link-${b.resource.id}`}>
-                            {b.title || b.resource.id}
-                          </a>
-                        ) : (
-                          <strong className="dg-item-title">{b.title || b.resource.id}</strong>
+                      {t("decisions.goals.evaluateWatches")}
+                    </button>
+                    <button
+                      type="button"
+                      className="dg-btn dg-btn-xs dg-btn-ghost"
+                      aria-label={t("decisions.goals.addWatchToggle")}
+                      title={t("decisions.goals.addWatchToggle")}
+                      onClick={() => setWatchFormOpen((v) => !v)}
+                    >
+                      <Plus size={13} aria-hidden />
+                      <span>{t("decisions.goals.addWatchToggle")}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div data-testid="goal-watches-section" className="dg-list">
+                {fileAndCollabBindings.length === 0 ? (
+                  <p className="dg-item-meta">{t("decisions.goals.bindingsEmpty")}</p>
+                ) : (
+                  fileAndCollabBindings.map((b) => {
+                    const href = bindingHref(b);
+                    const fileWatches = watches.filter((w) => watchMatchesBinding(w, b));
+                    const triggeredWatch = fileWatches.find((w) => w.status === "triggered");
+                    const activeWatch = fileWatches.find((w) => w.status === "watching");
+                    const primaryWatch = triggeredWatch ?? activeWatch;
+                    return (
+                      <div
+                        key={b.id}
+                        className={`dg-item ${triggeredWatch ? "dg-item-triggered" : ""}`}
+                        data-testid={`goal-binding-${b.resource.id}`}
+                      >
+                        <div className="dg-item-top">
+                          {href ? (
+                            <a href={href} className="dg-item-title" data-testid={`goal-binding-link-${b.resource.id}`}>
+                              {b.title || b.resource.id}
+                            </a>
+                          ) : (
+                            <strong className="dg-item-title">{b.title || b.resource.id}</strong>
+                          )}
+                          {b.pinnedRevision && <span className="dg-badge dg-badge-ok">{b.pinnedRevision}</span>}
+                        </div>
+                        <div className="dc-chip-row">
+                          <span className="dg-badge dg-badge-neutral">{t(`decisions.goals.bindingRole.${b.bindingRole}`)}</span>
+                          {primaryWatch && (
+                            <span
+                              className={watchStatusBadgeClass(primaryWatch.status)}
+                              data-testid={`goal-watch-${primaryWatch.status}`}
+                            >
+                              {t(`decisions.goals.watchStatus.${primaryWatch.status}`)}
+                            </span>
+                          )}
+                          {triggeredWatch?.linkedReviewId && (
+                            <span className="dg-badge dg-badge-warn">{t("decisions.goals.reviewBroughtForward")}</span>
+                          )}
+                        </div>
+                        {triggeredWatch?.triggeredAt && (
+                          <p className="dg-item-meta">
+                            {t("decisions.goals.watchTriggeredAt", { when: formatWhen(triggeredWatch.triggeredAt, locale) })}
+                          </p>
                         )}
-                        {b.pinnedRevision && <span className="dg-badge dg-badge-ok">{b.pinnedRevision}</span>}
                       </div>
-                      <div className="dc-chip-row">
-                        <span className="dg-badge dg-badge-neutral">{t(`decisions.goals.bindingRole.${b.bindingRole}`)}</span>
-                        {primaryWatch && (
-                          <span
-                            className={watchStatusBadgeClass(primaryWatch.status)}
-                            data-testid={`goal-watch-${primaryWatch.status}`}
-                          >
-                            {t(`decisions.goals.watchStatus.${primaryWatch.status}`)}
-                          </span>
-                        )}
-                        {triggeredWatch?.linkedReviewId && (
-                          <span className="dg-badge dg-badge-warn">{t("decisions.goals.reviewBroughtForward")}</span>
-                        )}
-                      </div>
-                      {triggeredWatch?.triggeredAt && (
-                        <p className="dg-item-meta">
-                          {t("decisions.goals.watchTriggeredAt", { when: formatWhen(triggeredWatch.triggeredAt, locale) })}
-                        </p>
+                    );
+                  })
+                )}
+
+                {standaloneWatches.map((w) => (
+                  <div key={w.id} className={`dg-item ${w.status === "triggered" ? "dg-item-triggered" : ""}`} data-testid={`goal-watch-${w.status}`}>
+                    <div className="dg-item-top">
+                      <strong className="dg-item-title">{w.conditionSummary}</strong>
+                      <span className={watchStatusBadgeClass(w.status)}>{t(`decisions.goals.watchStatus.${w.status}`)}</span>
+                    </div>
+                    <div className="dc-chip-row">
+                      <span className="dg-badge dg-badge-neutral">{t(`decisions.goals.watchKind.${w.kind}`)}</span>
+                      {canCollect && w.status === "watching" && (
+                        <button
+                          type="button"
+                          className="dg-btn dg-btn-xs dg-btn-ghost"
+                          onClick={() => void runBusy(`dismiss-${w.id}`, async () => { await goalApi.dismissWatch(goal.id, w.id); })}
+                        >
+                          {t("decisions.goals.dismissWatch")}
+                        </button>
                       )}
                     </div>
-                  );
-                })
-              )}
-
-              {standaloneWatches.length > 0 && (
-                <>
-                  <div className="dg-item-meta" style={{ fontWeight: 600, marginTop: "4px" }}>
-                    {t("decisions.goals.watchesHeading")}
                   </div>
-                  {standaloneWatches.map((w) => (
-                    <div key={w.id} className={`dg-item ${w.status === "triggered" ? "dg-item-triggered" : ""}`} data-testid={`goal-watch-${w.status}`}>
-                      <div className="dg-item-top">
-                        <strong className="dg-item-title">{w.conditionSummary}</strong>
-                        <span className={watchStatusBadgeClass(w.status)}>{t(`decisions.goals.watchStatus.${w.status}`)}</span>
-                      </div>
-                      <div className="dc-chip-row">
-                        <span className="dg-badge dg-badge-neutral">{t(`decisions.goals.watchKind.${w.kind}`)}</span>
-                        {w.linkedReviewId && (
-                          <span className="dg-badge dg-badge-warn">{t("decisions.goals.reviewBroughtForward")}</span>
-                        )}
-                        {canCollect && w.status === "watching" && (
-                          <button
-                            type="button"
-                            className="dg-btn dg-btn-sm dg-btn-ghost"
-                            onClick={() => void runBusy(`dismiss-${w.id}`, async () => { await goalApi.dismissWatch(goal.id, w.id); })}
-                          >
-                            {t("decisions.goals.dismissWatch")}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-              {watches.length === 0 && (
-                <p className="dg-item-meta">{t("decisions.goals.watchesEmpty")}</p>
-              )}
-            </div>
+                ))}
+              </div>
 
-            {bindFormOpen && canCollect && goal.state === "active" && (
-              <form
-                className="dg-inline-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!bindId.trim()) return;
-                  void runBusy("bind", async () => {
-                    await goalApi.bindResource({
-                      goalId: goal.id,
-                      resource: { workspace: workspaceId, type: bindType, id: bindId.trim() },
-                      bindingRole: bindRole,
-                      ...(bindTitle.trim() ? { title: bindTitle.trim() } : {}),
+              {bindFormOpen && canCollect && goal.state === "active" && (
+                <form
+                  className="dg-inline-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!bindId.trim()) return;
+                    void runBusy("bind", async () => {
+                      await goalApi.bindResource({
+                        goalId: goal.id,
+                        resource: { workspace: workspaceId, type: bindType, id: bindId.trim() },
+                        bindingRole: bindRole,
+                        ...(bindTitle.trim() ? { title: bindTitle.trim() } : {}),
+                      });
+                      setBindId("");
+                      setBindTitle("");
+                      setBindFormOpen(false);
                     });
-                    setBindId("");
-                    setBindTitle("");
-                    setBindFormOpen(false);
-                  });
-                }}
-              >
-                <div className="dg-inline-form-row">
-                  <select className="dg-select" value={bindType} onChange={(e) => { setBindType(e.target.value); setBindId(""); }} aria-label={t("decisions.goals.bindTypeLabel")}>
-                    <option value={FILE_RESOURCE}>{t("decisions.goals.bindTypeFile")}</option>
-                    <option value={["meet", "meeting"].join(".")}>{t("decisions.goals.bindTypeMeeting")}</option>
-                    <option value={["chat", "conversation"].join(".")}>{t("decisions.goals.bindTypeChat")}</option>
-                  </select>
-                  <select className="dg-select" value={bindRole} onChange={(e) => setBindRole(e.target.value as GoalBindingRole)} aria-label={t("decisions.goals.bindRoleLabel")}>
-                    {GOAL_BINDING_ROLES.filter((r) => r !== "approval").map((r) => (
-                      <option key={r} value={r}>{t(`decisions.goals.bindingRole.${r}`)}</option>
-                    ))}
-                  </select>
-                </div>
-                {bindType === FILE_RESOURCE && driveFiles.length > 0 ? (
-                  <select
-                    className="dg-select"
-                    value={bindId}
-                    onChange={(e) => {
-                      const picked = driveFiles.find((f) => f.id === e.target.value);
-                      setBindId(e.target.value);
-                      if (picked) setBindTitle(picked.name);
-                    }}
-                  >
-                    <option value="">{t("decisions.goals.bindFileSelect")}</option>
-                    {driveFiles.map((f) => (
-                      <option key={f.id} value={f.id}>{f.name}</option>
-                    ))}
-                  </select>
-                ) : (
+                  }}
+                >
+                  <div className="dg-inline-form-row">
+                    <select className="dg-select" value={bindType} onChange={(e) => { setBindType(e.target.value); setBindId(""); }} aria-label={t("decisions.goals.bindTypeLabel")}>
+                      <option value={FILE_RESOURCE}>{t("decisions.goals.bindTypeFile")}</option>
+                      <option value={["meet", "meeting"].join(".")}>{t("decisions.goals.bindTypeMeeting")}</option>
+                      <option value={["chat", "conversation"].join(".")}>{t("decisions.goals.bindTypeChat")}</option>
+                    </select>
+                    <select className="dg-select" value={bindRole} onChange={(e) => setBindRole(e.target.value as GoalBindingRole)} aria-label={t("decisions.goals.bindRoleLabel")}>
+                      {GOAL_BINDING_ROLES.filter((r) => r !== "approval").map((r) => (
+                        <option key={r} value={r}>{t(`decisions.goals.bindingRole.${r}`)}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {bindType === FILE_RESOURCE && driveFiles.length > 0 ? (
+                    <select
+                      className="dg-select"
+                      value={bindId}
+                      onChange={(e) => {
+                        const picked = driveFiles.find((f) => f.id === e.target.value);
+                        setBindId(e.target.value);
+                        if (picked) setBindTitle(picked.name);
+                      }}
+                    >
+                      <option value="">{t("decisions.goals.bindFileSelect")}</option>
+                      {driveFiles.map((f) => (
+                        <option key={f.id} value={f.id}>{f.name}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="dg-input"
+                      value={bindId}
+                      placeholder={t("decisions.goals.bindIdPlaceholder")}
+                      onChange={(e) => setBindId(e.target.value)}
+                    />
+                  )}
                   <input
                     type="text"
                     className="dg-input"
-                    value={bindId}
-                    placeholder={t("decisions.goals.bindIdPlaceholder")}
-                    onChange={(e) => setBindId(e.target.value)}
+                    value={bindTitle}
+                    placeholder={t("decisions.goals.bindTitlePlaceholder")}
+                    onChange={(e) => setBindTitle(e.target.value)}
                   />
-                )}
-                <input
-                  type="text"
-                  className="dg-input"
-                  value={bindTitle}
-                  placeholder={t("decisions.goals.bindTitlePlaceholder")}
-                  onChange={(e) => setBindTitle(e.target.value)}
-                />
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-                  <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={() => setBindFormOpen(false)}>
-                    {t("decisions.goals.cancel")}
-                  </button>
-                  <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy !== "" || !bindId.trim()}>
-                    {t("decisions.goals.bindSubmit")}
-                  </button>
-                </div>
-              </form>
-            )}
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                    <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={() => setBindFormOpen(false)}>
+                      {t("decisions.goals.cancel")}
+                    </button>
+                    <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy !== "" || !bindId.trim()}>
+                      {t("decisions.goals.bindSubmit")}
+                    </button>
+                  </div>
+                </form>
+              )}
 
-            {watchFormOpen && canCollect && (
-              <form
-                className="dg-inline-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!watchSummary.trim()) return;
-                  void runBusy("add-watch", async () => {
-                    await goalApi.createWatch({
-                      goalId: goal.id,
-                      ...(goal.primaryDecisionId ? { decisionId: goal.primaryDecisionId } : {}),
-                      kind: watchDue ? "date" : "file_change",
-                      target: watchDue
-                        ? { triggerAt: new Date(watchDue).toISOString() }
-                        : fileAndCollabBindings[0]
-                          ? { resourceType: fileAndCollabBindings[0].resource.type, resourceId: fileAndCollabBindings[0].resource.id }
-                          : {},
-                      conditionSummary: watchSummary.trim(),
+              {watchFormOpen && canCollect && (
+                <form
+                  className="dg-inline-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!watchSummary.trim()) return;
+                    void runBusy("add-watch", async () => {
+                      await goalApi.createWatch({
+                        goalId: goal.id,
+                        ...(goal.primaryDecisionId ? { decisionId: goal.primaryDecisionId } : {}),
+                        kind: watchDue ? "date" : "file_change",
+                        target: watchDue
+                          ? { triggerAt: new Date(watchDue).toISOString() }
+                          : fileAndCollabBindings[0]
+                            ? { resourceType: fileAndCollabBindings[0].resource.type, resourceId: fileAndCollabBindings[0].resource.id }
+                            : {},
+                        conditionSummary: watchSummary.trim(),
+                      });
+                      setWatchSummary("");
+                      setWatchDue("");
+                      setWatchFormOpen(false);
                     });
-                    setWatchSummary("");
-                    setWatchDue("");
-                    setWatchFormOpen(false);
-                  });
-                }}
-              >
-                <input
-                  type="text"
-                  className="dg-input"
-                  value={watchSummary}
-                  placeholder={t("decisions.goals.watchPlaceholder")}
-                  onChange={(e) => setWatchSummary(e.target.value)}
-                />
-                <input
-                  type="datetime-local"
-                  className="dg-input"
-                  value={watchDue}
-                  aria-label={t("decisions.goals.watchDateLabel")}
-                  onChange={(e) => setWatchDue(e.target.value)}
-                />
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-                  <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={() => setWatchFormOpen(false)}>
-                    {t("decisions.goals.cancel")}
-                  </button>
-                  <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy !== "" || !watchSummary.trim()}>
-                    {t("decisions.goals.addWatchSubmit")}
-                  </button>
-                </div>
-              </form>
-            )}
-          </section>
-
-          {/* Block 5 (compact): Unified Access & Sharing (People + Groups + Departments) */}
-          <section className="dg-card" data-testid="goal-participants-section">
-            <div className="dg-card-head">
-              <div>
-                <h2 className="dg-card-heading">
-                  <Users size={18} aria-hidden />
-                  <span>{t("decisions.goals.participantsHeading")}</span>
-                </h2>
-                <p className="dg-item-meta" style={{ marginTop: "4px" }}>{t("decisions.goals.participantsSubtitle")}</p>
-              </div>
-              {isOwner && goal.state === "active" && (
-                <button
-                  type="button"
-                  className="dg-btn dg-btn-sm dg-btn-ghost"
-                  onClick={() => setShareOpen(true)}
+                  }}
                 >
-                  <UserPlus size={14} aria-hidden />
-                  <span>{t("decisions.goals.shareButton")}</span>
-                </button>
+                  <input
+                    type="text"
+                    className="dg-input"
+                    value={watchSummary}
+                    placeholder={t("decisions.goals.watchPlaceholder")}
+                    onChange={(e) => setWatchSummary(e.target.value)}
+                  />
+                  <input
+                    type="datetime-local"
+                    className="dg-input"
+                    value={watchDue}
+                    aria-label={t("decisions.goals.watchDateLabel")}
+                    onChange={(e) => setWatchDue(e.target.value)}
+                  />
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                    <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={() => setWatchFormOpen(false)}>
+                      {t("decisions.goals.cancel")}
+                    </button>
+                    <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy !== "" || !watchSummary.trim()}>
+                      {t("decisions.goals.addWatchSubmit")}
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
-            <div className="dg-list" style={{ gap: "8px" }}>
-              {goal.participants.map((p) => (
-                <div key={p.userId} className="dg-person-row">
-                  <PersonChip id={p.userId} name={p.name} size={22} />
-                  <span className={p.role === "owner" || p.role === "decider" ? "dg-badge dg-badge-primary" : "dg-badge dg-badge-neutral"}>
-                    {t(`workspace.decisionGoal.role.${p.role}`)}
-                  </span>
+
+            <hr className="dg-card-divider" />
+
+            {/* Section B: Generated Executive Briefings (form tucked into modal) */}
+            <div data-testid="goal-reports-section" className="dg-subblock">
+              <div className="dg-subhead">
+                <span className="dg-subhead-label">
+                  {t("decisions.goals.briefingsRailHeading", { count: reports.length })}
+                </span>
+                {canCollect && (
+                  <button
+                    type="button"
+                    className="dg-btn dg-btn-xs dg-btn-ghost"
+                    onClick={() => setReportModalOpen(true)}
+                  >
+                    <Plus size={13} aria-hidden />
+                    <span>{t("decisions.goals.generateReportShort")}</span>
+                  </button>
+                )}
+              </div>
+
+              {reports.length === 0 ? (
+                <p className="dg-item-meta">{t("decisions.goals.reportsEmpty")}</p>
+              ) : (
+                <div className="dg-list">
+                  {reports.map((r) => (
+                    <article key={r.id} className="dg-item" data-testid={`goal-report-card-${r.format}`}>
+                      <div className="dg-item-top">
+                        <div className="dc-chip-row" style={{ minWidth: 0 }}>
+                          <ReportFormatIcon format={r.format} />
+                          <a href={r.href} className="dg-item-title" data-testid={`goal-report-link-${r.format}`}>
+                            {r.title}
+                          </a>
+                        </div>
+                        <span className="dg-badge dg-badge-primary">{t(`decisions.goals.reportFormat.${r.format}`)}</span>
+                      </div>
+                      <p className="dg-item-meta">
+                        {t("decisions.goals.evidenceRefsCount", { count: r.evidenceRefs.length })} · {formatWhen(r.createdAt, locale)}
+                      </p>
+                    </article>
+                  ))}
                 </div>
-              ))}
-              {sharedGroupsAndDepts.map((g, idx) => {
-                const name =
-                  g.subject.kind === "group"
-                    ? groupNames.get(g.subject.id) ?? g.label ?? g.subject.id
-                    : g.label ?? ("id" in g.subject ? g.subject.id : g.subject.kind);
-                return (
-                  <div key={`${g.subject.kind}-${idx}`} className="dg-person-row">
-                    <div className="dg-person-meta">
-                      {g.subject.kind === DEPARTMENT_SUBJECT_KIND ? <Building size={16} aria-hidden /> : <Users size={16} aria-hidden />}
-                      <strong style={{ fontSize: "13px" }}>{name}</strong>
-                    </div>
-                    <span className="dg-badge dg-badge-neutral">
-                      {g.subject.kind === DEPARTMENT_SUBJECT_KIND
-                        ? t("decisions.goals.shareTabDepartment")
-                        : t("decisions.goals.shareTabGroup")}
-                    </span>
-                  </div>
-                );
-              })}
+              )}
             </div>
           </section>
         </aside>
       </div>
+
+      {reportModalOpen && canCollect && (
+        <GenerateBriefingModal
+          busy={busy}
+          audience={reportAudience}
+          prompt={reportPrompt}
+          onAudienceChange={setReportAudience}
+          onPromptChange={setReportPrompt}
+          onGenerate={handleGenerateReport}
+          onClose={() => setReportModalOpen(false)}
+        />
+      )}
 
       {shareOpen && (
         <ShareGoalModal

@@ -20,7 +20,6 @@ import {
   ChevronRight,
   CircleCheckBig,
   FileText,
-  Flag,
   History,
   Info,
   Link as LinkIcon,
@@ -393,35 +392,24 @@ function DecisionsPage({ app, route }: AppPageProps) {
       ) : undefined}
       sidebar={(
         <nav className="dc-nav" aria-label={t("decisions.nav.label")}>
-          {!headerAction && (
-            <button
-              type="button"
-              className="dc-create dc-btn-inline"
-              data-testid="decisions-new-btn"
-              onClick={openNewDecision}
-            >
-              <Plus size={18} aria-hidden />
-              <span>{t("decisions.nav.new")}</span>
-            </button>
-          )}
           {decisionIdentity.canInitiateGoal && (
             <button
               type="button"
-              className="dc-goal-cta dc-btn-inline"
+              className="dc-create dc-btn-inline"
               data-testid="decisions-set-goal-nav-btn"
               onClick={() => setGoalModalOpen(true)}
             >
-              <Flag size={16} aria-hidden />
+              <Plus size={18} aria-hidden />
               <span>{t("decisions.goals.setGoalButton")}</span>
             </button>
           )}
           <button
             type="button"
-            className={!parsed.decisionId && section === "goals" ? "dc-active" : undefined}
+            className={!parsed.decisionId && (section === "goals" || Boolean(parsed.goalId)) ? "dc-active" : undefined}
             data-testid="decisions-goals-tab"
             onClick={() => { location.hash = sectionHref("goals"); }}
           >
-            <Target size={18} filled={!parsed.decisionId && section === "goals"} aria-hidden />
+            <Target size={18} filled={!parsed.decisionId && (section === "goals" || Boolean(parsed.goalId))} aria-hidden />
             <span>{t("decisions.nav.goals")}</span>
             {decisionIdentity.activeGoals.length > 0 && (
               <span className="dc-badge-count">{decisionIdentity.activeGoals.length}</span>
@@ -429,50 +417,28 @@ function DecisionsPage({ app, route }: AppPageProps) {
           </button>
           <button
             type="button"
-            className={!parsed.decisionId && section === "all" ? "dc-active" : undefined}
-            onClick={() => { location.hash = sectionHref("all"); }}
-          >
-            <ChartColumn size={18} filled={!parsed.decisionId && section === "all"} aria-hidden />
-            <span>{t("decisions.dashboard.title")}</span>
-          </button>
-          <button
-            type="button"
-            className={!parsed.decisionId && section === "waiting" ? "dc-active" : undefined}
+            className={!parsed.decisionId && (section === "waiting" || section === "proposals" || section === "my-inferred") ? "dc-active" : undefined}
+            data-testid="decisions-inbox-tab"
             onClick={() => { location.hash = sectionHref("waiting"); }}
           >
-            <CircleCheckBig size={18} filled={!parsed.decisionId && section === "waiting"} aria-hidden />
-            <span>{t("decisions.nav.waiting")}</span>
+            <CircleCheckBig size={18} filled={!parsed.decisionId && (section === "waiting" || section === "proposals" || section === "my-inferred")} aria-hidden />
+            <span>{t("decisions.nav.inbox")}</span>
+            {(pendingProposalCount + (showInferredTab ? myInferredCount : 0)) > 0 && (
+              <span className="dc-badge-count">{pendingProposalCount + (showInferredTab ? myInferredCount : 0)}</span>
+            )}
           </button>
           <button
             type="button"
-            className={!parsed.decisionId && section === "decided" ? "dc-active" : undefined}
-            onClick={() => { location.hash = sectionHref("decided"); }}
+            className={!parsed.decisionId && !parsed.goalId && (section === "all" || section === "list" || section === "decided" || section === "carrying-out") ? "dc-active" : undefined}
+            onClick={() => { location.hash = sectionHref("all"); }}
           >
-            <Check size={18} aria-hidden />
-            <span>{t("decisions.nav.decided")}</span>
+            <ListChecks size={18} filled={!parsed.decisionId && !parsed.goalId && (section === "all" || section === "list" || section === "decided" || section === "carrying-out")} aria-hidden />
+            <span>{t("decisions.nav.all")}</span>
           </button>
-          <button
-            type="button"
-            className={!parsed.decisionId && section === "proposals" ? "dc-active" : undefined}
-            data-testid="decisions-proposals-tab"
-            onClick={() => { location.hash = sectionHref("proposals"); }}
-          >
-            <FileText size={18} filled={!parsed.decisionId && section === "proposals"} aria-hidden />
-            <span>{t("decisions.nav.proposals")}</span>
-            {pendingProposalCount > 0 && <span className="dc-badge-count">{pendingProposalCount}</span>}
-          </button>
-          {showInferredTab && (
-            <button
-              type="button"
-              className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
-              data-testid="decisions-my-inferred-tab"
-              onClick={() => { location.hash = sectionHref("my-inferred"); }}
-            >
-              <ShieldCheck size={18} aria-hidden />
-              <span>{t("decisions.nav.myInferred")}</span>
-              {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
-            </button>
-          )}
+
+          <div className="dc-nav-divider" role="separator">
+            <span>{t("decisions.nav.library")}</span>
+          </div>
           <button
             type="button"
             className={!parsed.decisionId && section === "precedents" ? "dc-active" : undefined}
@@ -480,7 +446,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
             onClick={() => { location.hash = sectionHref("precedents"); }}
           >
             <BookOpen size={18} aria-hidden />
-            <span>{t("decisions.nav.precedents")}</span>
+            <span>{policiesEnabled ? t("decisions.nav.precedents") : t("decisions.nav.libraryPrecedents")}</span>
           </button>
           {policiesEnabled && (
             <button
@@ -491,6 +457,18 @@ function DecisionsPage({ app, route }: AppPageProps) {
             >
               <Lock size={18} aria-hidden />
               <span>{t("decisions.nav.myPolicies")}</span>
+            </button>
+          )}
+          {showInferredTab && (
+            <button
+              type="button"
+              className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
+              data-testid="decisions-my-inferred-tab"
+              onClick={() => { location.hash = sectionHref("my-inferred"); }}
+            >
+              <ShieldCheck size={18} aria-hidden />
+              <span>{t("decisions.nav.myInferred")}</span>
+              {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
             </button>
           )}
         </nav>
@@ -552,6 +530,17 @@ function DecisionsPage({ app, route }: AppPageProps) {
             <MyPoliciesView locale={locale} initialPolicyId={parsed.policyId} />
           ) : section === "my-inferred" && showInferredTab ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
+              <div className="dg-segmented dc-inbox-tabs" role="tablist" aria-label={t("decisions.nav.inbox")}>
+                <button type="button" role="tab" aria-selected={false} onClick={() => { location.hash = sectionHref("waiting"); }}>
+                  {t("decisions.nav.waiting")}
+                </button>
+                <button type="button" role="tab" aria-selected={false} data-testid="decisions-proposals-tab" onClick={() => { location.hash = sectionHref("proposals"); }}>
+                  {t("decisions.nav.proposals")}{pendingProposalCount > 0 ? ` (${pendingProposalCount})` : ""}
+                </button>
+                <button type="button" role="tab" aria-selected className="dg-seg-active" onClick={() => { location.hash = sectionHref("my-inferred"); }}>
+                  {t("decisions.nav.myInferred")}{myInferredCount > 0 ? ` (${myInferredCount})` : ""}
+                </button>
+              </div>
               <div className="dc-panel-head">
                 <h1 id="dc-inferred-heading">{t("decisions.heading.myInferred")}</h1>
               </div>
@@ -656,6 +645,19 @@ function DecisionsPage({ app, route }: AppPageProps) {
             </section>
           ) : section === "proposals" ? (
             <section aria-labelledby="dc-proposals-heading">
+              <div className="dg-segmented dc-inbox-tabs" role="tablist" aria-label={t("decisions.nav.inbox")}>
+                <button type="button" role="tab" aria-selected={false} onClick={() => { location.hash = sectionHref("waiting"); }}>
+                  {t("decisions.nav.waiting")}
+                </button>
+                <button type="button" role="tab" aria-selected className="dg-seg-active" data-testid="decisions-proposals-tab" onClick={() => { location.hash = sectionHref("proposals"); }}>
+                  {t("decisions.nav.proposals")}{pendingProposalCount > 0 ? ` (${pendingProposalCount})` : ""}
+                </button>
+                {showInferredTab && (
+                  <button type="button" role="tab" aria-selected={false} onClick={() => { location.hash = sectionHref("my-inferred"); }}>
+                    {t("decisions.nav.myInferred")}{myInferredCount > 0 ? ` (${myInferredCount})` : ""}
+                  </button>
+                )}
+              </div>
               <div className="dc-panel-head">
                 <h1 id="dc-proposals-heading">{t("decisions.heading.proposals")}</h1>
                 <div className="dc-row">
@@ -740,16 +742,30 @@ function DecisionsPage({ app, route }: AppPageProps) {
                 <section className="dc-overview" aria-labelledby="dc-overview-title" data-testid="decision-overview">
                   <div className="dc-panel-head">
                     <h1 id="dc-overview-title">{t("decisions.dashboard.title")}</h1>
-                    {namedProjects.length > 0 && (
-                      <label className="dc-field dc-project-select">
-                        {t("decisions.dashboard.project")}
-                        <select value={projectId} onChange={(event) => { location.hash = sectionHref("all", event.target.value); }}>
-                          <option value="">{t("decisions.dashboard.allProjects")}</option>
-                          {namedProjects.flatMap((project) => project.projectId ? [project.projectId] : []).sort((a, b) => a.localeCompare(b, locale)).map((id) =>
-                            <option key={id} value={id}>{id}</option>)}
-                        </select>
-                      </label>
-                    )}
+                    <div className="dc-row">
+                      {namedProjects.length > 0 && (
+                        <label className="dc-field dc-project-select">
+                          {t("decisions.dashboard.project")}
+                          <select value={projectId} onChange={(event) => { location.hash = sectionHref("all", event.target.value); }}>
+                            <option value="">{t("decisions.dashboard.allProjects")}</option>
+                            {namedProjects.flatMap((project) => project.projectId ? [project.projectId] : []).sort((a, b) => a.localeCompare(b, locale)).map((id) =>
+                              <option key={id} value={id}>{id}</option>)}
+                          </select>
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        className="dg-btn dg-btn-ghost"
+                        data-testid="decisions-new-btn"
+                        onClick={() => {
+                          setDraftPrefill(undefined);
+                          setNewOpen(true);
+                        }}
+                      >
+                        <Plus size={16} aria-hidden />
+                        <span>{t("decisions.nav.new")}</span>
+                      </button>
+                    </div>
                   </div>
                   {overviewError ? <p role="alert" className="dc-error">{overviewError}</p> : !projects
                     ? <p role="status">{t("decisions.list.loading")}</p>
@@ -790,7 +806,22 @@ function DecisionsPage({ app, route }: AppPageProps) {
                 </section>
               )}
               {section === "all" && !modelsConfigured && modelNotice}
-              {section !== "all" && <a className="dc-anchor-link dc-btn-inline" href={sectionHref("all")}><ArrowLeft size={16} aria-hidden />{t("decisions.dashboard.title")}</a>}
+              {section === "waiting" && (
+                <div className="dg-segmented dc-inbox-tabs" role="tablist" aria-label={t("decisions.nav.inbox")}>
+                  <button type="button" role="tab" aria-selected className="dg-seg-active" onClick={() => { location.hash = sectionHref("waiting"); }}>
+                    {t("decisions.nav.waiting")}
+                  </button>
+                  <button type="button" role="tab" aria-selected={false} data-testid="decisions-proposals-tab" onClick={() => { location.hash = sectionHref("proposals"); }}>
+                    {t("decisions.nav.proposals")}{pendingProposalCount > 0 ? ` (${pendingProposalCount})` : ""}
+                  </button>
+                  {showInferredTab && (
+                    <button type="button" role="tab" aria-selected={false} onClick={() => { location.hash = sectionHref("my-inferred"); }}>
+                      {t("decisions.nav.myInferred")}{myInferredCount > 0 ? ` (${myInferredCount})` : ""}
+                    </button>
+                  )}
+                </div>
+              )}
+              {section !== "all" && section !== "waiting" && <a className="dc-anchor-link dc-btn-inline" href={sectionHref("all")}><ArrowLeft size={16} aria-hidden />{t("decisions.nav.all")}</a>}
               <div className="dc-panel-head">
                 <h2 id="dc-list-heading">
                   {section === "waiting" ? t("decisions.heading.waiting")
@@ -798,6 +829,20 @@ function DecisionsPage({ app, route }: AppPageProps) {
                     : section === "carrying-out" ? t("decisions.state.carrying_out") : t("decisions.heading.all")}
                   {projectId && <span className="dc-project-name">{projectId}</span>}
                 </h2>
+                {section !== "all" && section !== "waiting" && (
+                  <button
+                    type="button"
+                    className="dg-btn dg-btn-ghost"
+                    data-testid="decisions-new-btn"
+                    onClick={() => {
+                      setDraftPrefill(undefined);
+                      setNewOpen(true);
+                    }}
+                  >
+                    <Plus size={16} aria-hidden />
+                    <span>{t("decisions.nav.new")}</span>
+                  </button>
+                )}
               </div>
               {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
               {error && <p className="dc-error" role="alert">{error}</p>}

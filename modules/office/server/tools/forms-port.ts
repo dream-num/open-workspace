@@ -19,7 +19,7 @@ import type { Collaboration } from "../collaboration.ts";
 import { openBase, previewOf as basePreview, writeRecords } from "./bases.ts";
 import { kinds } from "./define.ts";
 import { officeEvents } from "./events.ts";
-import { keepResources, withUniver } from "./headless.ts";
+import { keepResources, withUnitTurn, withUniver } from "./headless.ts";
 import { ofUnit, onLatest, recorded, visibleFile } from "./session.ts";
 import { openWorkbook, previewOf as sheetPreview, writeRows } from "./sheets.ts";
 
@@ -401,8 +401,6 @@ export function createOfficeFormsPort(options: {
       const runWrite = async (
         api: Parameters<typeof openBase>[0],
         before: unknown,
-        revision: number,
-        useCollab: boolean,
       ) => {
         const base = openBase(api, file.id, file.name, before);
         const table = base.getTableById(input.tableId) ?? base.getTableByName(input.tableId) ?? base.getTables()[0];
@@ -462,30 +460,28 @@ export function createOfficeFormsPort(options: {
           return { recordId, tableName: table.getName() };
         };
 
-        if (useCollab && collaboration) {
+        if (collaboration) {
           const { result, mutations } = await recorded(api, applyWork);
-          const changes = ofUnit(mutations, file.id);
-          if (changes.length) {
-            await collaboration.submit(ownerCaller, file.id, changes, revision, { capability: "office.base.write", kind: file.kind });
-          }
-          return result;
+          return { result, changes: ofUnit(mutations, file.id) };
         }
         const result = applyWork();
         const savedSnap = keepResources(base.save(), before);
-        await saveSnapshot(ownerCaller, file, savedSnap, basePreview(base), revision, "office.base.write", ownerCtx);
-        return result;
+        return { result, savedSnap, preview: basePreview(base) };
       };
 
-      if (collaboration) {
-        return withUniver(license, { id: file.id, type: kinds.base }, async (api) => {
-          const { snapshot: before, revision } = await collaboration.read(ownerCaller, file.id);
-          return runWrite(api, before, revision, true);
-        });
-      }
-      return onLatest(() => withUniver(license, { id: file.id, type: kinds.base }, async (api) => {
-        const { snapshot: before, revision } = await documents.read(ownerCaller, file.id);
-        return runWrite(api, before, revision, false);
-      }));
+      const attempt = () => withUnitTurn(file.id, async open => {
+        const { snapshot, revision } = await (collaboration ?? documents).read(ownerCaller, file.id);
+        const edit = await open(license, { id: file.id, type: kinds.base }, api => runWrite(api, snapshot));
+        if (edit.changes) {
+          if (edit.changes.length) {
+            await collaboration!.submit(ownerCaller, file.id, edit.changes, revision, { capability: "office.base.write", kind: file.kind });
+          }
+        } else {
+          await saveSnapshot(ownerCaller, file, edit.savedSnap, edit.preview, revision, "office.base.write", ownerCtx);
+        }
+        return edit.result;
+      });
+      return collaboration ? attempt() : onLatest(attempt);
     },
 
     async deleteRecordScoped(input: ScopedBaseRecordDelete) {

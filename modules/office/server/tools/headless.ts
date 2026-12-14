@@ -43,9 +43,30 @@ const runtime = (license: string) => loading ??= import("@univer-cli/headless-un
   });
 
 let queue: Promise<unknown> = Promise.resolve();
+const turns = new Map<string, Promise<void>>();
 
-/** Runs `work` with a Facade of its own, after the work asked for before it. */
+/** Hold the file's turn from read through commit. Only the SDK work needs the
+ * process-wide turn. Never let an earlier completion remove a newer waiter. */
+export async function withUnitTurn<T>(id: string, work: (open: typeof inEditor) => Promise<T>): Promise<T> {
+  const previous = turns.get(id);
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  turns.set(id, promise);
+  try {
+    await previous;
+    return await work(inEditor);
+  } finally {
+    release();
+    if (turns.get(id) === promise) turns.delete(id);
+  }
+}
+
 export function withUniver<T>(license: string, unit: { id: string; type: UniverInstanceType; keepNativePermissions?: boolean }, work: (api: FUniver) => T | Promise<T>): Promise<T> {
+  return withUnitTurn(unit.id, open => open(license, unit, work));
+}
+
+/** A single Facade owns the process until disposal, even for different files. */
+function inEditor<T>(license: string, unit: { id: string; type: UniverInstanceType; keepNativePermissions?: boolean }, work: (api: FUniver) => T | Promise<T>): Promise<T> {
   const run = async () => {
     const { create, facade } = await runtime(license);
     const univer = await create({ unitId: unit.id, unitType: unit.type });

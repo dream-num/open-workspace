@@ -7,7 +7,7 @@ import { CHANGED_ELSEWHERE, contentRevision, type WorkspaceFile } from "@open-wo
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Collaboration } from "../collaboration.ts";
 import { savedResult, submitToolChange } from "./recovery.ts";
-import { keepResources, withUniver } from "./headless.ts";
+import { keepResources, withUnitTurn, withUniver } from "./headless.ts";
 
 /*
  * How a tool works on one file of an editor: the file is opened in a Univer without a page (headless.ts), the tool
@@ -117,12 +117,14 @@ export function unitSessions(options: {
         });
       }
     }
-    if (collaboration) return withUniver(license, unit, async (api) => {
+    if (collaboration) return withUnitTurn(file.id, async open => {
       const { snapshot: before, revision } = await collaboration.read(owner, file.id);
       checkRevision(revision);
       const beforeSnapshot = onDirectEdit ? structuredClone(before) : before;
-      const unit = await kind.open(api, file, before);
-      const { result, mutations } = await recorded(api, () => work(api, unit));
+      const { result, mutations } = await open(license, unit, async api => {
+        const document = await kind.open(api, file, before);
+        return recorded(api, () => work(api, document));
+      });
       const changes = ofUnit(mutations, file.id);
       if (!capability || !changes.length) return { result };
       const afterRevision = await submitToolChange(

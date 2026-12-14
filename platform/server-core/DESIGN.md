@@ -285,3 +285,11 @@ Where a platform delivers only over a connection the receiver opens (BRG-061, [d
 - How a module that is installed but turned off for an organization keeps its capabilities in the catalog as `not_enabled` (W6)
 - The cursor over the outbox follows its sequence. With PostgreSQL a transaction that commits after a later one may take a lower number; since N6 the outbox's `following` reads only below the number of every publisher still under way, so a cursor never steps past an event that may still commit ([database design](../database/DESIGN.md#how-it-works))
 - A subscription narrowed to a folder takes what is about the folder and what names it in its data, such as the files made directly in it; what is made in a folder inside it does not name it. Narrowing to everything below a folder needs the authorization service to answer where a resource sits, which it does not offer other modules yet
+
+## Delivering an outbox page (W7, W14, RT1)
+
+A poll occupies at most one position in the worker loop. A slow pass cannot leave an unbounded chain of interval callbacks. The next interval resumes dispatch. An explicit round still waits for the current pass.
+
+On PostgreSQL the worker prepares system deliveries in the outbox transaction. The tasks store reserves the events queue once, inserts keyed rows in bounded groups and checks the resulting global and organization limits under the same admission lock as individual writers. A replay consumes no additional quota. Rejecting the batch rolls back every inserted row and the dispatch marker. Other stores retain individual enqueue. The resulting tasks still have separate leases, retry budgets and outcomes.
+
+A lost Live publication also needs recovery if Redis stays connected. Keep the earliest missed timestamp and retry a single replay notice with bounded backoff. Receiving nodes recover from the outbox and recheck access. An offline bus resumes through its existing reconnect signal.

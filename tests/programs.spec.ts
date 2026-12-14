@@ -400,7 +400,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The skills, and the rest of an answer cut for its length, are the host's too (X7); start page (HP1).
     "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set",
     // The image file for programs (P1.2, P1.3): its state, its frame set or reset, and one made from a picture.
-    // media_image_export is omitted without the covers service, which draws it.
+    // Image exports need a configured renderer. Unlike page rendering, they do not require a ready browser.
+    ...modules.covers.reason === "unconfigured" ? [] : ["media_image_export"],
     "media_image_get", "media_image_transform", "media_image_reset", "media_image_create"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);

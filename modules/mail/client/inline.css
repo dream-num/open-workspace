@@ -94,6 +94,7 @@
 /* The same meeting shortcuts are available in the flyout and pinned beside the meeting details. */
 .ml-meet-menu { flex: 0 0 256px; width: 256px; padding: 8px; overflow: auto; }
 .ml-meet-actions { display: flex; flex-direction: column; gap: 4px; }
+.ml-meet-menu .ml-meet-actions button { justify-content: flex-start; }
 .ml-meet-actions button, .ml-meet-event > button:first-child {
   display: flex; align-items: center; gap: 16px; min-height: 40px; border: none; border-radius: 24px;
   padding: 8px 16px; background: transparent; color: inherit; cursor: pointer; font: 500 14px/20px var(--ow-font-family-display);

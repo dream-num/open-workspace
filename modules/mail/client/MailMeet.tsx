@@ -4,6 +4,9 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { Check, Copy, Keyboard, Video, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 
@@ -35,16 +38,16 @@ function upcoming(meetings: Meeting[]): Scheduled[] {
 function JoinNow({ code }: { code: string }) {
   const t = useT();
   const off = useSession()?.servicesOff?.includes("rtc");
-  return <button type="button" className="ml-filled" disabled={off} title={off ? t("mail.meet.off") : undefined}
-    onClick={() => { location.hash = "#/meet/" + code; }}>{t("mail.meet.now")}</button>;
+  return <Button variant="filled" className="ml-filled" disabled={off} title={off ? t("mail.meet.off") : undefined}
+    onClick={() => { location.hash = "#/meet/" + code; }}>{t("mail.meet.now")}</Button>;
 }
 
 function MeetActions({ act }: { act(action: MeetAction): void }) {
   const t = useT();
   const off = useSession()?.servicesOff?.includes("rtc");
   return <div className="ml-meet-actions">
-    <button type="button" onClick={() => act("new")}><VideoCall size={20}/>{t("mail.meet.new")}</button>
-    <button type="button" onClick={() => act("join")} disabled={off} title={off ? t("mail.meet.off") : undefined}><Keyboard size={20}/>{t("mail.meet.join")}</button>
+    <Button onClick={() => act("new")}><VideoCall size={20}/>{t("mail.meet.new")}</Button>
+    <Button onClick={() => act("join")} disabled={off} title={off ? t("mail.meet.off") : undefined}><Keyboard size={20}/>{t("mail.meet.join")}</Button>
   </div>;
 }
 
@@ -66,9 +69,9 @@ export function MeetMenu({ view, select, act }: { view?: MeetView; select(view: 
     {error ? <p role="alert">{error}</p> : !meetings ? <p role="status">{t("mail.web.loading")}</p>
       : !meetings.length && <p>{t("mail.meet.empty")}</p>}
     {meetings?.map(meeting => <div className="ml-meet-event" key={meeting.code}>
-      <button type="button" aria-pressed={view && view !== "home" && view.code === meeting.code} onClick={() => select(meeting)}>
+      <Button aria-pressed={view && view !== "home" && view.code === meeting.code} onClick={() => select(meeting)}>
         <strong>{meeting.title}</strong><span>{when(meeting.start)}</span>
-      </button>
+      </Button>
       <JoinNow code={meeting.code}/>
     </div>)}
   </section>;
@@ -94,7 +97,7 @@ function CopyLink({ link }: { link: string }) {
   const label = copied ? t("mail.meet.copied") : t("mail.meet.copy");
   return <>
     <div className="ml-meet-link"><span>{link}</span>
-      <button type="button" className="ml-round" aria-label={label} title={label} onClick={copy}><Icon size={20}/></button>
+      <IconButton className="ml-round" label={label} icon={Icon} onClick={copy}/>
     </div>
     {failed && <p role="alert">{t("mail.meet.copyFailed")}</p>}
   </>;
@@ -149,23 +152,23 @@ export function MeetDialog({ action, invite, share, close }: {
   }, []);
   return <dialog ref={dialog} className="ml-dialog ml-meet-dialog" aria-labelledby="ml-meet-title" onCancel={close}>
     <header><h2 id="ml-meet-title">{action === "join" ? t("mail.meet.join") : t("mail.meet.new")}</h2>
-      <button type="button" className="ml-round" onClick={close} aria-label={t("mail.web.dismiss")}><X size={20}/></button>
+      <IconButton className="ml-round" icon={X} onClick={close} label={t("mail.web.dismiss")}/>
     </header>
     {action === "join" ? <form onSubmit={event => {
       event.preventDefault();
       if (code) { close(); location.hash = "#/meet/" + code; }
       else setInvalid(true);
     }}>
-      <input aria-label={t("mail.meet.code")} placeholder={t("mail.meet.code")} value={value} aria-invalid={invalid}
+      <TextField aria-label={t("mail.meet.code")} placeholder={t("mail.meet.code")} value={value} aria-invalid={invalid}
         onChange={event => { setValue(event.target.value); setInvalid(false); }}/>
       {invalid && <p role="alert">{t("mail.meet.invalid")}</p>}
-      <footer><button type="button" className="ml-text-button" onClick={close}>{t("mail.web.cancel")}</button>
-        <button type="submit" className="ml-filled" disabled={!value.trim()}>{t("mail.meet.enter")}</button></footer>
+      <footer><Button className="ml-text-button" onClick={close}>{t("mail.web.cancel")}</Button>
+        <Button type="submit" variant="filled" className="ml-filled" disabled={!value.trim()}>{t("mail.meet.enter")}</Button></footer>
     </form> : invite?.code ? <>
       <p>{t("mail.meet.share")}</p>
       <CopyLink link={meetingLink(invite.code)}/>
-      <footer><button type="button" className="ml-text-button" disabled={!share} title={!share ? t("mail.web.readOnly") : undefined}
-        onClick={() => { close(); share?.(meetingLink(invite.code)); }}>{t("mail.meet.send")}</button>
+      <footer><Button className="ml-text-button" disabled={!share} title={!share ? t("mail.web.readOnly") : undefined}
+        onClick={() => { close(); share?.(meetingLink(invite.code)); }}>{t("mail.meet.send")}</Button>
         <JoinNow code={invite.code}/></footer>
     </> : invite?.error ? <p role="alert">{invite.error}</p> : <p role="status">{t("mail.web.loading")}</p>}
   </dialog>;

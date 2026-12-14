@@ -600,6 +600,8 @@ export default {
   "chat.spaceAgent.open": "{name}，本聊天室的智能体。{whose}。{mode}",
   "chat.spaceAgent.member": "本聊天室的智能体",
   "chat.spaceAgent.none": "本聊天室没有智能体。",
+  "chat.spaceAgent.identity": "名称与形象",
+  "chat.spaceAgent.fallback": "群助手",
   "chat.spaceAgent.dedicated": "聊天室专属智能体",
   "chat.spaceAgent.sharedHint": "只使用本聊天室的共享内容，更换管理员后仍可用。",
   "chat.spaceAgent.personalHint": "使用你的智能体。你退群或卸任管理员后，委任结束。",

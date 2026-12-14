@@ -597,6 +597,8 @@ export default {
   "chat.spaceAgent.open": "{name}, this space’s agent. {whose}. {mode}",
   "chat.spaceAgent.member": "This space’s agent",
   "chat.spaceAgent.none": "This space has no agent.",
+  "chat.spaceAgent.identity": "Name and appearance",
+  "chat.spaceAgent.fallback": "Group Assistant",
   "chat.spaceAgent.dedicated": "Dedicated to this space",
   "chat.spaceAgent.sharedHint": "Uses only shared content. Stays when managers change.",
   "chat.spaceAgent.personalHint": "Uses your agent. Stops if you leave or lose your manager role.",

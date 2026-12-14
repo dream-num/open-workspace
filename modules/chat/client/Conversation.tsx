@@ -217,6 +217,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [banner, setBanner] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [older, setOlder] = useState(false);
+  const historyVersion = useRef(0);
   const [mainGap, setMainGap] = useState<HistoryGap>();
   const [replyGap, setReplyGap] = useState<HistoryGap>();
   const [loading, setLoading] = useState(true);
@@ -503,17 +504,18 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   // A link to another thread or message of the same conversation.
   useEffect(() => {
     if (loading) return;
+    const version = historyVersion.current;
     let live = true;
     void (async () => {
       if (!thread && !message) { setOpenThread(undefined); return; }
       const where = await chatApi.locate({ conversation: id, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }).catch(() => undefined);
-      if (!where || !live) return;
+      if (!where || !live || version !== historyVersion.current) return;
       if (where.conversation !== "ok") { setUnavailable(where.reason ?? t("chat.unavailable")); return; }
       setBanner(where.reason ?? "");
       const next = where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined;
       if (next && !messages.some(entry => entry.id === next)) {
         const page = await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }), next).catch(failure => { if (live) setError(errorText(failure)); });
-        if (!live || !page) return;
+        if (!live || !page || version !== historyVersion.current) return;
         setMessages(page.messages);
         setMainGap(page.gap);
         setOlder(page.older);
@@ -528,6 +530,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
 
   // The thread beside the timeline.
   useEffect(() => {
+    const version = ++historyVersion.current;
     setRoot(undefined);
     setReplies([]);
     setThreadEditing(undefined);
@@ -538,7 +541,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     const stream = arrivals(openThread);
     threadArrivals.current = stream;
     void linkedPage(around => chatApi.messages({ conversation: id, thread: openThread, around, limit: 200 }), replyTarget).then((page) => {
-      if (!live) return;
+      if (!live || version !== historyVersion.current) return;
       setRoot(page.root);
       setReplyGap(page.gap);
       setReplies(page.messages);
@@ -595,11 +598,12 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   };
   // Keep a bounded, explicitly pageable gap between a linked message and the latest page.
   async function fillGap(which?: string) {
+    const version = historyVersion.current;
     const gap = which ? replyGap : mainGap;
     if (!gap) return;
     const input = { conversation: id, after: gap.after, limit: 50 };
     const page = await (which ? chatApi.messages({ ...input, thread: which }) : mainPage(input)).catch(refuse);
-    if (!page || (which && which !== activeThread.current)) return;
+    if (!page || version !== historyVersion.current || (which && which !== activeThread.current)) return;
     const last = page.messages.at(-1);
     const next = page.newer && last && last.position < gap.before ? { ...gap, after: last.position } : undefined;
     (which ? setReplyGap : setMainGap)(current => current === gap ? next : current);
@@ -712,6 +716,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     if (data.conversation !== id) return;
     switch (kind) {
       case "conversation.cleared": {
+        historyVersion.current++;
+        setMainGap(undefined);
+        setReplyGap(undefined);
         const floor = data.clearedBeforePosition ?? 0;
         setMessages((current) => current.filter((entry) => entry.position > floor));
         setReplies((current) => current.filter((entry) => entry.position > floor));
@@ -1397,6 +1404,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "clear" && <ConfirmDialog title={t("chat.clearHistory.title", { name })} text={t("chat.clearHistory.text")} action={t("chat.clearHistory.confirm")} onClose={() => setDialog(undefined)}
       onConfirm={async () => {
         const res = await chatApi.clearHistory(id);
+        historyVersion.current++;
+        setMainGap(undefined);
+        setReplyGap(undefined);
         const floor = res.clearedBeforePosition;
         setMessages((current) => current.filter((entry) => entry.position > floor));
         setReplies((current) => current.filter((entry) => entry.position > floor));

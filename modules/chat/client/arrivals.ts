@@ -5,17 +5,19 @@ export type HistoryGap = { after: number; before: number };
 
 /** A deep link can be years away from the live tail. Keep both ends without
  * replaying the intervening history through the foreground arrival cursor. */
-export async function linkedPage<Message extends { position: number }, Page extends { messages: Message[]; newer: boolean }>(
+export async function linkedPage<Message extends { position: number }, Page extends { messages: Message[]; newer: boolean; older: boolean; firstPosition: number }>(
   load: (around?: string) => Promise<Page>, target?: string,
 ): Promise<Page & { gap?: HistoryGap }> {
   const page = await load(target);
   const last = page.messages.at(-1);
   if (!target || !page.newer || !last) return page;
   const tail = await load();
+  // A clear or rejoin between reads invalidates the earlier grant, including its thread root.
+  if (tail.firstPosition !== page.firstPosition) return tail;
   const first = tail.messages[0];
   const gap = first && first.position > last.position ? { after: last.position, before: first.position } : undefined;
   const earlier = first ? page.messages.filter(row => row.position < first.position) : page.messages;
-  return { ...page, gap, messages: earlier.concat(tail.messages) };
+  return { ...tail, older: page.older, gap, messages: earlier.concat(tail.messages) };
 }
 
 /** A conversation or thread has its own authorized page cursor and read marker. */

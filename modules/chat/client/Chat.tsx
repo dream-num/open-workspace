@@ -212,8 +212,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       feed.current?.changed(targeted ? (event.data as { conversation?: string }).conversation : undefined);
     }
     if (type === "policy.changed") refreshStatus();
-    if (type === "membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
-      // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
+    if ((type === "membership.changed" || type === "conversation.cleared") && (event.data as { conversation?: string }).conversation === currentRef.current) {
+      // Reopen without pending pages from the previous history grant.
       setMembershipVersion((version) => version + 1);
     }
     if (type === "message.starred" || type === "preference.changed") {

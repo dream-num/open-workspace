@@ -13,14 +13,22 @@ const page = (positions: number[], newer = false) => ({ messages: positions.map(
 
 test("CA11: deep links retain the live tail and expose only disjoint ranges as a gap", async () => {
   for (const size of [50, 200]) {
+    const range = (start: number, newer: boolean) => ({ ...page(positions(start), newer), firstPosition: 1, older: false });
     const positions = (start: number) => Array.from({ length: size }, (_, index) => start + index);
-    const far = await linkedPage(async target => page(positions(target ? 1 : 1001), Boolean(target)), "1");
+    const far = await linkedPage(async target => range(target ? 1 : 1001, Boolean(target)), "1");
     assert.deepEqual(far.gap, { after: size, before: 1001 });
     assert.equal(far.messages.at(-1)?.position, 1000 + size);
-    const near = await linkedPage(async target => page(positions(target ? 1 : 2), Boolean(target)), "1");
+    const near = await linkedPage(async target => range(target ? 1 : 2, Boolean(target)), "1");
     assert.equal(near.gap, undefined);
     assert.equal(near.messages.length, size + 1);
   }
+});
+
+test("CA11: a clear during linked history loading discards the old root and replies", async () => {
+  const cleared = { ...page([]), firstPosition: 80, older: false };
+  const opened = await linkedPage(async target => target
+    ? { ...page([5, 6], true), firstPosition: 1, older: false, root: message(2) } : cleared, "5");
+  assert.deepEqual(opened, cleared);
 });
 
 test("RT1: only a consecutive authorized view can advance the cursor without fetching", () => {

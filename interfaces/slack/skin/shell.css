@@ -166,17 +166,29 @@
   justify-content: flex-end;
   gap: 8px;
   min-width: 0;
+}
+/* Keep the chrome foreground on the triggers. Their popovers use the page surface. */
+.ow-slack-bar-end :is(.panel-button, .ow-help-trigger, .popover > .popover-trigger) {
   --ow-color-on-surface: var(--ow-color-on-chrome);
   --ow-color-on-surface-variant: color-mix(in srgb, var(--ow-color-on-chrome) 88%, transparent);
   --ow-color-state-hover: color-mix(in srgb, var(--ow-color-on-chrome) 16%, transparent);
   --ow-color-state-hover-variant: color-mix(in srgb, var(--ow-color-on-chrome) 16%, transparent);
-}
-.ow-slack-bar-end :is(.panel-button, .ow-help-trigger, .popover > .popover-trigger) {
   width: 28px;
   height: var(--ow-control-height-28);
   padding: 0;
   border-radius: var(--ow-radius-sm);
   color: var(--ow-color-on-chrome);
+}
+.ow-slack-app {
+  --ow-popover-heading-weight: var(--ow-font-weight-bold);
+  --ow-popover-row-padding: 10px 16px;
+  --ow-popover-row-divider: var(--ow-color-divider-soft);
+  --ow-popover-filter-radius: var(--ow-radius-0);
+  --ow-popover-filter-background: transparent;
+  --ow-popover-filter-color: var(--ow-color-on-surface);
+  --ow-popover-filter-indicator: inset 0 -2px var(--ow-color-primary);
+  --ow-popover-filter-padding: 0 16px;
+  --ow-popover-filter-height: var(--ow-control-height-40);
 }
 .ow-slack-bar-end :is(.panel-button, .ow-help-trigger, .popover > .popover-trigger) svg {
   width: 18px;
@@ -803,6 +815,8 @@
 .ac-shell { display: flex; flex-direction: column; min-height: 100%; background: var(--ow-color-content); }
 .ac-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .ac-rail { width: 100%; flex: none; }
+/* Compact account pages expose navigation through the drawer instead of a second full-width column. */
+.ow-slack-compact-body > .ac-rail { display: none; }
 .ac-nav { box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 10px; }
 .ac-nav-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--ow-color-divider-soft); }
 .ac-nav-head > div { display: grid; gap: 1px; min-width: 0; }

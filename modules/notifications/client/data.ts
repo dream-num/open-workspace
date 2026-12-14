@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { openAttentionDetail, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
+import { dismissAttentionSnackbar, openAttentionDetail, showAttentionSnackbar, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { translate } from "@open-workspace/client-core/i18n";
 import {
   ATTENTION_LIVE_EVENTS,
   safeAttentionHref,
@@ -25,7 +26,6 @@ import { notificationAlert, type DeviceView, type NotificationPage, type Notific
 export const readPage = (input: { limit?: number; before?: string; unread?: boolean } = {}) => callCapability<NotificationPage>("notifications.notification.list", input);
 export const readCount = () => callCapability<{ unread: number }>("notifications.notification.count");
 export const mark = (input: { ids?: string[]; all?: boolean; read?: boolean }) => callCapability<{ changed: string[]; unread: number }>("notifications.notification.read", input);
-export const removeNotifications = (ids: string[]) => callCapability<{ removed: string[]; unread: number }>("notifications.notification.remove", { ids });
 export const sendTest = () => callCapability<{ notification: string }>("notifications.notification.test");
 export const readPreferences = () => callCapability<NotificationPreferences>("notifications.preference.get");
 export const prefer = (input: { app: string; inApp?: boolean; push?: boolean }) => callCapability<NotificationPreferences>("notifications.preference.update", input);
@@ -33,7 +33,16 @@ export const readDevices = () => callCapability<DeviceView[]>("notifications.dev
 export const revokeDevice = (device: string) => callCapability<DeviceView>("notifications.device.revoke", { device });
 
 // Part K Attention API wrappers.
-export const listAttention = (input: { status?: "todo" | "done" | "all"; kind?: string; level?: AttentionLevel; limit?: number; before?: string } = {}) =>
+export type AttentionFilterStatus = "all" | "unread" | "todo" | "done" | "dismissed";
+
+export function notificationRoute(status: AttentionFilterStatus, kind: string) {
+  const params = new URLSearchParams();
+  if (status !== "all") params.set("status", status);
+  if (kind) params.set("kind", kind);
+  return params.size ? `#/notifications?${params}` : "#/notifications";
+}
+
+export const listAttention = (input: { status?: AttentionFilterStatus; kind?: string; level?: AttentionLevel; limit?: number; before?: string } = {}) =>
   callCapability<{ items: AttentionItemView[]; unread: number; next?: string }>("notifications.attention.list", input);
 export const nextAttentionCard = () => callCapability<AttentionNextCardResponse>("notifications.attention.nextcard", {});
 export const presentAttention = (id: string) => callCapability<AttentionItemView>("notifications.attention.present", { id });
@@ -41,7 +50,33 @@ export const collapseAttention = (id: string) => callCapability<AttentionItemVie
 export const actAttention = (input: { id: string; actionId: string; via: AttentionDecidedVia; note?: string; delegateUserId?: string }) =>
   callCapability<{ item: AttentionItemView; result?: unknown }>("notifications.attention.act", input);
 export const snoozeAttention = (id: string, until: number) => callCapability<AttentionItemView>("notifications.attention.snooze", { id, until });
-export const dismissAttention = (id: string) => callCapability<AttentionItemView>("notifications.attention.dismiss", { id });
+let undoDismissalId: string | undefined;
+
+export async function dismissAttention(id: string) {
+  await callCapability("notifications.attention.dismiss", { id });
+  undoDismissalId = id;
+  showAttentionSnackbar({
+    text: translate("notifications.dismissed"),
+    onUndo: async () => {
+      undoDismissalId = undefined;
+      try {
+        await restoreAttention(id);
+        await refresh();
+      } catch {
+        showAttentionSnackbar({ text: translate("notifications.restoreFailed") });
+      }
+    },
+  });
+}
+
+export async function restoreAttention(id: string) {
+  await callCapability("notifications.attention.restore", { id });
+  // Restoring an older row must not cancel Undo for a more recent dismissal.
+  if (undoDismissalId === id) {
+    undoDismissalId = undefined;
+    dismissAttentionSnackbar();
+  }
+}
 export const muteAttentionKind = (kind: string, itemId?: string) =>
   callCapability<AttentionPreferencesView>("notifications.attention.mutekind", { kind, ...(itemId ? { itemId } : {}) });
 export const getAttentionPreferences = () => callCapability<AttentionPreferencesView>("notifications.attention.preferences.get", {});

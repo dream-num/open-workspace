@@ -1,24 +1,39 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appFor, appName, StaticIdentity, type AppIdentity } from "@open-workspace/client-core/apps";
 import { openAttentionDetail } from "@open-workspace/client-core/attention";
 import { translate, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { activityCalendar, displayDateFormatter } from "@open-workspace/client-core/model";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
-import { Check, Mail, X } from "@open-workspace/client-core/ui/icons";
+import { Bell, Check, ChevronDown, Mail, Undo2, X } from "@open-workspace/client-core/ui/icons";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
+import { isAttentionTodo } from "@open-workspace/core/attention";
 import type { AttentionItemView } from "@open-workspace/core/attention";
-import { addressOf, dismissAttention, listAttention, mark, refresh, removeNotifications, setUnread, useVersion } from "./data";
+import { addressOf, dismissAttention, listAttention, mark, refresh, restoreAttention, setUnread, useVersion, type AttentionFilterStatus } from "./data";
 
 /*
- * The priority-ordered list of a person's notifications and attention items (K.2): P0 to P3 then newest time.
+ * Notifications are newest first. The to-do queue groups them by priority (K.2).
  * Opening a decision item opens the shared Detail Panel without leaving the current page; opening a plain notice
  * marks it read and navigates where it leads.
  */
 
-export type AttentionFilterStatus = "todo" | "done" | "all";
+export function NotificationFilters({ status, onChange, includeUnread }: {
+  status: AttentionFilterStatus;
+  onChange: (status: AttentionFilterStatus) => void;
+  includeUnread?: boolean;
+}) {
+  const t = useT();
+  return <div className="nt-filter" role="group" aria-label={t("notifications.show")}>
+    <button type="button" aria-pressed={status === "all"} onClick={() => onChange("all")}>{t("notifications.all")}</button>
+    {includeUnread && <button type="button" aria-pressed={status === "unread"} onClick={() => onChange("unread")}>{t("notifications.unreadOnly")}</button>}
+    <button type="button" aria-pressed={status === "todo"} onClick={() => onChange("todo")}>{t("notifications.attention.filterTodo")}</button>
+    <button type="button" aria-pressed={status === "done"} onClick={() => onChange("done")}>{t("notifications.attention.filterDone")}</button>
+    <button type="button" aria-pressed={status === "dismissed"} onClick={() => onChange("dismissed")}>{t("notifications.attention.state.dismissed")}</button>
+  </div>;
+}
 
 /** The name of the app a notification comes from: the installed app's, or the module's own text for what is no app. */
 export function sourceName(app: string, locale: string) {
@@ -40,11 +55,10 @@ export function ago(at: number, locale: string, now = Date.now()) {
 }
 
 interface ListProps {
-  unreadOnly?: boolean;
-  status?: AttentionFilterStatus;
+  status: AttentionFilterStatus;
   kind?: string;
   limit: number;
-  more?: boolean;
+  variant: "bell" | "page";
 }
 
 export function NotificationList(props: ListProps) {
@@ -52,28 +66,57 @@ export function NotificationList(props: ListProps) {
   return <Identity>{identity => <Rows {...props} identity={identity}/>}</Identity>;
 }
 
-function Rows({ unreadOnly = false, status, kind, limit, more = false, identity }: ListProps & { identity?: AppIdentity }) {
+function Rows({ status, kind, limit, variant, identity }: ListProps & { identity?: AppIdentity }) {
   const t = useT();
   const locale = useLocale();
   const session = useSession();
   const version = useVersion();
   const [entries, setEntries] = useState<AttentionItemView[]>();
-  const [next, setNext] = useState<string>();
+  const list = useRef<HTMLUListElement>(null);
+  const [loadMore, setLoadMore] = useState<() => void>();
+  const [scrollEnabled, setScrollEnabled] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [failure, setFailure] = useState("");
-  const effectiveStatus: AttentionFilterStatus = status ?? "all";
 
   useEffect(() => {
     let current = true;
-    listAttention({ limit, status: effectiveStatus, ...(kind ? { kind } : {}) }).then((page) => {
-      if (!current) return;
-      const shown = unreadOnly ? page.items.filter((entry) => entry.readAt === undefined) : page.items;
-      setEntries(shown);
-      setNext(page.next);
-      setUnread(page.unread);
-      setFailure("");
-    }, (error: Error) => { if (current) setFailure(error.message); });
+    let pending = false;
+    async function load(before?: string) {
+      if (!current || pending) return;
+      pending = true;
+      setLoadingMore(Boolean(before));
+      setLoadMore(undefined);
+      try {
+        const page = await listAttention({ limit, before, status, ...(kind ? { kind } : {}) });
+        if (!current) return;
+        setEntries(previous => before ? [...(previous ?? []), ...page.items] : page.items);
+        if (page.next) setLoadMore(() => () => void load(page.next));
+        setUnread(page.unread);
+        setFailure("");
+      } catch (error) {
+        if (current) setFailure((error as Error).message);
+      } finally {
+        pending = false;
+        if (current) setLoadingMore(false);
+      }
+    }
+    void load();
     return () => { current = false; };
-  }, [version, unreadOnly, effectiveStatus, kind, limit, identity?.id, identity?.name]);
+  }, [version, status, kind, limit, identity?.id, identity?.name]);
+
+  // Only observe the last row after the reader has asked for more in this filter.
+  useEffect(() => {
+    const last = list.current?.lastElementChild;
+    if (!scrollEnabled || !last || !loadMore) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        observer.disconnect();
+        loadMore();
+      }
+    }, { root: list.current, rootMargin: "0px 0px 120px" });
+    observer.observe(last);
+    return () => observer.disconnect();
+  }, [scrollEnabled, loadMore]);
 
   const act = (event: MouseEvent, work: () => Promise<unknown>) => {
     // The list stays open: the bell's panel closes on a click of anything else it holds.
@@ -81,25 +124,34 @@ function Rows({ unreadOnly = false, status, kind, limit, more = false, identity 
     event.stopPropagation();
     void work().then(refresh, (error: Error) => setFailure(error.message));
   };
-  const loadMore = async () => {
-    const page = await listAttention({ limit, before: next, status: effectiveStatus, ...(kind ? { kind } : {}) });
-    const added = unreadOnly ? page.items.filter((entry) => entry.readAt === undefined) : page.items;
-    setEntries((shown) => [...shown ?? [], ...added]);
-    setNext(page.next);
-  };
 
   if (failure) return <p className="nt-empty" role="alert">{failure}</p>;
   if (!entries) return <p className="nt-empty" role="status">{t("notifications.loading")}</p>;
-  if (!entries.length) return <p className="nt-empty">{t(unreadOnly || effectiveStatus === "todo" ? "notifications.noneUnread" : "notifications.none")}</p>;
+  if (!entries.length) {
+    let message = t("notifications.none");
+    if (status === "dismissed") message = t("notifications.noneDismissed");
+    if (status === "todo") message = t("notifications.noTasks");
+    if (status === "unread") message = t("notifications.noneUnread");
+    return <p className="nt-empty"><Bell size={32} aria-hidden/>{message}</p>;
+  }
+  // The task queue is ordered by priority, so dates do not form contiguous groups there.
+  const grouped = variant === "page" && status !== "todo";
+  const calendar = grouped ? activityCalendar() : undefined;
+  const today = calendar?.daysAgo(0) ?? 0;
+  const yesterday = calendar?.daysAgo(1) ?? 0;
+  const section = (at: number) => at >= today ? "workspace.section.today" : at >= yesterday ? "workspace.section.yesterday" : "workspace.section.earlier";
+  const time = grouped ? displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" }) : undefined;
   const sessionUser = session?.principal?.user;
   const sessionOwner: AgentOwnerBadge | undefined = sessionUser
     ? { kind: "person", id: sessionUser.id, name: sessionUser.name, ...(sessionUser.picture ? { picture: sessionUser.picture } : {}) }
     : undefined;
   return <>
-    <ul className="nt-list" aria-label={t("notifications.title")}>
-      {entries.map((entry) => {
-        const isTodo = entry.state === "new" || entry.state === "presented" || entry.state === "seen" || entry.state === "snoozed";
-        return <li key={entry.id} className={`nt-item ${entry.readAt === undefined ? "unread" : ""}`} data-level={entry.level} data-state={entry.state} data-decision={entry.decision ? "true" : "false"}>
+    <ul ref={list} className="nt-list" aria-label={t("notifications.title")}>
+      {entries.map((entry, index) => {
+        const active = isAttentionTodo(entry.state);
+        const heading = grouped && (!index || section(entry.at) !== section(entries[index - 1].at));
+        const important = entry.level === "P0" || entry.level === "P1";
+        const row = <li className={`nt-item ${entry.readAt === undefined ? "unread" : ""}`} data-level={entry.level} data-state={entry.state} data-decision={entry.decision ? "true" : "false"}>
           <a
             href={entry.decision ? `#attention-${encodeURIComponent(entry.id)}` : addressOf(entry)}
             onClick={(event) => {
@@ -125,29 +177,42 @@ function Rows({ unreadOnly = false, status, kind, limit, more = false, identity 
             </span>
             <span className="nt-text">
               <span className="nt-title-row">
-                <span className={`nt-level nt-level-${entry.level.toLowerCase()}`}>{entry.level}</span>
                 <span className="nt-title">{entry.title}</span>
               </span>
               {entry.body && <span className="nt-body">{entry.body}</span>}
               <span className="nt-meta">
                 {entry.personalAgent ? <UserText>{entry.personalAgent.id === identity?.id ? identity.name : entry.personalAgent.name}</UserText> : sourceName(entry.app, locale)}
                 {" · "}
-                <time dateTime={new Date(entry.at).toISOString()}>{ago(entry.at, locale)}</time>
+                <time dateTime={new Date(entry.at).toISOString()}>{time && entry.at >= yesterday ? time(entry.at) : ago(entry.at, locale)}</time>
+                {important && <span className={`nt-level nt-level-${entry.level.toLowerCase()}`}>{t(entry.level === "P0" ? "notifications.attention.urgent" : "notifications.attention.important")}</span>}
                 {entry.onBehalfOfUserName && <> · <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: entry.onBehalfOfUserName })}</span></>}
-                {!isTodo && <> · <span className="nt-state-pill">{t(`notifications.attention.state.${entry.state}`)}</span></>}
+                {!active && entry.state !== "dismissed" && <> · <span className="nt-state-pill">{t(`notifications.attention.state.${entry.state}`)}</span></>}
               </span>
             </span>
             {entry.readAt === undefined && <span className="nt-dot" role="img" aria-label={t("notifications.unread")}/>}
           </a>
-          <span className="nt-actions">
+          {entry.state === "dismissed" ? <button type="button" className="nt-text-button nt-restore" onClick={(event) => act(event, () => restoreAttention(entry.id))}>
+            <Undo2 size={18} aria-hidden/>{t("notifications.restore")}
+          </button> : <span className="nt-actions">
             {entry.readAt === undefined
               ? <button type="button" aria-label={t("notifications.markRead")} title={t("notifications.markRead")} onClick={(event) => act(event, () => mark({ ids: [entry.id] }))}><Check size={20}/></button>
               : <button type="button" aria-label={t("notifications.markUnread")} title={t("notifications.markUnread")} onClick={(event) => act(event, () => mark({ ids: [entry.id], read: false }))}><Mail size={20}/></button>}
-            <button type="button" aria-label={t("notifications.remove")} title={t("notifications.remove")} onClick={(event) => act(event, () => entry.decision ? dismissAttention(entry.id) : removeNotifications([entry.id]))}><X size={20}/></button>
-          </span>
+            {active && <button type="button" aria-label={t("notifications.attention.dismiss")} title={t("notifications.attention.dismiss")} onClick={(event) => act(event, () => dismissAttention(entry.id))}><X size={20}/></button>}
+          </span>}
         </li>;
+        return <Fragment key={entry.id}>
+          {heading && <li role="presentation"><h3 className="nt-day">{t(section(entry.at))}</h3></li>}
+          {row}
+        </Fragment>;
       })}
     </ul>
-    {more && next && <button type="button" className="nt-more" onClick={() => void loadMore()}>{t("notifications.showMore")}</button>}
+    {loadMore && !scrollEnabled && <button type="button" className="nt-more" onClick={(event) => {
+      event.stopPropagation();
+      if (variant === "bell") setScrollEnabled(true);
+      loadMore();
+    }}>{t("notifications.showMore")}{variant === "bell" && <ChevronDown size={18} aria-hidden/>}</button>}
+    {scrollEnabled && (loadingMore || loadMore) && <span className="nt-scroll-status" role="status">
+      {loadingMore ? t("notifications.loading") : t("notifications.scrollMore")}
+    </span>}
   </>;
 }

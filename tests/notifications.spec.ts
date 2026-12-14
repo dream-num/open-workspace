@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 import { startPushServices } from "./support/push-services.mjs";
 
 /*
@@ -176,7 +176,136 @@ test("a mention reaches a phone that is closed, a revoked device gets nothing, a
   }
 });
 
-test("the bell counts what is unread, shows it on the desktop where allowed, and its list marks, removes and leads on", async ({ browser }) => {
+test("the bell puts a live mention first in All and waits for Show more before loading on scroll", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [hedy, ada, grace] = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  try {
+    await connectPhones(hedy);
+    await clear(ada);
+    for (let i = 0; i < 20; i++) {
+      await call(ada, "notifications.attention.create", {
+        kind: "notifications.notice", title: `Priority notice ${i}`, level: "P1", decision: i === 0,
+      });
+    }
+    await visit(ada, "#/files");
+    const bell = ada.locator(".nt-bell > .popover-trigger");
+    await bell.click();
+    const panel = ada.locator(".nt-panel");
+    await expect(panel.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const list = panel.getByRole("list");
+    const rows = list.getByRole("listitem");
+    const more = panel.getByRole("button", { name: "Show more" });
+    const mention = "Grace Hopper mentioned you in a comment";
+    await expect(rows).toHaveCount(10);
+    await call(grace, "notificationsfixture.mention.create", { user: await userId(ada), file: `file-${Date.now()}`, comment: "c1" });
+    await expect(rows.first()).toContainText(mention, { timeout: 10_000 });
+    await expect(rows.first()).toBeInViewport();
+    await rows.last().scrollIntoViewIfNeeded();
+    await expect(more).toBeVisible();
+    await expect(rows).toHaveCount(10);
+    await more.click();
+    await expect(rows).toHaveCount(20);
+    await expect(panel.getByRole("status")).toHaveText("Scroll down to load more");
+    await rows.last().scrollIntoViewIfNeeded();
+    await expect(rows).toHaveCount(21);
+    await expect(panel.getByRole("status")).toHaveCount(0);
+    await expect(more).toHaveCount(0);
+    await expect(list.getByText(mention)).toHaveCount(1);
+    await panel.getByRole("button", { name: "To do", exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Priority notice 0");
+    await expect(more).toHaveCount(0);
+    await panel.getByRole("button", { name: "All", exact: true }).click();
+    await panel.getByRole("combobox").selectOption("notifications.mention");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(mention);
+    await expect(more).toHaveCount(0);
+    await panel.getByRole("combobox").selectOption("");
+    await expect(rows.first()).toContainText(mention);
+    await more.click();
+    await expect(rows).toHaveCount(20);
+    await bell.click();
+    await expect(panel).toHaveCount(0);
+    await bell.click();
+    await expect(rows).toHaveCount(10);
+    await expect(more).toBeVisible();
+  } finally {
+    await clear(ada);
+    await closeAccounts([hedy, ada, grace]);
+  }
+});
+
+test("the card and bell dismiss to the same list and See all keeps both filters for restoration", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [page] = await prepareAccounts(browser);
+  const prefs = await call<{ allowP0OutsideHours: boolean }>(page, "notifications.attention.preferences.get");
+  try {
+    await clear(page);
+    await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+    await visit(page, "#/files");
+    const title = "Service interruption";
+    await call(page, "notifications.attention.create", {
+      kind: "admin.incident.open", title, level: "P0", levelReason: "Service unavailable", decision: true,
+    });
+    const card = page.getByTestId("attention-card");
+    await expect(card).toContainText(title, { timeout: 15_000 });
+    await card.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(card).toHaveCount(0);
+    await page.getByTestId("attention-snackbar").getByRole("button", { name: "Undo" }).click();
+    await page.locator(".nt-bell > .popover-trigger").click();
+    const panel = page.locator(".nt-panel");
+    await panel.getByRole("button", { name: "To do", exact: true }).click();
+    await expect(panel.getByRole("listitem")).toContainText(title);
+    await panel.getByRole("listitem").hover();
+    await panel.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(panel.getByText("No pending tasks or decisions.")).toBeVisible();
+    await panel.getByRole("button", { name: "Dismissed", exact: true }).click();
+    await expect(panel.getByRole("listitem")).toContainText(title);
+    await panel.getByRole("button", { name: "Restore" }).click();
+    await expect(panel.getByText("No dismissed notifications.")).toBeVisible();
+    await panel.getByRole("button", { name: "All", exact: true }).click();
+    await expect(panel.getByRole("listitem")).toContainText(title);
+    await expect(card).toHaveCount(0);
+    await call(page, "notifications.attention.create", {
+      kind: "notifications.mention", title: "Project timeline", level: "P2", decision: false,
+    });
+    const mention = panel.getByRole("listitem").filter({ hasText: "Project timeline" });
+    await mention.hover();
+    await mention.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(mention).toHaveCount(0);
+    await panel.getByRole("button", { name: "Dismissed", exact: true }).click();
+    await panel.getByRole("combobox").selectOption("notifications.mention");
+    await expect(mention).toBeVisible();
+    await panel.getByRole("link", { name: "See all notifications" }).click();
+    const center = page.getByRole("region", { name: "Notifications", exact: true });
+    await expect(center.getByRole("button", { name: "Dismissed" })).toHaveAttribute("aria-pressed", "true");
+    await expect(center.getByRole("combobox")).toHaveValue("notifications.mention");
+    await expect(center.getByRole("button", { name: "Mark all as read" })).toHaveCount(0);
+    await expect(center.getByRole("heading", { name: "Today" })).toBeVisible();
+    await expect(center.getByRole("listitem")).toContainText("Project timeline");
+    await expect(center.locator(".nt-level")).toHaveCount(0);
+    await center.getByRole("button", { name: "Restore" }).click();
+    await expect(center.getByText("No dismissed notifications.")).toBeVisible();
+    await center.getByRole("button", { name: "All", exact: true }).click();
+    await expect(center.getByRole("listitem")).toContainText("Project timeline");
+    await center.getByRole("button", { name: "More actions" }).click();
+    await expect(center.getByRole("button", { name: "Build digest" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await center.getByRole("listitem").hover();
+    await center.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(center.getByRole("listitem")).toHaveCount(0);
+    await page.getByTestId("attention-snackbar").getByRole("button", { name: "Undo" }).click();
+    await expect(center.getByRole("listitem")).toContainText("Project timeline");
+    await expect(page.locator(".nt-badge")).toHaveCount(0);
+    await expect(card).toHaveCount(0);
+  } finally {
+    await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours });
+    await clear(page);
+    await closeAccounts([page]);
+  }
+});
+
+test("the bell counts what is unread, shows it on the desktop where allowed, and its list marks, dismisses and leads on", async ({ browser }) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
   const [hedy, ada, grace] = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
@@ -220,9 +349,9 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     await list.getByRole("listitem").first().hover();
     await list.getByRole("listitem").first().getByRole("button", { name: "Mark as unread" }).click();
     await expect(ada.locator(".nt-badge")).toHaveText("2");
-    // Removing one takes it from the list for good.
+    // Dismissing removes it from All and clears just its unread mark.
     await list.getByRole("listitem").first().hover();
-    await list.getByRole("listitem").first().getByRole("button", { name: "Remove" }).click();
+    await list.getByRole("listitem").first().getByRole("button", { name: "Dismiss", exact: true }).click();
     await expect(list.getByRole("listitem")).toHaveCount(1);
     await expect(ada.locator(".nt-badge")).toHaveText("1");
     // Opening a notification marks it read and goes where it leads.
@@ -307,6 +436,48 @@ test("the settings choose what each app tells, list the phones push reaches, and
     await call(ada, "notifications.preference.update", { app: "notificationsfixture", inApp: true, push: true }).catch(() => undefined);
     await clear(ada).catch(() => undefined);
     await closeAccounts([hedy, ada, grace]);
+  }
+});
+
+test("the bell keeps its own surface colors and fits the viewport in both interface packs", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [page] = await prepareAccounts(browser);
+  try {
+    for (const pack of ["google", "slack"]) {
+      await clear(page);
+      await call(page, "notifications.notification.test");
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${PAGE}/?pack=${pack}#/files`);
+      if (pack === "slack") await expect(page.getByTestId("slack-topbar")).toBeVisible();
+      await page.getByRole("button", { name: "Notifications: 1 unread" }).click();
+      const panel = page.locator(".nt-panel");
+      const title = panel.getByText("Test notification", { exact: true });
+      await expect(title).toBeVisible();
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+        // The top bar can be dark even when the menu surface is light.
+        const colors = await title.evaluate(element => {
+          const token = "--ow-color-on-surface";
+          return [element, document.documentElement].map(node => getComputedStyle(node).getPropertyValue(token).trim());
+        });
+        expect(colors[0], `${pack} ${theme}`).toBe(colors[1]);
+      }
+      await page.setViewportSize({ width: 375, height: 760 });
+      await expect(panel.getByRole("button", { name: "Mark as read", exact: true })).toBeInViewport();
+      await expect(panel.getByRole("link", { name: "See all notifications" })).toBeInViewport();
+      expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await panel.getByRole("link", { name: "See all notifications" }).click();
+      const center = page.getByRole("region", { name: "Notifications", exact: true });
+      await expect(center.getByRole("button", { name: "Dismissed" })).toBeInViewport();
+      await center.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await center.getByRole("button", { name: "Dismissed" }).click();
+      await expect(center.getByRole("button", { name: "Restore" })).toBeInViewport();
+      await center.getByRole("button", { name: "Restore" }).click();
+      await expect(center.getByText("No dismissed notifications.")).toBeVisible();
+    }
+  } finally {
+    await clear(page);
+    await closeAccounts([page]);
   }
 });
 

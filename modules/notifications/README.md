@@ -24,6 +24,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+- The inbox uses `notifications.attention.list` for All, Unread, To do, Done and Dismissed. To do includes active decisions and tasks. `notifications.attention.dismiss` and `notifications.attention.restore` move the recipient's item out of and back into the inbox. Both publish `notifications.attention.updated` and leave the underlying request alone.
+
 - The `NOTIFICATIONS` port ([platform/server-core/src/notifications.ts](../../platform/server-core/src/notifications.ts)): `catalog` to register a module's notification texts, `notify` to tell people once per key, `withdraw` to take back what is unread
 - Listening: a module that publishes `<module>.mention.created` with the data of PE1's `MentionCreated` needs nothing else to have its people told; it publishes `<module>.mention.removed` when a mention is gone, so that one still held tells nobody (MN1)
 - Capabilities: `notifications.notification.list`, `.count`, `.read`, `.remove`, `.test`; `notifications.preference.get`, `.update`; `notifications.device.register`, `.list`, `.revoke`; `notifications.status.get`; `notifications.mention.pending`, `.undo`, for a mention's author; for administrators, `notifications.notice.send`, `.list`

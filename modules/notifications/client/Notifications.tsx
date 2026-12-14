@@ -5,6 +5,8 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { Popover } from "@open-workspace/client-core/shell";
+import { EllipsisVertical } from "@open-workspace/client-core/ui/icons";
 import { ATTENTION_FILTER_KINDS, type AttentionKindDeclaration, type AttentionPreferencesView } from "@open-workspace/core/attention";
 import type { DeviceView, NotificationPreferences } from "@open-workspace/core/notification";
 import {
@@ -13,6 +15,7 @@ import {
   getAttentionPreferences,
   listAttentionKinds,
   mark,
+  notificationRoute,
   prefer,
   readDevices,
   readPreferences,
@@ -25,7 +28,7 @@ import {
   useVersion,
   type DesktopState,
 } from "./data";
-import { ago, NotificationList, sourceName, type AttentionFilterStatus } from "./List";
+import { ago, NotificationFilters, NotificationList, sourceName } from "./List";
 import "./notifications.css";
 
 /*
@@ -46,38 +49,38 @@ export default function Notifications({ app, route }: AppPageProps) {
         <a href="#/decisions">{t("notifications.decisions")}</a>
         <a href="#/notifications/settings" aria-current={settings ? "page" : undefined}>{t("notifications.settings")}</a>
       </nav>
-      {settings ? <SettingsView/> : <ListView/>}
+      {settings ? <SettingsView/> : <ListView route={route}/>}
     </main>
   </PageSurface>;
 }
 
-function ListView() {
+function ListView({ route }: { route: string }) {
   const t = useT();
   const unread = useUnread();
-  const [filter, setFilter] = useState<"all" | "unread" | AttentionFilterStatus>("all");
-  const [kind, setKind] = useState("");
+  const params = new URLSearchParams(route.split("?")[1]);
+  const filter = params.get("status");
+  const status = filter === "unread" || filter === "todo" || filter === "done" || filter === "dismissed" ? filter : "all";
+  const kind = ATTENTION_FILTER_KINDS.find(entry => entry.id === params.get("kind"))?.id ?? "";
   const [digestNote, setDigestNote] = useState("");
-  const status: AttentionFilterStatus = filter === "unread" ? "all" : filter;
-  return <section className="nt-card" aria-label={t("notifications.title")}>
+  return <section className="nt-card nt-inbox" aria-label={t("notifications.title")}>
+    <NotificationFilters status={status} includeUnread onChange={value => { location.hash = notificationRoute(value, kind); }}/>
     <div className="nt-head">
-      <div className="nt-filter" role="group" aria-label={t("notifications.show")}>
-        <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>{t("notifications.all")}</button>
-        <button type="button" aria-pressed={filter === "unread"} onClick={() => setFilter("unread")}>{t("notifications.unreadOnly")}</button>
-        <button type="button" aria-pressed={filter === "todo"} onClick={() => setFilter("todo")}>{t("notifications.attention.filterTodo")}</button>
-        <button type="button" aria-pressed={filter === "done"} onClick={() => setFilter("done")}>{t("notifications.attention.filterDone")}</button>
-      </div>
-      <select className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => setKind(event.target.value)}>
+      <select className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => { location.hash = notificationRoute(status, event.target.value); }}>
         <option value="">{t("notifications.attention.allKinds")}</option>
         {ATTENTION_FILTER_KINDS.map((entry) => <option key={entry.id} value={entry.id}>{t(`notifications.attention.kind.${entry.key}`)}</option>)}
       </select>
-      <button type="button" className="nt-text-button" onClick={() => void buildAttentionDigest().then((res) => {
-        setDigestNote(res.itemCount > 0 ? t("notifications.attention.digestCreated", { count: res.itemCount }) : t("notifications.attention.digestEmpty"));
-        return refresh();
-      }, () => undefined)}>{t("notifications.attention.buildDigest")}</button>
-      <button type="button" className="nt-text-button" disabled={!unread} onClick={() => void mark({ all: true }).then(refresh, refresh)}>{t("notifications.markAllRead")}</button>
+      {status !== "dismissed" && <>
+        <button type="button" className="nt-text-button" disabled={!unread} onClick={() => void mark({ all: true }).then(refresh, refresh)}>{t("notifications.markAllRead")}</button>
+        <Popover label={t("notifications.moreActions")} icon={<EllipsisVertical size={20}/>}>
+          <button type="button" onClick={() => void buildAttentionDigest().then((res) => {
+            setDigestNote(res.itemCount > 0 ? t("notifications.attention.digestCreated", { count: res.itemCount }) : t("notifications.attention.digestEmpty"));
+            return refresh();
+          }, () => undefined)}>{t("notifications.attention.buildDigest")}</button>
+        </Popover>
+      </>}
     </div>
     {digestNote && <p className="nt-note" role="status">{digestNote}</p>}
-    <NotificationList unreadOnly={filter === "unread"} status={status} kind={kind || undefined} limit={20} more/>
+    <NotificationList key={route} status={status} kind={kind || undefined} limit={20} variant="page"/>
   </section>;
 }
 

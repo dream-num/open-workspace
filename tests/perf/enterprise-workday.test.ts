@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { KnowledgePassage } from "../../platform/core/src/knowledge.ts";
 import { activities, requireAgentResult, requireFlowResult, suiteOwner } from "./enterprise-suite.mts";
 import { checkAgent } from "./enterprise-agent.mts";
-import { checkResults, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayRoom } from "./enterprise-workday.mts";
+import { checkResults, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
 
 test("disconnected sockets release wait slots without shrinking the expected audience", () => {
   const room = { first: 4, size: 2 };
@@ -37,6 +37,17 @@ test("the suite makes no agent requests by default and requires an explicit loop
   checkAgent(relay);
   assert.throws(() => checkAgent({ ...relay, endpoint: "https://example.test/v1" }));
   assert.throws(() => checkAgent({ ...relay, token: "" }));
+});
+
+test("the mixed workload separates editor placement from the production conversation ring", () => {
+  assert.equal(workdayPlacement({}, false), 1);
+  assert.equal(workdayPlacement({ writers: 2, httpGateway: true, splitForms: true }, true), 2);
+  assert.equal(workdayPlacement({ writers: 4, apiCount: 4, httpGateway: true }, true), 4);
+  assert.throws(() => workdayPlacement({ writers: 2 }, true));
+  assert.throws(() => workdayPlacement({ writers: 2, primaryWriter: true, httpGateway: true }, true));
+  assert.throws(() => workdayPlacement({ apiCount: 2 }, false));
+  assert.throws(() => workdayPlacement({ apiCount: 1, splitForms: true }, true));
+  for (const writers of [0, -1, 0.5, 3, NaN]) assert.throws(() => workdayPlacement({ writers, httpGateway: true }, true));
 });
 
 test("primary writer placement changes only the destination of chat writes", () => {

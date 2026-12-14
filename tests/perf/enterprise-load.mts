@@ -17,7 +17,7 @@ import { seedWorkday, workdayQueues, workdayWal } from "../../platform/database/
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { checkAgent, configureAgent, type TestAgent } from "./enterprise-agent.mts";
 import { suiteOwner } from "./enterprise-suite.mts";
-import { runWorkday, suiteSchedule, workdayApi, type WorkdayOptions } from "./enterprise-workday.mts";
+import { runWorkday, suiteSchedule, workdayApi, workdayPlacement, type WorkdayOptions } from "./enterprise-workday.mts";
 
 const { values } = parseArgs({ options: {
   large: { type: "boolean", default: false },
@@ -33,6 +33,8 @@ const { values } = parseArgs({ options: {
   baseRate: { type: "string", default: "60" },
   searchRate: { type: "string", default: "10" },
   searchMode: { type: "string", default: "on" },
+  apiCount: { type: "string" },
+  writers: { type: "string" },
   primaryWriter: { type: "boolean", default: false },
   workerPool: { type: "string", default: "0" },
   soakSeconds: { type: "string", default: "0" },
@@ -363,6 +365,7 @@ async function trial(url: string, data: Awaited<ReturnType<typeof seedEnterprise
 export async function workdayTrial(url: string, sessions: Session[], options: WorkdayOptions, pool: number, bus = "memory",
   placement: { primary?: (role: "api" | "worker" | "embedded", connections: number, suite?: SuiteNode) => Promise<Node>; secondWorker?: boolean; agent?: TestAgent } = {}) {
   const { suiteRate, agentEvery } = suiteSchedule(options);
+  const apis = workdayPlacement(options, bus !== "memory");
   assert(!options.splitForms || (suiteRate && bus !== "memory"), "The separate Forms host requires a suite and two APIs.");
   if (agentEvery) {
     assert(!options.workerPool, "Interactive agent runs require an API with a local worker. Omit --workerPool.");
@@ -373,6 +376,7 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
   const directory = await mkdtemp(join(tmpdir(), "enterprise-workday-"));
   const nodes: Node[] = [];
   let gateway: Gateway | undefined;
+  let primaryGateway: Gateway | undefined;
   let formsGateway: Gateway | undefined;
   const writes = new Map<string, number>();
   const workerPool = options.workerPool ?? 0;
@@ -384,7 +388,7 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
       separate = placement.primary ? await placement.primary("worker", workerPool, suite)
         : await startNode(url, join(directory, "worker"), workerPool, { worker: true, workerOnly: true, bus, suite, searchMode: options.searchMode });
     }
-    for (let i = 0; i < (bus === "memory" ? 1 : 2); i++) {
+    for (let i = 0; i < apis; i++) {
       const worker = i === 0 ? !separate : !!placement.secondWorker;
       const connections = i === 0 ? pool - workerPool : pool;
       nodes.push(i === 0 && placement.primary
@@ -395,12 +399,13 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
       await configureAgent(url, placement.agent!, (cookie, op, input) => request(nodes[0], { cookie }, op, input));
     }
     let entry: Pick<Node, "address"> | undefined;
+    let primaryEntry: Pick<Node, "address"> | undefined;
     let formsEntry: Pick<Node, "address"> | undefined;
     if (options.httpGateway) {
       const api = nodes.map(({ address }, i) => ({ node: String(i), name: "api-" + i, address: new URL(address).host }));
       gateway = await startGateway({
         routes: async () => ({ api, collab: [] }),
-        ...((options.primaryWriter || suite) && {
+        ...(options.writers ? { apiAffinity: conversationAffinity, affinityLimit: options.writers } : (options.primaryWriter || suite) && {
           apiAffinity(request, body) {
             const operation = request.url?.split("?", 1)[0].split("/").at(-1);
             if (suite && operation && suiteOwner(operation, options.splitForms) === 0) return operation;
@@ -415,6 +420,11 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
         },
       });
       entry = { address: "http://127.0.0.1:" + await gateway.listen(0) };
+      // Keep the edit host stable without restricting the chat hash ring to that host.
+      if (options.writers && suite) {
+        primaryGateway = await startGateway({ routes: async () => ({ api: [api[0]], collab: [] }) });
+        primaryEntry = { address: "http://127.0.0.1:" + await primaryGateway.listen(0) };
+      }
       // Keep one HTTP gateway hop on both paths when testing separate editor hosts.
       if (options.splitForms) {
         formsGateway = await startGateway({ routes: async () => ({ api: [api[1]], collab: [] }) });
@@ -426,7 +436,7 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
       exercise: (i, operation) => exercise(entry ?? nodes[i % nodes.length], sessions[i], operation),
       call: (i, operation, input) => {
         const owner = suite && suiteOwner(operation, options.splitForms);
-        const target = owner === 1 ? formsEntry : entry;
+        const target = owner === 1 ? formsEntry : owner === 0 ? primaryEntry ?? entry : entry;
         const api = owner ?? workdayApi(i, nodes.length, operation, options.primaryWriter);
         return call(target ?? nodes[api], sessions[i], operation, input);
       },
@@ -439,6 +449,7 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
       assert.deepEqual([...writes.keys()], ["api-0"], "Gateway write placement differed from the requested primary");
     }
   } finally {
+    await primaryGateway?.close(1000);
     await formsGateway?.close(1000);
     if (gateway) {
       console.log(JSON.stringify({ gatewayWrites: Object.fromEntries(writes) }));
@@ -459,6 +470,7 @@ if (import.meta.main) {
       const extra = await seedWorkday(url, seats, data.sessions.slice(0, active).map(row => row.person));
       console.log(JSON.stringify({ counts: { ...data.counts, ...extra } }));
       const options: WorkdayOptions = { profile, seconds, searchMode, ...schedule, splitForms: values.splitForms,
+        apiCount: values.apiCount === undefined ? undefined : Number(values.apiCount), writers: values.writers === undefined ? undefined : Number(values.writers),
         workerPool: Number(values.workerPool),
         soakSeconds: Number(values.soakSeconds), primaryWriter: values.primaryWriter, httpGateway: values.httpGateway, rates: rates.length ? rates : [30, 200],
         baseRate: Number(values.baseRate), searchRate: Number(values.searchRate) };

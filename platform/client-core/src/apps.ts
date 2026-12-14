@@ -205,6 +205,10 @@ export interface AppManifest {
   namedLabel?: string;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /** A lazy navigation rail a pack may keep beside a related app's own sidebar. */
+  companionRail?: ComponentType;
+  /** App-owned recent entries for a navigation flyout, loaded only while open. */
+  recentShortcuts?: ComponentType;
   /** The optional account settings dialog an app can embed in a conversation. */
   connectionManager?: ComponentType<ConnectionManagerProps>;
   /** A recorder that other apps can place in their composers. Retrying the same reviewed clip keeps its send id. */

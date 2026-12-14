@@ -151,7 +151,7 @@ test("a machine that joined runs the roles it joined for, and only those", async
   const data = mkdtempSync(join(tmpdir(), "workspace-roles-"));
   try {
     const node = (roles: string[], environment: Record<string, string> = {}) => writeNodeFile(data, {
-      cluster: "c", node: "n", name: "m", roles: roles as never, address: "10.0.0.2:3011", certificate: "", privateKey: "", authority: "", control: [], url: "https://work.example.com", environment, joinedAt: "",
+      cluster: "c", node: "n", name: "m", roles: roles as never, address: "10.0.0.2:3011", certificate: "", privateKey: "", authority: "", control: ["10.0.0.1:3011"], url: "https://work.example.com", environment, joinedAt: "",
     });
     node(["api"], {
       WORKSPACE_BUS: "redis://one,redis://two", WORKSPACE_STORAGE: "s3",

@@ -71,6 +71,7 @@
     "@fontsource-variable/roboto": "5.3.0",
     "@formatjs/icu-messageformat-parser": "3.5.23",
     "@kenjiuno/msgreader": "1.29.0",
+    "@mediapipe/tasks-vision": "0.10.35",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@resvg/resvg-wasm": "2.6.2",
     "@univer-cli/doc-markdown-facade": "1.7.0-insiders.20261213-e3d4541",

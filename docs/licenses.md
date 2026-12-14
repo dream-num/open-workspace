@@ -8,6 +8,25 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 The [MCP provider marks](../modules/automation/client/provider-marks.svg) identify third-party services in the connection manager. The local SVG sprite (18,036 bytes) packs the original paths from [SVG Logos by Gil Barbara](https://github.com/gilbarbara/logos) via [Iconify logos 1.2.21](https://www.npmjs.com/package/@iconify-json/logos/v/1.2.21) for Asana, Atlassian, GitHub, Intercom, Linear, monday.com, Notion, Salesforce and Sentry. HubSpot and Stripe use the paths and brand colors from [Simple Icons 16.41.0](https://www.npmjs.com/package/simple-icons/v/16.41.0). Both collections use CC0-1.0. The marks belong to their respective owners and remain subject to their individual terms and [brand guidelines](https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md). The browser loads one local asset without contacting a logo service.
 
+Meet includes twelve photographs originally published on Unsplash under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) before 5 June 2017. The linked Commons records document the dedication for each photograph. The files under `modules/meet/client/backgrounds/` are 16:9 WebP versions with metadata removed, 1280 × 720 and 256 × 144, totaling 678,790 bytes.
+
+| File stem after meet- | Source | Photographer |
+| --- | --- | --- |
+| lounge | [Living room](https://commons.wikimedia.org/wiki/File%3ALiving_room_%28Unsplash%29.jpg) | Jarosław Ceborski |
+| books | [Bookshelf and blue couch](https://commons.wikimedia.org/wiki/File%3ABookshelf_and_blue_couch_%28Unsplash%29.jpg) | Ben Garratt |
+| sofa | [Cozy interior with a sofa](https://commons.wikimedia.org/wiki/File%3ACozy_interior_with_a_sofa_%28Unsplash%29.jpg) | Breather |
+| vintage | [Quaint vintage interior](https://commons.wikimedia.org/wiki/File%3AQuaint_vintage_interior_%28Unsplash%29.jpg) | Jazmin Quaynor |
+| room | [Minimalist meeting room](https://commons.wikimedia.org/wiki/File%3AMinimalist_meeting_room_%28Unsplash%29.jpg) | Breather |
+| office | [Desks and cubicles](https://commons.wikimedia.org/wiki/File%3ADesks_and_cubicles_%28Unsplash%29.jpg) | Crew |
+| atrium | [White Corporate Offices](https://commons.wikimedia.org/wiki/File%3AWhite_Corporate_Offices_%28Unsplash%29.jpg) | Ricardo Gomez Angel |
+| desk | [Workspace](https://commons.wikimedia.org/wiki/File%3AWorkspace_%28Unsplash%29.jpg) | Damian Patkowski |
+| lake | [Clear lake in snowy mountains](https://commons.wikimedia.org/wiki/File%3AClear_lake_in_snowy_mountains_%28Unsplash%29.jpg) | Chris Leipelt |
+| coast | [Ocean coast at sunset](https://commons.wikimedia.org/wiki/File%3AOcean_coast_at_sunset_%28Unsplash%29.jpg) | Grace Caadiang |
+| mist | [Mist around a forest](https://commons.wikimedia.org/wiki/File%3AMist_around_a_forest_%28Unsplash%29.jpg) | Austin Schmid |
+| dawn | [Sunrise at Saxon Switzerland](https://commons.wikimedia.org/wiki/File%3ASunrise_at_Saxon_Switzerland_%28Unsplash%29.jpg) | Artem Sapegin |
+
+Meet uses [MediaPipe Tasks Vision 0.10.35](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.35) (Apache-2.0) for browser person segmentation. The camera loads its worker, JavaScript loader and WebAssembly runtime only when a background is requested.
+
 Chat's searchable emoji catalog derives from the [Unicode Emoji 16.0 keyboard data](https://www.unicode.org/Public/emoji/16.0/emoji-test.txt) and [CLDR 46.1 English and Chinese annotations](https://github.com/unicode-org/cldr-json/tree/46.1.0/cldr-json), under [Unicode License v3](../public/emoji/LICENSE.txt). Run `node scripts/chat-emoji.ts` to refresh the checked-in index. It loads on opening the picker (about 71 kB gzip). The page needs no external service, font download or additional package for emoji.
 
 Chat also ships two on-demand collections of animated WebP files (11,510,076 bytes together). The 80 [Microsoft Fluent animated emoji](https://github.com/microsoft/fluentui-emoji-animated/tree/daa0365c09795789ed2bc6e8b228c97736cb6669) are 96×96 derivatives of the APNG originals under the [MIT license](../public/emoji/fluent/LICENSE.txt). The 80 [Blob Emoji](https://blobs.gg/join-us) files come from the official [archive](https://files.lostluma.net/blobs.zip), under the [Apache License 2.0](../public/emoji/blob/LICENSE.txt). Each file in `public/emoji/blob` derives from `animated/ablob<name>.webp`. Both collections were resized, re-encoded with transparency and sampled at a reduced frame rate while retaining loop duration. No community submissions are included.
@@ -127,11 +146,14 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 
 ## Models
 
+Meet's [Selfie Segmenter landscape weights](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite) by Google are [Apache-2.0](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Landscape). The unchanged float16 v1 file in `modules/meet/client/call/selfie-landscape.tflite` is 250,177 bytes, SHA-256 `490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e`. The web build serves it as a versioned static asset.
+
 Weights are licensed apart from the code that runs them. The optional services' catalogs offer only models whose license allows commercial use, and record each one's source, version and license.
 
 | Model | For | License | In a catalog |
 | --- | --- | --- | --- |
 | Whisper | Speech in many languages | MIT | Yes |
+| [MeloTTS Chinese](https://huggingface.co/myshell-ai/MeloTTS-Chinese) | Optional English and Mandarin voice | MIT | Operator installed |
 | SenseVoice, Paraformer, FSMN-VAD, CT-Punc | Chinese speech, voice activity, punctuation | FunASR model license: use and sharing allowed, the source and the models' names kept | Yes, attributed |
 | pyannote segmentation 3.0 | Who spoke | MIT | Yes |
 | 3D-Speaker embeddings | Who spoke | Apache-2.0 | Yes |

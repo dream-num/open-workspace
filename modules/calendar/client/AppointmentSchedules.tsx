@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
+import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -32,6 +34,12 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
+  const [copied, setCopied] = useState<string>();
+  async function copyLink(id: string) {
+    setProblem("");
+    try { await navigator.clipboard.writeText(publicPage(id)); setCopied(id); }
+    catch { setCopied(undefined); setProblem(t("calendar.schedule.copyFailed")); }
+  }
   const [withdrawing, withdraw] = useState<string>();
   const pending = useRef<{ fingerprint: string; key: string; action: Action; input: object }>(undefined);
   const [uncertain, setUncertain] = useState(false);
@@ -47,6 +55,7 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
 
   function list() {
     pending.current = undefined;
+    setCopied(undefined);
     setUncertain(false);
     withdraw(undefined);
     setProblem("");
@@ -106,7 +115,10 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
           {!row.publicId && !row.windows.length && <p>{t("calendar.schedule.needsPeriod")}</p>}
           <div className="cal-schedule-actions">
             <button type="button" className="cal-text-button" disabled={locked} onClick={() => void open(row)}>{t("calendar.schedule.edit")}</button>
-            {row.publicId ? <><a href={publicPage(row.publicId)} target="_blank" rel="noreferrer">{t("calendar.schedule.open")}</a>
+            {row.publicId ? <><button type="button" className="cal-text-button" disabled={locked} onClick={() => void copyLink(row.publicId!)}>
+                {t(copied === row.publicId ? "calendar.schedule.copied" : "calendar.schedule.copy")}
+              </button>
+              <a href={publicPage(row.publicId)} target="_blank" rel="noreferrer">{t("calendar.schedule.open")}</a>
               <button type="button" className="cal-text-button" disabled={locked} onClick={() => withdraw(row.id)}>{t("calendar.schedule.withdraw")}</button></>
               : <button type="button" className="cal-filled" disabled={locked || !row.windows.length} onClick={() => void change("publish", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.publish")}</button>}
           </div>
@@ -126,6 +138,9 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
 }) {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
+  const meetApp = appById("meet");
+  const meetAvailable = Boolean(meetApp && meetApp.state !== "planned" && !turnedOff(meetApp, session?.servicesOff));
   const [windows, setWindows] = useState(() => (schedule?.windows ?? days.slice(0, 5).map(weekday => ({ weekday, ...workday }))).map((w, key) => ({ ...w, key })));
   const nextKey = useRef(windows.length);
   const zoneId = schedule?.timeZone ?? zone;
@@ -140,7 +155,8 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
     const data = new FormData(event.currentTarget);
     const text = (name: string) => String(data.get(name) ?? "");
     const number = (name: string) => Number(text(name));
-    onSave({ title: text("title").trim(), description: text("description"), timeZone: text("timeZone"),
+    onSave({ title: text("title").trim(), ...(text("hostName").trim() && { hostName: text("hostName").trim() }), description: text("description"), timeZone: text("timeZone"),
+      conferencing: text("conferencing") === "none" ? "none" : "meet", includeInvitation: text("invitation") === "invite",
       durationMinutes: number("durationMinutes"), minimumLeadMinutes: number("minimumLeadMinutes"), advanceDays: number("advanceDays"), bufferMinutes: number("bufferMinutes"),
       ...(text("dailyLimit") && { dailyLimit: number("dailyLimit") }), windows: windows.map(({ key }) => ({
         weekday: number(`day-${key}`) as WeekDay, startMinute: minutes(text(`start-${key}`)), endMinute: minutes(text(`end-${key}`)) || 1440,
@@ -152,6 +168,15 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
   }
   return <form onSubmit={save}><fieldset className="cal-schedule-edit-fields" disabled={busy}>
     <label>{t("calendar.schedule.title")}<input name="title" required maxLength={1024} defaultValue={schedule?.title}/></label>
+    <label>{t("calendar.schedule.hostName")}<input name="hostName" maxLength={120} defaultValue={schedule?.hostName}/></label>
+    <div className="cal-schedule-fields">
+      <label>{t("calendar.schedule.conferencing")}<select name="conferencing" defaultValue={schedule?.conferencing ?? (schedule || meetAvailable ? "meet" : "none")}>
+        <option value="meet" disabled={!meetAvailable}>{t("calendar.schedule.meet")}</option><option value="none">{t("calendar.schedule.noMeet")}</option>
+      </select></label>
+      <label>{t("calendar.schedule.mail")}<select name="invitation" defaultValue={schedule?.includeInvitation ? "invite" : "text"}>
+        <option value="text">{t("calendar.schedule.text")}</option><option value="invite">{t("calendar.schedule.invite")}</option>
+      </select></label>
+    </div>
     <label>{t("calendar.addDescription")}<textarea name="description" maxLength={8000} rows={2} defaultValue={schedule?.description}/></label>
     <div className="cal-schedule-fields"><label>{t("calendar.timeZone")}<select name="timeZone" defaultValue={zoneId}>{zones.map(id => <option key={id}>{id}</option>)}</select></label>
       <label>{t("calendar.schedule.duration")}<input type="number" name="durationMinutes" required min={1} max={1440} defaultValue={schedule?.durationMinutes ?? 60}/></label></div>

@@ -64,3 +64,22 @@ export function appointmentTime(slot: { start: Instant; end: Instant }, zone: Ti
   if (offsetLabel(zone, start) !== offsetLabel(zone, end)) return `${range.format(start)} – ${range.format(end)}`;
   return range.formatRange(start, end);
 }
+
+/** The dialog already identifies the zone. Name both dates or offsets when the range crosses a boundary. */
+export function bookingSummary(slot: { start: Instant; end: Instant }, zone: TimeZoneId, locale: string) {
+  const start = new Date(slot.start), end = new Date(slot.end);
+  if (offsetLabel(zone, start) !== offsetLabel(zone, end)) return appointmentTime(slot, zone, locale, true);
+  const day = format(locale, { weekday: "long", month: "long", day: "numeric", timeZone: zone });
+  const clock = format(locale, { hour: "numeric", minute: "2-digit", timeZone: zone });
+  if (day.format(start) !== day.format(end)) return appointmentTime(slot, zone, locale, true);
+  const range = clock.formatRange(start, end).replace(/\s*([AP]M)/g, (_, suffix: string) => suffix.toLowerCase());
+  return `${day.format(start)} · ${range}`;
+}
+
+export function bookingZone(zone: string, locale: string, instant: string) {
+  const part = (name: "long" | "longOffset", language: string) =>
+    new Intl.DateTimeFormat(language, { timeZone: zone, timeZoneName: name }).formatToParts(Date.parse(instant))
+      .find(item => item.type === "timeZoneName")?.value;
+  const city = zone.includes("/") ? zone.split("/").at(-1)?.replaceAll("_", " ") : undefined;
+  return `(${part("longOffset", "en")}) ${part("long", locale)}${city ? " - " + city : ""}`;
+}

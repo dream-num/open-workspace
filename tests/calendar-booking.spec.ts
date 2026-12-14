@@ -29,7 +29,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     const target = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
     const weekday = new Date(`${target}T12:00:00Z`).getUTCDay() || 7;
     const settings = {
-      title: "Office hours", description: "Discuss your calendar question", timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0,
+      title: "Office hours", includeInvitation: true, hostName: "Ada Lovelace", description: "Discuss your calendar question", timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0,
       advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 570 }] };
     const schedule = await call<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings });
     const { publicId, version } = await call<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id: schedule.id, expectedVersion: schedule.version });
@@ -66,21 +66,36 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await switching.close();
     // Private HTTP hosts expose random bytes but need not expose the secure-context UUID convenience method.
     await guest.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
+    async function pickDate(visitor: typeof page) {
+      const day = visitor.locator(`button[data-date="${target}"]`);
+      await day.click();
+      await expect(day).toHaveAttribute("aria-pressed", "true");
+    }
     for (const visitor of [guest, phone]) {
       await visitor.goto(url);
       await expect(visitor.getByRole("heading", { name: "Office hours" })).toBeVisible();
-      await visitor.getByLabel("Date", { exact: true }).fill(target);
+      await expect(visitor.getByRole("heading", { name: "Ada Lovelace" })).toBeVisible();
+      await expect(visitor.locator(".cb-month td button")).toHaveCount(42);
+      await pickDate(visitor);
     }
+    await expect(guest.locator(".cb-day")).toHaveCount(7);
+    await expect(phone.locator(".cb-day")).toHaveCount(2);
+    await phone.getByRole("button", { name: "Next day" }).click();
+    await expect(phone.getByRole("status")).toHaveText("No availability during these days");
+    await phone.getByRole("button", { name: "Jump to the next bookable date" }).click();
+    await expect(phone.locator(".cb-slots button")).toBeVisible();
+    await phone.reload();
+    await pickDate(phone);
     await guest.getByLabel("Time zone").selectOption("America/New_York");
     await expect(guest.locator(".cb-slots button")).toHaveText(/(?:4|5):00/);
     await expect(phone.locator(".cb-slots button")).toHaveText(/9:00/);
     await info.attach("public-booking-hours", { body: await guest.screenshot(), contentType: "image/png" });
-    await info.attach("public-booking-phone", { body: await phone.screenshot(), contentType: "image/png" });
+    await info.attach("public-booking-phone", { body: await phone.screenshot({ fullPage: true }), contentType: "image/png" });
     const measures = await Promise.all([guest, phone].map(async visitor => ({
-      panel: (await visitor.locator(".cb-panel").boundingBox())!.width,
+      panel: (await visitor.locator(".cb-calendar").boundingBox())!.width,
       slot: (await visitor.locator(".cb-slots button").boundingBox())!.height,
     })));
-    expect(measures).toEqual([{ panel: 864, slot: 44 }, { panel: 366, slot: 44 }]);
+    expect(measures).toEqual([{ panel: 1392, slot: 40 }, { panel: 374, slot: 40 }]);
     await info.attach("public-booking-measures", { body: JSON.stringify(measures), contentType: "application/json" });
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     async function solveVerification(visitor: typeof page) {
@@ -95,23 +110,25 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     async function selectTime(visitor: typeof page, email: string) {
       await visitor.locator(".cb-slots button").focus();
       await visitor.keyboard.press("Enter");
-      await expect(visitor.getByLabel("Your name")).toBeFocused();
-      await visitor.getByLabel("Your name").fill("A guest");
+      await expect(visitor.getByLabel("First name")).toBeFocused();
+      await visitor.getByLabel("First name").fill("A");
+      await visitor.getByLabel("Last name").fill("guest");
       await visitor.getByLabel("Email address").fill(email);
       await solveVerification(visitor);
     }
     await selectTime(guest, "guest@example.test");
+    await info.attach("booking-contact", { body: await guest.screenshot(), contentType: "image/png" });
     const longer = { ...settings, durationMinutes: 60, windows: [{ weekday, startMinute: 540, endMinute: 600 }] };
     const changed = await call<{ version: number }>("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: version, settings: longer });
-    await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
+    await guest.getByRole("button", { name: "Book", exact: true }).click();
     await expect(guest.getByRole("alert")).toHaveText(/Choose an available time/);
-    await expect(guest.getByText("60 minutes")).toBeVisible();
+    await expect(guest.getByText("60 min appointments")).toBeVisible();
     expect(relay.received.filter(mail => mail.to === "guest@example.test")).toHaveLength(0);
     await guest.locator(".cb-slots button").click();
     await solveVerification(guest);
     await phone.reload();
-    await phone.getByLabel("Date", { exact: true }).fill(target);
-    await expect(phone.getByText("60 minutes")).toBeVisible();
+    await pickDate(phone);
+    await expect(phone.getByText("60 min appointments")).toBeVisible();
     await selectTime(phone, "second@example.test");
     const attempts: string[] = [];
     await guest.route(`${server.origin}/workspace-api/bookings/${publicId}`, async route => {
@@ -127,15 +144,19 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
       }
       await route.continue();
     });
-    await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
+    await guest.getByRole("button", { name: "Book", exact: true }).click();
     await expect(guest.getByRole("alert")).toHaveText(/Try again/);
-    await phone.getByRole("button", { name: "Book appointment", exact: true }).click();
+    await phone.getByRole("button", { name: "Book", exact: true }).click();
     await expect(phone.getByRole("alert")).toHaveText(/Choose an available time/);
-    await expect(phone.getByRole("status")).toHaveText(/No times are available/);
+    await expect(phone.getByRole("status")).toHaveText(/No availability/);
     // A subsequent organizer edit must not destroy the existing receipt for this already committed request.
     const updated = await call<{ version: number }>("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: changed.version, settings: { ...longer, description: "Updated hours" } });
-    await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
-    await expect(guest.getByRole("heading", { name: "Appointment booked" })).toBeVisible();
+    await guest.getByRole("button", { name: "Book", exact: true }).click();
+    await expect(guest.getByRole("heading", { name: "Booking confirmed" })).toBeVisible();
+    expect((await guest.getByRole("dialog", { name: "Booking confirmed" }).boundingBox())?.width).toBe(400);
+    await info.attach("booking-confirmed", { body: await guest.screenshot(), contentType: "image/png" });
+    await guest.getByRole("button", { name: "Close" }).click();
+    await expect(guest.getByRole("status")).toHaveText(/No availability/);
     expect(attempts).toHaveLength(2);
     expect(attempts[1]).toBe(attempts[0]);
     await expect.poll(() => relay.received.filter(mail => mail.to === "guest@example.test").length).toBe(1);
@@ -147,9 +168,15 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await page.getByRole("button", { name: /^Office hours,/ }).click();
     const attached = page.getByRole("dialog").getByRole("link", { name: "Open meeting" });
     await expect(attached).toHaveAttribute("href", new URL(meeting).hash);
+    await info.attach("booking-calendar-event", { body: await page.screenshot(), contentType: "image/png" });
     await attached.click();
     await expect(page).toHaveURL(meeting);
     await expect(page.getByRole("heading", { name: "Office hours" })).toBeVisible();
+    await info.attach("booking-meet-lobby", { body: await page.screenshot(), contentType: "image/png" });
+    await page.getByRole("button", { name: "Join now" }).click();
+    await expect(page.getByTestId("tile")).toHaveCount(1);
+    await info.attach("booking-meet-room", { body: await page.screenshot(), contentType: "image/png" });
+    await page.getByRole("button", { name: "Leave call" }).click();
     // The 9–10 appointment already exists. Widening the window distinguishes a buffer from a full day or a date outside the horizon.
     const morning = { ...longer, windows: [{ weekday, startMinute: 540, endMinute: 720 }] };
     let revision = updated.version;
@@ -161,7 +188,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
         const u = new URL(response.url());
         return u.pathname === `/workspace-api/bookings/${publicId}` && u.searchParams.get("date") === target;
       });
-      await phone.getByLabel("Date", { exact: true }).fill(target);
+      await pickDate(phone);
       expect((await requested).ok()).toBe(true);
     }
     const available = phone.locator(".cb-slots button");
@@ -171,23 +198,66 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(available).toHaveText([/^11:00/]);
     for (const limits of [{ minimumLeadMinutes: 7 * 24 * 60 }, { advanceDays: 1 }, { dailyLimit: 1 }]) {
       await availableWith(limits);
-      await expect(phone.getByRole("status")).toHaveText("No times are available on this date.");
+      await expect(phone.getByRole("status")).toHaveText("No availability during these days");
       await expect(available).toHaveCount(0);
     }
     const manage = plain.split(/\r?\n/).find(line => line.startsWith(`${server.origin}/#/bookings/manage/`))!;
     expect(manage).toBeTruthy();
     await guest.goto(manage);
-    await expect(guest.getByRole("heading", { name: "Your appointment" })).toBeVisible();
+    await expect(guest.getByRole("heading", { name: "Upcoming appointment" })).toBeVisible();
+    await expect(guest.getByRole("link", { name: "Join with Open Meet" })).toHaveAttribute("href", "/" + new URL(meeting).hash);
+    await expect(guest.getByRole("dialog")).toContainText("guest@example.test");
+    await expect(guest.locator(".cb-month")).toBeVisible();
+    await info.attach("booking-manage", { body: await guest.screenshot(), contentType: "image/png" });
     await guest.getByRole("button", { name: "Cancel appointment", exact: true }).click();
-    await guest.getByRole("button", { name: "Keep appointment" }).click();
+    await expect(guest.getByRole("button", { name: "Dismiss" })).toBeFocused();
+    expect((await guest.getByRole("dialog", { name: "Cancel appointment?" }).boundingBox())?.width).toBe(280);
+    expect((await guest.getByRole("button", { name: "Dismiss" }).boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    await info.attach("booking-cancel-question", { body: await guest.screenshot(), contentType: "image/png" });
+    await guest.getByRole("button", { name: "Dismiss" }).click();
     await guest.getByRole("button", { name: "Cancel appointment", exact: true }).click();
-    await guest.getByRole("button", { name: "Yes, cancel appointment" }).click();
+    await guest.getByRole("button", { name: "Confirm" }).click();
     await expect(guest.getByRole("heading", { name: "Appointment cancelled" })).toBeVisible();
+    await expect(guest.locator(".cb-appointment s")).toHaveText("Office hours");
+    await info.attach("booking-cancelled", { body: await guest.screenshot(), contentType: "image/png" });
     await guest.reload();
     await expect(guest.getByRole("heading", { name: "Appointment cancelled" })).toBeVisible();
+    await guest.getByRole("button", { name: "Book another appointment" }).click();
+    await expect(guest).toHaveURL(url);
+    await expect(guest.getByRole("dialog")).toHaveCount(0);
+    const messages = () => relay.received.filter(mail => mail.to === "guest@example.test");
+    await expect.poll(() => messages().length).toBe(2);
+    const [invite, cancellation] = messages().map(mail => {
+      const part = mail.data.split("Content-Type: text/calendar;")[1];
+      return Buffer.from(part.split("\r\n\r\n")[1].split("\r\n--")[0], "base64").toString("utf8").replace(/\r\n /g, "");
+    });
+    expect(invite).toContain("METHOD:REQUEST");
+    expect(invite).toContain("LOCATION:" + meeting);
+    expect(invite).toContain("mailto:guest@example.test");
+    expect(invite).not.toContain("/manage/");
+    expect(cancellation).toContain("METHOD:CANCEL");
+    expect(cancellation).toContain("STATUS:CANCELLED");
+    expect(cancellation).toContain(invite.match(/UID:[^\r\n]+/)![0]);
     await phone.reload();
-    await phone.getByLabel("Date", { exact: true }).fill(target);
+    await pickDate(phone);
     await expect(available).toHaveText([/^9:00/, /^10:00/, /^11:00/]);
+    await call("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: revision, settings: { ...longer, conferencing: "none" } });
+    await phone.reload();
+    await pickDate(phone);
+    await expect(available).toHaveCount(1);
+    await expect(phone.getByText(/Open Meet/)).toHaveCount(0);
+    await selectTime(phone, "offline@example.test");
+    await phone.getByRole("button", { name: "Book", exact: true }).click();
+    await expect(phone.getByRole("heading", { name: "Booking confirmed" })).toBeVisible();
+    await info.attach("booking-phone-confirmed", { body: await phone.screenshot(), contentType: "image/png" });
+    const offline = () => relay.received.find(mail => mail.to === "offline@example.test");
+    await expect.poll(() => Boolean(offline())).toBe(true);
+    expect(mailText(offline()!.data)).not.toContain("/#/meet/");
+    await page.goto(`${server.origin}/#/calendar/day/${target}`);
+    await page.getByRole("button", { name: /^Office hours,/ }).click();
+    await expect(page.getByRole("dialog")).toContainText("offline@example.test");
+    await expect(page.getByRole("dialog").getByRole("link", { name: "Open meeting" })).toHaveCount(0);
+    await info.attach("booking-calendar-no-video", { body: await page.screenshot(), contentType: "image/png" });
   } finally {
     try { await Promise.all([visitors.close(), other.close(), page.close()]); }
     finally { try { await server.stop(); } finally { await relay.close(); } }

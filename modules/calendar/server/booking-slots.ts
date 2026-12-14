@@ -71,8 +71,16 @@ export interface BusyAppointment extends AppointmentSlot {
   bufferMinutes?: number;
 }
 
+/** Each date in the picker reuses the same sorted, buffered commitments. */
+export function appointmentBlocks(settings: AppointmentSettings, busy: readonly BusyAppointment[]) {
+  return busy.map(span => {
+    const buffer = Math.max(settings.bufferMinutes, span.bufferMinutes ?? 0) * minute;
+    return { from: epochMilliseconds(span.start) - buffer, to: epochMilliseconds(span.end) + buffer };
+  }).sort((a, b) => a.from - b.from);
+}
+
 export function appointmentSlots(time: ITimeService, settings: AppointmentSettings, date: PlainDate, viewerZone: TimeZoneId,
-  busy: readonly BusyAppointment[], confirmedForSchedule: ReadonlyMap<PlainDate, number>): AppointmentSlot[] {
+  blocks: ReturnType<typeof appointmentBlocks>, confirmedForSchedule: ReadonlyMap<PlainDate, number>, firstOnly = false): AppointmentSlot[] {
   time.assertAuthoritative();
   const day = time.dayBounds(date, viewerZone), from = epochMilliseconds(day.start), to = epochMilliseconds(day.end);
   const now = time.now(), earliest = Math.max(from, epochMilliseconds(now) + settings.minimumLeadMinutes * minute);
@@ -81,14 +89,11 @@ export function appointmentSlots(time: ITimeService, settings: AppointmentSettin
   const candidates: number[] = [];
   for (let local = dateOf(time.toLocal(instant(earliest), settings.timeZone)); local <= lastDay; local = addDays(local, 1)) {
     if (daysBetween(today, local) > settings.advanceDays || settings.dailyLimit !== undefined && (confirmedForSchedule.get(local) ?? 0) >= settings.dailyLimit) continue;
+    const weekday = weekDayOf(local);
     for (const window of settings.windows) {
-      if (window.weekday === weekDayOf(local)) candidates.push(...startsInWindow(time, local, window, settings.timeZone, settings.durationMinutes));
+      if (window.weekday === weekday) candidates.push(...startsInWindow(time, local, window, settings.timeZone, settings.durationMinutes));
     }
   }
-  const blocks = busy.map(span => {
-    const buffer = Math.max(settings.bufferMinutes, span.bufferMinutes ?? 0) * minute;
-    return { from: epochMilliseconds(span.start) - buffer, to: epochMilliseconds(span.end) + buffer };
-  }).sort((a, b) => a.from - b.from);
   const available: AppointmentSlot[] = [];
   let index = 0;
   for (const start of candidates.sort((a, b) => a - b)) {
@@ -97,6 +102,7 @@ export function appointmentSlots(time: ITimeService, settings: AppointmentSettin
     while (index < blocks.length && blocks[index].to <= start) index++;
     if (index < blocks.length && blocks[index].from < end) continue;
     available.push({ start: instant(start), end: instant(end) });
+    if (firstOnly) break;
   }
   return available;
 }

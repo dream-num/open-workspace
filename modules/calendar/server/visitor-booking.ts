@@ -8,8 +8,8 @@ const published = { resource: "calendar.bookingpage", target: "publicId" } as co
 const base = { module: "calendar", version: 1, channels: ["http", "mcp", "cli", "automation"], execution: "inline", idempotent: true } as const;
 const available = {
   ...base, id: "calendar.appointment.available", kind: "query", effect: "none", openWorld: false,
-  description: "Read published appointment details and available starts on one local date in an IANA time zone. Supply the public ID from a booking link in this workspace.",
-  input: { type: "object", properties: { publicId: appointmentIdSchema, date: plainDateSchema, timeZone: timeZoneSchema },
+  description: "Read published appointment details and available starts on one local date in an IANA time zone. Optional gridStart adds six weeks of availability indicators and six more days of starts. Supply the public ID from a booking link in this workspace.",
+  input: { type: "object", properties: { publicId: appointmentIdSchema, date: plainDateSchema, timeZone: timeZoneSchema, gridStart: plainDateSchema },
     required: ["publicId", "date", "timeZone"], additionalProperties: false },
   output: appointmentSchemas.page, acts: [{ ...published, act: "read" }], requires: { scopes: ["read"] },
 } satisfies CapabilityDefinition;
@@ -38,7 +38,7 @@ export function visitorBookingCapabilities(bookings: ReturnType<typeof publicBoo
     { definition: ownBooking, run: (input, context) => bookings.recipient(input.booking as string, false, context) },
     { definition: cancelBooking, run: (input, context) => bookings.recipient(input.booking as string, true, context),
       authorizeResult: async (input, context) => { await bookings.recipient(input.booking as string, false, context); } },
-    { definition: available, run: (raw, context) => bookings.page(raw.publicId as string, raw.date as string, raw.timeZone as string, context.requestId, context.workspace) },
+    { definition: available, run: (raw, context) => bookings.page(raw.publicId as string, raw.date as string, raw.timeZone as string, context.requestId, context.workspace, raw.gridStart as string | undefined) },
     { definition: reserve, run: (raw, context) => bookings.book(raw.publicId as string, raw.booking as GuestBookingInput, context.requestId, context.workspace) },
   ];
 }

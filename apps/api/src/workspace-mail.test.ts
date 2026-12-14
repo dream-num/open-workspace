@@ -141,7 +141,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10), weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
   const calendar = "primary:hedy";
   const makePage = async (from: number, title: string) => {
-    const settings = { title, timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0,
+    const settings = { title, includeInvitation: true, timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0,
       windows: [{ weekday, startMinute: from, endMinute: 720 }] };
     const { id } = await ok<{ id: string }>("calendar.appointment.create", { calendar, settings }, hedy);
     return (await ok<{ publicId: string }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 }, hedy)).publicId;
@@ -202,7 +202,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   assert.equal((await reserve(pages[0], { ...guest, requestId: randomUUID(), start: `${date}T11:00:00Z` })).status, 409);
   const token = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(text)![1];
   const manage = (action: string, token: string) => call("POST", `/workspace-api/bookings/manage/${action}`, { token });
-  assert.deepEqual((await manage("get", token)).body, { ...retry.body, cancelled: false });
+  assert.deepEqual((await manage("get", token)).body, { ...retry.body, cancelled: false, publicId: pages[won], name: guest.name, email: guest.email, meetingCode: code });
   const second = { ...guest, requestId: randomUUID(), email: "other@example.test", start: `${date}T10:30:00Z` };
   const visitor = await person("guest-agent-owner", "member");
   const createGrant = kindGrant("calendar.bookingpage", "create");
@@ -221,6 +221,8 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   assert.equal((await manage("cancel", token)).body.cancelled, true);
   assert.equal((await manage("cancel", token)).body.cancelled, true);
   assert.equal((await manage("get", otherToken)).body.cancelled, false);
+  assert.equal((await capability("meet.meeting.get", { code }, hedy)).status, 404);
+  assert.deepEqual((await manage("get", token)).body, { ...retry.body, cancelled: true, publicId: pages[won] });
   const after = await ok<{ occurrences: { start: string }[] }>("calendar.event.list", { calendars: [calendar], from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, timeZone: "UTC" }, hedy);
   assert.deepEqual(after.occurrences.map(o => o.start), [`${date}T10:30:00.000Z`]);
   assert.equal((await reserve(pages[won], guest)).status, 409);
@@ -228,9 +230,9 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   assert.deepEqual(sameSlot.map(r => r.status).sort(), [200, 409]);
   const approvals = received.filter(message => message.to === "guest-agent-owner@example.com" && /asks you to confirm an act/.test(message.data));
   assert.equal(approvals.length, 1);
-  const bookingMail = await until(() => received.filter(message => [requests[0].email, requests[1].email, second.email].includes(message.to)), messages => messages.length >= 3);
-  assert.equal(bookingMail.length, 3);
-  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [3, 3, 4]);
+  const bookingMail = await until(() => received.filter(message => [requests[0].email, requests[1].email, second.email].includes(message.to)), messages => messages.length >= 4);
+  assert.equal(bookingMail.length, 4);
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [3, 3, 5]);
 });
 
 test(database + ": only a currently verified booking recipient can cancel over HTTP and MCP", async t => {

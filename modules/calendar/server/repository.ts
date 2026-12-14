@@ -249,7 +249,7 @@ export interface AppointmentScheduleRecord extends AppointmentSchedule { workspa
 export interface GuestAppointmentRecord {
   id: string; workspace: string; calendar: string; schedule: string; scheduleVersion: number; publicId: string; requestId: string; manageHash: string;
   start: string; end: string; title: string; timeZone: string; name: string; email: string; bufferMinutes: number;
-  event: string; meeting: string; meetingCode: string; cancelled: boolean;
+  event: string; meeting?: string; meetingCode?: string; organizerEmail?: string; cancelled: boolean;
 }
 
 /** The lead belongs only to the person who selected it. Each new selection invalidates older queued work. */

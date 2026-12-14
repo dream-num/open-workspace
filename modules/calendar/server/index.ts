@@ -702,7 +702,8 @@ export const calendar: ServerModule = {
     const busySources: BusySource[] = [];
     const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
       addresses: () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ? services.find(ACCOUNT_ADDRESSES) : undefined,
-      meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
+      meetings: () => services.find(APPOINTMENT_MEETINGS), meetingSync: () => services.find(MEET_ATTENDEE_SYNC),
+      mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
     publicBookingRoutes(context, publishedBookings);
     const personalTime: BusyTime = { register: source => { busySources.push(source); } };
     // Merge connected outside calendars' minimal busy spans into two-way workspace free/busy & scheduling (BP81; CL.1, AC 17).

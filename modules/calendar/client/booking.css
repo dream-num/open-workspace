@@ -4,23 +4,106 @@
 .cb-panel h1 { font-size: 28px; line-height: 36px; }
 .cb-panel h2 { margin-top: 24px; font-size: 20px; line-height: 28px; }
 .cb-panel p { margin: 8px 0 16px; }
-.cb-description { white-space: pre-wrap; }
-.cb-panel label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 500; }
-.cb-panel input:where(:not([type="checkbox"], [type="radio"])), .cb-panel select { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 12px; height: var(--ow-control-height-44); border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
-.cb-panel select { padding-inline-end: 36px; }
-@supports (appearance: base-select) {
-  .cb-panel select { padding-inline-end: 10px; }
-}
 .cb-panel button { min-height: 44px; padding: 7px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
 .cb-panel button:focus-visible, .cb-panel input:is([type="checkbox"], [type="radio"]):focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .cb-panel .cb-primary { border-color: transparent; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .cb-panel button:disabled { opacity: .55; cursor: default; }
-.cb-panel form { display: grid; gap: 16px; max-width: 500px; }
-.cb-settings { display: grid; grid-template-columns: minmax(140px, 200px) minmax(180px, 280px); gap: 16px; margin-top: 24px; }
 .cb-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.cb-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; }
 @media (max-width: 540px) {
   .cb-guest { padding: 16px 12px; }
   .cb-panel { padding: 20px 16px; }
-  .cb-settings { grid-template-columns: 1fr; gap: 12px; }
 }
+
+.cb-guest:has(.cb-public) { padding: 24px; font: 400 14px/20px var(--ow-font-family-body); }
+.cb-public { max-width: 1536px; margin: auto; overflow-wrap: anywhere; }
+.cb-public h1, .cb-public h2, .cb-public h3, .cb-contact h2, .cb-contact h3 { margin: 0; font: 400 22px/28px var(--ow-font-family-display); }
+.cb-public header { display: grid; grid-template-columns: 312px 1fr; align-items: center; row-gap: 24px; padding: 0 8px 32px; }
+.cb-public header h2, .cb-duration { display: flex; gap: 16px; align-items: center; }
+.cb-public header h2 { font-weight: 500; padding-inline-end: 16px; }
+.cb-public header h2 span { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--ow-color-primary); color: var(--ow-color-on-primary); text-transform: uppercase; }
+.cb-duration, .cb-public .cb-description { grid-column: 2; }
+.cb-duration { padding-inline-start: 4px; gap: 24px; }
+.cb-public .cb-description { white-space: pre-wrap; margin: 0; }
+.cb-calendar { padding: 24px 32px 28px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
+.cb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
+.cb-toolbar h2 { font-size: 18px; line-height: 26px; }
+.cb-zone { position: relative; line-height: 24px; cursor: pointer; }
+.cb-zone select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.cb-zone:hover { text-decoration: underline; }
+.cb-public button, .cb-contact button { display: inline-grid; place-items: center; border: 0; border-radius: var(--ow-radius-pill); padding: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+.cb-public button:hover, .cb-contact button:hover { background: var(--ow-color-state-hover-variant); }
+.cb-zone:focus-within, .cb-public button:focus-visible, .cb-contact button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.cb-picker { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 54px; margin-inline-end: 6px; }
+.cb-month-controls { display: flex; align-items: center; height: 48px; padding-inline: 4px; gap: 16px; }
+.cb-month-controls strong { margin-inline-end: auto; font-weight: 500; }
+.cb-month table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 10px; }
+.cb-month th, .cb-month td { height: 28px; padding: 0; font-weight: 400; }
+.cb-month button { width: 24px; height: 24px; }
+.cb-month .unavailable { text-decoration: line-through; }
+.cb-month .available { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.cb-month button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.cb-month button[aria-current], .cb-day h3[aria-current] { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+.cb-week { position: relative; min-width: 0; text-align: center; }
+.cb-week .cb-prev, .cb-week .cb-next { position: absolute; top: 6px; width: 36px; height: 36px; }
+.cb-prev { inset-inline-start: -8px; }
+.cb-next { inset-inline-end: -8px; }
+.cb-public:dir(rtl) :is(.cb-month-controls,.cb-week) button svg { transform: scaleX(-1); }
+.cb-columns { display: flex; gap: 16px; }
+.cb-day { flex: 1; min-width: 0; }
+.cb-day h3 { display: grid; align-content: center; width: 52px; height: 52px; border-radius: 50%; margin: 0 auto 14px; }
+.cb-day h3 span { font: 500 11px/14px var(--ow-font-family-body); text-transform: uppercase; }
+.cb-slots { display: grid; gap: 8px; }
+.cb-slots span { line-height: 40px; color: var(--ow-color-outline); }
+.cb-slots button, .cb-contact button, .cb-empty button { min-height: 40px; font: 500 14px/20px var(--ow-font-family-display); color: var(--ow-color-primary); }
+.cb-slots button { width: 100%; border: 1px solid var(--ow-color-outline); }
+.cb-empty button { padding-inline: 12px; }
+.cb-empty p { margin: 16px 0 0; font-size: 16px; }
+.cb-public footer { padding-top: 24px; text-align: center; color: var(--ow-color-on-surface-variant); font-size: 12px; }
+.app-dialog.cb-contact { width: min(382px, calc(100% - 48px)); max-height: calc(100dvh - 48px); border-radius: 28px; padding: 32px 24px 16px; overflow-wrap: anywhere; }
+.cb-contact form { padding-inline-start: 40px; }
+.cb-contact h3 { position: relative; margin: 16px 0 24px; padding-top: 16px; border-top: 1px solid var(--ow-color-outline-variant); font-size: 14px; line-height: 20px; font-weight: 500; }
+.cb-contact h3 svg { position: absolute; inset-inline-start: -40px; }
+.cb-contact label { display: grid; gap: 8px; margin-top: 20px; font-size: 12px; line-height: 16px; }
+.cb-contact input { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; border: 1px solid var(--ow-color-outline); border-radius: 4px; padding-inline: 12px; background: var(--ow-color-surface); color: inherit; font-size: 16px; }
+.cb-contact input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; }
+.cb-contact .cb-actions { justify-content: flex-end; margin-top: 28px; }
+.cb-contact button { padding-inline: 16px; }
+.cb-contact .cb-primary, .cb-contact .cb-primary:hover { min-width: 80px; color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+.cb-contact button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 767px) {
+  .cb-guest:has(.cb-public) { padding: 24px 8px; }
+  .cb-public header { grid-template-columns: 48px 1fr; row-gap: 24px; }
+  .cb-public header h2 { grid-column: 1 / -1; font-size: 18px; }
+  .cb-public header h2 span { width: 32px; height: 32px; }
+  .cb-public header h1 { grid-column: 2; }
+  .cb-duration { grid-column: 1 / -1; }
+  .cb-calendar { padding: 20px; }
+  .cb-picker { grid-template-columns: minmax(0, 1fr); gap: 28px; margin-inline-end: 0; }
+  .cb-month-controls strong { font-weight: 400; }
+  .cb-month-controls { font-size: 18px; padding-inline: 12px; }
+  .cb-month table { font-size: 14px; margin-top: 12px; }
+  .cb-month td, .cb-month th { height: 48px; }
+  .cb-month th { font-size: 10px; }
+  .cb-month button { width: 32px; height: 32px; }
+  .cb-week { margin-inline: 16px; }
+}
+
+.app-dialog.cb-receipt, .app-dialog.cb-cancel { width: min(400px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 32px 24px 16px; border-radius: 28px; overflow-wrap: anywhere; text-align: center; font: 400 14px/20px var(--ow-font-family-body); }
+.cb-receipt h1, .cb-cancel h2 { margin: 0 0 8px; font: 400 22px/28px var(--ow-font-family-display); }
+.cb-mark { display: grid; place-items: center; width: 66px; height: 66px; border: 1px solid var(--ow-color-outline-variant); border-radius: 50%; margin: 0 auto 16px; color: var(--ow-color-primary); }
+.cb-mark.cb-cross { color: var(--ow-color-error); }
+.cb-appointment, .cb-booked-by { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; text-align: start; padding-block: 24px; border-bottom: 1px solid var(--ow-color-outline-variant); margin-block: 24px; }
+.cb-appointment { border-top: 1px solid var(--ow-color-outline-variant); }
+.cb-appointment:has(+ .cb-booked-by) { border-bottom: 0; margin-bottom: 0; }
+.cb-appointment > div:first-child { text-align: center; font: 400 28px/32px var(--ow-font-family-display); }
+.cb-appointment small { display: block; text-transform: uppercase; font: 500 11px/16px var(--ow-font-family-body); }
+.cb-appointment h2, .cb-booked-by h2 { margin: 0; font: 400 16px/24px var(--ow-font-family-body); }
+.cb-booked-by { margin-top: 0; padding-top: 0; }
+.cb-booked-by > svg { justify-self: center; }
+.cb-booked-by a { display: flex; width: fit-content; align-items: center; gap: 8px; margin-top: 12px; color: var(--ow-color-primary); }
+:is(.cb-receipt, .cb-cancel) button { min-height: 40px; padding-inline: 12px; border: 0; border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); cursor: pointer; font: 500 14px/20px var(--ow-font-family-body); }
+:is(.cb-receipt, .cb-cancel) button:focus-visible { outline: 2px solid var(--ow-color-primary); }
+:is(.cb-receipt, .cb-cancel) button:hover { background: var(--ow-color-state-hover-variant); }
+:is(.cb-receipt, .cb-cancel) .cb-actions { justify-content: end; }
+.app-dialog.cb-cancel { width: min(280px, calc(100% - 32px)); text-align: start; padding: 24px 16px 16px 24px; background: var(--ow-color-surface-container-high); }
+.cb-cancel .cb-actions { margin-top: 52px; gap: 0; }

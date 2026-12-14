@@ -73,14 +73,23 @@ test("BP2: a verified recipient opens their confirmation in Calendar and cancels
     await expect(page.getByText(adaBooking.signed.split("/").pop()!, { exact: false })).toBeVisible();
     await info.attach("verified-recipient-appointment", { body: await page.screenshot(), contentType: "image/png" });
     await page.getByRole("button", { name: "Cancel appointment", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Keep appointment" })).toBeFocused();
-    await page.getByRole("button", { name: "Yes, cancel appointment" }).click();
+    await expect(page.getByRole("button", { name: "Dismiss" })).toBeFocused();
+    await page.getByRole("button", { name: "Confirm" }).click();
     await expect(page.getByRole("heading", { name: "Appointment cancelled" })).toBeVisible();
     await bob.goto(adaBooking.guest);
     await expect(bob.getByRole("heading", { name: "Appointment cancelled" })).toBeVisible();
     await bob.goto(bobBooking.guest);
     await expect(bob.getByRole("heading", { name: title })).toBeVisible();
     await expect(bob.getByRole("button", { name: "Cancel appointment" })).toBeVisible();
+    await bob.getByRole("link", { name: "Join with Open Meet" }).click();
+    await expect(bob.getByRole("heading", { name: title })).toBeVisible();
+    await page.goto(bob.url());
+    await page.getByRole("button", { name: "Join now" }).click();
+    await expect(page.getByTestId("tile")).toHaveCount(1);
+    await bob.getByRole("button", { name: "Join now" }).click();
+    await expect(page.getByTestId("tile")).toHaveCount(2);
+    await expect(bob.getByTestId("tile")).toHaveCount(2);
+    await info.attach("booking-meet-together", { body: await bob.screenshot(), contentType: "image/png" });
   } finally {
     try { await member.close(); } finally {
       try { await server.stop(); } finally { await relay.close(); }

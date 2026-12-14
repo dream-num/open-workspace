@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AppointmentSettings, BookingWindow } from "@open-workspace/calendar-contracts/booking";
 import { createTimeService, fixedClock } from "@open-workspace/intl/time";
-import { appointmentSlots, checkedAppointmentSettings } from "./booking-slots.ts";
+import { appointmentBlocks, appointmentSlots, checkedAppointmentSettings } from "./booking-slots.ts";
 
 const defaults: AppointmentSettings = { title: "Consultation", timeZone: "America/New_York",
   windows: [{ weekday: 7, startMinute: 60, endMinute: 240 }], durationMinutes: 30,
@@ -30,10 +30,10 @@ test("APT-02: a visitor-local day, organizer-local cutoff and cap, busy events, 
     windows: [{ weekday: 1, startMinute: 0, endMinute: 90 }, { weekday: 7, startMinute: 1260, endMinute: 1440 }],
     minimumLeadMinutes: 30, advanceDays: 1, dailyLimit: 2 }, time);
   const date = "2026-11-02", viewerZone = "Asia/Tokyo";
-  const starts = (opts = rules) => appointmentSlots(time, opts, date, viewerZone, [
+  const starts = (opts = rules) => appointmentSlots(time, opts, date, viewerZone, appointmentBlocks(opts, [
     { start: "2026-11-01T22:00:00Z", end: "2026-11-01T22:30:00Z" },
     { start: "2026-11-01T23:30:00Z", end: "2026-11-01T23:45:00Z", bufferMinutes: 10 },
-  ], new Map([["2026-11-02", 2]])).map(s => s.start.slice(11, 16));
+  ]), new Map([["2026-11-02", 2]])).map(s => s.start.slice(11, 16));
   assert.deepEqual(starts(), ["21:30", "22:30"]);
   assert.deepEqual(starts({ ...rules, bufferMinutes: 1 }), []);
   assert.deepEqual(appointmentSlots(time, { ...rules, advanceDays: 0 }, date, viewerZone, [], new Map()).map(s => s.start.slice(11, 16)),

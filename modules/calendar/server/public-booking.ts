@@ -4,10 +4,11 @@ import { API } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { appointmentIdSchema, appointmentMeetingType, appointmentSchemas, type BookingChallengePayload, type BookingChallengeSubmission, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
+import { appointmentIdSchema, appointmentMeetingType, appointmentSchemas, type AppointmentSlot, type BookingChallengePayload, type BookingChallengeSubmission, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PrivateBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
+import { writeItip } from "@open-workspace/intl/icalendar";
 import { expandSeries } from "@open-workspace/intl/recurrence";
-import { dateOf, epochMilliseconds, instant, isInstant, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
-import type { AppointmentMeetings } from "@open-workspace/server-core/calls";
+import { addDays, dateOf, daysBetween, epochMilliseconds, instant, isInstant, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
+import type { AppointmentMeetings, MeetAttendeeSync } from "@open-workspace/server-core/calls";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
@@ -16,9 +17,10 @@ import type { BusySource } from "@open-workspace/server-core/busy";
 import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { BoundedRateLimiter, clientIpAddress, parseTrustedProxies } from "@open-workspace/server-core/transport";
+import { syncAttachedMeetings } from "./attachments.ts";
 import { primaryOwner } from "./access.ts";
-import { appointmentSlots, type BusyAppointment } from "./booking-slots.ts";
-import type { AppointmentScheduleRecord, CalendarRepository, GuestAppointmentRecord } from "./repository.ts";
+import { appointmentBlocks, appointmentSlots, type BusyAppointment } from "./booking-slots.ts";
+import type { AppointmentScheduleRecord, CalendarRepository, EventRecord, GuestAppointmentRecord } from "./repository.ts";
 
 const day = 86_400_000;
 const missing = () => new WorkspaceError("not_found", "This booking page is unavailable.");
@@ -33,11 +35,12 @@ interface PublicBookingOptions {
   isOn: ServerContext["isOn"];
   origin?: string;
   meetings(): AppointmentMeetings | undefined;
+  meetingSync(): MeetAttendeeSync | undefined;
   mail(): OutboundMail | undefined;
   events: Events;
 }
 
-export function publicBookings({ repository, time, memberships, addresses, busySources, isOn, origin, meetings, mail, events }: PublicBookingOptions) {
+export function publicBookings({ repository, time, memberships, addresses, busySources, isOn, origin, meetings, meetingSync, mail, events }: PublicBookingOptions) {
   async function active(store: CalendarRepository, publicId: string, workspace?: string) {
     const schedule = await store.publishedSchedule(publicId);
     if (!schedule || workspace !== undefined && schedule.workspace !== workspace) throw missing();
@@ -47,15 +50,26 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
     return { schedule, role: organization.role };
   }
 
-  async function available(store: CalendarRepository, schedule: AppointmentScheduleRecord, date: PlainDate, viewerZone: TimeZoneId, requestId: string) {
+  async function available(store: CalendarRepository, schedule: AppointmentScheduleRecord, date: PlainDate, viewerZone: TimeZoneId, requestId: string, gridStart?: PlainDate) {
     if (!isPlainDate(date) || !time.isZone(viewerZone)) throw new WorkspaceError("invalid_input", "Choose a valid date and IANA time zone.");
-    if (!appointmentSlots(time, schedule, date, viewerZone, [], new Map()).length) return [];
-    const visit = time.dayBounds(date, viewerZone);
+    if (gridStart !== undefined && (!isPlainDate(gridStart) || gridStart > date || daysBetween(gridStart, date) > 36)) {
+      throw new WorkspaceError("invalid_input", "The calendar grid must contain the requested week.");
+    }
+    // One busy read for the picker and all seven columns. Only materialize full lists for the visible week.
+    const dates = gridStart ? Array.from({ length: Math.max(42, daysBetween(gridStart, date) + 7) }, (_, index) => addDays(gridStart, index)) : [date];
+    const result = new Map<PlainDate, AppointmentSlot[]>();
+    const counts = new Map<PlainDate, number>();
+    const candidates = dates.filter(day => appointmentSlots(time, schedule, day, viewerZone, [], counts, true).length);
+    if (!candidates.length) return result;
+    const start = time.dayBounds(candidates[0], viewerZone).start;
+    const end = time.dayBounds(candidates.at(-1)!, viewerZone).end;
     const localDate = (at: Instant) => dateOf(time.toLocal(at, schedule.timeZone));
-    const first = time.dayBounds(localDate(visit.start), schedule.timeZone), last = time.dayBounds(localDate(instant(epochMilliseconds(visit.end) - 1)), schedule.timeZone);
+    const first = time.dayBounds(localDate(start), schedule.timeZone), last = time.dayBounds(localDate(instant(epochMilliseconds(end) - 1)), schedule.timeZone);
     // Read complete organizer days for the daily limit. A booking can run 24h and either neighbor can promise a 24h buffer.
     const from = epochMilliseconds(first.start) - day, to = epochMilliseconds(last.end) + 2 * day;
-    const window = { from: instant(from), to: instant(to), viewerZone: schedule.timeZone, limit: 1000 };
+    // Keep the original expansion budget per four-day window, including for dense hourly series.
+    const limit = gridStart ? Math.ceil((to - from) / (4 * day)) * 1000 : 1000;
+    const window = { from: instant(from), to: instant(to), viewerZone: schedule.timeZone, limit };
     const busy: BusyAppointment[] = [];
     for (const event of await store.events(schedule.workspace, [schedule.calendar], from, to)) {
       if (!event.busy) continue;
@@ -72,14 +86,19 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
         try { busy.push(...(await source.busy(context, [person], window)).get(person) ?? []); } catch { throw unavailable(); }
       }
     }
-    const counts = new Map<PlainDate, number>();
     for (const booking of await store.bookingsIn(schedule.workspace, schedule.calendar, from, to)) {
       busy.push({ start: booking.start, end: booking.end, bufferMinutes: booking.bufferMinutes });
       if (booking.schedule !== schedule.id) continue;
       const date = localDate(booking.start);
       counts.set(date, (counts.get(date) ?? 0) + 1);
     }
-    return appointmentSlots(time, schedule, date, viewerZone, busy, counts);
+    const blocks = appointmentBlocks(schedule, busy);
+    const weekEnd = addDays(date, 6);
+    for (const day of candidates) {
+      const slots = appointmentSlots(time, schedule, day, viewerZone, blocks, counts, day < date || day > weekEnd);
+      if (slots.length) result.set(day, slots);
+    }
+    return result;
   }
 
   const receipt = (b: GuestAppointmentRecord): GuestBookingReceipt => ({ title: b.title, timeZone: b.timeZone, start: b.start, end: b.end });
@@ -89,6 +108,21 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
       throw new WorkspaceError("conflict", "This request already belongs to a different or cancelled appointment.");
     }
     return receipt(b);
+  }
+
+  function invitation(booking: GuestAppointmentRecord, method: "REQUEST" | "CANCEL", location?: string) {
+    if (!booking.organizerEmail) return;
+    const { event, title, start, end, email, name, organizerEmail } = booking;
+    return { method, content: writeItip({
+      method, productId: "-//Open Workspace//Calendar//EN", stamp: time.now(), sequence: method === "REQUEST" ? 0 : 1,
+      series: { uid: event, time: { kind: "instant", start, end } }, summary: title, location,
+      organizer: { address: organizerEmail }, attendees: [{ address: email, name }],
+    }) };
+  }
+
+  function details(booking: GuestAppointmentRecord) {
+    const { title, start, end, timeZone, name, email } = booking;
+    return [title, `${time.toLocal(start, timeZone)} – ${time.toLocal(end, timeZone)} (${timeZone})`, "Booked by", name, email];
   }
 
   async function book(
@@ -106,7 +140,7 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
     const first = (await active(repository, publicId, workspace)).schedule;
     if (!await isOn(first.workspace)) throw missing();
     const meet = meetings(), sender = mail();
-    if (!meet || !sender?.prepare || !origin) throw unavailable();
+    if (!sender?.prepare || !origin) throw unavailable();
     // Route discovery can contact the organization's mail service. It must finish before Calendar takes its write lock.
     const send = await sender.prepare(first.workspace).catch(() => { throw unavailable(); });
     return repository.atomically(async store => {
@@ -118,28 +152,37 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
         const { schedule, role } = await active(store, publicId, workspace);
         if (schedule.version !== input.expectedVersion) throw new WorkspaceError("conflict", "This booking page changed. Review the current appointment before booking.");
         const date = dateOf(time.toLocal(input.start, schedule.timeZone));
-        const slots = await available(store, schedule, date, schedule.timeZone, requestId);
+        const slots = (await available(store, schedule, date, schedule.timeZone, requestId)).get(date) ?? [];
         const slot = slots.find(candidate => candidate.start === input.start);
         if (!slot) throw new WorkspaceError("conflict", "This appointment time is no longer available. Select another time.");
         options?.beforeSend?.(input.email);
         const context: ExecutionContext = { workspace: schedule.workspace, actor: { id: schedule.owner, name: schedule.owner, kind: "person" }, role,
           scopes: ["write"], channel: "http", requestId };
         const firstAt = epochMilliseconds(slot.start), lastAt = epochMilliseconds(slot.end), now = epochMilliseconds(time.now());
-        const meeting = await meet.reserve(context, { title: schedule.title, start: firstAt, end: lastAt, timeZone: schedule.timeZone });
+        // The host must opt in to disclosing their organizer address on an invitation.
+        const organizerEmail = schedule.includeInvitation ? (await memberships?.people(schedule.workspace, [schedule.owner]))?.[0]?.email : undefined;
+        if (schedule.includeInvitation && !organizerEmail) throw unavailable();
+        if (schedule.conferencing !== "none" && !meet) throw unavailable();
+        const meeting = schedule.conferencing === "none" ? undefined
+          : await meet!.reserve(context, { title: schedule.title, start: firstAt, end: lastAt, timeZone: schedule.timeZone });
         const event = randomUUID(), secret = randomBytes(32).toString("base64url");
-        const booking: GuestAppointmentRecord = { ...slot, publicId, id: randomUUID(), event, meeting: meeting.id, meetingCode: meeting.code, cancelled: false,
+        const booking: GuestAppointmentRecord = { ...slot, publicId, id: randomUUID(), event, organizerEmail, meeting: meeting?.id, meetingCode: meeting?.code, cancelled: false,
           manageHash: digest(secret), workspace: schedule.workspace, calendar: schedule.calendar, schedule: schedule.id, scheduleVersion: schedule.version, timeZone: schedule.timeZone,
           bufferMinutes: schedule.bufferMinutes, title: schedule.title, requestId: input.requestId, name: input.name, email: input.email };
-        const join = new URL(`/#/meet/${meeting.code}`, origin).href;
-        await store.putEvent({ id: event, workspace: schedule.workspace, calendar: schedule.calendar, series: { uid: event, time: { kind: "instant", ...slot } },
-          title: schedule.title, description: `${input.name} <${input.email}>`, location: join, busy: true, visibility: "private", attendees: [],
-          attachments: [{ type: appointmentMeetingType, id: meeting.id }], firstAt, lastAt, version: 1, createdBy: schedule.owner, createdAt: now, updatedAt: now });
+        const join = meeting ? new URL(`/#/meet/${meeting.code}`, origin).href : undefined;
+        const record: EventRecord = { id: event, workspace: schedule.workspace, calendar: schedule.calendar, series: { uid: event, time: { kind: "instant", ...slot } },
+          title: schedule.title, description: `${input.name} <${input.email}>`, location: join ?? "", busy: true, visibility: "private", attendees: [],
+          attachments: meeting ? [{ type: appointmentMeetingType, id: meeting.id }] : [], firstAt, lastAt, version: 1, createdBy: schedule.owner, createdAt: now, updatedAt: now };
+        await store.putEvent(record);
+        if (meeting) await syncAttachedMeetings(meetingSync(), context, record);
         await store.putBooking(booking);
         await events.publish(context, "calendar.event.created", { calendar: schedule.calendar, event, version: 1 }, { subject: schedule.calendar });
         const manage = new URL(`/#/bookings/manage/${secret}`, origin).href;
         const signedIn = new URL(`/#/calendar/booking/${booking.id}`, origin).href;
         await send({ to: input.email, subject: `${schedule.title} — booking confirmation`,
-          text: [schedule.title, `${time.toLocal(slot.start, schedule.timeZone)} – ${time.toLocal(slot.end, schedule.timeZone)} (${schedule.timeZone})`, join,
+          calendar: invitation(booking, "REQUEST", join),
+          text: [...details(booking), ...(join ? ["Sign in to join with Open Meet:", join] : []),
+            "Keep this message private. Anyone with the guest link can cancel your appointment.",
             "Manage with your private guest link:", manage, "Manage with your verified workspace account:", signedIn].join("\n") });
         return receipt(booking);
       };
@@ -147,16 +190,28 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
     });
   }
 
-  async function cancelIn(store: CalendarRepository, current: GuestAppointmentRecord, context: ExecutionContext): Promise<ManagedBooking> {
+  async function cancelIn(store: CalendarRepository, current: GuestAppointmentRecord, context: ExecutionContext) {
     if (!current.cancelled) {
       const event = await store.event(current.workspace, current.event);
       if (event?.calendar === current.calendar) {
+        await syncAttachedMeetings(meetingSync(), context, event, true);
         await store.removeEvent(current.workspace, current.event);
         await events.publish(context, "calendar.event.deleted", { calendar: current.calendar, event: current.event, scope: "all" }, { subject: current.calendar });
       }
       await store.putBooking({ ...current, cancelled: true });
     }
-    return { ...receipt(current), cancelled: true };
+    return current;
+  }
+
+  // Only the transaction that changed the reservation sends a cancellation. Mail outages cannot hold the slot.
+  async function cancelled(previous: GuestAppointmentRecord): Promise<ManagedBooking> {
+    if (!previous.cancelled) {
+      const { workspace, id, email, title } = previous;
+      await mail()?.send({ workspace, to: email, subject: `${title} — appointment cancelled`,
+        text: ["Appointment cancelled", ...details(previous)].join("\n"), calendar: invitation(previous, "CANCEL"),
+      }, { idempotencyKey: `calendar:booking:${id}:cancelled` }).catch(() => {});
+    }
+    return { ...receipt(previous), cancelled: true };
   }
 
   async function recipient(booking: string, cancel: boolean, context: ExecutionContext): Promise<ManagedBooking> {
@@ -174,32 +229,40 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
       const current = await authorized(repository, false);
       return { ...receipt(current), cancelled: current.cancelled };
     }
-    return repository.atomically(store => {
+    const previous = await repository.atomically(store => {
       const apply = async () => cancelIn(store, await authorized(store, true), context);
       return memberships.withTransactionReads ? memberships.withTransactionReads(apply) : apply();
     });
+    return cancelled(previous);
   }
 
-  async function manage(token: string, cancel: boolean, requestId: string): Promise<ManagedBooking> {
+  async function manage(token: string, cancel: boolean, requestId: string): Promise<ManagedBooking | PrivateBooking> {
     const hash = digest(token);
     const known = await repository.managedBooking(hash);
     if (!known || !await isOn(known.workspace)) throw missing();
-    if (!cancel || known.cancelled) return { ...receipt(known), cancelled: known.cancelled };
-    return repository.atomically(async store => {
+    if (!cancel) return { ...receipt(known), cancelled: known.cancelled, publicId: known.publicId,
+      ...(!known.cancelled && { name: known.name, email: known.email, meetingCode: known.meetingCode }) };
+    const previous = await repository.atomically(async store => {
       const current = await store.managedBooking(hash);
       if (!current || !await isOn(current.workspace, { fresh: true })) throw missing();
       return cancelIn(store, current, { workspace: current.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
     });
+    return cancelled(previous);
   }
 
   return {
     book, manage, recipient,
-    async page(publicId: string, date: PlainDate, viewerZone: TimeZoneId, requestId: string, workspace?: string): Promise<PublicAppointmentPage> {
+    async page(publicId: string, date: PlainDate, viewerZone: TimeZoneId, requestId: string, workspace?: string, gridStart?: PlainDate): Promise<PublicAppointmentPage> {
       const { schedule } = await active(repository, publicId, workspace);
       if (!await isOn(schedule.workspace)) throw missing();
-      const slots = await available(repository, schedule, date, viewerZone, requestId);
+      const days = await available(repository, schedule, date, viewerZone, requestId, gridStart);
+      const grid = gridStart ? { availableDates: [...days.keys()].filter(day => day < addDays(gridStart, 42)), following: Array.from({ length: 6 }, (_, index) => {
+        const next = addDays(date, index + 1);
+        return { date: next, slots: days.get(next) ?? [] };
+      }) } : {};
+      const host = schedule.hostName ? { hostName: schedule.hostName } : {};
       return { version: schedule.version, title: schedule.title, ...(schedule.description && { description: schedule.description }), timeZone: schedule.timeZone,
-        durationMinutes: schedule.durationMinutes, viewerTimeZone: viewerZone, date, slots };
+        durationMinutes: schedule.durationMinutes, viewerTimeZone: viewerZone, date, slots: days.get(date) ?? [], ...host, ...grid, ...(schedule.conferencing && { conferencing: schedule.conferencing }) };
     },
   };
 }
@@ -318,7 +381,7 @@ export function publicBookingRoutes(context: ServerContext, bookings: ReturnType
     consumedNonces.set(submission.nonce, { expiresAt, requestId });
   }
 
-  context.app.get<{ Params: { publicId: string }; Querystring: { date: string; timeZone: string } }>(path, {
+  context.app.get<{ Params: { publicId: string }; Querystring: { date: string; timeZone: string; gridStart?: string } }>(path, {
     schema: { params, querystring: appointmentSchemas.date, response: { 200: appointmentSchemas.page } },
   }, async (request, reply) => {
     reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
@@ -328,7 +391,7 @@ export function publicBookingRoutes(context: ServerContext, bookings: ReturnType
       { key: `page:schedule:${request.params.publicId}`, limit: BOOKING_PAGE_LIMIT_SCHEDULE },
     ]);
     if (!limit.allowed) return bookingRateLimited(reply, limit.retryAfterSeconds);
-    try { return await bookings.page(request.params.publicId, request.query.date, request.query.timeZone, request.id); }
+    try { return await bookings.page(request.params.publicId, request.query.date, request.query.timeZone, request.id, undefined, request.query.gridStart); }
     catch (error) { return refusal(reply, error); }
   });
 
@@ -380,7 +443,7 @@ export function publicBookingRoutes(context: ServerContext, bookings: ReturnType
   for (const operation of ["get", "cancel"] as const) {
     context.app.post<{ Body: { token: string } }>(`${API}/bookings/manage/${operation}`, {
       bodyLimit: BOOKING_POST_BODY_LIMIT,
-      schema: { body: appointmentSchemas.manage, response: { 200: appointmentSchemas.managed } },
+      schema: { body: appointmentSchemas.manage, response: { 200: operation === "get" ? appointmentSchemas.privateBooking : appointmentSchemas.managed } },
     }, async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
       const ip = clientIpAddress(request.raw, trustedProxy);

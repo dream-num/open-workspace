@@ -503,6 +503,7 @@
 .cal-schedules-body { min-height: 0; overflow-y: auto; padding: 4px 24px 24px; }
 .cal-schedules-body label { display: grid; gap: 3px; margin-bottom: 10px; min-width: 0; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }
 .cal-schedules-body :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-width: 0; width: 100%; }
+.cal-schedules-body .cal-dialog-actions { bottom: -24px; margin-bottom: -24px; }
 .cal-schedules-body textarea { height: auto; min-height: 72px; }
 .cal-schedule-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .cal-schedules fieldset { min-width: 0; margin: 8px 0 16px; padding: 8px 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); }
@@ -518,6 +519,8 @@
 .cal-schedules [role=alert] { color: var(--ow-color-error); }
 @media (max-width: 480px) {
   .cal-schedules-body { padding-inline: 16px; }
+  .cal-schedules-body .cal-dialog-actions { margin-inline: -16px; }
+  .cal-schedules-body .cal-schedule-fields:has(select[name="conferencing"]) { grid-template-columns: minmax(0, 1fr); }
   .cal-schedule-period { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .cal-schedule-period > label:first-child { grid-column: 1 / 3; }
   .cal-schedule-period .cal-round { justify-self: end; grid-column: 2; }

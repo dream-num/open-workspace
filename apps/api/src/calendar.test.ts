@@ -145,7 +145,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
   test(`${engine}: unsigned booking pages disclose only published details and free slots, then disappear on withdrawal or owner removal`, async (t) => {
     const { app, grace, ada, http } = await start(t);
-    const date = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+    const target = Date.now() + 3 * 86400_000;
+    const day = (offset: number) => new Date(target + offset * 86400_000).toISOString().slice(0, 10);
+    const date = day(0);
     const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
     const calendar = "primary:grace", settings = { title: "Talk to us", description: "A short conversation", timeZone: "UTC", durationMinutes: 30,
       minimumLeadMinutes: 0, advanceDays: 10, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 630 }] };
@@ -159,10 +161,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(page.headers["cache-control"], "no-store");
     assert.deepEqual(page.body, { version: live.version, title: settings.title, description: settings.description, timeZone: "UTC", viewerTimeZone: TOKYO, date, durationMinutes: 30,
       slots: [{ start: `${date}T09:00:00.000Z`, end: `${date}T09:30:00.000Z` }, { start: `${date}T10:00:00.000Z`, end: `${date}T10:30:00.000Z` }] });
+    const grid = (start: string, anchor: string) => app.call("GET",
+      `/workspace-api/bookings/${live.publicId}?date=${anchor}&timeZone=${encodeURIComponent(TOKYO)}&gridStart=${start}`);
+    const anchor = day(-6);
+    // A month starting on Saturday can leave its final rolling week one day beyond the 42 picker cells.
+    const edge = await grid(day(-42), anchor);
+    assert.equal(edge.status, 200);
+    assert.deepEqual(edge.body.following.at(-1), { date, slots: page.body.slots });
+    assert.deepEqual(edge.body.availableDates, []);
+    assert.equal((await grid(day(-43), anchor)).status, 400);
+    assert.equal((await grid(day(1), date)).status, 400);
+    const week = await grid(anchor, anchor);
+    assert.equal(week.body.availableDates[0], date);
+    assert.equal(week.body.following.length, 6);
+    assert.ok(!JSON.stringify(week.body).includes("Private name"));
     const read = kindGrant("calendar.bookingpage", "read");
     const reader = await app.app("Read a published booking page", ada, { scope: "read", items: [{ ...read, resource: { ...read.resource, id: live.publicId } }] });
     const wanted = { publicId: live.publicId, date, timeZone: TOKYO };
     assert.deepEqual(await http("calendar.appointment.available", wanted, reader.headers), page.body);
+    assert.deepEqual(await http("calendar.appointment.available", { ...wanted, gridStart: anchor, date: anchor }, reader.headers), week.body);
     const result = await app.mcp("tools/call", { name: "calendar_appointment_available", arguments: wanted }, reader.headers);
     assert.deepEqual(JSON.parse(result.body.result.content[0].text), page.body);
     assert.equal((await app.capability("calendar.appointment.list", { calendar }, reader.headers)).status, 403);

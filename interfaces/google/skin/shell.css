@@ -180,8 +180,8 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 }
 .account-row > svg { flex: none; color: var(--ow-color-on-surface-variant); }
 .account-row-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.account-chevron { flex: none; color: var(--ow-color-on-surface-muted); opacity: .7; }
-.account-row:hover .account-chevron { opacity: 1; color: var(--ow-color-on-surface-variant); }
+.account-row > .account-chevron { color: color-mix(in srgb, var(--ow-color-on-surface-variant) 70%, transparent); }
+.account-row:hover .account-chevron { color: var(--ow-color-on-surface-variant); }
 .account-app-mark { display: inline-grid; place-items: center; flex: none; overflow: hidden; border-radius: var(--ow-radius-circle); }
 .account-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 68%, transparent); }
 .popover.account .popover-items .account-footer-action { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; min-height: var(--ow-control-height-36); padding: 6px 14px; border-radius: var(--ow-radius-pill); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }

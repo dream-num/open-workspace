@@ -931,13 +931,10 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
   height: var(--ow-control-height-28);
   padding: 0;
   border-radius: var(--ow-radius-sm);
-  color: var(--ow-color-on-surface-variant);
-  opacity: 0.72;
+  color: color-mix(in srgb, var(--ow-color-on-surface-variant) 72%, transparent);
 }
-.popover.apps .apps-pin-row:hover .apps-pin-toggle,
-.popover.apps .apps-pinned-row:hover .apps-pin-toggle,
-.popover.apps .apps-pin-toggle:focus-visible,
-.popover.apps .apps-pin-toggle.pinned { opacity: 1; }
+.popover.apps :where(.apps-pin-row:hover) .apps-pin-toggle,
+.popover.apps .apps-pin-toggle:focus-visible { color: var(--ow-color-on-surface-variant); }
 .popover.apps .apps-pin-toggle:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .popover.apps .apps-pin-toggle.pinned { color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); }
 .popover.apps .apps-pinned-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline-end: 10px; }

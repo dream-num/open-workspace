@@ -519,3 +519,9 @@ Decision stage served: `discuss` (instant conversation recognition across group 
 [CA9](../../docs/decisions/0115-space-owned-agents.md) A dedicated reader uses only shared history and follows the current appointment when reading, calling a model and posting.
 
 CA10 keeps one dialog for selection and management. Native radio buttons and disclosure controls provide keyboard navigation. Only the body scrolls. Collapsing a section keeps the controls mounted and preserves unfinished edits. The active interface pack supplies colors, type, focus and shape.
+
+## Thread navigation (CA11)
+
+The conversation list and live activity carry a per-reader `hasThreads` flag. Only expanded branches fetch previews. The drawer asks `chat.thread.list` for five open threads with `followedFirst`. The browser pages by exclusive `before` on the last reply position. Both use the same resolution, follow and unread rules. Previous following, mentions and awaiting-reply views keep their original meaning.
+
+[Decision 0116](../../docs/decisions/0116-chat-thread-navigation.md) keeps keyword lookup in `chat.message.search`. A grouped hit opens a root and optionally a reply. Linked windows retain the newest page for live arrivals and page the intervening messages on demand. A new history grant invalidates earlier windows.

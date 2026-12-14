@@ -131,6 +131,7 @@ Proves: HAT-71 to HAT-74 in `server/space-agent.test.ts`, over HTTP and MCP on b
 
 - [x] CA9. A service identity for one space survives manager turnover, obeys the organization switch and uses shared evidence through the model queue. See [the API scenario](../../apps/api/src/chat-space-owned.test.ts).
 - [x] CA10. Show ownership and mention mode before appointment, group optional settings and keep actions reachable across Google and Slack.
+- [x] CA11. Show open threads under groups and spaces. Filter all threads, find replies and jump to both timelines ([#1438](https://github.com/dream-num/open-workspace/pull/1438)).
 
 ## CA2: Public answers
 

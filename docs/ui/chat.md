@@ -463,3 +463,9 @@ Refines Chat's main surfaces against Google Chat's measured Material Design 3 hi
 
 
 
+
+## Thread navigation (CA11)
+
+The [Google Chat comparison](#a-space-and-its-threads-measured-on-2026-11-23) records a 250 px drawer, a thread filter and a panel beside the timeline. The nested preview is a Workspace extension. It keeps the existing 256 px Google drawer and 24 px avatars. At 1440 × 900 the disclosure uses the 24 × 32 px gutter before the avatar. Its trailing edge meets the avatar's leading edge. Rows with and without a disclosure have the same avatar and name positions in both packs.
+
+A fine guide below the avatar connects up to five 28 px rows. Followed topics show a filled star in the drawer, timeline summary, thread header and results. The selected topic uses the pack's selected surface. View all opens the 680 px Chat dialog. At 390 × 844 the dialog leaves 16 px on either side, wraps the personal filters below the resolution choices and scrolls the results independently. The Chrome scenario in [chat-space-agent.spec.ts](../../tests/chat-space-agent.spec.ts) attaches both sizes.

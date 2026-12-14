@@ -160,6 +160,7 @@ Decisions so far:
 | [0113](decisions/0113-shared-authorization-inputs.md) | Proposed reuse of authorization inputs across modules, transaction isolation and final checks |
 | [0114](decisions/0114-authorization-revisions.md) | Proposed transactional revisions for authorization inputs and scoped web session reads |
 | [0115](decisions/0115-space-owned-agents.md) | A Chat space can own a credentialless agent with shared history and viewer access to its own file grants |
+| [0116](decisions/0116-chat-thread-navigation.md) | Chat threads use existing follows and per-reader search |
 
 ## Rules
 

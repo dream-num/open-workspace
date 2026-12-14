@@ -224,3 +224,39 @@ test("OPS-AT-03: install, https trust and upgrade --check work together end to e
   assert.equal(report.ok, true);
   assert.ok(report.checks.some(c => c.name === "tls" && c.status === "ok"));
 });
+
+test("host commands support --help/-h, --flag=value, TTY guard on license set, and clear missing-HTTPS hints", async t => {
+  const work = await temporary(t, "host-help");
+  for (const args of [
+    ["install", "--help"], ["install", "-h"],
+    ["https", "--help"], ["https", "init", "--help"], ["https", "renew", "--help"],
+    ["https", "export", "--help"], ["https", "trust", "--help"], ["https", "enroll", "--help"],
+    ["firewall", "--help"], ["firewall", "rules", "--help"], ["firewall", "show", "-h"],
+    ["license", "--help"], ["license", "set", "--help"],
+    ["upgrade", "--help"], ["upgrade", "-h"],
+  ]) {
+    const run = terminal(work);
+    assert.equal(await main(args, run.shell, {}), exitCodes.ok, args.join(" "));
+    assert.match(run.out.join("\n"), /^Usage: ows /m, args.join(" "));
+  }
+
+  // --flag=value works on firewall, install, and https init.
+  const fw = terminal(work);
+  assert.equal(await main(["firewall", "rules", "--backend=ufw", "--https-port=3443", "--json"], fw.shell, {}), exitCodes.ok, fw.err.join("\n"));
+  assert.equal(JSON.parse(fw.out.join("\n")).httpsPort, 3443);
+
+  const dry = terminal(work);
+  assert.equal(await main(["install", `--data=${join(work, "d")}`, "--ip=192.168.10.20", "--port=3443", "--dry-run", "--json"], dry.shell, {}), exitCodes.ok, dry.err.join("\n"));
+  assert.equal(JSON.parse(dry.out.join("\n")).origin, "https://192.168.10.20:3443");
+
+  // Missing LAN HTTPS gives a clean not_configured error with hint instead of raw ENOENT.
+  const missingTls = terminal(work);
+  assert.equal(await main(["https", "export", "--data", join(work, "empty"), "--out", join(work, "r.crt")], missingTls.shell, {}), exitCodes.not_configured);
+  assert.match(missingTls.err.join("\n"), /ows https init --ip/);
+
+  // Interactive TTY without --file refuses immediately instead of hanging on stdin.
+  const tty = terminal(work, "");
+  tty.shell.stdinIsTTY = true;
+  assert.equal(await main(["license", "set", "--data", join(work, "lic")], tty.shell, {}), exitCodes.usage);
+  assert.match(tty.err.join("\n"), /Supply --file/);
+});

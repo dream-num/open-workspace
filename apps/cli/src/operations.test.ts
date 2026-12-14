@@ -145,3 +145,19 @@ test("BKP-AT-01: backup, verify and restore include a configured external mail a
   );
   assert.match(nonEmpty.err.join("\n"), /not empty/);
 });
+
+test("backup and restore support --help/-h and --flag=value syntax cleanly", async (context) => {
+  const work = temporary(context, "ops-help");
+  for (const args of [
+    ["backup", "--help"], ["backup", "-h"],
+    ["backup", "verify", "--help"], ["backup", "verify", "-h"],
+    ["restore", "--help"], ["restore", "-h"],
+  ]) {
+    const run = terminal(work);
+    assert.equal(await main(args, run.shell, {}), exitCodes.ok, args.join(" "));
+    assert.match(run.out.join("\n"), /^Usage: ows /m, args.join(" "));
+  }
+  const badVerify = terminal(work);
+  assert.equal(await main(["backup", "verify", "--unknown"], badVerify.shell, {}), exitCodes.usage);
+  assert.match(badVerify.err.join("\n"), /Name the backup set to verify/);
+});

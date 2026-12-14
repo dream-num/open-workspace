@@ -26,24 +26,61 @@ import { CliError, exitCodes, type Terminal } from "./cli.ts";
 
 const usageError = (message: string) => new CliError(message, exitCodes.usage);
 
-/** The value after a flag, taken out of the arguments. */
+/** The value after a flag (`--name value` or `--name=value`), taken out of the arguments. */
 function option(args: string[], name: string): string | undefined {
-  const at = args.indexOf(name);
+  const prefix = `${name}=`;
+  const at = args.findIndex((entry) => entry === name || entry.startsWith(prefix));
   if (at < 0) return undefined;
+  if (args[at]!.startsWith(prefix)) {
+    const value = args[at]!.slice(prefix.length);
+    if (value === "") throw usageError(`${name} needs a value.`);
+    args.splice(at, 1);
+    return value;
+  }
   const value = args[at + 1];
   if (value === undefined || value.startsWith("--")) throw usageError(`${name} needs a value.`);
   args.splice(at, 2);
   return value;
 }
 function flag(args: string[], name: string): boolean {
-  const at = args.indexOf(name);
-  if (at < 0) return false;
-  args.splice(at, 1);
-  return true;
+  let found = false;
+  for (let at = args.indexOf(name); at >= 0; at = args.indexOf(name)) {
+    args.splice(at, 1);
+    found = true;
+  }
+  return found;
 }
 function nothingElse(args: string[]) {
   if (args.length) throw usageError(`${args.join(" ")} is not understood here. ows help lists the commands.`);
 }
+const wantsHelp = (args: string[]) => args.includes("--help") || args.includes("-h");
+
+const operationsHelp = {
+  backup: `Usage: ows backup [--to <directory>] [--key-file <file>] [--mail-dir <directory>]
+       ows backup verify <directory> [--key-file <file>]
+
+Take a consistent online backup set on the server machine using its WORKSPACE_* environment settings, or verify an existing backup set.
+
+Options:
+  --to <directory>        Destination backup directory (default: workspace-backup-<timestamp>)
+  --key-file <file>       File whose first line is the backup encryption passphrase
+  --mail-dir <directory>  Optional external mail archive directory to include`,
+  "backup verify": `Usage: ows backup verify <directory> [--key-file <file>]
+
+Check every part of a backup set against its manifest sizes and SHA-256 hashes, and decrypt every part when --key-file is supplied.`,
+  restore: `Usage: ows restore <directory> [--key-file <file>] [--journal <file>] [--secret-key-file <file>] [--mail-dir <directory>] [--apart [--address <url>]]
+
+Restore a backup set into an empty WORKSPACE_DATA directory (and empty PostgreSQL database when WORKSPACE_DATABASE=postgres).
+The restored workspace starts held until an administrator releases it in Admin or with "ows workspace restore release --id <id>".
+
+Options:
+  --key-file <file>         Encryption passphrase file for an encrypted backup set
+  --journal <file>          Exported revocation journal file (or read automatically from WORKSPACE_JOURNAL)
+  --secret-key-file <file>  Base64 32-byte deployment secret key file (required for unencrypted sets without WORKSPACE_SECRET_KEY)
+  --mail-dir <directory>    Empty destination directory for restored mail archive files
+  --apart                   Restore into an isolated drill environment (pauses outside subscriptions, skips production journal)
+  --address <url>           Optional drill workspace address (only valid with --apart)`,
+};
 
 /** A key the customer keeps in a file: the file's first line. */
 export async function readKeyFile(path: string | undefined) {
@@ -88,14 +125,18 @@ function stamp(now: number) {
 }
 
 export async function operations(command: "backup" | "restore", args: string[], terminal: Terminal, env: NodeJS.ProcessEnv): Promise<number> {
+  if (wantsHelp(args)) {
+    terminal.out(command === "backup" && args[0] === "verify" ? operationsHelp["backup verify"] : operationsHelp[command]);
+    return exitCodes.ok;
+  }
   // Paths are the terminal's, as a person typed them where they stand.
   const at = (path: string) => resolve(terminal.cwd ?? ".", path);
   const keyAt = async (path: string | undefined) => readKeyFile(path && at(path));
   if (command === "backup" && args[0] === "verify") {
     args.shift();
-    const directory = args.shift();
     const passphrase = await keyAt(option(args, "--key-file"));
-    if (!directory) throw usageError("Name the backup set to verify: ows backup verify <directory>.");
+    const directory = args.shift();
+    if (!directory || directory.startsWith("--")) throw usageError("Name the backup set to verify: ows backup verify <directory>.");
     nothingElse(args);
     const check = await verifySet(at(directory), passphrase);
     terminal.out(JSON.stringify(check, null, 2));

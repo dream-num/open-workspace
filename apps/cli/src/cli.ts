@@ -1,12 +1,23 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { CONTENT_KIND, routes } from "@open-workspace/core/api";
+import { CONTENT_KIND, routes, type Session as ApiSession } from "@open-workspace/core/api";
 import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { accountRoutes } from "@open-workspace/core/accounts";
 import { setupCapabilities, setupRoutes, type SetupView } from "@open-workspace/core/setup";
+
+function cliVersion(): string {
+  for (const rel of ["../package.json", "../../../package.json"]) {
+    try {
+      const parsed = JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as { version?: string };
+      if (parsed.version && parsed.version !== "0.0.0") return parsed.version;
+    } catch { /* try next manifest */ }
+  }
+  return "0.0.0";
+}
 
 const accountPassword = accountRoutes.setPassword;
 
@@ -36,6 +47,8 @@ export interface Terminal {
   now(): number;
   /** What `-` as an input reads from. */
   stdin?(): Promise<string>;
+  /** Whether standard input is attached to an interactive terminal (never hang waiting for piped input). */
+  stdinIsTTY?: boolean;
   /** Where a downloaded file goes when `--to` does not say. The process's own directory when absent. */
   cwd?: string;
   /** Whether a person is at the terminal, who can approve on the page while a command waits. Not when absent. */
@@ -124,8 +137,13 @@ const SCOPES = new Set(["read", "write", "administer"]);
 const NOT_SIGNED_IN = "unauthenticated: Not signed in.";
 const SIGN_IN = "Run ows login first; a workspace of one's own needs none.";
 
-export const usage = `Open Workspace from a terminal.
+export const usage = `Open Workspace from a terminal (ows).
 
+Usage:
+  ows <command> [options]
+  ows <module> <noun> <verb> [<value> …] [--<field> <value> …]
+
+Workspace commands (HTTP API):
   <module> <noun> <verb> [<value> …] [--<field> <value> …]
                                   Run a capability as a command, such as: drive file list,
                                   drive folder create --name Plans, drive file read <id>.
@@ -137,11 +155,11 @@ export const usage = `Open Workspace from a terminal.
       --wait [<seconds>]          Wait for an approval it needs, at most the seconds given, and for work
                                   that runs as a task, until it ends; then print it.
       --no-wait                   Do not wait for an approval: say where to give it and how to go on.
-      --help                      What the capability does and what it takes.
-  capabilities                    What you may call here, and whether each can run now.
+      --help, -h                  What the capability or module does and what it takes.
+  capabilities [--json]           What you may call here, and whether each can run now.
   call <capability> [<input as JSON> | -] [--key <key>] [--wait [<seconds>] | --no-wait]
                                   Run one capability by its id, such as drive.file.list.
-  files                           Your files.
+  files [--json]                  Your files.
   files upload <path> [--folder <id>] [--name <name>]
   files download <id> [--to <path>]
   sites push <folder> [--site <id>] [--base <version>] [--upload]
@@ -167,6 +185,8 @@ export const usage = `Open Workspace from a terminal.
   logout                          Take this terminal's access back.
   status | whoami [--json]        Where this terminal is signed in, as whom, with what, and until when you
                                   trust it, if you chose to when you confirmed its sign-in.
+
+Host operations (on the server's machine):
   backup [--to <directory>] [--key-file <file>] [--mail-dir <directory>]
                                   On the server's machine, with its settings: one consistent backup set while it runs.
   backup verify <directory> [--key-file <file>]
@@ -179,14 +199,18 @@ export const usage = `Open Workspace from a terminal.
                                   (systemd, launchd, Windows helper) and firewall rules.
   https init --ip <private-ipv4> [--extra-ip <ip>] [--hostname <name>] [--data <dir>]
                                   Initialize the local HTTPS certificate authority for a bare private IP.
-  https export --out <file> | https trust --os macos|windows|linux [--out <file>] | https enroll --out <file.svg>
-                                  Export public root certificates, one-click OS trust scripts or phone QR codes.
+  https renew [--data <dir>] | https export --out <file> | https trust --os macos|windows|linux|ios|android [--out <file>] | https enroll --out <file.svg>
+                                  Renew certificates, export public root certificates, one-click OS trust scripts or phone QR codes.
   upgrade [--check | --rollback | status] [--data <dir>] [--backup-dir <dir>] [--key-file <file>] [--mail-dir <dir>] [--health-url <url>] [--dry-run] [--json]
                                   Run pre-upgrade checks, take a verified backup checkpoint before upgrading with automatic rollback on failure, or roll back to the pre-upgrade checkpoint.
   license set [--data <dir>] [--file <file>]
                                   Store the deployment Univer license pair securely (mode 0600) without printing secrets.
   firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]
                                   Output host firewall rules for HTTPS (TCP) and Meet media (UDP range).
+
+General:
+  help [<command>] | --help | -h  Show this help, or help for one command.
+  version | --version | -v        Show the CLI version.
 
 A refusal is "code: message" on standard error with a hint of what to do next, or JSON with --json.
 An act you must approve first (deleting, sending outside) gives the page that decides it. A person at the
@@ -197,6 +221,133 @@ Exit codes: 0 done, 1 failed, 2 not understood, 3 not signed in, 4 not allowed, 
 7 precondition failed, 8 invalid input, 9 unsupported, 10 not enabled, 11 not configured, 12 unavailable,
 13 rate limited, 14 the server's own error, 15 a task that ended failed or cancelled, 16 waits for your
 approval, 17 declined or taken back, 18 lapsed with nobody deciding.`;
+
+const commandHelp: Record<string, string> = {
+  login: `Usage: ows login [--server <address>] [--scope "read write"] [--authorization-details <json>]
+
+Sign in to an Open Workspace server using the OAuth 2.1 device flow.
+Confirm the printed code in your browser. Add "administer" to --scope to administer.
+A single-user local workspace (WORKSPACE_AUTH=local) needs no login.
+
+Options:
+  --server <url>                  Workspace server URL (default: WORKSPACE_SERVER or http://127.0.0.1:3010)
+  --scope "<scopes>"              Space-separated scopes from: read, write, administer (default: "read write")
+  --authorization-details <json>  Optional fine-grained OAuth authorization_details JSON`,
+  logout: `Usage: ows logout
+
+Revoke this terminal's OAuth refresh token (or setup session) on the server and remove saved local credentials.`,
+  status: `Usage: ows status [--json]
+       ows whoami [--json]
+
+Show where this terminal is signed in, as whom, with which scopes, and until when it is trusted.
+
+Options:
+  --json  Print machine-readable JSON`,
+  whoami: `Usage: ows whoami [--json]
+       ows status [--json]
+
+Show where this terminal is signed in, as whom, with which scopes, and until when it is trusted.
+
+Options:
+  --json  Print machine-readable JSON`,
+  setup: `Usage: ows setup
+       ows setup <link> --name <name> --email <address> --organization <name> --password-stdin [--ui-locale <locale>] [--format-locale <locale>] [--time-zone <tz>] [--json]
+       ows setup --password-stdin
+
+Complete first-run administrator setup from the one-time link printed by the server, or list remaining setup steps.
+
+Options:
+  --name <name>           First administrator's display name
+  --email <address>       First administrator's email address
+  --organization <name>   Organization display name
+  --password-stdin        Read the administrator password from standard input
+  --ui-locale <locale>    Interface locale (for example en-US, zh-CN)
+  --format-locale <loc>   Number/date format locale
+  --time-zone <iana-tz>   Default IANA time zone (for example Asia/Tokyo)
+  --json                  Print machine-readable JSON`,
+  capabilities: `Usage: ows capabilities [--json]
+
+List every capability available over HTTP for your current sign-in and whether each is ready.
+
+Options:
+  --json  Print the full capability catalog as JSON`,
+  call: `Usage: ows call <capability> [<input-json> | -] [--key <key>] [--wait [<seconds>] | --no-wait] [--json]
+
+Call a workspace capability by its dotted id, such as drive.file.list or drive.folder.create.
+Pass "-" as input to read JSON from standard input.
+
+Options:
+  --key <key>          Idempotency key for mutations
+  --wait [<seconds>]   Wait for approval or async task completion
+  --no-wait            Exit 16 immediately when approval is required
+  --json               Format errors as JSON`,
+  files: `Usage: ows files [--json]
+       ows files upload <path> [--folder <id>] [--name <name>]
+       ows files download <id> [--to <path>]
+
+List Drive files, upload a local file, or download a file's bytes (or editor snapshot JSON).`,
+  "files upload": `Usage: ows files upload <path> [--folder <id>] [--name <name>]
+
+Upload a local file to Drive and print the created file metadata as JSON.
+
+Options:
+  --folder <id>   Destination folder id (default: My Drive root)
+  --name <name>   Override the file name stored in Drive`,
+  "files download": `Usage: ows files download <id> [--to <path>]
+
+Download an uploaded file's bytes, or an editor document's snapshot JSON.
+
+Options:
+  --to <path>     Destination file path (default: file name in current directory)`,
+  sites: `Usage: ows sites push <folder> [--site <id>] [--base <version>] [--upload]
+       ows sites publish [<folder>] [--site <id>] [--version <n>] [--wait [<seconds>] | --no-wait]
+       ows sites <noun> <verb> [options]
+
+Push a local folder as a Site draft, publish a Site release, or run any sites.* server capability.`,
+  "sites push": `Usage: ows sites push [<folder>] [--site <id>] [--base <version>] [--upload]
+
+Upload a local directory (default ".") as the next draft version of a Site.
+Saves .open-workspace-site.json in the folder to track the site id, base version, and uploaded media.
+
+Options:
+  --site <id>         Site project id (remembered in .open-workspace-site.json after first push)
+  --base <version>    Expected current draft version for conflict detection
+  --upload            Force sending via a Drive manifest upload even for small drafts`,
+  "sites publish": `Usage: ows sites publish [<folder>] [--site <id>] [--version <n>] [--wait [<seconds>] | --no-wait]
+
+Publish the latest draft version (or --version) of a Site as a live release.
+
+Options:
+  --site <id>         Site project id (or read from <folder>/.open-workspace-site.json)
+  --version <n>       Draft version number to publish
+  --wait [<seconds>]  Wait for approval if required
+  --no-wait           Exit 16 immediately when approval is required`,
+  task: `Usage: ows task <id> [--wait]
+
+Inspect an asynchronous workspace task by id, or wait until it finishes.
+
+Options:
+  --wait  Poll every second until the task reaches done, failed, or cancelled`,
+  request: `Usage: ows request wait <id> [--wait <seconds>]
+
+Wait for an approval request to be decided and print its final state.
+Use "ows workspace request get <id>" to inspect a request without waiting.`,
+  events: `Usage: ows events tail [--type <type>] [--interval <seconds>] [--once]
+
+Stream organization events as newline-delimited JSON (requires administrator permissions).
+
+Options:
+  --type <type>          Filter by event type (for example files.file.created)
+  --interval <seconds>   Polling interval in seconds (default: 2)
+  --once                 Print recent events once and exit`,
+  skills: `Usage: ows skills [list] [--json]
+       ows skills get <name> [--json]
+
+List or read the server's versioned Markdown skills (such as core, sheets, documents).
+
+Options:
+  --json  Print machine-readable JSON`,
+};
 
 const where = (terminal: Terminal) => join(terminal.configDirectory, "open-workspace", "cli.json");
 const setupWhere = (terminal: Terminal) => join(terminal.configDirectory, "open-workspace", "setup.json");
@@ -247,40 +398,69 @@ async function json(response: Response) {
 
 async function metadataOf(terminal: Terminal, server: string): Promise<Metadata> {
   const response = await terminal.fetch(new URL(routes.oauthMetadata, server)).catch((error: unknown) => {
-    throw new CliError(`${server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable);
+    const hint = "Check the address (--server or WORKSPACE_SERVER) and that the server is running, then run it again.";
+    throw new CliError(`unavailable: ${server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable, {
+      hint, body: { code: "unavailable", message: `${server} does not answer.`, hint, retryable: true },
+    });
   });
   if (response.status === 404) throw new CliError(`${server} has no accounts to sign in to: a workspace of one's own needs no login.`, exitCodes.unsupported);
   if (!response.ok) throw new CliError(`${server} did not say how to sign in (${response.status}).`);
   return await response.json() as Metadata;
 }
 
-/** Takes `--name value` out of the arguments. */
+/** Takes `--name value` or `--name=value` out of the arguments. */
 function argument(args: string[], name: string) {
-  const at = args.indexOf(name);
+  const prefix = `${name}=`;
+  const at = args.findIndex((entry) => entry === name || entry.startsWith(prefix));
   if (at < 0) return undefined;
+  if (args[at].startsWith(prefix)) {
+    const value = args[at].slice(prefix.length);
+    if (value === "") throw usageError(`${name} needs a value.`);
+    args.splice(at, 1);
+    return value;
+  }
   const value = args[at + 1];
   if (value === undefined || (value.startsWith("--") && value !== "-")) throw usageError(`${name} needs a value.`);
   args.splice(at, 2);
   return value;
 }
 
-/** Takes `--name` out of the arguments, and says whether it was there. */
+/** Takes every `--name` out of the arguments, and says whether it was there. */
 function flag(args: string[], name: string) {
-  const at = args.indexOf(name);
-  if (at < 0) return false;
-  args.splice(at, 1);
-  return true;
+  let found = false;
+  for (let at = args.indexOf(name); at >= 0; at = args.indexOf(name)) {
+    args.splice(at, 1);
+    found = true;
+  }
+  return found;
+}
+
+const wantsHelp = (args: string[]) => args.includes("--help") || args.includes("-h");
+
+function nothingElse(args: string[], hint?: string) {
+  if (args.length) throw usageError(`${args.join(" ")} is not understood here.${hint ? ` ${hint}` : " Run ows --help for usage."}`);
+}
+
+function parseServerOrigin(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("scheme");
+    return parsed.origin;
+  } catch {
+    throw usageError(`"${raw}" is not a valid server address. Use an http:// or https:// URL such as http://127.0.0.1:3010.`);
+  }
 }
 
 async function login(terminal: Terminal, args: string[], defaultServer: string) {
-  const server = new URL(argument(args, "--server") ?? defaultServer).origin;
+  const server = parseServerOrigin(argument(args, "--server") ?? defaultServer);
   const scope = (argument(args, "--scope") ?? "read write").split(/\s+/).filter(Boolean);
   const unknown = scope.filter((entry) => !SCOPES.has(entry));
   if (unknown.length) throw usageError(`${unknown.join(", ")} is not a scope: choose among read, write and administer.`);
-  const metadata = await metadataOf(terminal, server);
   // Without items the terminal asks for its scopes alone, and may do all they cover for the person who approves;
   // with them, only the acts on the resources they name.
   const details = argument(args, "--authorization-details");
+  nothingElse(args, "Run ows login --help for usage.");
+  const metadata = await metadataOf(terminal, server);
   // Registered as an app of its own on each server, the way any MCP client or program registers (RFC 7591).
   const previous = await load(terminal);
   let clientId = previous?.server === server ? previous.clientId : undefined;
@@ -398,6 +578,32 @@ const trustLine = (until: number) => `This terminal is trusted until ${new Date(
 /** `status` and `whoami`: where this terminal is signed in, as whom, with what, and until when it is trusted. */
 async function status(terminal: Terminal, session: Session, json: boolean) {
   if (!session.stored) {
+    if (session.setup) {
+      const answer = await call(terminal, session, routes.session);
+      const info = answer.ok ? answer.body as Partial<ApiSession> : undefined;
+      const principal = info?.principal;
+      if (principal?.user) {
+        const workspace = principal.workspace;
+        if (json) {
+          terminal.out(JSON.stringify({
+            server: session.server,
+            signedIn: true,
+            mode: "setup",
+            person: { id: principal.user.id, name: principal.user.name, ...(principal.user.email ? { email: principal.user.email } : {}) },
+            ...(workspace ? { workspace: { id: workspace.id, ...(workspace.name ? { name: workspace.name } : {}) } } : {}),
+            ...(principal.scopes ? { scopes: principal.scopes } : {}),
+          }, null, 2));
+          return exitCodes.ok;
+        }
+        terminal.out(`Signed in to ${session.server} as ${principal.user.email ?? principal.user.name ?? "administrator"}${workspace?.name ? `, in ${workspace.name}` : ""}, via setup session.`);
+        terminal.out("Run ows login to switch to a regular terminal sign-in, or ows logout to sign out.");
+        return exitCodes.ok;
+      }
+      throw new CliError(`unauthenticated: The setup session at ${session.server} has expired.`, exitCodes.unauthenticated, {
+        hint: "Run ows login to sign in.",
+        body: { code: "unauthenticated", message: `The setup session at ${session.server} has expired.`, hint: "Run ows login to sign in.", retryable: false },
+      });
+    }
     if (json) terminal.out(JSON.stringify({ server: session.server, signedIn: false }));
     else terminal.out(`Not signed in to ${session.server}: commands act as the person of a workspace of one's own, or run ows login.`);
     return exitCodes.ok;
@@ -429,6 +635,7 @@ async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
 async function setup(terminal: Terminal, args: string[], server: string, json: boolean) {
   const link = args[0] && !args[0].startsWith("--") ? args.shift()! : undefined;
   if (!link && flag(args, "--password-stdin")) {
+    nothingElse(args, "Run ows setup --help for usage.");
     // Going on where a set-up stopped: the account is made, and its password is chosen on the session kept (SET-053).
     const kept = await loadSetup(terminal);
     if (!kept) throw usageError("No set-up is kept in this terminal. Give the link the server printed: setup <link> …");
@@ -437,6 +644,7 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
     return exitCodes.ok;
   }
   if (!link) {
+    nothingElse(args, "Run ows setup --help for usage.");
     const view = await run(terminal, await sessionOf(terminal, server), setupCapabilities.get.id, {}) as SetupView;
     if (json) { terminal.out(JSON.stringify(view, null, 2)); return exitCodes.ok; }
     for (const step of view.steps) terminal.out(`${step.state.padEnd(10)} ${step.id.padEnd(24)} ${step.title}${step.waitingFor.length ? ` (waits for ${step.waitingFor.join(", ")})` : ""}`);
@@ -445,10 +653,12 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
   }
   const match = /^(https?:\/\/[^#]+?)\/?#\/setup\/([\w-]{20,100})$/.exec(link);
   if (!match) throw usageError("Give the link the server printed, such as http://127.0.0.1:3010/#/setup/<link>.");
-  const origin = new URL(match[1]).origin;
+  const origin = parseServerOrigin(match[1]);
   const name = argument(args, "--name"), email = argument(args, "--email"), organization = argument(args, "--organization");
   if (!name || !email || !organization) throw usageError("setup <link> needs --name, --email and --organization.");
   if (!flag(args, "--password-stdin")) throw usageError("Give the password on standard input with --password-stdin: it is never an argument, which other people on the machine could read.");
+  const locales = Object.fromEntries((["uiLocale", "formatLocale", "timeZone"] as const).map((field) => [field, argument(args, `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`)]).filter(([, value]) => value));
+  nothingElse(args, "Run ows setup --help for usage.");
   const password = (await terminal.stdin?.() ?? "").replace(/\r?\n$/, "");
   const opened = await terminal.fetch(new URL(setupRoutes.begin, origin), {
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", Origin: origin, "X-Workspace-Client": "cli" }, body: JSON.stringify({ token: match[2] }),
@@ -464,8 +674,7 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
   // Kept at once, so that the set-up goes on from this terminal whatever refuses next: the link works only once.
   await saveSession(setupWhere(terminal), session.setup!);
   const made = await run(terminal, session, setupCapabilities.administrator.id, {
-    name, email, organization,
-    ...Object.fromEntries((["uiLocale", "formatLocale", "timeZone"] as const).map((field) => [field, argument(args, `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`)]).filter(([, value]) => value)),
+    name, email, organization, ...locales,
   });
   await choosePassword(terminal, session, password);
   if (json) terminal.out(JSON.stringify(made, null, 2));
@@ -609,7 +818,7 @@ async function perform(terminal: Terminal, session: Session, id: string, input: 
       const again = `run the same command again${key ? ` with --key ${key}` : ""}: it runs once`;
       const said = `You must approve this yourself before it runs: open ${link} (request ${request.id}).`;
       if (!approval.wait) {
-        const hint = `Once you approved it, ${again}. open-workspace request wait ${request.id} waits for the decision.`;
+        const hint = `Once you approved it, ${again}. ows request wait ${request.id} waits for the decision.`;
         throw new CliError(`${refusal.message}\n${said}`, exitCodes.awaitingApproval, {
           hint, body: { ...refusal.body!, detail: { resolution: "approve_yourself", request: { ...request, link }, ...(key ? { idempotencyKey: key } : {}) }, hint },
         });
@@ -825,11 +1034,26 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
     if (entry) used = length;
   }
   if (!entry) {
+    if (wantsHelp(args)) {
+      const prefix = words.join(".");
+      const matching = catalog.filter(offeredToCli).filter((candidate) => candidate.id.startsWith(`${prefix}.`));
+      if (matching.length) {
+        terminal.out(`Commands of ${words.join(" ")}:`);
+        const width = Math.max(24, ...matching.map((candidate) => candidate.id.length));
+        for (const candidate of matching) {
+          const summary = candidate.description.split(/\r?\n/, 1)[0] ?? "";
+          terminal.out(`  ${candidate.id.split(".").join(" ").padEnd(width)}  ${summary}`);
+        }
+        terminal.out("");
+        terminal.out(`Run "ows <command> --help" for options.`);
+        return exitCodes.ok;
+      }
+    }
     const near = catalog.filter(offeredToCli).filter((candidate) => candidate.id.startsWith(`${words[0]}.`)).map((candidate) => `  ${candidate.id.split(".").join(" ")}`);
     throw usageError(`${words.join(" ")} is not a command.${near.length ? `\n\nThe commands of ${words[0]}:\n${near.join("\n")}` : `\n\n${usage}`}`);
   }
   const rest = [...words.slice(used), ...args];
-  if (flag(rest, "--help")) {
+  if (flag(rest, "--help") || flag(rest, "-h")) {
     if (!offeredToCli(entry)) {
       throw refused(entry.id, 400, { code: "unsupported", message: entry.leftOut?.cli ?? `${entry.id} is not offered over cli.` });
     }
@@ -876,10 +1100,11 @@ async function uploadBytes(terminal: Terminal, session: Session, name: string, m
   return { id, body };
 }
 
-async function files(terminal: Terminal, session: Session, args: string[]) {
-  const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
-  const asTable = !flag(args, "--json");
+async function files(terminal: Terminal, session: Session, args: string[], asJson: boolean) {
+  const sub = args[0] && !args[0].startsWith("-") ? args.shift() : undefined;
+  const asTable = !asJson;
   if (sub === undefined) {
+    nothingElse(args, "Run ows files --help for usage.");
     const list = await run(terminal, session, "drive.file.list", {}) as { id: string; name: string; kind: string }[];
     if (asTable) for (const file of list) terminal.out(`${file.id}  ${file.kind.padEnd(8)} ${file.name}`);
     else print(terminal, list);
@@ -888,7 +1113,9 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
   if (sub === "upload") {
     const folder = argument(args, "--folder");
     const named = argument(args, "--name");
-    const path = args.shift();
+    const path = args.find((entry) => !entry.startsWith("-"));
+    if (path !== undefined) args.splice(args.indexOf(path), 1);
+    nothingElse(args, "Run ows files upload --help for usage.");
     if (!path) throw usageError("Name the file to upload.");
     const bytes = await readFile(path).catch(() => {
       throw new CliError(`${path} cannot be read.`, exitCodes.not_found);
@@ -900,7 +1127,9 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
   }
   if (sub === "download") {
     const to = argument(args, "--to");
-    const id = args.shift();
+    const id = args.find((entry) => !entry.startsWith("-"));
+    if (id !== undefined) args.splice(args.indexOf(id), 1);
+    nothingElse(args, "Run ows files download --help for usage.");
     if (!id) throw usageError("Name the file to download, by the id files gives.");
     const entry = await call(terminal, session, routes.file(id));
     if (!entry.ok) throw refused(`Downloading ${id}`, entry.status, entry.body);
@@ -935,10 +1164,15 @@ async function sites(terminal: Terminal, session: Session, args: string[], json:
   const sub = args.shift();
   const waiting = waitOptions(args);
   const named = argument(args, "--site");
-  const base = argument(args, "--base");
-  const version = argument(args, "--version");
-  const upload = flag(args, "--upload");
-  const folder = args.shift() ?? (sub === "publish" ? undefined : ".");
+  const base = sub === "push" ? argument(args, "--base") : undefined;
+  const version = sub === "publish" ? argument(args, "--version") : undefined;
+  const upload = sub === "push" ? flag(args, "--upload") : false;
+  const folderArg = args.find((entry) => !entry.startsWith("-"));
+  if (folderArg !== undefined) args.splice(args.indexOf(folderArg), 1);
+  nothingElse(args, `Run ows sites ${sub} --help for usage.`);
+  const folder = folderArg ?? (sub === "publish" ? undefined : ".");
+  if (base !== undefined && (!/^\d+$/.test(base) || !Number.isSafeInteger(Number(base)))) throw usageError("--base takes a non-negative version number.");
+  if (version !== undefined && (!/^\d+$/.test(version) || Number(version) < 1)) throw usageError("--version takes a positive version number.");
   const record = folder ? await readFile(join(folder, SITE_RECORD), "utf8").then((text) => JSON.parse(text) as SiteRecord, () => undefined) : undefined;
   const site = named ?? record?.site;
   if (!site) throw usageError(`Name the Site with --site <id>; sites project list gives the ids.${folder ? ` After a push, ${SITE_RECORD} in the folder remembers it.` : ""}`);
@@ -1021,10 +1255,10 @@ async function sites(terminal: Terminal, session: Session, args: string[], json:
  * printing the skill with its capabilities named as commands. They come from the server, so an agent never follows
  * guidance for another version.
  */
-async function skills(terminal: Terminal, session: Session, args: string[]) {
+async function skills(terminal: Terminal, session: Session, args: string[], asJson: boolean) {
   const sub = args.shift();
-  const asJson = flag(args, "--json");
   if (sub === "list" || sub === undefined) {
+    nothingElse(args, "Run ows skills --help for usage.");
     const listed = await run(terminal, session, "workspace.skills.list", {}) as { name: string; description: string; version: string }[];
     if (asJson) print(terminal, listed);
     else {
@@ -1035,7 +1269,9 @@ async function skills(terminal: Terminal, session: Session, args: string[]) {
     return exitCodes.ok;
   }
   if (sub === "get") {
-    const name = args.shift();
+    const name = args.find((entry) => !entry.startsWith("-"));
+    if (name !== undefined) args.splice(args.indexOf(name), 1);
+    nothingElse(args, "Run ows skills --help for usage.");
     if (!name) throw usageError("Name the skill, such as: skills get core. skills list names them.");
     const skill = await run(terminal, session, "workspace.skills.get", { name, format: "cli" }) as { name: string; version: string; text: string };
     if (asJson) print(terminal, skill);
@@ -1052,6 +1288,7 @@ async function events(terminal: Terminal, session: Session, args: string[]) {
   const interval = Number(argument(args, "--interval") ?? 2) * 1000;
   if (!(interval > 0)) throw usageError("--interval is a number of seconds.");
   const once = flag(args, "--once");
+  nothingElse(args, "Run ows events --help for usage.");
   type Event = { id: string };
   const list = async (limit: number) => run(terminal, session, "admin.event.list", { ...(type ? { type } : {}), limit }) as Promise<Event[]>;
   let latest = await list(20);
@@ -1071,14 +1308,34 @@ async function events(terminal: Terminal, session: Session, args: string[]) {
 
 export async function main(argv: string[], terminal: Terminal, env: Record<string, string | undefined> = {}): Promise<number> {
   const args = [...argv];
+  // Support `--json` in any position (including before the command) and deduplicate repeated `--json` flags.
+  let leadingJson = false;
+  while (args[0] === "--json") { args.shift(); leadingJson = true; }
   const command = args.shift();
-  // A refusal as JSON for programs, on standard error like its words. `files` and `skills` also print their answers so.
-  const jsonErrors = args.includes("--json");
-  if (jsonErrors && command !== "files" && command !== "skills") args.splice(args.indexOf("--json"), 1);
+  const jsonErrors = flag(args, "--json") || leadingJson;
   const server = env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
   try {
+    if (command === "help" && args.length > 0 && !["help", "--help", "-h"].includes(args[0]!)) {
+      return await main([...args, "--help"], terminal, env);
+    }
+    if (command === "--version" || command === "-v" || (command === "version" && args.length === 0)) {
+      const ver = cliVersion();
+      if (jsonErrors) terminal.out(JSON.stringify({ name: "ows", version: ver }));
+      else terminal.out(`ows ${ver}`);
+      return exitCodes.ok;
+    }
     // `sites push` and `sites publish`; the other sites commands are its capabilities, as every module's are.
-    if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args, jsonErrors);
+    if (command === "sites" && (args[0] === "push" || args[0] === "publish")) {
+      if (wantsHelp(args)) {
+        terminal.out(commandHelp[`sites ${args[0]}`] ?? commandHelp.sites);
+        return exitCodes.ok;
+      }
+      return await sites(terminal, await sessionOf(terminal, server), args, jsonErrors);
+    }
+    if (command === "sites" && args.length > 0 && wantsHelp(args) && args.every((entry) => entry === "--help" || entry === "-h")) {
+      terminal.out(commandHelp.sites);
+      return exitCodes.ok;
+    }
     // Backing up and restoring, on the server's machine and over its data rather than its API (EN3, operations.ts).
     if (command === "backup" || command === "restore") return await (await import("./operations.ts")).operations(command, args, terminal, env);
     // Single-machine host lifecycle commands: install, upgrade pre-check, license set, firewall rules, local HTTPS (BP41, host.ts).
@@ -1087,13 +1344,23 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
     }
     switch (command) {
       case "login":
+        if (wantsHelp(args)) { terminal.out(commandHelp.login); return exitCodes.ok; }
         await rm(setupWhere(terminal), { force: true });
         return await login(terminal, args, server);
       case "setup":
+        if (wantsHelp(args)) { terminal.out(commandHelp.setup); return exitCodes.ok; }
         return await setup(terminal, args, server, jsonErrors);
       case "logout": {
+        if (wantsHelp(args)) { terminal.out(commandHelp.logout); return exitCodes.ok; }
+        nothingElse(args, "Run ows logout --help for usage.");
         const stored = await load(terminal);
         const kept = await loadSetup(terminal);
+        if (kept) {
+          await terminal.fetch(new URL(routes.signOut, kept.server), {
+            method: "POST",
+            headers: { Cookie: kept.cookie, Origin: new URL(kept.server).origin, "X-Workspace-Client": "cli" },
+          }).catch(() => undefined);
+        }
         await rm(setupWhere(terminal), { force: true });
         if (!stored) {
           terminal.out(kept ? `Signed out of ${kept.server}.` : "Not signed in.");
@@ -1110,20 +1377,31 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
       }
       case "status":
       case "whoami":
+        if (wantsHelp(args)) { terminal.out(commandHelp[command]); return exitCodes.ok; }
+        nothingElse(args, `Run ows ${command} --help for usage.`);
         return await status(terminal, await sessionOf(terminal, server), jsonErrors);
       case "capabilities": {
-        const catalog = await catalogOf(terminal, await sessionOf(terminal, server));
-        for (const entry of catalog.filter(offeredToCli)) {
+        if (wantsHelp(args)) { terminal.out(commandHelp.capabilities); return exitCodes.ok; }
+        nothingElse(args, "Run ows capabilities --help for usage.");
+        const catalog = (await catalogOf(terminal, await sessionOf(terminal, server))).filter(offeredToCli);
+        if (jsonErrors) {
+          print(terminal, catalog);
+          return exitCodes.ok;
+        }
+        for (const entry of catalog) {
           terminal.out(`${entry.id.padEnd(36)} ${entry.kind.padEnd(8)} ${entry.availability.state === "ready" ? "ready" : `${entry.availability.state}: ${entry.availability.reason ?? ""}`}`);
         }
         return exitCodes.ok;
       }
       case "call": {
-        const id = args.shift();
-        if (!id) throw usageError("Name the capability to call, such as drive.file.list.");
+        if (wantsHelp(args)) { terminal.out(commandHelp.call); return exitCodes.ok; }
         const named = argument(args, "--key");
         const waiting = waitOptions(args);
+        const id = args.shift();
+        if (!id || id.startsWith("--")) throw usageError("Name the capability to call, such as drive.file.list.");
         const given = args.shift();
+        if (given !== undefined && given.startsWith("--")) throw usageError(`${given} is not understood here. Run ows call --help for usage.`);
+        nothingElse(args, "Run ows call --help for usage.");
         let input: unknown = {};
         if (given !== undefined) {
           const text = given === "-" ? await terminal.stdin?.() ?? "" : given;
@@ -1142,23 +1420,37 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         return exitCodes.ok;
       }
       case "files":
-        return await files(terminal, await sessionOf(terminal, server), args);
+        if (wantsHelp(args)) {
+          const sub = args[0] && !args[0].startsWith("-") ? args[0] : undefined;
+          terminal.out(sub && commandHelp[`files ${sub}`] ? commandHelp[`files ${sub}`] : commandHelp.files);
+          return exitCodes.ok;
+        }
+        return await files(terminal, await sessionOf(terminal, server), args, jsonErrors);
       case "events":
+        if (wantsHelp(args)) { terminal.out(commandHelp.events); return exitCodes.ok; }
         return await events(terminal, await sessionOf(terminal, server), args);
       case "skills":
-        return await skills(terminal, await sessionOf(terminal, server), args);
+        if (wantsHelp(args)) { terminal.out(commandHelp.skills); return exitCodes.ok; }
+        return await skills(terminal, await sessionOf(terminal, server), args, jsonErrors);
       case "task": {
-        const id = args.shift();
+        if (wantsHelp(args)) { terminal.out(commandHelp.task); return exitCodes.ok; }
+        const waitTask = flag(args, "--wait");
+        const id = args.find((entry) => !entry.startsWith("-"));
+        if (id !== undefined) args.splice(args.indexOf(id), 1);
+        nothingElse(args, "Run ows task --help for usage.");
         if (!id) throw usageError("Name the task, by the id a call answered with.");
         const session = await sessionOf(terminal, server);
-        const task = flag(args, "--wait") ? await follow(terminal, session, id) : await run(terminal, session, "workspace.task.get", { id }) as { state: string };
+        const task = waitTask ? await follow(terminal, session, id) : await run(terminal, session, "workspace.task.get", { id }) as { state: string };
         print(terminal, task);
         return ["failed", "cancelled"].includes((task as { state: string }).state) ? exitCodes.taskFailed : exitCodes.ok;
       }
       case "request": {
+        if (wantsHelp(args)) { terminal.out(commandHelp.request); return exitCodes.ok; }
         if (args.shift() !== "wait") throw usageError("request wait <id> is the command; workspace request get <id> says where one stands.");
         const waiting = waitOptions(args);
-        const id = args.shift();
+        const id = args.find((entry) => !entry.startsWith("-"));
+        if (id !== undefined) args.splice(args.indexOf(id), 1);
+        nothingElse(args, "Run ows request --help for usage.");
         if (!id) throw usageError("Name the request, by the id the refusal gave.");
         const session = await sessionOf(terminal, server);
         const decided = await decision(terminal, session, id, waiting.seconds === undefined ? Infinity : terminal.now() + waiting.seconds * 1000);
@@ -1170,13 +1462,14 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
       case undefined:
       case "help":
       case "--help":
+      case "-h":
         terminal.out(usage);
         return exitCodes.ok;
       default: {
         if (command.startsWith("-")) throw usageError(`${command} is not a command.\n\n${usage}`);
         // The words up to the first flag name a capability: drive folder create --name Plans.
         const words = [command];
-        while (args.length && !args[0].startsWith("--")) words.push(args.shift()!);
+        while (args.length && !args[0].startsWith("--") && args[0] !== "-h") words.push(args.shift()!);
         return await generated(terminal, await sessionOf(terminal, server), words, args, jsonErrors);
       }
     }

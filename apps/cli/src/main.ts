@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { main } from "./cli.ts";
 
-/* Starts the command line: `pnpm cli <command>` in a copy of the repository. */
+/* Starts the command line: `pnpm ows <command>` or `pnpm cli <command>` in a copy of the repository. */
 
 async function stdin() {
   const chunks: Buffer[] = [];
@@ -13,6 +13,7 @@ async function stdin() {
 
 process.exitCode = await main(process.argv.slice(2), {
   fetch, stdin,
+  stdinIsTTY: Boolean(process.stdin.isTTY),
   configDirectory: process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),

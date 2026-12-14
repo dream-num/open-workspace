@@ -612,7 +612,7 @@ test("without a person at the terminal, or with --no-wait, it ends at once and s
   assert.equal(where, `You must approve this yourself before it runs: open ${SERVER}/#/requests/r1 (request r1).`);
   const key = /--key (cli-[0-9a-f-]{36})/.exec(hint)?.[1];
   assert.ok(key, hint);
-  assert.equal(hint, `hint: Once you approved it, run the same command again with --key ${key}: it runs once. open-workspace request wait r1 waits for the decision.`);
+  assert.equal(hint, `hint: Once you approved it, run the same command again with --key ${key}: it runs once. ows request wait r1 waits for the decision.`);
   assert.equal(server.deleted(), 0);
   // Waiting for the decision apart, then the same command with the key printed.
   server.decides(1, "approved");
@@ -657,4 +657,116 @@ test("with --json the request comes as JSON with its link and the key; declined,
   assert.equal(await lapsing.run("todos", "item", "delete", "t4"), exitCodes.lapsed);
   assert.equal(lapsing.err.pop(), "lapsed: Request r1 lapsed: nobody decided it within its life, so nothing was done.\nhint: Run the command again to ask again.");
   assert.equal(lapsing.server.deleted(), 0);
+});
+
+test("help, -h, version, --flag=value, capabilities --json, module prefix help, and unknown flag validation work consistently", async (context) => {
+  const { run, out, err, server } = await signedIn(context);
+  out.length = 0;
+  err.length = 0;
+
+  // Top-level help (-h, --help, help) and version (--version, -v, version).
+  for (const args of [["--help"], ["-h"], ["help"]]) {
+    assert.equal(await run(...args), exitCodes.ok);
+    assert.match(out.splice(0).join("\n"), /Open Workspace from a terminal \(ows\)/);
+  }
+  for (const args of [["--version"], ["-v"], ["version"]]) {
+    assert.equal(await run(...args), exitCodes.ok);
+    assert.match(out.splice(0).join("\n"), /^ows \d+\.\d+\.\d+/);
+  }
+  assert.equal(await run("--version", "--json"), exitCodes.ok);
+  assert.equal(JSON.parse(out.splice(0).join("\n")).name, "ows");
+
+  // Subcommand help never executes side effects (for example logout --help keeps credentials intact).
+  const callsBefore = server.calls.length;
+  for (const args of [
+    ["login", "--help"], ["login", "-h"], ["help", "login"],
+    ["logout", "--help"], ["status", "--help"], ["whoami", "-h"],
+    ["capabilities", "--help"], ["call", "--help"], ["files", "--help"],
+    ["files", "upload", "--help"], ["files", "download", "--help"],
+    ["sites", "--help"], ["sites", "push", "--help"], ["sites", "publish", "--help"],
+    ["task", "--help"], ["request", "--help"], ["events", "--help"],
+    ["skills", "--help"], ["setup", "--help"],
+  ]) {
+    assert.equal(await run(...args), exitCodes.ok, args.join(" "));
+    assert.match(out.splice(0).join("\n"), /^Usage: ows /m, args.join(" "));
+  }
+  assert.equal(server.calls.length, callsBefore, "built-in subcommand --help never hits the server or logs out");
+  assert.equal(server.isRevoked(), false, "logout --help did not revoke the session");
+
+  // Dynamic capability -h never creates a resource named -h; module prefix --help lists commands cleanly.
+  assert.equal(await run("drive", "folder", "create", "-h"), exitCodes.ok);
+  assert.match(out.splice(0).join("\n"), /^drive folder create {3}\(drive\.folder\.create, a command\)/);
+  assert.equal(server.calls.some((entry) => entry.includes("drive.folder.create")), false);
+  assert.equal(await run("drive", "--help"), exitCodes.ok);
+  const driveHelp = out.splice(0).join("\n");
+  assert.match(driveHelp, /^Commands of drive:/m);
+  assert.match(driveHelp, /drive file list/);
+  assert.match(driveHelp, /drive folder create/);
+
+  // capabilities --json and leading --json output valid JSON.
+  assert.equal(await run("capabilities", "--json"), exitCodes.ok);
+  const caps = JSON.parse(out.splice(0).join("\n")) as { id: string }[];
+  assert.ok(caps.some((entry) => entry.id === "drive.file.list"));
+  assert.equal(await run("--json", "status"), exitCodes.ok);
+  assert.equal(JSON.parse(out.splice(0).join("\n")).signedIn, true);
+
+  // --flag=value works on built-in commands (`call --key=k-1`).
+  assert.equal(await run("call", "--key=k-1", "drive.folder.create", '{"name":"EqualsKey"}'), exitCodes.ok);
+  assert.deepEqual(JSON.parse(out.splice(0).join("\n")), { id: "f2", name: "EqualsKey" });
+
+  // Unknown flags and invalid server URLs fail cleanly with exitCodes.usage.
+  assert.equal(await run("login", "--server=not-a-url"), exitCodes.usage);
+  assert.match(err.pop()!, /not a valid server address/);
+  assert.equal(await run("login", "--unknown-flag"), exitCodes.usage);
+  assert.match(err.pop()!, /--unknown-flag is not understood/);
+  assert.equal(await run("status", "--bogus"), exitCodes.usage);
+  assert.match(err.pop()!, /--bogus is not understood/);
+});
+
+test("status and whoami reflect an active setup session and logout signs out on the server", async (context) => {
+  let signedOut = false;
+  const setupServer = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const { pathname } = new URL(String(input));
+    const headers = new Headers(init.headers);
+    if (pathname === "/workspace-api/setup/begin") {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json", "Set-Cookie": "ow_session=setup-cookie-1; Path=/; HttpOnly" } });
+    }
+    if (pathname === "/workspace-api/capabilities/identity.setup.administrator") {
+      return new Response(JSON.stringify({ organization: { id: "org-1", name: "Acme" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (pathname === "/workspace-api/account/password") {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (pathname === "/workspace-api/session") {
+      assert.equal(headers.get("cookie"), "ow_session=setup-cookie-1");
+      return new Response(JSON.stringify({
+        principal: { user: { id: "u1", name: "Ada", email: "ada@example.com" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "org-1", name: "Acme", role: "owner" } },
+        methods: [],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (pathname === "/workspace-api/sign-out") {
+      signedOut = true;
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ code: "not_found", message: "missing" }), { status: 404, headers: { "Content-Type": "application/json" } });
+  }) as typeof globalThis.fetch;
+
+  const { used, out } = terminal(context, setupServer);
+  used.stdin = async () => "correct horse battery staple\n";
+  const run = (...argv: string[]) => main(argv, used, { WORKSPACE_SERVER: SERVER });
+  assert.equal(await run("setup", `${SERVER}/#/setup/abcdefghij1234567890abcd`, "--name=Ada", "--email=ada@example.com", "--organization=Acme", "--password-stdin"), exitCodes.ok);
+  out.length = 0;
+
+  assert.equal(await run("status"), exitCodes.ok);
+  assert.match(out.splice(0).join("\n"), /Signed in to http:\/\/workspace\.test as ada@example\.com, in Acme, via setup session\./);
+  assert.equal(await run("whoami", "--json"), exitCodes.ok);
+  assert.deepEqual(JSON.parse(out.splice(0).join("\n")), {
+    server: SERVER, signedIn: true, mode: "setup",
+    person: { id: "u1", name: "Ada", email: "ada@example.com" },
+    workspace: { id: "org-1", name: "Acme" },
+    scopes: ["read", "write", "admin"],
+  });
+  assert.equal(await run("logout"), exitCodes.ok);
+  assert.equal(signedOut, true);
+  assert.equal(out.pop(), `Signed out of ${SERVER}.`);
 });

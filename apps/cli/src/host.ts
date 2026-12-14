@@ -39,8 +39,15 @@ export type FirewallBackend = "ufw" | "firewalld" | "windows" | "pf";
 const usageError = (message: string) => new CliError(message, exitCodes.usage);
 
 function option(args: string[], name: string): string | undefined {
-  const at = args.indexOf(name);
+  const prefix = `${name}=`;
+  const at = args.findIndex(entry => entry === name || entry.startsWith(prefix));
   if (at < 0) return undefined;
+  if (args[at]!.startsWith(prefix)) {
+    const value = args[at]!.slice(prefix.length);
+    if (value === "") throw usageError(`${name} needs a value.`);
+    args.splice(at, 1);
+    return value;
+  }
   const value = args[at + 1];
   if (value === undefined || value.startsWith("--")) throw usageError(`${name} needs a value.`);
   args.splice(at, 2);
@@ -61,10 +68,66 @@ function multiOption(args: string[], name: string): string[] {
 }
 
 function flag(args: string[], name: string): boolean {
-  const at = args.indexOf(name);
-  if (at < 0) return false;
-  args.splice(at, 1);
-  return true;
+  let found = false;
+  for (let at = args.indexOf(name); at >= 0; at = args.indexOf(name)) {
+    args.splice(at, 1);
+    found = true;
+  }
+  return found;
+}
+
+const wantsHelp = (args: string[]) => args.includes("--help") || args.includes("-h");
+
+const hostHelp: Record<string, string> = {
+  install: `Usage: ows install [--data <dir>] [--port <port>] [--ip <private-ipv4> | --domain <fqdn>] [--extra-ip <ip>] [--hostname <name>] [--platform linux|darwin|win32] [--user <account>] [--env-file <file>] [--https-port <port>] [--media-ports <first-last>] [--backend auto|ufw|firewalld|windows|pf] [--dry-run] [--json]
+
+Prepare a single-machine installation: local CA or ACME TLS plan, OS service definition (systemd, launchd, or Windows PowerShell helper), and host firewall rules.`,
+  license: `Usage: ows license set [--data <dir>] [--file <file>] [--json]
+
+Store a Univer deployment license pair (.zip with license.txt + licenseKey.txt, or .json with license and licenseKey) into <data>/license.json (mode 0600) without printing secrets.
+Pipe JSON via stdin when omitting --file.`,
+  firewall: `Usage: ows firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port <port>] [--media-ports <first-last>] [--ip <ip>] [--subnet <cidr>] [--interface <iface>] [--json]
+
+Output host firewall rules for HTTPS (TCP, default 443) and Meet media (UDP, default 44000-44099).`,
+  https: `Usage: ows https <init|renew|export|trust|enroll> [options]
+
+Subcommands:
+  ows https init --ip <private-ipv4> [--extra-ip <ip>] [--hostname <name>] [--data <dir>] [--json]
+  ows https renew [--data <dir>] [--json]
+  ows https export --out <file.cer|.crt|.mobileconfig|.ps1|.command|.sh> [--data <dir>] [--json]
+  ows https trust --os macos|windows|linux|ios|android [--out <file>] [--data <dir>] [--json]
+  ows https enroll --out <file.svg> [--format cer|crt|mobileconfig|ps1|command|sh] [--port <port>] [--data <dir>] [--json]`,
+  "https init": `Usage: ows https init --ip <private-ipv4> [--extra-ip <ip>] [--hostname <name>] [--data <dir>] [--json]
+
+Initialize the local HTTPS certificate authority and IP-restricted intermediate issuer for a private LAN IPv4 address.`,
+  "https renew": `Usage: ows https renew [--data <dir>] [--json]
+
+Renew the local LAN HTTPS leaf certificate immediately. A running LAN listener reloads it automatically.`,
+  "https export": `Usage: ows https export --out <file> [--data <dir>] [--json]
+
+Export the public root CA certificate or OS trust helper (.cer, .crt, .mobileconfig, .ps1, .command, .sh).`,
+  "https trust": `Usage: ows https trust --os macos|windows|linux|ios|android [--out <file>] [--data <dir>] [--json]
+
+Generate a one-click OS trust script or certificate profile for the local LAN HTTPS root CA.`,
+  "https enroll": `Usage: ows https enroll --out <file.svg> [--format cer|crt|mobileconfig|ps1|command|sh] [--port <port>] [--data <dir>] [--json]
+
+Write a one-time phone/device enrollment QR code SVG and start a temporary LAN HTTP transfer listener (5 minutes or 1 download).`,
+  upgrade: `Usage: ows upgrade [--check | --rollback | status] [--data <dir>] [--backup-dir <dir>] [--key-file <file>] [--secret-key-file <file>] [--mail-dir <dir>] [--journal <file>] [--from <backup-dir>] [--from-version <ver>] [--to-version <ver>] [--apply-command <cmd>] [--health-url <url>] [--dry-run] [--json]
+
+Run pre-upgrade readiness checks (--check), apply a checkpointed upgrade with automatic rollback on failure, inspect upgrade status (status), or restore the pre-upgrade checkpoint (--rollback).`,
+};
+
+async function requireLanAddress(data: string): Promise<string> {
+  try {
+    return await readLanAddress(data);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      throw new CliError(`LAN HTTPS is not initialized in ${data}.`, exitCodes.not_configured, {
+        hint: `Run ows https init --ip <private-ipv4> --data ${data} first.`,
+      });
+    }
+    throw error;
+  }
 }
 
 function nothingElse(args: string[]) {
@@ -556,6 +619,10 @@ export async function hostCommand(
   const json = flag(args, "--json") || asJson;
 
   if (command === "license") {
+    if (wantsHelp(args)) {
+      terminal.out(hostHelp.license);
+      return exitCodes.ok;
+    }
     const sub = args.shift();
     if (sub !== "set") throw usageError("Use: ows license set [--data DIR] [--file FILE]");
     const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
@@ -565,7 +632,7 @@ export async function hostCommand(
     if (file) {
       try { raw = await readFile(resolve(terminal.cwd ?? ".", file)); }
       catch { throw new CliError(`The license file ${file} cannot be read.`, exitCodes.failed); }
-    } else if (terminal.stdin) {
+    } else if (terminal.stdin && !terminal.stdinIsTTY) {
       raw = await terminal.stdin();
     } else {
       throw usageError("Supply --file FILE (.zip or .json) or pipe the license JSON to standard input.");
@@ -577,6 +644,10 @@ export async function hostCommand(
   }
 
   if (command === "firewall") {
+    if (wantsHelp(args)) {
+      terminal.out(hostHelp.firewall);
+      return exitCodes.ok;
+    }
     const sub = args[0] && !args[0].startsWith("--") ? args.shift() : "rules";
     if (sub !== "rules" && sub !== "show") throw usageError("Use: ows firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]");
     const backend = option(args, "--backend");
@@ -597,8 +668,8 @@ export async function hostCommand(
   }
 
   if (command === "upgrade") {
-    if (flag(args, "--help") || flag(args, "-h")) {
-      terminal.out("Use: ows upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--health-url URL] [--dry-run] [--json]");
+    if (wantsHelp(args)) {
+      terminal.out(hostHelp.upgrade);
       return exitCodes.ok;
     }
     const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
@@ -667,6 +738,11 @@ export async function hostCommand(
   }
 
   if (command === "https") {
+    if (wantsHelp(args)) {
+      const subHelp = args[0] && !args[0].startsWith("-") ? args[0] : undefined;
+      terminal.out(subHelp && hostHelp[`https ${subHelp}`] ? hostHelp[`https ${subHelp}`] : hostHelp.https);
+      return exitCodes.ok;
+    }
     const sub = args.shift();
     if (sub === "init") {
       const ip = option(args, "--ip");
@@ -698,6 +774,7 @@ export async function hostCommand(
     if (sub === "renew") {
       const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
       nothingElse(args);
+      await requireLanAddress(data);
       await renewLanHttps(data);
       if (json) terminal.out(JSON.stringify({ renewed: true, data }, null, 2));
       else terminal.out("Local HTTPS certificate renewed. A running LAN listener reloads it automatically.");
@@ -708,7 +785,7 @@ export async function hostCommand(
       const out = option(args, "--out");
       nothingElse(args);
       if (!out) throw usageError("Supply --out FILE (.cer, .crt, .mobileconfig, .ps1, .command or .sh).");
-      const ip = await readLanAddress(data);
+      const ip = await requireLanAddress(data);
       const target = resolve(terminal.cwd ?? ".", out);
       const fingerprint = await exportLanRoot(data, ip, target);
       if (json) terminal.out(JSON.stringify({ out: target, ip, fingerprint }, null, 2));
@@ -721,7 +798,7 @@ export async function hostCommand(
       const out = option(args, "--out");
       nothingElse(args);
       const format = formatTrustTarget(osTarget);
-      const ip = await readLanAddress(data);
+      const ip = await requireLanAddress(data);
       const artifact = await lanTrustArtifact(data, ip, format);
       if (out) {
         const target = resolve(terminal.cwd ?? ".", out);
@@ -743,7 +820,7 @@ export async function hostCommand(
       const port = parsePort(option(args, "--port"), 0, "Enrollment port");
       nothingElse(args);
       if (!out || extname(out).toLowerCase() !== ".svg") throw usageError("Supply --out FILE.svg for the enrollment QR code.");
-      const ip = await readLanAddress(data);
+      const ip = await requireLanAddress(data);
       const transfer = await openLanEnrollment(data, ip, format, port);
       const target = resolve(terminal.cwd ?? ".", out);
       try {
@@ -772,6 +849,10 @@ export async function hostCommand(
   }
 
   // `install`
+  if (wantsHelp(args)) {
+    terminal.out(hostHelp.install);
+    return exitCodes.ok;
+  }
   const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
   const port = parsePort(option(args, "--port"), 3010, "Port");
   const ip = option(args, "--ip");

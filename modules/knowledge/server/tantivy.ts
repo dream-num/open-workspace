@@ -21,12 +21,14 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     ? backend + ":" + createHash("sha256").update(JSON.stringify([hostname(), sharedDatabaseDirectory])).digest("hex")
     : backend;
   const pending = new Set<string>();
+  const retrying = new Set<string>();
+  const debounceMs = 200;
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
   let poll: NodeJS.Timeout | undefined;
 
-  function enqueue(workspace: string, delay = 200) {
+  function enqueue(workspace: string, delay = debounceMs) {
     if (!engine || stop.signal.aborted) return;
     pending.add(workspace);
     if (timer || running) return;
@@ -34,12 +36,19 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
       timer = undefined;
       const next = pending.values().next().value!;
       pending.delete(next);
+      const retry = retrying.delete(next);
       running = sync(next, stop.signal).catch(() => {
         observed.set(next, fallback);
+        // A brief file lock can interrupt the last page with no later write to wake it.
+        // Re-read the durable cursor once, then leave persistent failures to the poll.
+        if (!retry && !stop.signal.aborted) {
+          retrying.add(next);
+          pending.add(next);
+        }
       }).finally(() => {
         running = undefined;
         const other = pending.values().next().value;
-        if (other !== undefined) enqueue(other, 0);
+        if (other !== undefined) enqueue(other, retrying.has(other) ? debounceMs : 0);
       });
     }, delay).unref();
   }

@@ -127,7 +127,8 @@ export function startDurable(options: DurableOptions) {
   }
   events.subscribe({
     name: "automation.listens", types: ["*"],
-    async select(workspace, type) {
+    async select(workspace, type, _page, selection) {
+      if (selection && repository.eventInterests && !(await selection.read(repository.eventInterests)).waits.has(type)) return () => false;
       if (type.startsWith("automation.")) return () => false;
       const waits = await pending(workspace, type);
       return event => waits.some(wait => ends(wait, event));

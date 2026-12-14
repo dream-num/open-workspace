@@ -53,7 +53,22 @@ async function putSteps(on: Queryable, steps: readonly StepRecord[]) {
 }
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
-  const store = repositoryOf<AutomationRepository>(database, {
+  type WithInterests = AutomationRepository & Required<Pick<AutomationRepository, "eventInterests">>;
+  const store = repositoryOf<WithInterests>(database, {
+    async eventInterests(on, workspace, types) {
+      // Most event types have no subscribers. Probe the four indexed sources in one
+      // snapshot and hydrate only the candidates needed by the individual selectors.
+      const { rows } = await on.query<{ flows: string[]; documents: string[]; waits: string[]; watches: boolean }>(`
+        SELECT ARRAY(SELECT DISTINCT starter_event FROM automation_flows
+          WHERE workspace_id=$1 AND enabled=1 AND file_backed=0 AND starter_event=ANY($2::text[])) AS flows,
+          ARRAY(SELECT DISTINCT starter_event FROM automation_documents
+          WHERE workspace_id=$1 AND enabled=1 AND starter_event=ANY($2::text[])) AS documents,
+          ARRAY(SELECT DISTINCT event_type FROM automation_waits
+          WHERE workspace_id=$1 AND kind='event' AND state='pending' AND event_type=ANY($2::text[])) AS waits,
+          EXISTS(SELECT 1 FROM automation_agent_watches WHERE workspace_id=$1 AND armed=1) AS watches`, [workspace, types]);
+      const row = rows[0];
+      return { flows: new Set(row.flows), documents: new Set(row.documents), waits: new Set(row.waits), watches: row.watches };
+    },
     async addMentionTask(on, task) {
       const result = await on.query(`INSERT INTO automation_mention_tasks (id, workspace_id, message_id, connector_id, sequence, body)
         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, [...mentionTaskValues(task)]);

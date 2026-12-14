@@ -484,6 +484,10 @@ export type StoredMentionTask = MentionTask & {
 };
 
 export interface AutomationRepository {
+  /** Candidate types only. The ordinary lookup still checks the flow, filters and current access. */
+  eventInterests?(workspace: string, types: readonly string[]): Promise<{
+    flows: Set<string>; documents: Set<string>; waits: Set<string>; watches: boolean;
+  }>;
   /** Only the selected flow revision can participate in the originating rule's commit. */
   withTransactionReads?<T>(read: () => Promise<T>): Promise<T>;
   /** At most one task per source message and connector in an organization, including concurrent deliveries. */

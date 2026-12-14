@@ -89,7 +89,8 @@ export function startEngine(options: { repository: AutomationRepository; events:
   events.subscribe({
     name: "automation.flows", types: ["*"],
     // Only an event some flow starts on is handed to the engine.
-    async select(workspace, type) {
+    async select(workspace, type, _page, selection) {
+      if (selection && repository.eventInterests && !(await selection.read(repository.eventInterests)).flows.has(type)) return () => false;
       if (specializedStarter(type)) return () => false;
       const flows = await repository.starting(workspace, type);
       return event => flows.some(flow => matches(flow, event));

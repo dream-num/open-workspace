@@ -218,7 +218,8 @@ export function startJudgments(options: JudgmentOptions) {
   const matches = (watch: AgentWatch, event: EventEnvelope) => watch.filters.some(filter => matchesFilter(filter, event));
   events.subscribe({
     name: "automation.judgments", types: ["*"],
-    async select(workspace, type) {
+    async select(workspace, type, _page, selection) {
+      if (selection && repository.eventInterests && !(await selection.read(repository.eventInterests)).watches) return () => false;
       const candidates = await watches(workspace, type);
       return event => candidates.some(watch => matches(watch, event));
     },

@@ -47,6 +47,12 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     await store.putFlow(flow("f2", { createdAt: 200, enabled: false }));
     await store.putFlow(flow("f3", { createdAt: 300, starter: { event: "files.file.saved" } }));
     await store.putFlow(flow("f4", { workspace: "other" }));
+    if (store.eventInterests) {
+      const types = ["files.file.created", "files.file.saved", "notes.note.added"];
+      assert.deepEqual((await store.eventInterests("default", types)).flows, new Set(types.slice(0, 2)));
+      assert.deepEqual((await store.eventInterests("other", types)).flows, new Set([types[0]]));
+      assert.deepEqual((await store.eventInterests("default", [types[2]])).flows, new Set());
+    }
     assert.deepEqual(await store.flow("default", "f1"), flow("f1"));
     assert.equal(await store.flow("other", "f1"), undefined);
     assert.deepEqual((await store.flows("default")).map((entry) => entry.id), ["f1", "f2", "f3"]);
@@ -94,6 +100,10 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     await store.putDocumentFlow(documentFlow("s2", { createdAt: 200, enabled: false, activeRevision: 5, schedule: { ...schedule, revision: 5 } }));
     await store.putDocumentFlow(documentFlow("s3", { createdAt: 300, workspace: "other", enabled: true, activeRevision: 7, enabledBy: { id: "bob", name: "Bob" }, schedule: { ...schedule, revision: 7, timeZone: "Asia/Tokyo" } }));
     await store.putDocumentFlow(documentFlow("e1", { createdAt: 400, enabled: true, starterEvent: "files.file.created" }));
+    if (store.eventInterests) {
+      const types = ["files.file.created", "notes.note.added"];
+      assert.deepEqual((await store.eventInterests("default", types)).documents, new Set([types[0]]));
+    }
     assert.deepEqual(await store.documentFlow("default", "s1"), on);
     assert.deepEqual((await store.scheduledDocuments()).map((entry) => [entry.workspace, entry.id, entry.schedule?.timeZone]), [["default", "s1", "America/New_York"], ["other", "s3", "Asia/Tokyo"]]);
     // The next occurrence moves on, and a flow turned off keeps what it ran by without being planned.
@@ -287,6 +297,11 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     const listen = hold("w2", { kind: "event", eventType: "flowsfixture.mail.received", filter: { data: { from: "ada@example.com" } }, createdAt: 200 });
     const decision = hold("w3", { kind: "decision", approvers: [{ id: "bob", name: "Bob" }, { id: "hedy" }], message: "Pay the invoice?", actor: { id: "sa1", name: "Invoices", kind: "service" }, createdAt: 300, until: 900 });
     await store.addWait(listen);
+    if (store.eventInterests) {
+      const types = ["flowsfixture.mail.received", "files.file.created"];
+      assert.deepEqual((await store.eventInterests("default", types)).waits, new Set([types[0]]));
+      assert.deepEqual((await store.eventInterests("other", types)).waits, new Set());
+    }
     await store.addWait(decision);
     await store.addWait(hold("w4", { workspace: "other", run: "r9", kind: "event", eventType: "flowsfixture.mail.received" }));
     assert.deepEqual(await store.waitOf("r1", "/do/0/w2"), listen);
@@ -364,6 +379,10 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     const event = { specversion: "1.0", id: "e1", source: "/workspaces/default/modules/files", type: "files.file.saved", subject: "contract", time: "2026-11-25T10:00:00.000Z",
       datacontenttype: "application/json", data: { id: "contract" }, typeversion: 1, workspace: "default", module: "files", actorid: "grace", actorkind: "person", requestid: "q1", correlationid: "c1" } as const;
     assert.equal(await store.putAgentWatch(watch("f2")), true);
+    if (store.eventInterests) {
+      assert.equal((await store.eventInterests("default", ["files.file.created"])).watches, true);
+      assert.equal((await store.eventInterests("other", ["files.file.created"])).watches, false);
+    }
     assert.equal(await store.putAgentWatch(watch("f1")), true);
     assert.equal(await store.putAgentWatch(watch("f3", { armed: false })), true);
     assert.equal(await store.putAgentWatch(watch("f1", { workspace: "other" })), true);

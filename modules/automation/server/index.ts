@@ -665,7 +665,8 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // Events start the runs of the flows kept as files whose active revision they match.
     events.subscribe({
       name: "automation.documents", types: ["*"],
-      async select(workspace, type) {
+      async select(workspace, type, _page, selection) {
+        if (selection && repository.eventInterests && !(await selection.read(repository.eventInterests)).documents.has(type)) return () => false;
         // A table's record starts its flow through the table's watch, which publishes this event itself (tables.ts).
         if (type === tableEvents.recordAdded.type || type === calendarOccurrenceDue.type) return () => false;
         const filters: Record<string, unknown>[] = [];

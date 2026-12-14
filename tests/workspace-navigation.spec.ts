@@ -4,6 +4,52 @@ import { startEmpty } from "./support/workspace";
 test.beforeEach(startEmpty);
 
 for (const pack of ["google", "slack"]) {
+  test(`${pack} reuses the agent picture and only animates a hovered menu face`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 455 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(`/?pack=${pack}#/files`);
+    let artwork: string | undefined;
+    for (const name of ["Apps", /^Account:/]) {
+      const trigger = page.getByRole("button", { name, exact: true });
+      const popup = page.getByRole("dialog", { name, exact: true });
+      await trigger.click();
+      // Slack can put the mark in its pinned section instead of a launcher link.
+      const face = popup.locator(".cp-face").first();
+      const picture = face.locator("img");
+      const canvas = face.locator("canvas");
+      await expect(picture).toHaveJSProperty("naturalWidth", 96);
+      await expect(canvas).toHaveCount(0);
+      artwork ??= await picture.evaluate((img: HTMLImageElement) => img.src);
+      await expect(picture).toHaveJSProperty("src", artwork);
+
+      // Finish revealing the row before moving the pointer. A scroll cancels the animation.
+      await face.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(face).toBeInViewport({ ratio: 1 });
+      await page.mouse.move(720, 220);
+      await face.hover();
+      await expect(canvas).toBeVisible();
+      await expect(picture).toBeHidden();
+      await page.mouse.wheel(0, 4);
+      await expect(canvas).toHaveCount(0);
+      await expect(picture).toBeVisible();
+      await page.mouse.move(720, 220);
+      await face.hover();
+      await expect(canvas).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+
+      await trigger.click();
+      await expect(face).toHaveAttribute("data-still", "true");
+      await expect(picture).toHaveJSProperty("src", artwork);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await face.hover();
+      await expect(canvas).toHaveCount(0);
+      await expect(picture).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    }
+  });
+
   test(`${pack} fades the panel and highlights menu items without moving them`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 450 });
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -105,6 +151,15 @@ for (const pack of ["google", "slack"]) {
     await expect(progress).toBeHidden();
   });
 }
+
+test("an unavailable menu image falls back to a still face", async ({ page }) => {
+  await page.route("**/workspace-api/agent-faces/**", route => route.abort());
+  await page.goto("/#/files");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const face = page.getByRole("dialog", { name: "Apps" }).getByRole("link", { name: /^Ask / }).locator(".cp-face");
+  await expect(face.locator(".cp-face-still svg")).toBeVisible();
+  await expect(face.locator("canvas")).toHaveCount(0);
+});
 
 test("back supersedes an unfinished route even when its script arrives later", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

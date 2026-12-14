@@ -78,6 +78,10 @@ The Apps menu keeps its artwork between openings on the same page. Closing it re
 
 In Google Drive on 2026-12-14 at 1920 × 945, the Apps button measured 40 × 40 px. Its outer menu frame measured 370 × 570 px, collapsed to zero height on close and returned to the same size on reopen. Open Workspace keeps the 40 px button and uses its own grouped menu layout. At 1440 × 900 in Chrome, reopening that menu issued no additional product SVG requests in either pack.
 
+In the same Drive reference, the frame declared a 300 ms height transition. Hovering the 88 × 88 px Gmail link changed its background to `#f0f4f9` with a 0 s transition. Its position stayed fixed and it had no shadow.
+
+Workspace popovers fade as a whole using the pack's short duration (150 ms in Google, 120 ms in Slack). Closing takes half that time. Reduced motion skips both fades. A pointer moving across menu items, or a wheel moving them under a stationary pointer, gets an immediate highlight in the pack's hover color.
+
 ## Editors
 
 The seven editors share a title bar (product icon, file name, star, move, save state; version history, comments, Share and the account picture on the right), a menu bar and a toolbar. Format commands act on the selection and controls show its state. An action that is unavailable says why.

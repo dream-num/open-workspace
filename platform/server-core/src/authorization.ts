@@ -72,6 +72,8 @@ export interface SubjectProvider {
    * limited, as a guest's is by the organization's guest policy.
    */
   of(workspace: string, user: string, context: ExecutionContext): Promise<{ id: string; ceiling?: Role }[]>;
+  /** A read-only subject for an internal service with a live appointment. Ordinary service accounts have none. */
+  appointedReader?(context: ExecutionContext): Promise<string | undefined>;
   /** Whether a subject exists, for a grant that names it. */
   exists(workspace: string, id: string): Promise<boolean>;
 }

@@ -383,7 +383,8 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   if (listed === "outside") return unappointed();
   // While a host has taken over (held), the agent performs no host acts until resumed (AGH-175).
   if (await reads.held?.(delegation).catch(() => false)) return { ruling: "never", delegation, because: "held" };
-  const held = await reads.policy?.()?.most(delegation.workspace, delegation.appointedBy, delegation.role, definition.id);
+  const subject = delegation.agent.kind === "space" ? delegation.agent.id : delegation.appointedBy;
+  const held = await reads.policy?.()?.most(delegation.workspace, subject, delegation.role, definition.id);
   if (listed === "never") return { ruling: "never", delegation, because: "list", ...(held?.ruling === "never" && { policy: held.rule }) };
   let guard: ListedRuling | undefined;
   // A guard that cannot answer lets nothing through unasked.

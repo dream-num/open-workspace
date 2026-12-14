@@ -1,5 +1,6 @@
 import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
+import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -1268,6 +1269,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         </Popover>
       </div>
     </header>
+    <div className="ch-attention" ref={attentionCardHost}/>
     <div className="ch-conversation-body">
       <div className="ch-main">
         {view.kind === "ephemeral" && view.ephemeral && (

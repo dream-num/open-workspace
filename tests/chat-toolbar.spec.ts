@@ -135,6 +135,15 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const incoming = (await otherMsg.boundingBox())!;
       await grace.mouse.move(incoming.x + incoming.width - 24, incoming.y + incoming.height / 2);
       await expect(otherMsg.getByRole("toolbar")).toBeHidden();
+
+      // Tabbing through the sender and message must still reach the toolbar without pointer help.
+      await otherMsg.focus();
+      await grace.keyboard.press("Tab");
+      await expect(otherMsg.locator(".pc-trigger").first()).toBeFocused();
+      await expect(otherMsg.getByRole("toolbar")).toBeVisible();
+      await grace.keyboard.press("Tab");
+      await grace.keyboard.press("Tab");
+      await expect(otherMsg.getByTestId("chat-quick-reaction").first()).toBeFocused();
       await otherMsg.locator("[data-message-content]").hover();
       const graceToolbar = otherMsg.getByRole("toolbar", { name: "Message actions" });
       await expect(graceToolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();

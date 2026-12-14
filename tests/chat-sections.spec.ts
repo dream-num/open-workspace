@@ -137,7 +137,8 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   expect(dm.id).toBeTruthy();
 });
 
-test("a compact drawer keeps shortcuts, hidden unread counts and the open conversation reachable", async () => {
+test("a compact drawer keeps shortcuts, hidden unread counts and the open conversation reachable", async ({}, info) => {
+  test.setTimeout(90_000);
   const [hedy, ada] = accounts;
   const groups: string[] = [];
   const get = api("capabilities/chat.conversation.get");
@@ -164,12 +165,14 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
         await expect(chatNav(hedy).getByRole("link", { name: shortcut, exact: true })).toHaveCSS("height", "40px");
       }
       await direct.getByRole("button", { name: "Show less" }).click();
+      await expect(chatNav(hedy).getByRole("link", { name: "Home", exact: true })).toBeInViewport({ ratio: 1 });
       await expect(rows).toHaveCount(5);
       gate = Promise.withResolvers<void>();
       await hedy.route(get, async route => { await gate.promise; await route.continue(); });
       await hedy.locator(oldest).click();
       const loading = hedy.locator(".ch-panel").getByRole("status").filter({ hasText: "Loading" });
       await expect(loading).toBeVisible();
+      await info.attach(pack + " conversation loading", { body: await hedy.screenshot(), contentType: "image/png" });
       const panel = await hedy.locator(".ch-panel").boundingBox();
       const spinner = await loading.locator("svg").boundingBox();
       expect(Math.abs(spinner!.x + spinner!.width / 2 - panel!.x - panel!.width / 2)).toBeLessThan(2);
@@ -178,6 +181,14 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
       gate.resolve();
       await expect(hedy.locator(".ch-conversation-head")).toBeVisible();
       await hedy.unroute(get);
+      if (pack === "slack") {
+        await call(hedy, "chat.message.send", { conversation: groups[0], text: "Acknowledged" });
+        const bubble = hedy.locator(".ch-message.own .ch-receipt-line .ch-bubble").filter({ hasText: "Acknowledged" });
+        await expect(bubble).toBeVisible();
+        expect((await bubble.boundingBox())!.x).toBeLessThan(panel!.x + panel!.width / 2);
+        await bubble.hover();
+        await expect(hedy.locator(".ch-message.own .ch-actions")).toBeVisible();
+      }
     }
   } finally {
     gate.resolve();

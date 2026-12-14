@@ -599,7 +599,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           {!builtinCollapsed.direct && <>
             {(showAllDirect ? directMessages : preview).map(conversationLink)}
             {hidden.length > 0 && <button type="button" className="ch-direct-toggle" aria-expanded={showAllDirect} onClick={event => {
-              if (showAllDirect) event.currentTarget.closest("nav")?.scrollTo({ top: 0 });
+              if (showAllDirect) event.currentTarget.closest("nav")?.firstElementChild?.scrollIntoView({ block: "start" });
               setShowAllDirect(!showAllDirect);
             }}>
               <span>{showAllDirect ? t("chat.directLess") : t("chat.directMore", { count: hidden.length })}</span>

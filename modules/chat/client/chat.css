@@ -337,6 +337,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 }
 [data-presentation-message="flat"] .ch-message.own > .ch-body { justify-self: stretch; max-width: 100%; }
 [data-presentation-message="flat"] .ch-message.own .ch-head,
+[data-presentation-message="flat"] .ch-message.own .ch-receipt-line,
 [data-presentation-message="flat"] .ch-message.own .ch-reactions,
 [data-presentation-message="flat"] .ch-message.own .ch-recalled,
 [data-presentation-message="flat"] .ch-message.own .ch-cards { justify-content: flex-start; }
@@ -398,8 +399,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-state button { padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); text-decoration: underline; }
 .ch-actions { position: absolute; top: -24px; inset-inline-end: 12px; z-index: 20; display: flex; visibility: hidden; max-width: calc(100% - 16px); flex-wrap: nowrap; align-items: center; gap: 6px; }
 /* Keep the toolbar reachable across the gap above the bubble without laying out the timeline on each hover. */
-.ch-message:hover > .ch-actions { transition: visibility 0s var(--ow-motion-duration-short); }
-.ch-message:has([data-message-content]:hover) > .ch-actions, .ch-message:focus > .ch-actions,
+.ch-timeline:not(:has([data-message-content]:hover)) .ch-actions { transition: visibility 0s var(--ow-motion-duration-short); }
+.ch-message:has([data-message-content]:hover, :focus-visible) > .ch-actions, .ch-message:focus > .ch-actions,
 .ch-message > .ch-actions:is(:hover, :focus-within, [data-menu-open="true"]) { visibility: visible; transition: none; }
 .ch-actions-pill { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-menu); }
 .ch-actions-pill > button, .ch-more-trigger { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }

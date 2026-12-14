@@ -44,7 +44,7 @@
     block-size: 100%;
     inline-size: 35%;
     background: currentColor;
-    animation: ow-navigation 1.2s var(--ow-motion-easing) infinite paused;
+    animation: ow-navigation 1.2s linear infinite paused;
   }
   .ow-app-progress[data-active]::before { animation-play-state: running; }
   .ow-app-progress:dir(rtl) { transform: scaleX(-1); direction: ltr; }

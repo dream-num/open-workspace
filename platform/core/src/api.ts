@@ -122,7 +122,9 @@ export const routes = {
 } as const;
 
 /** The document types the server can draw a cover of. An app names one of them for each kind of file it makes. */
-export const coverUnits = ["sheet", "doc", "slide", "board", "base"] as const;
+export const printableUnits = ["sheet", "doc", "slide", "board"] as const;
+export type PrintableUnit = (typeof printableUnits)[number];
+export const coverUnits = [...printableUnits, "base"] as const;
 export type CoverUnit = (typeof coverUnits)[number];
 /** Which renderer produces a file's cover: a Univer unit snapshot or a PDF page. */
 export type CoverRenderKind = CoverUnit | "pdf";
@@ -202,6 +204,7 @@ export const coverServiceRoutes = {
   ready: "health/ready",
   render: (unit: CoverUnit | "site" | "form") => `cover/${unit}`,
   renderPdf: "cover/pdf",
+  printPdf: (unit: PrintableUnit) => `print/${unit}`,
 } as const;
 
 /** The renderer distinguishes missing assets and a missing browser from a healthy deployment. */

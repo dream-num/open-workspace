@@ -85,6 +85,7 @@ export function OfficeCommentStanceOverlay({
   canPropose,
   initialTargets,
   menu,
+  getRevision,
 }: {
   fileId: string;
   activeComment: ActiveOfficeComment | null;
@@ -94,6 +95,7 @@ export function OfficeCommentStanceOverlay({
   canPropose: boolean;
   initialTargets?: ReadonlyMap<string, DecisionStanceProposalTarget>;
   menu?: CommentMenu;
+  getRevision?: () => string | undefined;
 }) {
   const t = useT();
   const session = useSession();
@@ -403,6 +405,7 @@ export function watchCommentStances(
         }}
         canPropose={canPropose}
         menu={menu}
+        getRevision={getRevision}
       />,
     );
   };

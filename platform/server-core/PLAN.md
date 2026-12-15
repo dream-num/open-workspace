@@ -175,6 +175,10 @@ Hold the shared authorization lookup while a room exceeds the individual queue l
 
 Refuse an expired frame before writing. Require another identity and resource check, verify revocation during that wait and preserve order for a permitted retry. Close on an ambiguous write without a second attempt.
 
+Check admission window changes, cancellation, total pending bytes, owner withdrawal and service recovery. A route refusal must preserve the hash ring. Exercise reconnects with dedicated and API-hosted Live shards. Check that a shared worker with one remaining slot still honors expired leases and organization shares.
+
+Block a projected commit and let another workspace progress. Join a device and revoke another before the commit. Verify the final audience, omission of rolled-back events, recovery on a lost reply and resumption of dispatch after database pressure falls.
+
 Exercise a full downstream queue past the parent's retry limit, release capacity and replay the same key. Verify one execution with the shared contracts in `src/tasks/testing.ts`. Keep cancellation, non-retryable failures and ordinary bounded retries covered.
 
 Verify that a cursor yields at most one private page and later envelopes still arrive. Test subscription selection across workspaces, dispatch boundaries and a revocation before delivery.

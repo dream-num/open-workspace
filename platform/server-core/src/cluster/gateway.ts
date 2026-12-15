@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { Agent, createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
+import { API } from "@open-workspace/core/api";
 import { LIVE_ROUTE } from "@open-workspace/core/live";
+import { gatewayAdmission } from "./gateway-admission.ts";
 import type { Endpoint, Routes } from "./service.ts";
 
 /*
@@ -167,6 +169,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   // Reuse only buffered HTTP connections. Upgrades and streamed requests
   // keep their own sockets, including when a process drains.
   const upstreamPool = new Agent({ keepAlive: true, timeout: 5_000 });
+  const admission = gatewayAdmission();
   const passOverMs = options.passOverMs ?? PASS_OVER_MS;
   let routes: Routes = { api: [], collab: [] };
   let ring = hashRing([]);
@@ -217,6 +220,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     try {
       const next = await options.routes();
       routes = next;
+      admission.retain(new Set(next.api.map(keyOf)));
       rosterReadAt = Date.now();
       ring = hashRing(next.collab);
       if (options.apiAffinity) apiRing = affinityOwners(next.api, options.affinityLimit, options.affinityNode);
@@ -239,23 +243,31 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   }
 
   /** The processes a request tries, in order, those passed over last. */
-  function candidates(request: IncomingMessage, body?: Buffer): Endpoint[] {
+  function candidates(request: IncomingMessage, body?: Buffer, route?: string): Endpoint[] {
     const collaboration = collaborationOf(request.url ?? "/");
     let ordered: Endpoint[];
     const role = roleOf(request);
-    if (role === "live" && routes.live?.length) {
+    if (request.url?.split("?", 1)[0] === LIVE_ROUTE) {
       // Keep live rotation independent of intervening HTTP traffic. APIs remain
       // the last resort if the live pool disappears between roster refreshes.
-      liveTurn = (liveTurn + 1) % routes.live.length;
-      const shards = [...routes.live.slice(liveTurn), ...routes.live.slice(0, liveTurn)];
-      shards.sort((a, b) => load(a) - load(b));
-      ordered = [...shards, ...routes.api];
+      function balanced(list: Endpoint[]) {
+        if (!list.length) return [];
+        const start = liveTurn % list.length;
+        return [...list.slice(start), ...list.slice(0, start)].sort((a, b) => load(a) - load(b));
+      }
+      liveTurn++;
+      ordered = [...balanced(routes.live ?? []), ...balanced(routes.api)];
     } else if (role === "collab" && collaboration) {
       const key = collaboration.unit ?? stickyKey(request.headers, request.socket.remoteAddress);
       ordered = key ? ring.order(key) : rotate(routes.collab);
     } else {
       const key = body && routes.api.length > 1 && options.apiAffinity?.(request, body);
       ordered = key ? apiRing.order(key) : rotate(routes.api);
+      // Choose before forwarding. Never move an affinity owner or replay
+      // an executed request. Equal pressure preserves round robin.
+      if (!key && route && ordered.length > 1 && ordered.every(endpoint => admission.observed(keyOf(endpoint)))) {
+        ordered.sort((a, b) => admission.pressure(keyOf(a), route) - admission.pressure(keyOf(b), route));
+      }
     }
     const now = Date.now();
     const healthy = ordered.filter((endpoint) => (passedOver.get(keyOf(endpoint)) ?? 0) <= now);
@@ -305,13 +317,26 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for await (const chunk of request) chunks.push(chunk as Buffer);
       body = Buffer.concat(chunks);
     }
-    const tried = candidates(request, body);
+    const route = path.split("?", 1)[0];
+    const limited = request.method === "POST" && replayable && route.startsWith(`${API}/capabilities/`);
+    const tried = candidates(request, body, limited ? route : undefined);
     if (!tried.length) return unavailable(response, "No machine of the cluster can answer this now. Try again in a moment.");
     const headers = forwardedHeaders(request, (name) => !hopByHop.has(name));
     for (const [index, endpoint] of tried.entries()) {
       const last = !replayable || index === tried.length - 1;
+      const release = limited ? await admission.acquire(keyOf(endpoint), route, length, response) : undefined;
+      if (response.destroyed) {
+        if (release) release();
+        return;
+      }
+      if (release === false) {
+        response.writeHead(503, { "content-type": "application/json", "retry-after": "1", "cache-control": "no-store" })
+          .end(JSON.stringify({ code: "unavailable", message: "The server is busy. Try again shortly.", retryable: true, retryAfter: 1, admitted: false }));
+        return;
+      }
       tally.attempts += 1;
-      const outcome = await send(endpoint, request, response, headers, body, replayable ? undefined : request, last);
+      const outcome = await send(endpoint, request, response, headers, body, replayable ? undefined : request, last, limited)
+        .finally(() => release?.());
       if (outcome === "done") return;
       passOver(endpoint);
       if (!replayable) return;
@@ -320,7 +345,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   }
 
   /** Sends one request to one process. `retry` when it could not take it and another may. */
-  function send(endpoint: Endpoint, request: IncomingMessage, response: ServerResponse, headers: IncomingHttpHeaders, body: Buffer | undefined, stream: IncomingMessage | undefined, last: boolean) {
+  function send(endpoint: Endpoint, request: IncomingMessage, response: ServerResponse, headers: IncomingHttpHeaders, body: Buffer | undefined, stream: IncomingMessage | undefined, last: boolean, limited: boolean) {
     return new Promise<"done" | "retry">((resolve) => {
       const at = endpoint.address.lastIndexOf(":");
       let answered = false;
@@ -328,14 +353,20 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         host: endpoint.address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(endpoint.address.slice(at + 1)), method: request.method, path: request.url,
         headers: body ? { ...headers, "content-length": String(body.length) } : headers, agent: stream ? false : upstreamPool,
       }, (answer) => {
-        // A process that was removed, or cannot serve now, answers 503: another one may.
-        if (answer.statusCode === 503 && !last && (body || !stream)) {
+        if (limited && !closing && routes.api.some(api => keyOf(api) === keyOf(endpoint))) {
+          admission.observe(keyOf(endpoint), Number(answer.headers["x-workspace-window"]));
+        }
+        // A busy route is not a failed machine. Retrying every refusal on
+        // the next API would double traffic and break writer affinity.
+        if (answer.statusCode === 503 && answer.headers["x-workspace-admission"] !== "refused" && !last && (body || !stream)) {
           answer.resume();
           return resolve("retry");
         }
         answered = true;
         const sent: Record<string, string | string[]> = {};
-        for (const [name, value] of Object.entries(answer.headers)) if (value !== undefined && !hopByHop.has(name)) sent[name] = value;
+        for (const [name, value] of Object.entries(answer.headers)) {
+          if (value !== undefined && !hopByHop.has(name) && name !== "x-workspace-window" && name !== "x-workspace-admission") sent[name] = value;
+        }
         response.writeHead(answer.statusCode ?? 502, answer.statusMessage, sent);
         answer.pipe(response);
         answer.on("error", () => response.destroy());
@@ -367,7 +398,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const pool = routes;
     for (const endpoint of candidates(request)) {
       if (socket.destroyed) return;
-      const release = pool.live?.includes(endpoint) ? reserve(endpoint) : undefined;
+      const release = request.url?.split("?", 1)[0] === LIVE_ROUTE ? reserve(endpoint) : undefined;
       if (release) socket.once("close", release);
       let accepted = false;
       const joined = await new Promise<boolean>((resolve) => {
@@ -455,6 +486,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }),
     async close(graceMs = 30_000) {
       closing = true;
+      admission.retain(new Set());
       clearInterval(timer);
       await unwatch?.();
       if (!server.listening) return upstreamPool.destroy();

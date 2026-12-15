@@ -41,6 +41,26 @@ test("W14: a slow outbox poll does not accumulate overdue rounds and recovers af
   }
 });
 
+test("W14: a busy pool still hands off one page and catches up once pressure clears", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const tasks = createTasks({ repository: memoryTasks() });
+  const events = createEvents({ tasks, outbox: memoryOutbox() });
+  let waiting = 1, pages = 0;
+  const worker = startWorker({ tasks, intervalMs: 100, databasePool: () => ({ waiting }),
+    events: { ...events, async dispatch() { pages++; return DISPATCH_PAGE; } } });
+  try {
+    t.mock.timers.tick(100);
+    await flush();
+    assert.equal(pages, 1);
+    waiting = 0;
+    t.mock.timers.tick(100);
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(pages, 5);
+  } finally {
+    await worker.stop();
+  }
+});
+
 test("W14: full outbox pages catch up in bounded turns and a partial page ends the pass", async t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const tasks = createTasks({ repository: memoryTasks() });

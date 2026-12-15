@@ -38,7 +38,8 @@ function peer() {
   };
 }
 
-function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
+function workspace({ beforeCheck, readChecks, readBatch, projection, ...options }: {
+  projection?: ReturnType<typeof memoryOutbox>["project"];
   now?(): number;
   maxReplay?: number;
   beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void>;
@@ -47,6 +48,7 @@ function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
 } = {}) {
   const outbox = memoryOutbox();
+  if (projection) outbox.project = projection;
   const events: Events = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }) });
   const note = { type: "object" as const, properties: { name: { type: "string" } } };
   events.declare("notes", [
@@ -69,7 +71,7 @@ function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
   } as unknown as Authorization;
   const off = new Set<string>();
   let listening = 0;
-  const source = { liveView: events.liveView, listen: (listener: Parameters<Events["listen"]>[0]) => { listening++; const stop = events.listen(listener); return () => { listening--; stop(); }; } };
+  const source = { liveView: events.liveView, prepareLive: events.prepareLive, listen: (listener: Parameters<Events["listen"]>[0]) => { listening++; const stop = events.listen(listener); return () => { listening--; stop(); }; } };
   const hub: LiveHub = createLiveHub({
     source, history: events, definitions: () => events.definitions(), authorization: () => authorization,
     modulesOff: async () => off, router: process.env.WORKSPACE_TEST_LIVE_ROUTER, record: true, maxBuffered: 1000, ...options,
@@ -85,6 +87,37 @@ function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
   }
   return { hub, events, publish, readable, off, connect, questions: () => questions, listening: () => listening };
 }
+
+test("RT1: a projected audience sees new devices and revocations only after commit", async t => {
+  let release!: () => void;
+  const committing = new Promise<void>(resolve => { release = resolve; });
+  const { hub, events, readable, connect } = workspace({
+    projection: async (_, rows) => {
+      await committing;
+      return new Set(rows.filter(row => row.event.subject !== "rolled-back").map(row => row.event.id));
+    },
+  });
+  t.after(() => hub.close());
+  const type = "notes.note.added";
+  const a = connect(person("ada"));
+  a.say({ type: "subscribe", types: [type] });
+  readable.add("ada:n1");
+  const project = events.publishOrdered!.project!({}, ["n1", "rolled-back"].map(subject => ({
+    type, context: as("writer"), subject, liveCandidates: ["ada", "bob"], data: { name: subject },
+  })));
+  await settle();
+  assert.deepEqual(a.end.events(), []);
+  readable.delete("ada:n1");
+  readable.add("bob:n1");
+  readable.add("bob:rolled-back");
+  const b = connect(person("bob"));
+  b.say({ type: "subscribe", types: [type] });
+  release();
+  await project;
+  await settle();
+  assert.deepEqual(a.end.events(), []);
+  assert.deepEqual(b.end.events(), ["n1"]);
+});
 
 test("the messages a client sends are read by their schema", () => {
   assert.deepEqual(readLiveClientMessage(JSON.stringify({ type: "subscribe", types: ["files.file.*", "files.file.*", "*"], after: "e1" })),

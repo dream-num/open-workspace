@@ -39,6 +39,7 @@ export interface LiveSource {
   definition?(type: string): EventDefinition | undefined;
   listen(listener: (event: EventEnvelope, liveCandidates?: readonly string[]) => void): () => void;
   listenLive?(listener: (event: EventEnvelope, liveCandidates?: readonly string[], recipient?: string) => void): () => void;
+  prepareLive?(select: (candidates: readonly string[]) => void): () => void;
   /** Says since when events committed elsewhere may not have been heard (N3). */
   missed?(listener: (since: number) => void): () => void;
 }
@@ -180,12 +181,15 @@ export function createLiveHub(options: {
   // for that overlap. An unknown event must still be checked against everyone.
   const hints = new Map<string, readonly string[]>();
   let local = options.localBinding ? localCandidates<Connection>(options.localBinding) : undefined;
+  const prepared = new WeakMap<readonly string[], { generation: number; peers: Connection[] }>();
+  let generation = 0;
   function discardLocal(error: unknown) {
     local = undefined;
     log(error);
   }
 
   function addRecipient(connection: Connection) {
+    generation++;
     const id = connection.context.actor.id;
     const devices = byRecipient.get(id);
     if (devices) devices.add(connection);
@@ -197,6 +201,7 @@ export function createLiveHub(options: {
   }
 
   function removeRecipient(connection: Connection) {
+    generation++;
     const id = connection.context.actor.id;
     const devices = byRecipient.get(id);
     if (devices?.delete(connection) && !devices.size) byRecipient.delete(id);
@@ -397,8 +402,11 @@ export function createLiveHub(options: {
   function listenWhileOpen() {
     if (connections.size && !stopListening) {
       const stopEvents = options.source.listenLive?.(deliver) ?? options.source.listen(deliver);
+      const stopPreparing = options.source.prepareLive?.(ids => {
+        prepared.set(ids, { generation, peers: selectRecipients(ids) });
+      });
       const stopMissed = options.source.missed?.((since) => void catchUp(since).catch(log));
-      stopListening = () => { stopEvents(); stopMissed?.(); };
+      stopListening = () => { stopEvents(); stopPreparing?.(); stopMissed?.(); };
     } else if (!connections.size && stopListening) {
       stopListening();
       stopListening = undefined;
@@ -635,22 +643,29 @@ export function createLiveHub(options: {
     send(connection, { type: "reset", reason: "Too many events arrived together. Reload what this connection shows." });
   }
 
+  function selectRecipients(ids: readonly string[]) {
+    if (local && ids.length >= CREDENTIAL_BATCH) {
+      try { return local.select(ids); }
+      catch (error) { discardLocal(error); }
+    }
+    const selected: Connection[] = [];
+    for (const id of new Set(ids)) {
+      const devices = byRecipient.get(id);
+      if (devices) selected.push(...devices);
+    }
+    return selected;
+  }
+
   function candidatesFor(event: EventEnvelope, liveCandidates?: readonly string[]) {
     if (event.subject && definitionOf(event.type)?.liveRecipient === "subject") {
       return [...(byRecipient.get(event.subject) ?? [])];
     }
     // A hint can only narrow the queue. Every selected device still runs the full delivery checks.
     if (Array.isArray(liveCandidates) && liveCandidates.length) {
-      if (local && liveCandidates.length >= CREDENTIAL_BATCH) {
-        try { return local.select(liveCandidates); }
-        catch (error) { discardLocal(error); }
-      }
-      const selected: Connection[] = [];
-      for (const id of new Set(liveCandidates)) {
-        const devices = byRecipient.get(id);
-        if (devices) selected.push(...devices);
-      }
-      return selected;
+      const ready = prepared.get(liveCandidates);
+      if (ready) prepared.delete(liveCandidates);
+      // Device joins and identity changes invalidate an in-flight selection.
+      return ready?.generation === generation ? ready.peers : selectRecipients(liveCandidates);
     }
     return indexed(index => index.candidates(event.workspace, event.type, connections.size)) ?? [...connections];
   }

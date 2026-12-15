@@ -22,6 +22,7 @@ export interface Worker {
 
 export function startWorker(options: {
   tasks: Tasks; events: Events; idempotency?: IdempotencyRepository;
+  databasePool?(): { waiting: number } | undefined;
   /** Forgets what is old, once an hour: tasks that ended, events handed on. */
   purge?(now: number): Promise<void>;
   /** A standalone worker has no listening server to keep its event loop alive. */
@@ -52,6 +53,9 @@ export function startWorker(options: {
       for (let page = 0; page < 4 && !stopped; page++) {
         const count = await events.dispatch();
         if (!count || stopped) break;
+        // An embedded worker has its own task timer. Give waiting foreground
+        // checkouts the next turn, but keep dispatching one page per interval.
+        if (options.databasePool?.()?.waiting) break;
         await tasks.tick();
         if (count < DISPATCH_PAGE) break;
         await yieldTurn();

@@ -104,6 +104,8 @@ export interface TaskRepository {
    * first. That is a task waiting its turn whose time has come, and a running one whose lease ran out.
    */
   due(queue: string, now: number, limit: number, saturated?: readonly string[]): Promise<TaskRecord[]>;
+  /** Under the scheduler lock, after running() fenced expired leases, select and grant the last free slot together. */
+  takeNext?(queue: string, now: number, saturated: readonly string[], owner: string, leaseUntil: number): Promise<TaskRecord | undefined>;
   /** How many of a queue's tasks run now, under a lease that holds, by organization. */
   running(queue: string, now: number, inspect?: (lease: TaskRecord) => void): Promise<Record<string, number>>;
   /** Takes a task for `owner`: running, one more attempt, the lease until `leaseUntil`. */

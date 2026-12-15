@@ -674,6 +674,7 @@ export default {
   "copilot.work.proposals": "等待你处理",
   "copilot.work.noProposals": "没有等待你决定的事项。",
   "copilot.work.openRequest": "打开该请求",
+  "copilot.work.runFlow": "运行流程“{name}”",
   "copilot.work.planActs": "{count, plural, other {包含 # 项管理操作的计划}}",
   "copilot.work.to": "发给{to}",
   "copilot.work.accept": "批准",

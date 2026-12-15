@@ -345,6 +345,16 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
   </>;
 }
 
+// Show the target beside the translated action. A proposal's description can also be generic API prose.
+function proposalSubject(request: WorkspaceRequest) {
+  if (request.kind === "plan") return;
+  const { capability, description, input } = request;
+  if (capability === "drive.file.update" && input?.starred === true && description !== capability) return description;
+  if (capability === "automation.flow.create" && description !== capability) return description;
+  const subject = request.shown?.calendar?.title ?? input?.title ?? input?.name;
+  return typeof subject === "string" ? subject : undefined;
+}
+
 /**
  * A request the person's agent asked of them (AP3): what it would do, to whom, why, and the request's own page, where
  * the same decision is made with everything it binds shown. Approving here is the same decision as there.
@@ -354,11 +364,18 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
   const to = request.shown?.recipients ?? request.shown?.guests ?? [];
   const description = request.description?.split(/(?<=[.!?])\s/)[0];
   const action = request.capability && capabilityLabel(t, request.capability, { input: request.input, description });
-  const title = request.kind === "plan" ? request.plan?.title ?? request.description ?? t("workspace.capability.ask_for_plan")
-    : action || description || t("copilot.work.openRequest");
+  const subject = proposalSubject(request);
+  let title = action || description || t("copilot.work.openRequest");
+  if (request.kind === "plan") {
+    title = request.plan?.title ?? request.description ?? t("workspace.capability.ask_for_plan");
+  } else if (request.capability === "automation.flow.run" && request.description?.startsWith("Run ")) {
+    // Stored agent proposals carry the flow name in their title. The input only has the flow id.
+    title = t("copilot.work.runFlow", { name: request.description.slice(4) });
+  }
   return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
       <strong><UserText>{title}</UserText></strong>
+      {subject && subject !== title && <span className="ag-detail"><UserText>{subject}</UserText></span>}
       {to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: to.join(", ") })}</span>}
       {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
       {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}

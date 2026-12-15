@@ -201,6 +201,7 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
   const proposal = main.locator(".ag-proposal[data-capability='calendar.event.create']");
   await expect(proposal).toBeVisible({ timeout: 15_000 });
   await expect(proposal.locator("strong")).toHaveText("Create a calendar event");
+  await expect(proposal).toContainText("Acme sync");
   await proposal.getByRole("button", { name: "Approve" }).click();
   await expect(proposal).toHaveCount(0);
   // What it did is in My agents, which the page leads to: there she undoes the folder, by the undo its capability declares.

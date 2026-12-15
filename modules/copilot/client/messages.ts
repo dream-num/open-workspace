@@ -671,6 +671,7 @@ export default {
   "copilot.work.proposals": "Waiting for you",
   "copilot.work.noProposals": "Nothing waits for your decision.",
   "copilot.work.openRequest": "Open the request",
+  "copilot.work.runFlow": "Run {name}",
   "copilot.work.planActs": "{count, plural, one {A plan of one administration act} other {A plan of # administration acts}}",
   "copilot.work.to": "To {to}",
   "copilot.work.accept": "Approve",

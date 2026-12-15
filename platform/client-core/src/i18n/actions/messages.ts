@@ -376,6 +376,7 @@ export default {
   "workspace.capability.chat.conversation.avatar.set": "Set conversation avatar",
   "workspace.capability.chat.conversation.browse": "Browse conversation",
   "workspace.capability.chat.conversation.clear": "Clear conversation",
+  "workspace.capability.chat.conversation.common": "List shared groups and spaces",
   "workspace.capability.chat.conversation.create": "Create conversation",
   "workspace.capability.chat.conversation.delete": "Delete conversation",
   "workspace.capability.chat.conversation.get": "View conversation",

@@ -376,6 +376,7 @@ export default {
   "workspace.capability.chat.conversation.avatar.set": "设置会话头像",
   "workspace.capability.chat.conversation.browse": "浏览会话",
   "workspace.capability.chat.conversation.clear": "清空会话",
+  "workspace.capability.chat.conversation.common": "查看共同群聊和空间",
   "workspace.capability.chat.conversation.create": "创建会话",
   "workspace.capability.chat.conversation.delete": "删除会话",
   "workspace.capability.chat.conversation.get": "查看会话",

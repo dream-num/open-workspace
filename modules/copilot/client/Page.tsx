@@ -48,7 +48,7 @@ function routeTab(route: string): { tab: Tab; notebookId?: string; newSkill?: bo
  * Image Studio, Deck Creator, Workspace Connectors) in the main area beside it, alongside unified Search and Research
  * Notebooks (BP35).
  */
-export default function Page({ app, route }: AppPageProps) {
+export default function Page({ app, route, files }: AppPageProps) {
   const t = useT();
   const session = useSession();
   const modelsConfigured = Boolean(session?.modelsConfigured);
@@ -144,7 +144,7 @@ export default function Page({ app, route }: AppPageProps) {
         {taskTab ? <div className="ag-main">
           {!showTasks ? <p role="status">{work.status === undefined ? t("copilot.loading") : work.error || t("copilot.work.proactiveOff")}</p> :
             <Suspense fallback={null}>{tab === "tasks" ? <TaskOverview work={work}/> : <ScheduledActions/>}</Suspense>}
-        </div> : tab === "search" ? <UnifiedSearch/> : tab === "notebooks" ? (
+        </div> : tab === "search" ? <UnifiedSearch files={files}/> : tab === "notebooks" ? (
           <Suspense fallback={null}><Notebooks initialId={initial.notebookId}/></Suspense>
         ) : <>
           <div className="cp-page-head">

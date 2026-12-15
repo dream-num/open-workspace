@@ -443,6 +443,17 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await ada.keyboard.press("Escape");
     await ada.setViewportSize({ width: 1440, height: 900 });
 
+    // The workspace result opens the actual shared mailbox thread, even from Drive.
+    await visit(ada, "#/files");
+    const bar = ada.getByTestId("drive-search-suggestions");
+    await ada.getByRole("searchbox", { name: "Search in Drive" }).fill("Help please");
+    await bar.getByRole("button", { name: "Search workspace content" }).click();
+    const sources = ada.getByRole("dialog", { name: "Search workspace content" });
+    const source = sources.locator('a[href^="#/mail/support%40openworkspace.test/all/"]').first();
+    await expect(sources.locator('.ws-result-head:has(a[href^="#/mail/"]) .product-icon').first()).toBeVisible();
+    await source.click();
+    await expect(ada.getByRole("heading", { name: /Help please/, level: 2 })).toBeVisible();
+
     // Grace's access is taken away: after a refresh the menu no longer lists support@, and opening it is refused.
     await visit(hedy, "#/admin/p/mail.settings");
     await hedy.getByRole("region", { name: SUPPORT }).getByRole("button", { name: "Remove Grace Hopper" }).click();

@@ -9,7 +9,7 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
+import { Overview, useSearchSources } from "./SearchSources";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
@@ -239,7 +239,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const [menu, setMenu] = useState<OpenMenu>();
   const [searchMenuChip, setSearchMenuChip] = useState<SearchChip>();
   const [action, setAction] = useState<Action>();
-  const [contentQuery, setContentQuery] = useState<string>();
+  const [contentQuery, setContentQuery] = useState<{ text: string; workspace: boolean }>();
   // What the search page found inside files, for the words it was asked (knowledge.search); names are found here.
   const [content, setContent] = useState<{ scope: string; words: string; ids: Set<string> }>();
   const [advanced, setAdvanced] = useState<FileQuery>();
@@ -285,6 +285,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const driveList = page === "projects" && !searching;
   const driveRoot = here?.kind === "project" && !searching ? here : undefined;
   const scope = session?.principal?.workspace && JSON.stringify([session.principal.workspace.id, session.principal.user.id]);
+  const sources = useSearchSources(scope);
   const showCounts = Boolean(scope && (driveRoot || driveList) && projects.length);
   const [rosterVersion, setRosterVersion] = useState(0);
   const refreshRoster = () => setRosterVersion(value => value + 1);
@@ -1191,8 +1192,9 @@ export function Drive({ app, route, files }: AppPageProps) {
     className={`dr ${navOpen ? "nav-open" : ""}`}
     rootRef={root}
     barLeading={<button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>}
-    barSearch={<SearchBox value={query} onChange={setQuery} inputRef={search} files={live} locale={locale} scope={scope ?? "local"} current={asked}
-      owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
+    barSearch={<SearchBox key={scope ?? "local"} value={query} onChange={setQuery} inputRef={search} files={live} locale={locale} scope={scope ?? "local"} current={asked}
+      owners={owners} mark={(file) => <FileMark file={file} size={20}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
+      sources={sources} onWorkspace={text => setContentQuery({ text, workspace: true })}
       onAdvanced={(base) => setAdvanced(base)}/>}
     barActions={<button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>}
     helpExtras={{ label: t("drive.help"), action: t("drive.quickGuide"), open: () => setDialog("help") }}
@@ -1252,9 +1254,12 @@ export function Drive({ app, route, files }: AppPageProps) {
         </nav> : <h1><UserText>{title}</UserText></h1>}
         {/* Words found inside files across the workspace, with answers from them: the reference product's AI overview. */}
         {asked && scope && (asked.words.length > 0 || asked.title.length > 0) && <button type="button" className="dr-ask-pill"
-          onClick={() => setContentQuery(nameWordsOf(asked))}><AgentEntryMark size={18}/>{t("drive.search.workspaceContent")}</button>}
+          onClick={() => setContentQuery({ text: nameWordsOf(asked), workspace: false })}>{t("drive.search.workspaceContent")}</button>}
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
+
+      {insideWords && sources.enabled.includes("drive") && <Overview key={JSON.stringify([scope, insideWords, sources.enabled])}
+        question={insideWords} modules={sources.enabled} files={files}/>}
 
       {driveStorage && driveStorage.driveId === project?.id && driveStorage.status !== "ok" && (
         <div className={`dr-quota-banner dr-quota-${driveStorage.status}`} role="alert">
@@ -1436,9 +1441,8 @@ export function Drive({ app, route, files }: AppPageProps) {
       labels={labelDefs.map((entry) => ({ id: entry.id, label: entry.name }))} onSearch={(query) => { setAdvanced(undefined); runSearch(query); }}/></Suspense>}
     {customRange && <Suspense fallback={null}><DateRangeDialog initial={customRange} onClose={() => setCustomRange(undefined)}
       onApply={(range) => { const base = customRange; setCustomRange(undefined); runSearch({ ...base, ...range }); }}/></Suspense>}
-    {contentQuery !== undefined && scope && <WorkspaceSearch key={scope + page + (here?.id ?? "")} initial={contentQuery} close={() => setContentQuery(undefined)}
-      scope={here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}
-      name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}
+    {contentQuery !== undefined && scope && <WorkspaceSearch key={scope + page + (here?.id ?? "")} initial={contentQuery.text} files={files} close={() => setContentQuery(undefined)}
+      scope={contentQuery.workspace ? undefined : here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}>
       {sharingHere() && <SentIn key={details.id} id={details.id}/>}
       {sharingHere() && <FileLabelsEditor file={files.find((entry) => entry.id === details.id) ?? details} canEdit={can(details, "canEdit")} definitions={labelDefs} onChanged={() => filesChanged()}/>}

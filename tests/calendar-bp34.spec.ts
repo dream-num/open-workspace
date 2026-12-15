@@ -260,17 +260,20 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
     hedy.on("request", request => {
       if (request.url().endsWith("/organization.people.search") && request.postDataJSON()?.query) fallbackQueries.push(request.postDataJSON().query);
     });
-    await hedy.route("**/capabilities/contacts.addressbook.search", route =>
-      route.fulfill({ status: 403, json: { code: "forbidden", message: "Directory search denied" } }), { times: 1 });
+    await hedy.route("**/capabilities/contacts.addressbook.search", route => {
+      const { query } = route.request().postDataJSON();
+      if (query === "Denied") return route.fulfill({ status: 403, json: { code: "forbidden", message: "Directory search denied" } });
+      if (query === "Grace") return route.fulfill({ json: {
+        results: ["first", "second"].map(id => ({ source: "directory", kind: "person", id, name: "Grace Hopper", email: `${id}@example.com`, rank: "directory" })),
+        more: false,
+      } });
+      return route.continue();
+    });
     await search.fill("Denied");
     await expect(sharing.getByRole("listbox")).toContainText("The directory can't be reached");
     expect(fallbackQueries).toEqual([]);
 
     // A namesake must not receive the grant. Changing the query clears the old choice immediately.
-    await hedy.route("**/capabilities/contacts.addressbook.search", route => route.fulfill({ json: {
-      results: ["first", "second"].map(id => ({ source: "directory", kind: "person", id, name: "Grace Hopper", email: `${id}@example.com`, rank: "directory" })),
-      more: false,
-    } }), { times: 1 });
     await search.fill("Grace");
     await expect(sharing.getByRole("option", { name: /Grace Hopper/ })).toHaveCount(2);
     await sharing.getByRole("option", { name: /second@example/ }).click();

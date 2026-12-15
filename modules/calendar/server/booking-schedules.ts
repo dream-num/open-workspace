@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appointmentIdSchema as id, appointmentSchemas, type AppointmentSchedule, type AppointmentSettings } from "@open-workspace/calendar-contracts/booking";
+import { appointmentIdSchema as id, hasAvailability, appointmentSchemas, type AppointmentSchedule, type AppointmentSettings } from "@open-workspace/calendar-contracts/booking";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -92,7 +92,7 @@ export function appointmentCapabilities(repository: CalendarRepository, access: 
         const settings = input.settings ? checkedAppointmentSettings(input.settings, time) : current!;
         const next: AppointmentScheduleRecord = { ...settings, workspace: context.workspace, owner: context.actor.id, calendar: calendar.id,
           id: current?.id ?? randomUUID(), version: (current?.version ?? 0) + 1 };
-        if (action === "publish" && !next.windows.length) throw new WorkspaceError("invalid_input", "Set weekly availability before publishing.");
+        if (action === "publish" && !hasAvailability(next)) throw new WorkspaceError("invalid_input", "Set availability before publishing.");
         if (action === "withdraw") delete next.publicId;
         else if (current?.publicId || action === "publish") next.publicId = current?.publicId ?? randomUUID();
         if (!await store.putSchedule(next, current?.version ?? null)) throw changed();

@@ -11,6 +11,7 @@ import { addDays, dateOf, daysBetween, epochMilliseconds, instant, isInstant, is
 import type { AppointmentMeetings, MeetAttendeeSync } from "@open-workspace/server-core/calls";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { FastifyReply } from "fastify";
 import type { BusySource } from "@open-workspace/server-core/busy";
@@ -31,6 +32,7 @@ interface PublicBookingOptions {
   time: ITimeService;
   memberships?: Memberships;
   addresses(): AccountAddresses | undefined;
+  tasks?: Tasks;
   busySources: readonly BusySource[];
   isOn: ServerContext["isOn"];
   origin?: string;
@@ -40,7 +42,7 @@ interface PublicBookingOptions {
   events: Events;
 }
 
-export function publicBookings({ repository, time, memberships, addresses, busySources, isOn, origin, meetings, meetingSync, mail, events }: PublicBookingOptions) {
+export function publicBookings({ repository, time, tasks, memberships, addresses, busySources, isOn, origin, meetings, meetingSync, mail, events }: PublicBookingOptions) {
   async function active(store: CalendarRepository, publicId: string, workspace?: string) {
     const schedule = await store.publishedSchedule(publicId);
     if (!schedule || workspace !== undefined && schedule.workspace !== workspace) throw missing();
@@ -103,8 +105,11 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
 
   const receipt = (b: GuestAppointmentRecord): GuestBookingReceipt => ({ title: b.title, timeZone: b.timeZone, start: b.start, end: b.end });
   const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+  const answers = (input: Pick<GuestBookingInput, "answers">) => (input.answers ?? [])
+    .map(({ id, value }) => ({ id, value: value.trim() })).sort((a, b) => a.id.localeCompare(b.id));
   function replay(b: GuestAppointmentRecord, input: GuestBookingInput) {
-    if (b.scheduleVersion !== input.expectedVersion || b.start !== input.start || b.email !== input.email || b.name !== input.name || b.cancelled) {
+    if (b.scheduleVersion !== input.expectedVersion || b.start !== input.start || b.email !== input.email || b.name !== input.name || b.cancelled ||
+        JSON.stringify(answers(b)) !== JSON.stringify(answers(input))) {
       throw new WorkspaceError("conflict", "This request already belongs to a different or cancelled appointment.");
     }
     return receipt(b);
@@ -115,7 +120,7 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
     const { event, title, start, end, email, name, organizerEmail } = booking;
     return { method, content: writeItip({
       method, productId: "-//Open Workspace//Calendar//EN", stamp: time.now(), sequence: method === "REQUEST" ? 0 : 1,
-      series: { uid: event, time: { kind: "instant", start, end } }, summary: title, location,
+      series: { uid: event, time: { kind: "instant", start, end } }, summary: title, location, description: booking.description,
       organizer: { address: organizerEmail }, attendees: [{ address: email, name }],
     }) };
   }
@@ -124,6 +129,39 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
     const { title, start, end, timeZone, name, email } = booking;
     return [title, `${time.toLocal(start, timeZone)} – ${time.toLocal(end, timeZone)} (${timeZone})`, "Booked by", name, email];
   }
+
+  // A delivery is part of the original reservation, even if the public page is later withdrawn.
+  // Queue only identifiers. Resolve the address and meeting again under the calendar write lock.
+  const reminder = "calendar.booking.remind";
+  tasks?.defineQueue({ name: reminder, concurrency: 2, timeoutMs: 30_000, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2 });
+  tasks?.define({ kind: reminder, queue: reminder, description: "Email one scheduled reminder for an active appointment.",
+    async run({ id, lead }: { id: string; lead: number }, { context }) {
+      const { workspace } = context;
+      const known = await repository.booking(workspace, id);
+      if (!known || known.cancelled || !known.reminderMinutes?.includes(lead) || !await isOn(workspace)) return;
+      const send = await mail()?.prepare?.(workspace);
+      if (!send || !origin) throw unavailable();
+      const deliver = async (store: CalendarRepository) => {
+        const event = await store.event(workspace, known.event, "update");
+        const current = await store.booking(workspace, id);
+        if (!current || current.cancelled || !current.reminderMinutes?.includes(lead) ||
+          !event || event.calendar !== current.calendar || event.firstAt !== epochMilliseconds(current.start) ||
+          event.lastAt !== epochMilliseconds(current.end) || epochMilliseconds(time.now()) >= event.lastAt ||
+          !await isOn(workspace, { fresh: true })) return;
+        const calendar = await store.calendar(workspace, current.calendar);
+        if (!calendar || calendar.owner !== context.actor.id ||
+          !(await memberships?.of(calendar.owner))?.some(row => row.id === workspace && row.role !== "guest")) return;
+        const join = current.meetingCode && event.attachments?.some(item => item.id === current.meeting && item.type === appointmentMeetingType)
+          ? new URL(`/#/meet/${current.meetingCode}`, origin).href : undefined;
+        await send({ to: current.email, subject: `${current.title} — appointment reminder`,
+          text: ["Appointment reminder", ...details(current), current.description, join, "To change this appointment, use your original confirmation email."].filter(Boolean).join("\n") });
+        // Consume the lead in the same transaction as the sealed outbound message. A worker retry is a no-op.
+        await store.putBooking({ ...current, reminderMinutes: current.reminderMinutes.filter(value => value !== lead) });
+      };
+      await repository.atomically(store => memberships?.withTransactionReads
+        ? memberships.withTransactionReads(() => deliver(store)) : deliver(store));
+    },
+  });
 
   async function book(
     publicId: string,
@@ -151,6 +189,13 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
         if (previous) return replay(previous, input);
         const { schedule, role } = await active(store, publicId, workspace);
         if (schedule.version !== input.expectedVersion) throw new WorkspaceError("conflict", "This booking page changed. Review the current appointment before booking.");
+        const questions = schedule.questions ?? [];
+        const supplied = answers(input);
+        const byId = new Map(supplied.map(row => [row.id, row.value]));
+        if (byId.size !== supplied.length || supplied.some(row => !row.value || !questions.some(q => q.id === row.id)) ||
+          questions.some(q => q.required && !byId.has(q.id))) {
+          throw new WorkspaceError("invalid_input", "Answer the required questions on this booking page.");
+        }
         const date = dateOf(time.toLocal(input.start, schedule.timeZone));
         const slots = (await available(store, schedule, date, schedule.timeZone, requestId)).get(date) ?? [];
         const slot = slots.find(candidate => candidate.start === input.start);
@@ -166,22 +211,32 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
         const meeting = schedule.conferencing === "none" ? undefined
           : await meet!.reserve(context, { title: schedule.title, start: firstAt, end: lastAt, timeZone: schedule.timeZone });
         const event = randomUUID(), secret = randomBytes(32).toString("base64url");
+        const leads = schedule.reminderMinutes?.filter(lead => firstAt - lead * 60_000 > now) ?? [];
+        if (leads.length && !tasks) throw unavailable();
         const booking: GuestAppointmentRecord = { ...slot, publicId, id: randomUUID(), event, organizerEmail, meeting: meeting?.id, meetingCode: meeting?.code, cancelled: false,
           manageHash: digest(secret), workspace: schedule.workspace, calendar: schedule.calendar, schedule: schedule.id, scheduleVersion: schedule.version, timeZone: schedule.timeZone,
+          ...(supplied.length && { answers: supplied }), ...(leads.length && { reminderMinutes: leads }),
+          ...(schedule.description && { description: schedule.description }),
           bufferMinutes: schedule.bufferMinutes, title: schedule.title, requestId: input.requestId, name: input.name, email: input.email };
         const join = meeting ? new URL(`/#/meet/${meeting.code}`, origin).href : undefined;
+        const contact = [`${input.name} <${input.email}>`, ...questions.filter(q => byId.has(q.id)).map(q => `${q.label}: ${byId.get(q.id)}`)].join("\n");
+        const description = [contact, schedule.description].filter(Boolean).join("\n\n").slice(0, 8000);
         const record: EventRecord = { id: event, workspace: schedule.workspace, calendar: schedule.calendar, series: { uid: event, time: { kind: "instant", ...slot } },
-          title: schedule.title, description: `${input.name} <${input.email}>`, location: join ?? "", busy: true, visibility: "private", attendees: [],
+          title: schedule.title, description, location: join ?? "", busy: true, visibility: "private", attendees: [],
           attachments: meeting ? [{ type: appointmentMeetingType, id: meeting.id }] : [], firstAt, lastAt, version: 1, createdBy: schedule.owner, createdAt: now, updatedAt: now };
         await store.putEvent(record);
         if (meeting) await syncAttachedMeetings(meetingSync(), context, record);
         await store.putBooking(booking);
         await events.publish(context, "calendar.event.created", { calendar: schedule.calendar, event, version: 1 }, { subject: schedule.calendar });
+        for (const lead of leads) {
+          await tasks!.enqueue(reminder, { id: booking.id, lead }, context,
+            { runAfter: firstAt - lead * 60_000, idempotencyKey: `${reminder}:${booking.id}:${lead}`, priority: "batch" });
+        }
         const manage = new URL(`/#/bookings/manage/${secret}`, origin).href;
         const signedIn = new URL(`/#/calendar/booking/${booking.id}`, origin).href;
         await send({ to: input.email, subject: `${schedule.title} — booking confirmation`,
           calendar: invitation(booking, "REQUEST", join),
-          text: [...details(booking), ...(join ? ["Sign in to join with Open Meet:", join] : []),
+          text: [...details(booking), ...(schedule.description ? [schedule.description] : []), ...(join ? ["Sign in to join with Open Meet:", join] : []),
             "Keep this message private. Anyone with the guest link can cancel your appointment.",
             "Manage with your private guest link:", manage, "Manage with your verified workspace account:", signedIn].join("\n") });
         return receipt(booking);
@@ -261,7 +316,8 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
         return { date: next, slots: days.get(next) ?? [] };
       }) } : {};
       const host = schedule.hostName ? { hostName: schedule.hostName } : {};
-      return { version: schedule.version, title: schedule.title, ...(schedule.description && { description: schedule.description }), timeZone: schedule.timeZone,
+      return { ...(schedule.questions?.length && { questions: schedule.questions }), ...(schedule.descriptionLines?.length && { descriptionLines: schedule.descriptionLines }),
+        version: schedule.version, title: schedule.title, ...(schedule.description && { description: schedule.description }), timeZone: schedule.timeZone,
         durationMinutes: schedule.durationMinutes, viewerTimeZone: viewerZone, date, slots: days.get(date) ?? [], ...host, ...grid, ...(schedule.conferencing && { conferencing: schedule.conferencing }) };
     },
   };

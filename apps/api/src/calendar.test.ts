@@ -57,9 +57,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { app, grace, ada, http, mcp, published } = await start(t);
     const calendar = "primary:grace";
     const settings = { title: "Office hours", timeZone: NEW_YORK, durationMinutes: 30, minimumLeadMinutes: 240,
-      advanceDays: 14, bufferMinutes: 10, dailyLimit: 2, windows: [{ weekday: 1, startMinute: 540, endMinute: 660 }] };
+      advanceDays: 14, bufferMinutes: 10, dailyLimit: 2, reminderMinutes: [1440, 10, 0],
+      descriptionLines: [{ runs: [{ text: "Bring a draft", bold: true }] }],
+      questions: [{ id: "topic", type: "text", label: "Topic", required: true }],
+      adjustments: [{ date: "2027-05-01", periods: [] }], windows: [{ weekday: 1, startMinute: 540, endMinute: 660 }] };
     const created = await mcp<{ id: string; version: number; publicId?: string }>("calendar.appointment.create", { calendar, settings });
     assert.equal(created.publicId, undefined);
+    assert.deepEqual({ ...created }, { ...settings, id: created.id, calendar, version: 1, description: "Bring a draft" });
     assert.equal(created.version, 1);
     const target = { calendar, id: created.id };
     assert.deepEqual(await http("calendar.appointment.list", { calendar }), [created]);

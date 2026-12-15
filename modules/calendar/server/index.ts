@@ -700,7 +700,7 @@ export const calendar: ServerModule = {
     });
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
-    const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
+    const publishedBookings = publicBookings({ repository, time, tasks: services.find(TASKS), memberships, busySources, isOn: context.isOn, origin: context.config.url,
       addresses: () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ? services.find(ACCOUNT_ADDRESSES) : undefined,
       meetings: () => services.find(APPOINTMENT_MEETINGS), meetingSync: () => services.find(MEET_ATTENDEE_SYNC),
       mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });

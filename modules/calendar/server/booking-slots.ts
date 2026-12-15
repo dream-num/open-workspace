@@ -1,7 +1,7 @@
-import type { AppointmentSettings, AppointmentSlot, BookingWindow } from "@open-workspace/calendar-contracts/booking";
+import { bookingLink, descriptionText, type AppointmentSettings, type AppointmentSlot, type BookingPeriod } from "@open-workspace/calendar-contracts/booking";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { addDays, atTime, dateOf, daysBetween, epochMilliseconds, instant, parseLocalDateTime, weekDayOf, type ITimeService, type LocalResolution } from "@open-workspace/intl/time";
+import { addDays, atTime, dateOf, daysBetween, epochMilliseconds, instant, isPlainDate, parseLocalDateTime, weekDayOf, type ITimeService, type LocalResolution } from "@open-workspace/intl/time";
 
 const minute = 60_000;
 const invalid = (reason: string): never => { throw new WorkspaceError("invalid_input", reason); };
@@ -22,7 +22,32 @@ export function checkedAppointmentSettings(input: AppointmentSettings, time: ITi
     const prior = windows[index - 1];
     if (prior?.weekday === window.weekday && prior.endMinute > window.startMinute) invalid("Weekly appointment intervals cannot overlap.");
   }
-  return { ...input, title, windows };
+  const dates = new Set<string>();
+  const adjustments = input.adjustments?.map(({ date, periods }) => {
+    if (!isPlainDate(date) || dates.has(date)) invalid("Use one adjustment per valid date.");
+    dates.add(date);
+    const ordered = [...periods].sort((a, b) => a.startMinute - b.startMinute);
+    let end = 0;
+    for (const row of ordered) {
+      if (!whole(row.startMinute, end, 1439) || !whole(row.endMinute, row.startMinute + 1, 1440)) invalid("Invalid or overlapping adjusted hours.");
+      end = row.endMinute;
+    }
+    return { date, periods: ordered };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  const questions = input.questions?.map(item => ({ ...item, label: item.label.trim() }));
+  if (questions && (questions.some(item => !item.label || /[\r\n]/.test(item.label)) ||
+    new Set(questions.map(item => item.id)).size !== questions.length || questions.filter(item => item.type === "phone").length > 1)) {
+    invalid("Supply a label and unique ID for each question and only one phone field.");
+  }
+  const leads = input.reminderMinutes;
+  if (leads && (leads.length > 5 || new Set(leads).size !== leads.length || leads.some(n => !whole(n, 0, 40320)))) {
+    invalid("Choose up to five distinct reminder times within four weeks.");
+  }
+  const lines = input.descriptionLines;
+  if (lines?.some(line => line.runs.some(run => run.href !== undefined && !bookingLink(run.href)))) invalid("Use a valid web address.");
+  const description = lines ? descriptionText(lines) : input.description;
+  if (description && description.length > 8000) invalid("The appointment description is too long.");
+  return { ...input, title, windows, ...(adjustments && { adjustments }), ...(questions && { questions }), ...(lines && { description }) };
 }
 
 function wallMinute(date: PlainDate, mins: number) {
@@ -37,7 +62,7 @@ function boundaries(resolved: LocalResolution): number[] {
 }
 
 /** Times around a clock change can split one wall-clock opening into two distinct real intervals. */
-function startsInWindow(time: ITimeService, date: PlainDate, window: BookingWindow, zone: TimeZoneId, duration: number) {
+function startsInWindow(time: ITimeService, date: PlainDate, window: BookingPeriod, zone: TimeZoneId, duration: number) {
   const a = time.resolve(wallMinute(date, window.startMinute), zone), b = time.resolve(wallMinute(date, window.endMinute), zone);
   const starts: number[] = [], length = duration * minute;
   if (a.kind === "exact" && b.kind === "exact" && a.offsetSeconds === b.offsetSeconds) {
@@ -89,9 +114,10 @@ export function appointmentSlots(time: ITimeService, settings: AppointmentSettin
   const candidates: number[] = [];
   for (let local = dateOf(time.toLocal(instant(earliest), settings.timeZone)); local <= lastDay; local = addDays(local, 1)) {
     if (daysBetween(today, local) > settings.advanceDays || settings.dailyLimit !== undefined && (confirmedForSchedule.get(local) ?? 0) >= settings.dailyLimit) continue;
+    const adjusted = settings.adjustments?.find(row => row.date === local);
     const weekday = weekDayOf(local);
-    for (const window of settings.windows) {
-      if (window.weekday === weekday) candidates.push(...startsInWindow(time, local, window, settings.timeZone, settings.durationMinutes));
+    for (const window of adjusted?.periods ?? settings.windows.filter(row => row.weekday === weekday)) {
+      candidates.push(...startsInWindow(time, local, window, settings.timeZone, settings.durationMinutes));
     }
   }
   const available: AppointmentSlot[] = [];

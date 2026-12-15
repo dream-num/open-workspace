@@ -50,3 +50,29 @@ test("APT-01: invalid weekly windows, timing numbers, zone or title cannot reach
   }
   assert.deepEqual(checkedAppointmentSettings({ ...defaults, windows: [] }, time).windows, []);
 });
+
+test("APT-02: overrides replace weekly hours on the organizer's date, including a closure and a repeated hour", () => {
+  const time = createTimeService({ clock: fixedClock("2026-10-26T00:00:00Z") });
+  const settings = checkedAppointmentSettings({ ...defaults, adjustments: [
+    { date: "2026-11-08", periods: [] },
+    { date: "2026-11-01", periods: [{ startMinute: 60, endMinute: 120 }] },
+    { date: "2026-11-02", periods: [{ startMinute: 1200, endMinute: 1260 }] },
+  ] }, time);
+  const slots = (date: string) => appointmentSlots(time, settings, date, "Asia/Tokyo", [], new Map()).map(row => row.start.slice(11, 16));
+  assert.deepEqual(slots("2026-11-01"), ["05:00", "05:30", "06:00", "06:30"]);
+  assert.deepEqual(slots("2026-11-08"), []);
+  assert.deepEqual(slots("2026-11-03"), ["01:00", "01:30"]);
+});
+
+test("APT-01: invalid exceptions, ambiguous questions, unsafe links and duplicate reminder times are rejected", () => {
+  const time = createTimeService({ clock: fixedClock("2026-10-26T00:00:00Z") });
+  const day = { date: "2026-11-01", periods: [] };
+  const phone = { id: "tel", type: "phone" as const, label: "Phone", required: true };
+  for (const input of [
+    { adjustments: [day, day] }, { adjustments: [{ ...day, date: "2026-11-31" }] },
+    { adjustments: [{ ...day, periods: [{ startMinute: 30, endMinute: 90 }, { startMinute: 20, endMinute: 31 }] }] },
+    { questions: [phone, phone] }, { questions: [phone, { ...phone, id: "second" }] }, { questions: [{ ...phone, label: "  " }] },
+    { descriptionLines: [{ runs: [{ text: "Guide", href: "javascript:void(0)" }] }] },
+    { reminderMinutes: [0, 0] }, { reminderMinutes: [40321] }, { reminderMinutes: [1, 2, 3, 4, 5, 6] },
+  ]) assert.throws(() => checkedAppointmentSettings({ ...defaults, ...input }, time), { code: "invalid_input" });
+});

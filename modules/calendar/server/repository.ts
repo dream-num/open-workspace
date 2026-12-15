@@ -1,6 +1,6 @@
 import type { OccurrenceTimeChoice } from "@open-workspace/calendar-contracts/coexistence";
 import type { GoogleChange, GoogleDate } from "./providers/google-meetings.ts";
-import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
+import type { AppointmentSchedule, BookingAnswer } from "@open-workspace/calendar-contracts/booking";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
@@ -249,6 +249,9 @@ export interface AppointmentScheduleRecord extends AppointmentSchedule { workspa
 export interface GuestAppointmentRecord {
   id: string; workspace: string; calendar: string; schedule: string; scheduleVersion: number; publicId: string; requestId: string; manageHash: string;
   start: string; end: string; title: string; timeZone: string; name: string; email: string; bufferMinutes: number;
+  answers?: BookingAnswer[];
+  description?: string;
+  reminderMinutes?: number[];
   event: string; meeting?: string; meetingCode?: string; organizerEmail?: string; cancelled: boolean;
 }
 

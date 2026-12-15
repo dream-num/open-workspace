@@ -434,6 +434,7 @@ export default {
   "workspace.capability.chat.member.remove": "Remove conversation member",
   "workspace.capability.chat.member.update": "Update conversation member",
   "workspace.capability.chat.mention.list": "List mentions",
+  "workspace.capability.chat.message.cards": "Read message cards",
   "workspace.capability.chat.message.edit": "Edit message",
   "workspace.capability.chat.message.forward": "Forward message",
   "workspace.capability.chat.message.get": "View message",

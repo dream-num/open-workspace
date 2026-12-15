@@ -434,6 +434,7 @@ export default {
   "workspace.capability.chat.member.remove": "移除会话成员",
   "workspace.capability.chat.member.update": "更新会话成员",
   "workspace.capability.chat.mention.list": "列出聊天提及",
+  "workspace.capability.chat.message.cards": "读取消息卡片",
   "workspace.capability.chat.message.edit": "编辑消息",
   "workspace.capability.chat.message.forward": "转发消息",
   "workspace.capability.chat.message.get": "查看消息",

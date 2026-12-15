@@ -398,6 +398,36 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.activeConversationMemberships("other", "grace"), []);
   });
 
+  test(`${name}: common conversations page a large intersection with ties, guest rules and inactive members`, async () => {
+    const store = await make();
+    await store.atomically("default", async writer => {
+      for (let i = 0; i < 250; i++) {
+        const id = "shared-" + String(i).padStart(3, "0");
+        await writer.putConversation(conversation(id, {
+          lastActivityAt: i < 200 ? 1 : 2, allowsGuests: i === 212,
+          ...(i === 201 ? { kind: "group", name: "" } : {}),
+          ...(i === 200 ? { deletedAt: 3 } : {}),
+        }));
+        await writer.putMember(member(id, "ada"));
+        await writer.putMember(member(id, "grace", { state: i === 202 ? "left" : "active" }));
+        if (i === 201) await writer.putMember(member(id, "bob"));
+      }
+    });
+    const page = await store.commonConversations("default", "ada", "grace", false, undefined, 11);
+    assert.equal(page.length, 11);
+    assert.equal(page[0]?.id, "shared-201");
+    const avatars = await store.avatarMemberIds("default", ["shared-201", "shared-202"], 0, 2);
+    assert.deepEqual(avatars.get("shared-201"), ["ada", "bob"]);
+    assert.deepEqual(avatars.get("shared-202"), ["ada"]);
+    assert.deepEqual((await store.avatarMemberIds("default", ["shared-201"], 2, 2)).get("shared-201"), ["grace"]);
+    assert.equal(page[10]?.id, "shared-212");
+    const next = await store.commonConversations("default", "ada", "grace", false, page[9], 10);
+    assert.equal(next[0]?.id, page[10]?.id);
+    const guest = await store.commonConversations("default", "ada", "grace", true, undefined, 11);
+    assert.deepEqual(guest.map(room => room.id), ["shared-212"]);
+    assert.deepEqual(await store.commonConversations("other", "ada", "grace", false, undefined, 11), []);
+  });
+
   test(`${name}: notification candidates include selected active members and unmuted All subscribers`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

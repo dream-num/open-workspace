@@ -14,8 +14,7 @@ import { createAgents } from "./workspace-agent.ts";
 const face: AgentFace = { shape: "ghost", color: "#9334e6", eyes: "#ffffff" };
 const key = "v1-ghost-9334e6-ffffff-idle.png";
 
-test("an older profile backfills once, keeps its version and ignores unrelated edits", async t => {
-  const files = memoryBlobStores().area("agent-faces");
+function profiles(prepareFace: (face: AgentFace) => Promise<void>) {
   const repository = memoryCopilot();
   const config = memoryConfig();
   const configuration = createConfiguration({ definitions: policySettings, repository: config,
@@ -24,11 +23,25 @@ test("an older profile backfills once, keeps its version and ignores unrelated e
     workspace: "test", role: "member", actor: { kind: "person", id: "ada", name: "Ada" },
     scopes: ["read", "write"], channel: "http", requestId: "profile",
   };
+  const agents = createAgents({ repository, configuration, policy: createPolicy(configuration, () => undefined), prepareFace });
+  return { agents, context, repository };
+}
+
+test("a concurrent status read can find the first profile before its picture finishes", async () => {
+  let visible: string | undefined;
+  const { agents, context, repository } = profiles(async () => {
+    visible = (await repository.agent(context.workspace, context.actor.id))?.id;
+  });
+  const first = await agents.get(context);
+  assert.equal(visible, first.id);
+});
+
+test("an older profile backfills once, keeps its version and ignores unrelated edits", async t => {
+  const files = memoryBlobStores().area("agent-faces");
+  const draw = t.mock.fn(async () => Buffer.from("picture"));
+  const { agents, context, repository } = profiles(createFaceImages(files, draw).prepare);
   await repository.putAgent({ workspace: "test", person: "ada", id: "agent-ada", name: "Mochi", persona: "calm",
     face, version: 1, createdAt: 100, updatedAt: 100 }, 0);
-  const draw = t.mock.fn(async () => Buffer.from("picture"));
-  const images = createFaceImages(files, draw);
-  const agents = createAgents({ repository, configuration, policy: createPolicy(configuration, () => undefined), prepareFace: images.prepare });
   const read = t.mock.method(files, "read");
   read.mock.mockImplementationOnce(async () => assert.fail("temporarily unavailable"));
   assert.equal((await agents.get(context)).version, 1);

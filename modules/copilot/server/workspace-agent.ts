@@ -112,14 +112,15 @@ export function createAgents(options: AgentsOptions) {
     };
     // Its face's definition is checked before the face is kept (decision 0061, point 7).
     checkedDefinition(made.face);
-    await options.prepareFace?.(made.face);
     const kept = await repository.atomically(async (store) => {
       if (!await store.putAgent(made, 0)) return undefined;
       await events?.publish(context, "copilot.agent.created", { agent: id, name: made.name }, { subject: id });
       return made;
     });
-    // Two first uses at once make one agent: the second takes the first's.
-    return kept ?? (await repository.agent(context.workspace, context.actor.id))!;
+    // Status can be requested during first use. Make the winning profile visible before slow picture I/O.
+    const agent = kept ?? (await repository.agent(context.workspace, context.actor.id))!;
+    await options.prepareFace?.(agent.face).catch(() => undefined);
+    return agent;
   }
 
   /**

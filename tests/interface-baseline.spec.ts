@@ -193,12 +193,14 @@ test.describe("U5: Google interface pack baseline", () => {
     // 6. Chat desktop (1440x900)
     await page.goto("/#/chat");
     await expect(page.locator(".ch-bar")).toBeVisible();
+    await expect(page.locator(".ch-layout > .ml-rail")).toBeVisible();
     await stabilize(page);
     measured["chat-desktop"] = await probeElements(page, {
       bar: ".ch-bar",
       barStart: ".ch-bar-start",
       barEnd: ".ch-bar-end",
       logo: ".ch-logo",
+      rail: ".ch-layout > .ml-rail",
       drawer: ".ch-drawer",
     });
 

@@ -19,6 +19,15 @@ const WAITING = "'queued', 'waiting', 'retrying'";
 const placeholders = (count: number, from = 1) => Array.from({ length: count }, (_, index) => `$${index + from}`).join(", ");
 
 export function postgresTasks(database: PostgresDatabase): TaskRepository {
+  const due = `SELECT * FROM (
+    (SELECT * FROM tasks WHERE queue = $1 AND state = 'queued' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+    UNION ALL
+    (SELECT * FROM tasks WHERE queue = $1 AND state = 'waiting' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+    UNION ALL
+    (SELECT * FROM tasks WHERE queue = $1 AND state = 'retrying' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+    UNION ALL
+    (SELECT * FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until < $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+  ) AS due_tasks ORDER BY priority, created_at, id LIMIT $3`;
   const rows = async (on: Queryable, text: string, values: unknown[]) => (await on.query<TaskRow>(text, values)).rows.map(taskRow);
   const one = async (on: Queryable, id: string) => (await rows(on, "SELECT * FROM tasks WHERE id = $1", [id]))[0];
   const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
@@ -121,23 +130,26 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return positionFromCounts(task.workspace, share, result.rows);
     },
     async dueQueues(on, queues, now) {
-      // One indexed probe per queue, including work left behind by a stopped worker.
+      // Seek tasks_due in index order for each state. An IN or an OR of
+      // EXISTS can scan historical rows again for every idle queue.
       const result = await on.query<{ name: string }>(`SELECT name FROM unnest($1::text[]) AS q(name)
-        WHERE EXISTS (SELECT 1 FROM tasks WHERE queue = q.name AND state IN (${WAITING}) AND run_after <= $2)
-          OR EXISTS (SELECT 1 FROM tasks WHERE queue = q.name AND state = 'running' AND lease_until < $2)`, [queues, now]);
+        WHERE (SELECT true FROM tasks WHERE queue = q.name AND state = 'queued' AND run_after <= $2 ORDER BY priority, created_at LIMIT 1)
+          OR (SELECT true FROM tasks WHERE queue = q.name AND state = 'waiting' AND run_after <= $2 ORDER BY priority, created_at LIMIT 1)
+          OR (SELECT true FROM tasks WHERE queue = q.name AND state = 'retrying' AND run_after <= $2 ORDER BY priority, created_at LIMIT 1)
+          OR (SELECT true FROM tasks WHERE queue = q.name AND state = 'running' AND lease_until < $2 ORDER BY priority, created_at LIMIT 1)`, [queues, now]);
       return new Set(result.rows.map(row => row.name));
     },
     // Use per-state UNION ALL branches so PostgreSQL seeks tasks_due (queue, state, priority, created_at)
     // and never scans historical done/failed/cancelled rows under sustained 1-minute wake load (BP64 Step S.2).
-    due: (on, queue, now, limit, saturated = []) => rows(on, `SELECT * FROM (
-      (SELECT * FROM tasks WHERE queue = $1 AND state = 'queued' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
-      UNION ALL
-      (SELECT * FROM tasks WHERE queue = $1 AND state = 'waiting' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
-      UNION ALL
-      (SELECT * FROM tasks WHERE queue = $1 AND state = 'retrying' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
-      UNION ALL
-      (SELECT * FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until < $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
-    ) AS due_tasks ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
+    due: (on, queue, now, limit, saturated = []) => rows(on, due, [queue, now, limit, saturated]),
+    async takeNext(on, queue, now, saturated, owner, leaseUntil) {
+      const [task] = await rows(on, `WITH selected AS (${due})
+        UPDATE tasks AS t SET state = 'running', attempts = t.attempts + 1, lease_owner = $5, lease_until = $6,
+          started_at = COALESCE(t.started_at, $2), waiting_for = NULL
+        FROM selected WHERE t.id = selected.id AND t.queue = $1 RETURNING t.*`,
+      [queue, now, 1, saturated, owner, leaseUntil]);
+      return task;
+    },
     async running(on, queue, now, inspect) {
       // Heartbeats and retries run outside the scheduling transaction. Lock just the expired
       // leases through selection and takeover. If a heartbeat won, count its new lease.
@@ -230,7 +242,7 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     partOf(method, args) {
       switch (method) {
         case "add": case "admission": return (args[0] as TaskRecord).queue;
-        case "running": case "due": case "waiting": case "addDeliveries": case "retryFailedKeys": case "completeMany": return args[0] as string;
+        case "running": case "due": case "takeNext": case "waiting": case "addDeliveries": case "retryFailedKeys": case "completeMany": return args[0] as string;
         case "take": return args[4] as string | undefined;
         case "takeMany": case "finishAndGet": return args[3] as string | undefined;
         default: return undefined;

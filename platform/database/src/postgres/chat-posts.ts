@@ -11,8 +11,8 @@ type Request = {
 type Outcome = Awaited<ReturnType<NonNullable<ChatRepository["orderedPost"]>>>;
 
 // Allocate one contiguous range, visible only after the transaction commits.
-// PostgreSQL sibling CTEs must never update the same row. For a burst in
-// one room, advance activity once and each author's cursor once.
+// Sibling CTEs share a snapshot. Fold each mutable row once and apply reads
+// of notifications created in this statement at insertion time.
 type Post = Pick<PreparedPost, "entry" | "at" | "alerts">;
 function postStatement(workspace: string, posts: Post[]) {
   const values: unknown[] = [workspace, posts.length];
@@ -35,7 +35,8 @@ function postStatement(workspace: string, posts: Post[]) {
       || alert.workspace !== workspace || alert.conversation !== entry.conversation || alert.message !== entry.id || alert.thread !== entry.thread)) {
       throw new Error("Invalid plain post recipients.");
     }
-    const parts = plainMessageWrites({ ...entry, position: allocatedPosition }, at);
+    const room = rooms.get(entry.conversation)!;
+    const parts = plainMessageWrites({ ...entry, position: allocatedPosition }, at, room.latest);
     const position = `(SELECT value - ${posts.length - 1 - i} FROM allocated)`;
     const add = (name: string, statement: typeof parts.message) => {
       let index = 0;
@@ -48,16 +49,21 @@ function postStatement(workspace: string, posts: Post[]) {
       writes.push(`${name}${i} AS (${sql})`);
     };
     add("posted", parts.message);
-    const room = rooms.get(entry.conversation)!;
-    if (room.last === i) {
-      add("advanced", room.latest === entry.sentAt ? parts.activity
-        : plainMessageWrites({ ...entry, position: allocatedPosition, sentAt: room.latest }, at).activity);
-    }
+    if (room.last === i) add("advanced", parts.activity);
     const author = authors.get(authorKeys[i])!;
     if (author.last === i) add("seen", parts.read);
     if (author.first === i) add("cleared", parts.notifications);
     if (alerts.length) {
-      add("alerted", insertNotifications(workspace, alerts.map(alert => ({ ...alert, position: allocatedPosition }))));
+      const readAt = new Map<string, number>();
+      if (room.last !== i) {
+        const later = posts.slice(i + 1, room.last + 1);
+        for (const alert of alerts) {
+          const reply = later.find(post => post.entry.conversation === entry.conversation
+            && post.entry.thread === entry.thread && post.entry.sender === alert.user);
+          if (reply) readAt.set(alert.id, reply.at);
+        }
+      }
+      add("alerted", insertNotifications(workspace, alerts.map(alert => ({ ...alert, position: allocatedPosition })), readAt.size ? readAt : undefined));
       ids.push(`SELECT id FROM alerted${i}`);
     }
   }
@@ -88,20 +94,24 @@ export const appendWithNotifications: (on: Queryable, ...args: Parameters<Append
 async function preparePosts(on: Queryable, workspace: string, items: Request[], limit: number) {
   // Under the same locks as the single writer, retrieve exactly the inputs
   // for a top-level post with no mentions. Never use a truncated audience.
-  const { rows } = await on.query(`SELECT c.*, asked.ordinal,
+  const rooms = [...new Set(items.map(item => item.scope.conversation))];
+  const { rows } = await on.query(`WITH snapshots AS MATERIALIZED (
+    SELECT c.*,
+      (SELECT json_agg(candidate) FROM (
+        SELECT user_id AS "user", notify, muted, paused_until FROM chat_members
+        WHERE workspace_id = $1 AND conversation_id = c.id AND state = 'active'
+          AND (c.kind <> 'space' OR (notify = 'all' AND muted = 0)) LIMIT 101
+      ) AS candidate) AS recipients,
+      CASE WHEN c.kind = 'space' THEN ARRAY(
+        SELECT user_id FROM chat_members WHERE workspace_id = $1 AND conversation_id = c.id AND state = 'active' LIMIT $5
+      ) END AS audience
+    FROM chat_conversations c WHERE c.workspace_id = $1 AND c.id = ANY($6::text[])
+  ) SELECT c.*, asked.ordinal,
     EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND id = asked.message)
-      OR EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND event_id = asked.event) AS duplicate,
-    (SELECT json_agg(candidate) FROM (
-      SELECT user_id AS "user", notify, muted, paused_until FROM chat_members
-      WHERE workspace_id = $1 AND conversation_id = c.id AND state = 'active'
-        AND (c.kind <> 'space' OR (notify = 'all' AND muted = 0)) LIMIT 101
-    ) AS candidate) AS recipients,
-    CASE WHEN c.kind = 'space' THEN ARRAY(
-      SELECT user_id FROM chat_members WHERE workspace_id = $1 AND conversation_id = c.id AND state = 'active' LIMIT $5
-    ) END AS audience
+      OR EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND event_id = asked.event) AS duplicate
     FROM unnest($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS asked(room, message, event, ordinal)
-    JOIN chat_conversations c ON c.workspace_id = $1 AND c.id = asked.room ORDER BY asked.ordinal`,
-  [workspace, items.map(i => i.scope.conversation), items.map(i => i.scope.message), items.map(i => i.scope.event), limit + 1]);
+    JOIN snapshots c ON c.id = asked.room ORDER BY asked.ordinal`,
+  [workspace, items.map(i => i.scope.conversation), items.map(i => i.scope.message), items.map(i => i.scope.event), limit + 1, rooms]);
   const outcomes = new Map<Request, Outcome>();
   const staged = new Map<Request, PreparedPost>();
   for (const row of rows) {
@@ -122,21 +132,6 @@ async function preparePosts(on: Queryable, workspace: string, items: Request[], 
     if (post.entry.conversation !== item.scope.conversation || post.entry.id !== item.scope.message
       || post.entry.eventId !== item.scope.event || post.entry.thread) throw new Error("Post outside its declared scope.");
     staged.set(item, post);
-  }
-  // A sibling UPDATE cannot see an alert inserted by a previous post in
-  // this statement. Leave such a room to the ordinary scoped transaction.
-  const recipients = new Map<string, Set<string>>();
-  const separate = new Set<string>();
-  for (const { entry, alerts } of staged.values()) {
-    if (recipients.get(entry.conversation)?.has(entry.sender)) separate.add(entry.conversation);
-    if (alerts.length) {
-      const users = recipients.get(entry.conversation) ?? new Set<string>();
-      for (const alert of alerts) users.add(alert.user);
-      recipients.set(entry.conversation, users);
-    }
-  }
-  if (separate.size) {
-    for (const item of staged.keys()) if (separate.has(item.scope.conversation)) staged.delete(item);
   }
   return { outcomes, staged };
 }

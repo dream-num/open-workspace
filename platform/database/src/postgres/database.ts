@@ -69,7 +69,7 @@ function translated(error: unknown): unknown {
 }
 
 /** What a statement is run on: a pool for a call of its own, a transaction's own connection inside it. */
-export type Queryable = Pick<pg.Pool, "query">;
+export type Queryable = Pick<pg.Pool, "query"> & { congested?(): boolean };
 
 export interface PostgresOptions {
   /** An offline import checks the destination under the migration lock before creating or upgrading any schema. */
@@ -103,7 +103,7 @@ export interface PostgresDatabase {
   /** What a statement that reaches a part its transaction did not name does (`PostgresOptions.unnamedParts`). */
   readonly unnamedParts: "refuse" | "lock";
   /** Admit a repository writer while keeping a pool connection available for ordinary reads when possible. */
-  withWriter<T>(work: () => Promise<T>, exclusivePart?: string): Promise<T>;
+  withWriter<T>(work: () => Promise<T>, exclusivePart?: string, serial?: boolean): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -144,6 +144,8 @@ const unsent = (error: unknown) => {
  */
 function waiting(pool: pg.Pool, failoverWait: number): Queryable {
   return {
+    // Writers and the SDK share this pool with primary read collectors.
+    congested: () => pool.waitingCount > 0,
     async query(text: string, values?: unknown[]) {
       const deadline = performance.now() + failoverWait;
       const read = /^\s*SELECT\b/i.test(text) && !/\bFOR\s+(UPDATE|SHARE|NO KEY|KEY)\b/i.test(text);
@@ -256,10 +258,10 @@ export async function openPostgres(url: string, migrations: Migration[], options
   let closing: Promise<void> | undefined;
   return {
     kind: "postgres", pool, primary, late, failoverWait, unnamedParts,
-    async withWriter(work, exclusivePart) {
+    async withWriter(work, exclusivePart, serial) {
       if (closing) throw new Error("The PostgreSQL database is closing.");
       const part = exclusivePart ? waitingForPart.get(exclusivePart) ?? { active: 0, waiting: [] } : undefined;
-      if (part && part.active >= perPart) await new Promise<void>(resolve => part.waiting.push(resolve));
+      if (part && part.active >= (serial ? 1 : perPart)) await new Promise<void>(resolve => part.waiting.push(resolve));
       else {
         if (part && exclusivePart) {
           part.active++;
@@ -745,8 +747,12 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
     // A burst of independent read marks must not occupy every admission slot for posts.
     // Both queues remain bounded by the same pool-wide writer limit.
     const usesSharedResource = typeof options.resources !== "function" && options.resources?.some(resource => typeof resource !== "string");
+    const run = () => runTransaction(parts, change as (store: R) => Promise<unknown>);
+    // Writers taking the same whole-store exclusive lock cannot run together.
+    // Queue locally before checkout. Each node still takes the database lock.
+    if (!partOf && !options.readOnly) return database.withWriter(run, wholeKey(store), true);
     const admission = partOf && parts.length === 1 ? partKey(store, parts[0], !usesSharedResource) : undefined;
-    return database.withWriter(() => runTransaction(parts, change as (store: R) => Promise<unknown>), admission);
+    return database.withWriter(run, admission);
   }
   /** A transaction asked for inside one is part of it, and reaches only what the outer one named. */
   const nested = async (state: Transaction, parts: readonly string[]) => {

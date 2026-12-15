@@ -552,6 +552,48 @@ test("RT1: the ordinary writer accepts another room while waiting for pool admis
   assert.equal(calls, 1);
 });
 
+test("RT1: a room burst commits one range with one cursor per author and the latest activity", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const chat = postgresChat(database);
+  const workspace = "default", conversation = "burst";
+  await chat.putConversation(space(workspace, conversation));
+  let commits = 0;
+  const entered = gate(), release = gate();
+  const publish = async () => {
+    if (++commits === 3) {
+      entered.open();
+      await release.opened;
+    }
+  };
+  const post = (id: string, sender: string, sentAt: number, target?: string) => chat.orderedPost!(workspace,
+    { kind: "post", conversation, message: id, event: "$" + id }, 500, async () => ({
+      entry: { workspace, conversation, id, eventId: "$" + id, thread: "", sender, sentAt, mentions: [], everyone: false, files: [] },
+      at: sentAt, alerts: target ? [{ workspace, conversation, user: target, id: id + "-alert", message: id, thread: "", reason: "direct", at: sentAt }] : [],
+      publications: () => [],
+    }), publish);
+  const batch = await Promise.all([post("m1", "ada", 10), post("m2", "grace", 12), post("m3", "ada", 11)]);
+  assert.equal(commits, 1);
+  assert.deepEqual(batch.map(outcome => outcome?.message?.position), [1, 2, 3]);
+  const current = await chat.conversation(workspace, conversation);
+  assert.equal(current?.lastPosition, 3);
+  assert.equal(current?.lastActivityAt, 12);
+  assert.equal((await chat.reads(workspace, "ada", conversation))[0]?.position, 3);
+  assert.equal((await chat.reads(workspace, "grace", conversation))[0]?.position, 2);
+  const conflict = await Promise.all([post("m4", "ada", 13, "grace"), post("m5", "grace", 14)]);
+  assert.deepEqual(conflict, [undefined, undefined]);
+  assert.equal(await chat.message(workspace, "m4"), undefined);
+  assert.equal((await post("m6", "ada", 15))?.message?.position, 4);
+  const held = post("m7", "ada", 16);
+  await entered.opened;
+  const next = post("m8", "ada", 17);
+  const waiting = await pending(next, 50);
+  const joined = post("m9", "grace", 18);
+  release.open();
+  assert.ok(waiting);
+  assert.deepEqual((await Promise.all([held, next, joined])).map(result => result?.message?.position), [5, 6, 7]);
+  assert.equal(commits, 4, "a queued successor can grow until it borrows the writer");
+});
+
 test("RT1: a projected commit filters paused recipients, rolls back the outbox and fences competing APIs", { timeout: LIMIT }, async () => {
   const { database, url } = await fresh();
   const other = await openPostgres(url, workspaceMigrations);
@@ -996,13 +1038,21 @@ test("RT1: a uniform live audience stops matching on removal, suspension or role
   assert.deepEqual(await active(users), all);
   const subset = users.slice(4).reverse();
   const selected = new Map(subset.map(id => [id, "member"]));
+  const access = postgresAccess(peer);
+  const rules = () => access.readerRules!(workspace, "chat.conversation", [room]);
+  await rules();
   const proofs = context.mock.method(peer.primary, "query");
   const returned = await readers.readerRoles(workspace, room, subset);
   assert.deepEqual(returned, selected);
   returned.clear();
   assert.deepEqual(await readers.readerRoles(workspace, room, subset), selected);
   assert.deepEqual(await active(subset), selected);
-  assert.deepEqual(proofs.mock.calls.map(call => call.arguments[1]), [[workspace, room], [workspace, room], [workspace]]);
+  assert.deepEqual(proofs.mock.calls.map(call => call.arguments[1]), [
+    [workspace, ["conversation"], [room]], [workspace, ["conversation"], [room]], [workspace, ["organization"], [null]],
+  ]);
+  const joint = await Promise.all([readers.readerRoles(workspace, room, subset), active(subset), rules()]);
+  assert.deepEqual(joint, [selected, selected, { grants: [], settings: [] }]);
+  assert.equal(proofs.mock.callCount(), 4, "the three fresh primary proofs share a statement");
   proofs.mock.restore();
   const versions = async () => (await database.pool.query(
     "SELECT kind, slot, revision FROM authorization_revisions WHERE workspace_id = $1 ORDER BY kind, slot", [workspace])).rows;

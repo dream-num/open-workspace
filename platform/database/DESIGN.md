@@ -86,6 +86,10 @@ Tasks join the publishing transaction. Publishers from different stores or organ
 
 ## Writer admission (RT1)
 
+Concurrent ordinary posts may share a transaction even in one room. A local successor can collect work while its predecessor uses the primary. The database still orders transactions across processes. Reserve a contiguous range only for prepared entries. Update room activity and each author's cursor once, using the last position and the maximum activity timestamp. A sibling SQL write cannot clear an alert inserted in the same statement. If a later author would need that alert cleared, use the ordinary locked path for that room. A retry key or a changed recipient set cannot skip the locked snapshot.
+
+The primary adapter can prove organization, room and direct resource rule revisions in one statement. Each scope must match its own marker. Missing role inputs, a different revision or an unseen reader require a fresh lookup. No check joins a statement after dispatch.
+
 Ordinary unbounded PostgreSQL writers can start their transaction and acquire the ordered advisory locks in one round trip. Only internal integer keys enter the lock plan. A read-only primary cannot take those locks. Business reads still start in the following statement after any wait.
 
 Primary read batches share a count of outstanding batches per primary adapter. Only the count crosses repository boundaries. Each collector still owns its partitions, keys and results. When eight or more batches overlap or a query for the same partition is still in flight, allow a new ordinary batch up to three milliseconds to fill across poll callbacks. Release a full batch immediately. Live credential sweeps start on their existing microtask schedule. Transactions and replicas bypass the collector. Remove a batch before starting SQL and release the pressure count on success or failure. A later request must observe a new primary read.

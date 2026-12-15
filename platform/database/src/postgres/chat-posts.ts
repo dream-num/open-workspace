@@ -11,7 +11,8 @@ type Request = {
 type Outcome = Awaited<ReturnType<NonNullable<ChatRepository["orderedPost"]>>>;
 
 // Allocate one contiguous range, visible only after the transaction commits.
-// Distinct rooms guarantee that sibling CTEs never update the same row.
+// PostgreSQL sibling CTEs must never update the same row. For a burst in
+// one room, advance activity once and each author's cursor once.
 type Post = Pick<PreparedPost, "entry" | "at" | "alerts">;
 function postStatement(workspace: string, posts: Post[]) {
   const values: unknown[] = [workspace, posts.length];
@@ -20,6 +21,15 @@ function postStatement(workspace: string, posts: Post[]) {
     ON CONFLICT (workspace_id) DO UPDATE SET value = chat_counters.value + excluded.value RETURNING value
   )`];
   const ids: string[] = [];
+  const rooms = new Map<string, { last: number; latest: number }>();
+  const authors = new Map<string, { first: number; last: number }>();
+  const authorKeys = posts.map(({ entry }, i) => {
+    const room = rooms.get(entry.conversation);
+    rooms.set(entry.conversation, { last: i, latest: Math.max(room?.latest ?? entry.sentAt, entry.sentAt) });
+    const key = JSON.stringify([entry.conversation, entry.sender, entry.thread]);
+    authors.set(key, { first: authors.get(key)?.first ?? i, last: i });
+    return key;
+  });
   for (const [i, { entry, at, alerts }] of posts.entries()) {
     if (entry.workspace !== workspace || alerts.length > 100 || alerts.some(alert => alert.user === entry.sender
       || alert.workspace !== workspace || alert.conversation !== entry.conversation || alert.message !== entry.id || alert.thread !== entry.thread)) {
@@ -38,9 +48,14 @@ function postStatement(workspace: string, posts: Post[]) {
       writes.push(`${name}${i} AS (${sql})`);
     };
     add("posted", parts.message);
-    add("advanced", parts.activity);
-    add("seen", parts.read);
-    add("cleared", parts.notifications);
+    const room = rooms.get(entry.conversation)!;
+    if (room.last === i) {
+      add("advanced", room.latest === entry.sentAt ? parts.activity
+        : plainMessageWrites({ ...entry, position: allocatedPosition, sentAt: room.latest }, at).activity);
+    }
+    const author = authors.get(authorKeys[i])!;
+    if (author.last === i) add("seen", parts.read);
+    if (author.first === i) add("cleared", parts.notifications);
     if (alerts.length) {
       add("alerted", insertNotifications(workspace, alerts.map(alert => ({ ...alert, position: allocatedPosition }))));
       ids.push(`SELECT id FROM alerted${i}`);
@@ -108,6 +123,21 @@ async function preparePosts(on: Queryable, workspace: string, items: Request[], 
       || post.entry.eventId !== item.scope.event || post.entry.thread) throw new Error("Post outside its declared scope.");
     staged.set(item, post);
   }
+  // A sibling UPDATE cannot see an alert inserted by a previous post in
+  // this statement. Leave such a room to the ordinary scoped transaction.
+  const recipients = new Map<string, Set<string>>();
+  const separate = new Set<string>();
+  for (const { entry, alerts } of staged.values()) {
+    if (recipients.get(entry.conversation)?.has(entry.sender)) separate.add(entry.conversation);
+    if (alerts.length) {
+      const users = recipients.get(entry.conversation) ?? new Set<string>();
+      for (const alert of alerts) users.add(alert.user);
+      recipients.set(entry.conversation, users);
+    }
+  }
+  if (separate.size) {
+    for (const item of staged.keys()) if (separate.has(item.scope.conversation)) staged.delete(item);
+  }
   return { outcomes, staged };
 }
 
@@ -122,12 +152,17 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
     result: Promise<Map<Request, Outcome>>;
   };
   const pending = new Map<string, Batch>();
+  // Only a hot room should wait for its previous local projection before
+  // borrowing another client. The database fences still order remote writers.
+  const inFlight = new Map<string, Batch>();
 
   const lanes = (database.pool as { projectionLanes?: number }).projectionLanes ?? 0;
-  function start(workspace: string, limit: number, publish: PublishPosts, key: string, lane?: number): Batch {
+  function start(workspace: string, limit: number, publish: PublishPosts, key: string, room: string, lane?: number): Batch {
     const resources = new Set<string>();
     const items: Request[] = [];
-    const result = new Promise<void>(resolve => setImmediate(resolve)).then(() => {
+    const previous = inFlight.get(room);
+    const ready = previous ? previous.result.catch(() => undefined) : new Promise<void>(resolve => setImmediate(resolve));
+    const result = ready.then(() => {
       const seal = () => {
         if (pending.get(key)?.items === items) pending.delete(key);
         return [...resources];
@@ -192,9 +227,14 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
     });
     // A failed checkout can precede sealing. Never leave a rejected group
     // available to a later, independent call.
-    void result.catch(() => {
+    const release = () => {
       if (pending.get(key)?.items === items) pending.delete(key);
-    });
+      for (const { scope } of items) {
+        const room = JSON.stringify([workspace, scope.conversation]);
+        if (inFlight.get(room)?.items === items) inFlight.delete(room);
+      }
+    };
+    void result.then(release, release);
     const batch = { items, resources, publish, limit, result };
     pending.set(key, batch);
     return batch;
@@ -205,12 +245,14 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
     const keys = ["conversation:" + scope.conversation, "message:" + scope.message, "event:" + scope.event];
     const lane = publish.project && lanes ? (keyOf(scope.conversation) >>> 0) % lanes : undefined;
     const key = JSON.stringify([workspace, lane]);
+    const room = JSON.stringify([workspace, scope.conversation]);
     let batch = pending.get(key);
-    // Bound SQL size and keep repeated rooms or retry keys on separate commits.
-    const conflict = batch && keys.some(batch.resources.has, batch.resources);
+    // The room lock is shared by this batch. Retry keys still need a new snapshot.
+    const conflict = batch && (batch.resources.has(keys[1]) || batch.resources.has(keys[2]));
     if (!batch || batch.items.length >= 8 || batch.publish !== publish || batch.limit !== limit || conflict) {
-      batch = start(workspace, limit, publish, key, lane);
+      batch = start(workspace, limit, publish, key, room, lane);
     }
+    inFlight.set(room, batch);
     for (const key of keys) batch.resources.add(key);
     let failure: { error: unknown } | undefined;
     const item: Request = { scope, async prepare(snapshot) {

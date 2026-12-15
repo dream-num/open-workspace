@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
-  fromDirectoryEntry, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
+  fromDirectoryEntry, type AddressBookCard, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
 } from "@open-workspace/core/address-book";
 import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind, type DirectoryMemberState } from "@open-workspace/core/people";
 import { Avatar as PersonAvatar } from "../PersonAvatar";
 import { useT } from "../i18n";
 import { Tag, Users } from "../ui/icons";
-import { recentPeople, rememberPick, searchAddressBook, searchPeople } from "./directory";
+import { sessionScope, useSession } from "../account";
+import { composing } from "../text";
+import { directoryEntries, membersForContacts, recentPeople, rememberPick, searchAddressBook, searchPeople } from "./directory";
 import { editDraft, insideMention, mentionQueryAt, pickMention, type MentionDraft } from "./mentions";
 import { loadSkinPart } from "../interface";
 
@@ -24,6 +26,7 @@ export type PickerEntry = Omit<DirectoryEntry, "kind" | "rank"> & Partial<Omit<A
   kind: AddressBookKind;
   source?: AddressBookSource;
   rank?: AddressBookEntry["rank"];
+  detail?: string;
 };
 
 export interface PeopleQuery {
@@ -39,57 +42,69 @@ export interface PeopleQuery {
   among?: string[];
   /** Ids not to offer: those already picked. */
   exclude?: string[];
+  /** Sharing and invitations need a visible workspace account, not a private contact id. */
+  resolveContacts?: boolean;
 }
 
 const WAIT = 120;
 
-/** The directory or unified address book's answer to a question as it is typed, a moment after typing stops. */
-export function usePeopleSearch(query: string | undefined, { kinds, sources, includeContacts, includeLabels, among, exclude }: PeopleQuery) {
-  const [state, setState] = useState<{ results: PickerEntry[]; more: boolean; loading: boolean; failed: boolean }>({ results: [], more: false, loading: false, failed: false });
-  const unified = Boolean(sources?.length || includeContacts || includeLabels || kinds?.includes("label"));
-  const key = JSON.stringify([query, kinds, sources, includeContacts, includeLabels, among, exclude]);
+/** Resolve the people and groups already on a resource without listing the directory. */
+export function useDirectoryEntries(ids: string[]) {
+  const scope = sessionScope(useSession());
+  const key = JSON.stringify([scope, ids]);
+  const [answer, setAnswer] = useState<{ key: string; entries: DirectoryEntry[] }>();
   useEffect(() => {
-    if (query === undefined) { setState({ results: [], more: false, loading: false, failed: false }); return; }
-    let live = true;
-    setState((previous) => ({ ...previous, loading: true }));
-    const timer = setTimeout(() => {
+    if (!ids.length) return;
+    const controller = new AbortController();
+    void directoryEntries(ids, controller.signal).then(entries => {
+      if (!controller.signal.aborted) setAnswer({ key, entries });
+    }, () => undefined);
+    return () => controller.abort();
+  }, [key]);
+  return answer?.key === key ? answer.entries : [];
+}
+
+const empty = { results: [] as PickerEntry[], more: false, failed: false, members: new Map<string, AddressBookCard>() };
+
+/** Results belong to one query and session, including during the debounce interval. */
+export function usePeopleSearch(query: string | undefined, { kinds, sources, includeContacts, includeLabels, among, exclude, resolveContacts }: PeopleQuery) {
+  const scope = sessionScope(useSession());
+  const key = JSON.stringify([scope, query, kinds, sources, includeContacts, includeLabels, among, exclude, resolveContacts]);
+  const [answer, setAnswer] = useState<typeof empty & { key: string }>();
+  useEffect(() => {
+    if (query === undefined) { setAnswer(undefined); return; }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
       const skip = new Set(exclude ?? []);
       const limit = Math.min(SEARCH_LIMIT, 20 + skip.size);
-      if (unified) {
-        const effectiveSources: AddressBookSource[] = sources?.length
-          ? sources
-          : [
-              "directory",
-              ...(includeContacts ? (["contact", "other", "external"] as AddressBookSource[]) : []),
-              ...(!kinds || kinds.includes("group") ? (["group"] as AddressBookSource[]) : []),
-              ...(includeLabels || kinds?.includes("label") ? (["label"] as AddressBookSource[]) : []),
-              ...(!kinds || kinds.includes("agent") ? (["agent"] as AddressBookSource[]) : []),
-            ];
-        searchAddressBook({
-          query,
-          sources: effectiveSources,
-          ...(kinds ? { kinds } : {}),
-          ...(among?.length ? { among: among.slice(0, 500) } : {}),
-          recent: recentPeople(),
-          limit,
-        })
-          .then(({ results, more }) => {
-            if (live) setState({ results: results.filter((entry) => !skip.has(entry.id)).slice(0, 20) as PickerEntry[], more, loading: false, failed: false });
-          })
-          .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
-      } else {
-        const dirKinds = kinds?.filter((k): k is DirectoryKind => k !== "label");
-        searchPeople({ query, ...(dirKinds ? { kinds: dirKinds } : {}), ...(among?.length ? { among: among.slice(0, 500) } : {}), recent: recentPeople(), limit })
-          .then(({ results, more }) => {
-            if (live) setState({ results: results.filter((entry) => !skip.has(entry.id)).slice(0, 20).map(fromDirectoryEntry) as PickerEntry[], more, loading: false, failed: false });
-          })
-          .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
+      const request = { query, recent: recentPeople(), limit, ...(among?.length ? { among: among.slice(0, 500) } : {}) };
+      try {
+        let found;
+        if (sources?.length || includeContacts || includeLabels || kinds?.includes("label")) {
+          const selected: AddressBookSource[] = ["directory"];
+          if (includeContacts) selected.push("contact", "other", "external");
+          if (!kinds || kinds.includes("group")) selected.push("group");
+          if (includeLabels || kinds?.includes("label")) selected.push("label");
+          if (!kinds || kinds.includes("agent")) selected.push("agent");
+          found = await searchAddressBook({ ...request, sources: sources?.length ? sources : selected, kinds }, signal);
+        } else {
+          const directoryKinds = kinds?.filter((kind): kind is DirectoryKind => kind !== "label");
+          const page = await searchPeople({ ...request, kinds: directoryKinds }, signal);
+          found = { results: page.results.map(fromDirectoryEntry), more: page.more };
+        }
+        const available = found.results.filter(entry => !skip.has(entry.id));
+        const results = available.slice(0, 20);
+        const members = resolveContacts ? await membersForContacts(results, signal) : empty.members;
+        if (!signal.aborted) setAnswer({ key, results, more: found.more || available.length > results.length, failed: false, members });
+      } catch {
+        if (!signal.aborted) setAnswer({ ...empty, key, failed: true });
       }
     }, WAIT);
-    return () => { live = false; clearTimeout(timer); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { clearTimeout(timer); controller.abort(); };
   }, [key]);
-  return state;
+  if (query === undefined || answer?.key !== key) return { ...empty, loading: query !== undefined };
+  return { ...answer, loading: false };
 }
 
 /** Directory members use the workspace fallback. Departed/erased members render in grayscale (OFF2). */
@@ -115,6 +130,7 @@ export function Avatar({ entry, size = 32 }: { entry: { id?: string; name: strin
 function useDetail() {
   const t = useT();
   return (entry: PickerEntry) => {
+    if (entry.detail) return entry.detail;
     if (entry.kind === "agent") return t("workspace.people.agentOf", { name: entry.ofName ?? "" });
     if (entry.kind === "group") return [entry.email, t("workspace.people.members", { count: entry.memberCount ?? 0 })].filter(Boolean).join(" · ");
     if (entry.kind === "label") return t("workspace.people.labelContacts", { count: entry.memberCount ?? 0 });
@@ -137,6 +153,7 @@ export function PeopleList({ id, label, results, active, loading, failed, more, 
 }) {
   const t = useT();
   const detail = useDetail();
+  useEffect(() => { document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: "nearest" }); }, [id, active]);
   const rows: ReactNode[] = [];
   let index = 0;
   for (const { kind, heading } of SECTIONS) {
@@ -189,8 +206,9 @@ const ordered = (results: PickerEntry[]) => SECTIONS.flatMap(({ kind }) => resul
  * A field that picks people where there is no text to mention them in. Typing narrows the list from the first
  * character; an empty field shows the place and recent people on focus.
  */
-export function PeoplePicker({ label, placeholder, onPick, kinds, sources, includeContacts, includeLabels, among, exclude, disabled, showSourceBadge, inputId, value, onValueChange }: PeopleQuery & {
+export function PeoplePicker({ label, placeholder, onPick, kinds, sources, includeContacts, includeLabels, among, exclude, disabled, showSourceBadge, inputId, value, onValueChange, searchOnFocus = true, additional = [] }: PeopleQuery & {
   label: string; placeholder?: string; onPick: (entry: PickerEntry) => void; disabled?: boolean; showSourceBadge?: boolean;
+  searchOnFocus?: boolean; additional?: PickerEntry[];
   inputId?: string; value?: string; onValueChange?: (next: string) => void;
 }) {
   const id = useId();
@@ -203,16 +221,34 @@ export function PeoplePicker({ label, placeholder, onPick, kinds, sources, inclu
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const unified = Boolean(sources?.length || includeContacts || includeLabels || kinds?.includes("label"));
-  const found = usePeopleSearch(open ? text : undefined, { kinds, sources, includeContacts, includeLabels, among, exclude });
-  const results = ordered(found.results);
+  const visible = open && (searchOnFocus || Boolean(text.trim()));
+  const found = usePeopleSearch(visible ? text.trim() : undefined, { kinds, sources, includeContacts, includeLabels, among, exclude });
+  const results = ordered([...found.results, ...additional]);
+  const [pending, setPending] = useState<string>();
   useEffect(() => setActive(0), [found.results]);
   const pick = (entry: PickerEntry) => { rememberPick(entry); if (value === undefined) setInternalText(""); onPick(entry); setOpen(false); };
+  // Enter can precede the reply. Never infer a selection among namesakes.
+  useEffect(() => {
+    if (pending === undefined || found.loading) return;
+    setPending(undefined);
+    if (!visible || text !== pending || results.length !== 1 || found.more) return;
+    const needle = pending.trim().toLowerCase();
+    if ([results[0].name, results[0].email].some(value => value?.toLowerCase() === needle)) pick(results[0]);
+  }, [pending, visible, text, found.loading]);
   return <div className="pp-field">
     <input id={inputId} type="text" role="combobox" aria-label={label} placeholder={placeholder} value={text} disabled={disabled} autoComplete="off"
-      aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={open && results[active] ? `${id}-list-${active}` : undefined}
-      onChange={(event) => { setText(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
-      onKeyDown={(event) => { if (!open && event.key === "ArrowDown") { setOpen(true); return; } listKeys(event, results, active, setActive, pick, () => setOpen(false)); }}/>
-    {open && <div className="pp-popup"><PeopleList id={`${id}-list`} label={label} results={results} active={active} loading={found.loading} failed={found.failed} more={found.more}
+      aria-expanded={visible} aria-controls={visible ? `${id}-list` : undefined} aria-autocomplete="list" aria-activedescendant={visible && results[active] ? `${id}-list-${active}` : undefined}
+      onChange={(event) => { setPending(undefined); setText(event.target.value); setOpen(true); }}
+      onFocus={() => setOpen(true)} onBlur={() => { setPending(undefined); setOpen(false); }}
+      onKeyDown={event => {
+        if (composing(event)) return;
+        if (!open && event.key === "ArrowDown") { setOpen(true); return; }
+        if (!visible) return;
+        if (event.key === "Enter" && found.loading) { event.preventDefault(); setPending(text); return; }
+        if (event.key === "Escape") event.stopPropagation();
+        listKeys(event, results, active, setActive, pick, () => setOpen(false));
+      }}/>
+    {visible && <div className="pp-popup"><PeopleList id={`${id}-list`} label={label} results={results} active={active} loading={found.loading} failed={found.failed} more={found.more}
       showSourceBadge={showSourceBadge ?? unified} onPick={pick} onActive={setActive}/></div>}
   </div>;
 }

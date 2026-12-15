@@ -100,6 +100,12 @@
   --ow-radius-xl: var(--ow-radius-28);
   --ow-radius-full: var(--ow-radius-pill);
   --ow-radius-avatar-frame: var(--ow-radius-circle);
+  --ow-control-gap-label: 4px;
+  --ow-control-gap-inline: 8px;
+  --ow-control-gap-field: 12px;
+  --ow-control-gap-section: 16px;
+  --ow-control-size-checkbox: var(--ow-control-height-18);
+  --ow-control-size-radio: var(--ow-control-height-20);
   --ow-control-height-14: 14px;
   --ow-control-height-16: 16px;
   --ow-control-height-18: 18px;
@@ -122,6 +128,8 @@
   --ow-control-height-60: 60px;
   --ow-control-height-64: 64px;
   --ow-control-height-96: 96px;
+  --ow-control-height-default: var(--ow-control-height-40);
+  --ow-control-height-compact: var(--ow-control-height-32);
   --ow-color-paper: var(--ow-palette-neutral-0);
   --ow-color-on-paper: var(--ow-palette-neutral-1000);
   --ow-color-on-paper-variant: #444444;

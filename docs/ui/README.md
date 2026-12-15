@@ -181,6 +181,31 @@ Compared against signed-in Google Workspace (`drive.google.com` Business Plus, C
 | Checkboxes, radios & switches | 18×18px checkbox (2px radius, mask checkmark/minus, hover/active state halo), 20×20px radio (10px inner dot, hover/active state halo), 44×26px logical-RTL pill switch (`input[type="checkbox"][role="switch"]`) with elevated thumb and checkmark | Styled globally in `interfaces/google/skin/controls.css` with logical properties for RTL and full light/dark/brand-color support |
 | Header icon buttons & plain tooltips (2026-12-09) | 40×40px circular icon buttons (`border-radius: 9999px`) with 24×24px optical icons, 4px uniform spacing in header action groups, smooth `--ow-color-state-hover-variant` circular hover halo, `--ow-color-secondary-container` / `--ow-color-on-secondary-container` active state, and Material 3 plain tooltips (`inverse-surface` / `on-inverse-surface`, `Label Medium` 12/16px, 4px radius, 200ms hover delay, immediate `:focus-visible`, clamped 8px inside the viewport) | Standardized across `interfaces/google/skin/{shell,panels,home}.css`, `modules/drive/client/drive.css`, `modules/chat/client/chat.css`, `modules/notifications/client/notifications.css`, `platform/client-core/src/panels.tsx`, and global `TooltipHost` (`platform/client-core/src/TooltipHost.tsx`) |
 
+### Control geometry across interface packs
+
+Use the semantic dimensions in each pack's `tokens/shared.tokens.json`. Regenerate the skin with `node interfaces/tools/tokens.mjs --write`. Choose one density for a row and let the active pack supply its measurements.
+
+| Metric | CSS variable | Google | Slack |
+| --- | --- | ---: | ---: |
+| Single-line field, action, square icon button | `--ow-control-height-default` | 40px | 36px |
+| Compact action or icon button | `--ow-control-height-compact` | 32px | 28px |
+| Checkbox side | `--ow-control-size-checkbox` | 18px | 18px |
+| Radio diameter | `--ow-control-size-radio` | 20px | 18px |
+| Label to control or hint | `--ow-control-gap-label` | 4px | 4px |
+| Adjacent actions | `--ow-control-gap-inline` | 8px | 8px |
+| Stacked fields | `--ow-control-gap-field` | 12px | 12px |
+| Separate cards or sections | `--ow-control-gap-section` | 16px | 16px |
+
+- Size the border box. Preserve the same bounds for primary, secondary, selected, focused, disabled and saving states. Reserve space for feedback or use an overlay so a response cannot push the next target away.
+- Center each icon on both axes with zero button padding. Keep the icon square when space shrinks. Search bars, floating-label fields, touch targets and prominent create actions may use their documented larger sizes. Align adjacent controls on their vertical centers.
+- Align stacked fields at both inline edges and trailing actions at the form's inline end. Center switches in their rows. Align a checkbox or radio with the first line of a multi-line label using half the difference between line height and control size.
+- Give flexible fields a zero minimum inline size. Wrap complete controls with a gap on narrow screens. Keep each selected value on one line with space for its indicator.
+- Exercise a real page in both packs. [Geometry tests](../../tests/interface-geometry.spec.ts) check positions in CSS pixels with up to 1px for subpixel rounding. [Settings tests](../../tests/settings-layout.spec.ts) cover long values, card spacing and pending, failed and repeated changes.
+
+### Native selection fields
+
+Both interface packs use [Select and SelectControl](../../platform/client-core/src/ui/Select.tsx). Use `Select` for a field with its own label, hint or error and `SelectControl` inside an existing label or toolbar. Both keep the native form value, keyboard handling and option list. A single-value control reserves space for the arrow and shows the selected option on one line. In browsers supporting customizable selects, the browser copies the selected option into `selectedcontent`. Only this text box shrinks and shows an ellipsis. Long options can wrap in the open picker. Other browsers use their native value rendering. Multiple selection and list boxes keep their own layout.
+
 ### Icons
 
 The default `google` interface pack uses Google Material Symbols Outlined (`wght=400`), generated into `@open-workspace/client-core/ui/icons` (one tree-shakable module per symbol) by `scripts/icons.mjs` and overridable per semantic name by another interface pack via `InterfacePack.icons.resolve` ([interfaces/DESIGN.md](../../interfaces/DESIGN.md)).

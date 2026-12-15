@@ -789,7 +789,49 @@
       "$value": "{radius.md}"
     }
   },
+  "control-gap": {
+    "$type": "dimension",
+    "label": {
+      "$value": {
+        "value": 4,
+        "unit": "px"
+      }
+    },
+    "inline": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "field": {
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "section": {
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    }
+  },
+  "control-size": {
+    "$type": "dimension",
+    "checkbox": {
+      "$value": "{control-height.18}"
+    },
+    "radio": {
+      "$value": "{control-height.18}"
+    }
+  },
   "control-height": {
+    "default": {
+      "$value": "{control-height.36}"
+    },
+    "compact": {
+      "$value": "{control-height.28}"
+    },
     "14": {
       "$value": {
         "value": 14,

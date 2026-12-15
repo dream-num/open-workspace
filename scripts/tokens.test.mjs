@@ -22,6 +22,21 @@ test("every pack's checked-in CSS matches its token contexts and passes all cont
   }
 });
 
+test("every interface pack keeps its control geometry across themes", () => {
+  for (const pack of listPacks()) {
+    const light = readTokens("light", {}, pack);
+    const dark = readTokens("dark", {}, pack);
+    for (const key of ["control-height.default", "control-height.compact", "control-size.checkbox", "control-size.radio",
+      "control-gap.label", "control-gap.inline", "control-gap.field", "control-gap.section"]) {
+      const size = tokenValue(light, key);
+      assert.equal(size.unit, "px", pack + " " + key);
+      assert.ok(size.value > 0, pack + " " + key);
+      assert.deepEqual(tokenValue(dark, key), size, pack + " " + key);
+    }
+    assert.ok(tokenValue(light, "control-height.compact").value < tokenValue(light, "control-height.default").value, pack);
+  }
+});
+
 test("a token alias resolves in the chosen context", () => {
   assert.equal(tokenValue(readTokens("light"), "color.primary").hex, "#0b57d0");
   assert.equal(tokenValue(readTokens("dark"), "color.primary").hex, "#a8c7fa");

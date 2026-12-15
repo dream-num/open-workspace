@@ -13,7 +13,7 @@
   textarea:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *)
 ) {
   box-sizing: border-box;
-  height: var(--ow-control-height-40);
+  height: var(--ow-control-height-default);
   padding: 8px 12px;
   border: 1px solid var(--ow-color-outline);
   border-radius: var(--ow-radius-xs);
@@ -123,9 +123,13 @@
 /* Native dropdown selects: single-layer Material arrow_drop_down triangle in fallback browsers, and styled GM3 menu
    popups with a crisp Material chevron where appearance: base-select is supported. */
 :where(select:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *):not([multiple]):not([size])) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   box-sizing: border-box;
   appearance: none;
-  height: var(--ow-control-height-40);
+  height: var(--ow-control-height-default);
   padding-block: 0;
   padding-inline: 12px 36px;
   border: 1px solid var(--ow-color-outline);
@@ -176,6 +180,16 @@
     padding-inline: 12px 10px;
     background-image: none;
   }
+  /* Only the value shrinks. Keep the native arrow and the opened options independent of it. */
+  select > button:has(> selectedcontent) { all: unset !important; display: contents !important; }
+  select > button > selectedcontent {
+    display: block;
+    min-inline-size: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: start;
+  }
   :where(select:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *):not([multiple]):not([size]))::picker-icon {
     content: "";
     display: block;
@@ -195,6 +209,9 @@
   }
   :where(select:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *):not([multiple]):not([size]))::picker(select) {
     appearance: base-select;
+    max-inline-size: calc(100vw - 16px);
+    white-space: normal;
+    overflow-wrap: anywhere;
     margin-block: 4px;
     padding-block: 4px;
     border: 1px solid var(--ow-color-outline-variant);
@@ -209,6 +226,8 @@
     border-color: var(--ow-color-divider-soft);
   }
   :where(select:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *):not([multiple]):not([size]) option) {
+    white-space: normal;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -240,8 +259,8 @@
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: var(--ow-control-height-18);
-  height: var(--ow-control-height-18);
+  width: var(--ow-control-size-checkbox);
+  height: var(--ow-control-size-checkbox);
   margin: 0;
   padding: 0;
   border: 2px solid var(--ow-color-on-surface-variant);
@@ -368,8 +387,8 @@
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: var(--ow-control-height-20);
-  height: var(--ow-control-height-20);
+  width: var(--ow-control-size-radio);
+  height: var(--ow-control-size-radio);
   margin: 0;
   padding: 0;
   border: 2px solid var(--ow-color-on-surface-variant);
@@ -415,10 +434,12 @@
 /* Zero-specificity GM3 text-button default for dialog footer buttons without an explicit button variant class. */
 :where(.app-dialog .dialog-actions button) {
   display: inline-flex;
+  box-sizing: border-box;
+  vertical-align: middle;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: var(--ow-control-height-40);
+  gap: var(--ow-control-gap-inline);
+  min-height: var(--ow-control-height-default);
   padding: 0 16px;
   border: 0;
   border-radius: var(--ow-radius-20);
@@ -450,10 +471,12 @@
 /* Shared UI component primitives (U7a): GM3 pill buttons, icon buttons, fields, Base UI overlays, tabs, and badges. */
 .ow-ui-btn {
   display: inline-flex;
+  box-sizing: border-box;
+  vertical-align: middle;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: var(--ow-control-height-36);
+  gap: var(--ow-control-gap-inline);
+  min-height: var(--ow-control-height-default);
   padding-block: 0;
   padding-inline: 16px;
   border: 1px solid transparent;
@@ -466,7 +489,7 @@
   cursor: pointer;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
-.ow-ui-btn[data-size="sm"] { min-height: var(--ow-control-height-32); padding-inline: 12px; font-size: var(--ow-font-size-13); }
+.ow-ui-btn[data-size="sm"] { min-height: var(--ow-control-height-compact); padding-inline: 12px; font-size: var(--ow-font-size-13); }
 .ow-ui-btn[data-variant="text"]:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--ow-color-primary-hover); }
 .ow-ui-btn[data-variant="filled"] { background: var(--ow-color-primary); color: var(--ow-color-on-primary); padding-inline: 20px; }
 .ow-ui-btn[data-variant="filled"]:hover:not(:disabled):not([aria-disabled="true"]) { filter: brightness(0.96); }
@@ -480,12 +503,16 @@
 .ow-ui-btn:disabled, .ow-ui-btn[aria-disabled="true"] { opacity: 0.38; cursor: default; pointer-events: none; }
 .ow-ui-btn:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 
+.ow-ui-btn > svg, .ow-ui-icon-btn > svg { flex: none; }
 .ow-ui-icon-btn {
+  flex: none;
   display: inline-flex;
+  box-sizing: border-box;
+  vertical-align: middle;
   align-items: center;
   justify-content: center;
-  width: var(--ow-control-height-40);
-  height: var(--ow-control-height-40);
+  width: var(--ow-control-height-default);
+  height: var(--ow-control-height-default);
   padding: 0;
   border: 0;
   border-radius: var(--ow-radius-circle);
@@ -495,17 +522,17 @@
   cursor: pointer;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
-.ow-ui-icon-btn[data-size="sm"] { width: var(--ow-control-height-32); height: var(--ow-control-height-32); }
+.ow-ui-icon-btn[data-size="sm"] { width: var(--ow-control-height-compact); height: var(--ow-control-height-compact); }
 .ow-ui-icon-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ow-ui-icon-btn[data-active] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ow-ui-icon-btn:disabled, .ow-ui-icon-btn[aria-disabled="true"] { opacity: 0.38; cursor: default; pointer-events: none; }
 .ow-ui-icon-btn:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 
-.ow-ui-field { display: flex; flex-direction: column; gap: 4px; }
+.ow-ui-field { display: flex; min-width: 0; flex-direction: column; gap: var(--ow-control-gap-label); }
 .ow-ui-field-label { font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 .ow-ui-field-hint { font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .ow-ui-field-error { font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-error); }
-.ow-ui-input, .ow-ui-textarea, .ow-ui-select { width: 100%; }
+.ow-ui-input, .ow-ui-textarea, .ow-ui-select { min-width: 0; width: 100%; }
 
 .ow-ui-radio { display: inline-flex; align-items: center; gap: 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); cursor: pointer; }
 .ow-ui-radio-input { flex: none; }
@@ -568,7 +595,7 @@
 .ow-ui-dialog-title { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ow-ui-dialog-desc { margin: 0 0 16px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .ow-ui-dialog-body { flex: 1 1 auto; min-height: 0; }
-.ow-ui-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-block-start: 20px; }
+.ow-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--ow-control-gap-inline); margin-block-start: 20px; }
 
 .ow-ui-popover-trigger, .ow-ui-menu-trigger { background: transparent; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .ow-ui-popover-positioner, .ow-ui-menu-positioner, .ow-ui-tooltip-positioner { z-index: 70; }

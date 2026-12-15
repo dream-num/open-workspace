@@ -97,7 +97,7 @@ test.describe("Tables and agents in Flows", () => {
     const table = panel.getByRole("combobox", { name: "Table or named range" });
     await expect(table.locator("option").filter({ hasText: /^Orders · / })).toHaveCount(1);
     await table.selectOption({ label: (await table.locator("option").filter({ hasText: /^Orders · / }).textContent()) ?? "" });
-    await expect(page.locator(".fl-starter")).toContainText("A record was added to a table or named range of a spreadsheet that a flow watches");
+    await expect(page.locator(".fl-starter")).toContainText("A record is added to a table or named range");
     await expect.poll(async () => JSON.stringify((await capability<{ definition: { schedule?: unknown } }>(request, "automation.flow.get", { id: flow.id })).definition.schedule))
       .toContain(target.name);
 

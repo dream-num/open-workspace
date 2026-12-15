@@ -103,7 +103,7 @@ test.describe("U9: Slack interface pack", () => {
     const rail = page.getByTestId("slack-rail");
     await expect(rail.getByRole("link", { name: "Chat", exact: true })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
-    await expect(rail.getByRole("link", { name: "Flows", exact: true })).toBeVisible();
+    await expect(rail.getByRole("link", { name: "Studio", exact: true })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Forms", exact: true })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Sites", exact: true })).toBeVisible();
     await expect(page.getByTestId("slack-topbar-admin")).toBeVisible();

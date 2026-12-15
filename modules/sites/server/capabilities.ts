@@ -254,7 +254,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     // A Site made from Drive's New menu or the Sites home is an entry alone: its first editor starts it from its template.
     if (project.version === 0 && rights.canEdit) {
       const template = (templateIds as readonly string[]).includes(entry.templateId ?? "") ? entry.templateId as TemplateId : "blank";
-      const start = templateFiles(template, entry.name);
+      const start = templateFiles(template, entry.name, context.localization?.uiLocale);
       await drafts.change(context, id, 0, { files: start.files, ...(start.navigation.length ? { settings: { navigation: start.navigation } } : {}) }, await options.limits(context))
         .catch((error: unknown) => { if (!(error instanceof WorkspaceError && error.code === "conflict")) throw error; });
       project = await drafts.project(context, id);
@@ -413,7 +413,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       const title = name.trim();
       if (!title) throw new WorkspaceError("invalid_input", "A Site needs a name.");
       const id = randomUUID();
-      const start = files ? { files, navigation: undefined } : templateFiles(template ?? "blank", title);
+      const start = files ? { files, navigation: undefined } : templateFiles(template ?? "blank", title, context.localization?.uiLocale);
       const limits = await options.limits(context);
       const first = { files: start.files, ...(start.navigation?.length ? { settings: { navigation: start.navigation } } : {}) };
       const prepared = await drafts.prepare(context, first);

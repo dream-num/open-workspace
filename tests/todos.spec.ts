@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { clearAttention } from "./support/workspace";
 
 /*
  * To-dos in Open Calendar (L2; CAL-001 to CAL-007, CAL-020 to CAL-032), after Google Calendar's tasks and Google Tasks
@@ -31,6 +32,45 @@ const dueMark = (page: Page, title: string) => page.getByRole("button", { name: 
 const WEEK = "/#/calendar/week/2026-11-26";
 
 test.beforeEach(async ({ request }) => { await clear(request); });
+
+// Keep the draft scenarios away from overdue reminders in the shared browser workspace.
+const draftWeek = "/#/calendar/week/2037-11-26";
+
+test("quick creation plans a timed task without adding a deadline at its start", async ({ page }) => {
+  await page.goto(draftWeek);
+  await page.locator('.cal-column[data-day="2037-11-26"]').click({ position: { x: 20, y: 10 * 48 } });
+  await dialog(page, "New event").getByRole("tab", { name: "Task" }).click();
+  const task = dialog(page, "New task");
+  await task.getByLabel("Add title").fill("Check figures");
+  await task.getByRole("button", { name: "Save" }).click();
+  await expect(block(page, "Check figures")).toBeVisible();
+  await expect(dueMark(page, "Check figures")).toHaveCount(0);
+
+  await page.locator(".cal-allday-cell").last().click();
+  await dialog(page, "New event").getByRole("tab", { name: "Task" }).click();
+  await task.getByLabel("Add title").fill("File report");
+  await task.getByRole("button", { name: "Save" }).click();
+  await expect(dueMark(page, "File report")).toBeVisible();
+  await expect(block(page, "File report")).toHaveCount(0);
+});
+
+test("a deadline at the planned start stays beside the task and moves independently", async ({ page, request }) => {
+  const start = "2037-11-26T10:30";
+  await capability(request, "todos.item.create", { title: "Send report", due: start, dueTimeZone: "UTC",
+    planned: { start, end: "2037-11-26T11:30", timeZone: "UTC" } });
+  await page.goto(draftWeek);
+  const mark = dueMark(page, "Send report");
+  const planned = page.locator(".cal-task-block", { hasText: "Send report" });
+  await expect(mark).toBeVisible();
+  await expect(planned).toBeVisible();
+  const label = (await mark.boundingBox())!;
+  const card = (await planned.boundingBox())!;
+  expect(label.x + label.width <= card.x || card.x + card.width <= label.x).toBe(true);
+  await mark.press("ArrowRight");
+  await expect(page.locator('[data-day="2037-11-27"]').getByRole("button", { name: /^Due: Send report/ })).toBeVisible();
+  await expect(planned).toHaveCSS("top", `${10.5 * 48}px`);
+  expect((await planned.boundingBox())!.width).toBeGreaterThan(card.width);
+});
 
 for (const pack of ["google", "slack"]) {
   test(`${pack} an overflowing Tasks board keeps its scroll position across a calendar visit`, async ({ page, request }) => {
@@ -95,7 +135,8 @@ for (const pack of ["google", "slack"]) {
   });
 }
 
-test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
+test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures (CAL-001, CAL-004)", async ({ page, request }) => {
+  await clearAttention(request);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(WEEK);
   // The full-page switch and the optional Tasks side panel are independent.

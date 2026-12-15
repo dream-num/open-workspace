@@ -6,6 +6,7 @@
   "type": "module",
   "description": "Calendar appointment schedule and public booking contracts",
   "exports": {
+    "./event": "./event.ts",
     "./booking": "./booking.ts",
     "./coexistence": "./coexistence.ts",
     "./scheduling": "./scheduling.ts"

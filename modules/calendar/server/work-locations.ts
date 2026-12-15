@@ -204,6 +204,10 @@ function invitedToOccurrence(record: EventRecord, recurrenceId: string | undefin
   return Boolean(record.occurrences?.find((entry) => entry.recurrenceId === recurrenceId)?.attendees.includes(person));
 }
 
+function declinedReply(person: string, at: number, message?: string, recurrenceId?: string): EventResponseRecord {
+  return { person, at, response: "declined", ...(recurrenceId && { recurrenceId }), ...(message && { declineMessage: message }) };
+}
+
 /**
  * Checks whether any invited attendee has an overlapping Out-of-Office (or Focus Time with autoDecline)
  * event on their primary calendar, and records automatic `declined` responses (per-occurrence for recurring events).
@@ -221,7 +225,7 @@ export async function applyAutoDeclinesForAttendees(
   const to = record.lastAt !== null ? Math.min(record.lastAt, from + 180 * DAY) : from + 180 * DAY;
   const attendeeCalendars = allInvited.map((person) => primaryId(person));
   const candidateEvents = await store.events(workspace, attendeeCalendars, from, to);
-  const oooByPerson = new Map<string, [number, number][]>();
+  const oooByPerson = new Map<string, { start: number; end: number; message?: string }[]>();
   for (const other of candidateEvents) {
     if (other.id === record.id) continue;
     const shouldDecline = other.eventKind === "outOfOffice" ? other.autoDecline !== false : (other.eventKind === "focusTime" && other.autoDecline === true);
@@ -231,12 +235,14 @@ export async function applyAutoDeclinesForAttendees(
     const spans = eventIntervals(time, other.series, from, to);
     if (spans.length === 0) continue;
     const list = oooByPerson.get(owner) ?? [];
-    list.push(...spans);
+    for (const [start, end] of spans) list.push({ start, end, message: other.declineMessage });
     oooByPerson.set(owner, list);
   }
   if (oooByPerson.size === 0) return record;
 
-  const declines: { person: string; recurrenceId?: string }[] = [];
+  const declines: { person: string; recurrenceId?: string; message?: string }[] = [];
+  // Pick one matching absence per reply, even if focus time and an absence overlap.
+  for (const spans of oooByPerson.values()) spans.sort((a, b) => a.start - b.start);
   if (isRecurringSeries(record.series)) {
     const occurrences = expandForAutoDecline(time, record.series, from, to);
     for (const occ of occurrences) {
@@ -244,16 +250,16 @@ export async function applyAutoDeclinesForAttendees(
       if (e1 <= s1) continue;
       for (const [person, oooSpans] of oooByPerson) {
         if (!invitedToOccurrence(record, occ.recurrenceId, person)) continue;
-        if (oooSpans.some(([s2, e2]) => s1 < e2 && s2 < e1)) declines.push({ person, recurrenceId: occ.recurrenceId });
+        const conflict = oooSpans.find(span => s1 < span.end && span.start < e1);
+        if (conflict) declines.push({ person, recurrenceId: occ.recurrenceId, message: conflict.message });
       }
     }
   } else {
     const targetIntervals = eventIntervals(time, record.series, from, to);
     if (targetIntervals.length === 0) return record;
     for (const [person, oooSpans] of oooByPerson) {
-      if (targetIntervals.some(([s1, e1]) => oooSpans.some(([s2, e2]) => s1 < e2 && s2 < e1))) {
-        declines.push({ person });
-      }
+      const conflict = oooSpans.find(span => targetIntervals.some(([start, end]) => start < span.end && span.start < end));
+      if (conflict) declines.push({ person, message: conflict.message });
     }
   }
   if (declines.length === 0) return record;
@@ -261,16 +267,13 @@ export async function applyAutoDeclinesForAttendees(
   const at = epochMilliseconds(time.now());
   const responses: EventResponseRecord[] = [...(record.responses ?? [])];
   let changed = false;
-  for (const { person, recurrenceId } of declines) {
+  for (const { person, recurrenceId, message } of declines) {
     const idx = responses.findIndex((r) => r.person === person && r.recurrenceId === recurrenceId);
-    if (idx >= 0) {
-      if (!recheckExisting || responses[idx].response === "declined") continue;
-      responses[idx] = { person, ...(recurrenceId ? { recurrenceId } : {}), response: "declined", at };
-      changed = true;
-    } else {
-      responses.push({ person, ...(recurrenceId ? { recurrenceId } : {}), response: "declined", at });
-      changed = true;
-    }
+    if (idx >= 0 && (!recheckExisting || responses[idx].response === "declined")) continue;
+    const reply = declinedReply(person, at, message, recurrenceId);
+    if (idx >= 0) responses[idx] = reply;
+    else responses.push(reply);
+    changed = true;
   }
   return changed ? { ...record, responses } : record;
 }
@@ -312,7 +315,7 @@ export async function declineExistingOnOoo(
       const declineSet = new Set(toDecline);
       const responses: EventResponseRecord[] = [
         ...(invited.responses ?? []).filter((r) => !(r.person === me && r.recurrenceId !== undefined && declineSet.has(r.recurrenceId))),
-        ...toDecline.map((recurrenceId): EventResponseRecord => ({ person: me, recurrenceId, response: "declined", at })),
+        ...toDecline.map(recurrenceId => declinedReply(me, at, record.declineMessage, recurrenceId)),
       ];
       await store.putEvent({ ...invited, responses });
       for (const recurrenceId of toDecline) {
@@ -329,7 +332,7 @@ export async function declineExistingOnOoo(
     if (!overlaps) continue;
     const responses: EventResponseRecord[] = [
       ...(invited.responses ?? []).filter((r) => !(r.person === me && r.recurrenceId === undefined)),
-      { person: me, response: "declined", at },
+      declinedReply(me, at, record.declineMessage),
     ];
     await store.putEvent({ ...invited, responses });
     await events.publish(context, calendarEvents.eventResponded.type, {

@@ -1,3 +1,4 @@
+import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { syncAttachedMeetings } from "./attachments.ts";
 import { roughly, seriesBounds } from "./series-bounds.ts";
@@ -7,6 +8,7 @@ import { namesAgent, personInPerson } from "@open-workspace/core/agent-delegatio
 import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExternalWriteOutcome } from "@open-workspace/calendar-contracts/coexistence";
+import { bookingLink, descriptionText, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -31,7 +33,7 @@ import { eventResourceViews, resolveResourceBookings, type EventResourceView } f
 import { schedulingCapability, type AvailabilityForScheduling } from "./scheduling.ts";
 import { applyAutoDeclinesForAttendees, dateList, declineExistingOnOoo, resolvePersonWorkLocations } from "./work-locations.ts";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, hidesDetails, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
+import { atLeast, CALENDAR, DEFAULT_COLOR, EVENT, guestActions, FREE_BUSY, hidesDetails, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
 import { calendarEvents, eventOperations, type AccessLevel, type CalendarView, type EventView, type OccurrenceView } from "./definitions.ts";
 import type { InvitationKind, Invitations, Telling } from "./invitations.ts";
 import { inviteesOf, type CalendarKind, type CalendarRecord, type CalendarRepository, type EventKind, type EventRecord, type EventResponse, type OrganizationAccess } from "./repository.ts";
@@ -57,6 +59,8 @@ interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZ
 interface EventInput {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
   attendees?: string[]; resources?: string[]; eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string;
+  guestPermissions?: GuestPermissions;
+  color?: string | null; descriptionLines?: DescriptionLine[];
   attachments?: { type: string; id: string }[]; agenda?: CalendarEventAgenda; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
   writeToExternal?: boolean; externalAccountId?: string;
 }
@@ -84,6 +88,7 @@ export function eventCapabilities(options: {
   invitations?: Invitations;
   reminders?: ReturnType<typeof eventReminders>;
   /** Organization setting `calendar.defaultConferencing`: automatically add video conferencing to new events with guests. */
+  defaultReminderMinutes?: (workspace: string) => Promise<number>;
   defaultConferencing?: (workspace: string) => Promise<boolean>;
   /** Organization setting `calendar.workingLocationEnabled`: whether working locations are shown in free/busy. */
   workingLocationEnabled?: (workspace: string) => Promise<boolean>;
@@ -150,7 +155,7 @@ export function eventCapabilities(options: {
   /* ---- Calendars. ---- */
   async function calendarView(
     context: ExecutionContext, record: CalendarRecord, level: AccessLevel, known?: Map<string, string>,
-    defaults?: { reminders?: boolean; conferencing?: boolean; subscribed?: boolean },
+    defaults?: { reminders?: boolean; defaultReminderMinutes?: number; conferencing?: boolean; subscribed?: boolean },
   ): Promise<CalendarView> {
     const name = (known ?? await names(context.workspace, [record.owner])).get(record.owner);
     const remindersAvailable = defaults?.reminders ?? (context.actor.kind === "person" && Boolean(await options.reminders?.available(context.workspace)));
@@ -159,7 +164,7 @@ export function eventCapabilities(options: {
       id: record.id, name: record.name, ...(record.description ? { description: record.description } : {}), color: record.color, ...(record.timeZone ? { timeZone: record.timeZone } : {}),
       primary: record.primary, ...(record.kind ? { kind: record.kind } : {}), ...(defaults?.subscribed ? { subscribed: true } : {}),
       owner: { id: record.owner, ...(name ? { name } : {}) }, access: level, organization: record.organization, version: record.version,
-      ...(remindersAvailable ? { remindersAvailable: true as const } : {}),
+      ...(remindersAvailable ? { remindersAvailable: true as const, defaultReminderMinutes: defaults?.defaultReminderMinutes } : {}),
       ...(defaultConferencing ? { defaultConferencing: true as const } : {}),
     };
   }
@@ -275,7 +280,10 @@ export function eventCapabilities(options: {
   /* ---- Events as they are shown. ---- */
   async function eventView(context: ExecutionContext, record: EventRecord, reach: { level?: AccessLevel; invited: boolean }): Promise<EventView> {
     const hidden = hidesDetails(record, reach, context.actor.id);
-    const people = hidden ? [] : await memberships?.people(context.workspace, inviteesOf(record)) ?? [];
+    const writer = atLeast(reach.level, "write");
+    const ownOnly = !writer && record.guestPermissions?.seeList === false;
+    const visible = (ids: string[]) => ownOnly ? ids.filter(id => id === context.actor.id) : ids;
+    const people = hidden ? [] : await memberships?.people(context.workspace, visible(inviteesOf(record))) ?? [];
     const known = new Map(people.map(person => [person.id, person]));
     const guest = (id: string) => {
       if (id.startsWith("google-guest:") && record.googleMeeting) {
@@ -293,31 +301,39 @@ export function eventCapabilities(options: {
     const resources = !hidden ? await eventResourceViews(repository, context.workspace, record.resources) : undefined;
     const view: EventView = {
       id: record.id, calendar: record.calendar, uid: series.uid, time: series.time, title: hidden ? "" : record.title,
-      attendees: hidden ? [] : record.attendees.map(guest), attachments: hidden ? [] : record.attachments,
+      attendees: hidden ? [] : visible(record.attendees).map(guest), attachments: hidden ? [] : record.attachments,
       busy: record.busy, visibility: record.visibility, version: record.version, createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
       canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
       ...(!hidden && record.googleMeeting?.joinUrl ? { conferenceUrl: record.googleMeeting.joinUrl } : {}),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
       ...(!hidden && record.autoDecline !== undefined ? { autoDecline: record.autoDecline } : {}),
-      ...(!hidden && record.declineMessage ? { declineMessage: record.declineMessage } : {}),
+      ...(!hidden && writer && record.declineMessage ? { declineMessage: record.declineMessage } : {}),
       ...(resources ? { resources } : {}),
       ...(!hidden && record.mailSource ? { mailSource: record.mailSource } : {}),
       ...(!hidden && context.actor.kind === "person" && await options.reminders?.available(context.workspace) ? { reminderMinutes: (await repository.reminder(context.workspace, record.id, context.actor.id))?.minutes ?? null } : {}),
       ...(series.recurrence ? { recurrence: series.recurrence } : {}), ...(series.exdates?.length ? { exdates: series.exdates } : {}),
       ...(series.rdates?.length ? { rdates: series.rdates } : {}), ...(series.overrides?.length ? { overrides: series.overrides } : {}),
       ...(!hidden && record.description ? { description: record.description } : {}), ...(!hidden && record.location ? { location: record.location } : {}),
+      ...(!hidden && { guestPermissions: writer ? record.guestPermissions : guestActions(context, record) }),
+      ...(!hidden && record.color && { color: record.color }),
+      ...(!hidden && record.descriptionLines && { descriptionLines: record.descriptionLines }),
       ...(!hidden && record.agenda ? { agenda: record.agenda } : {}),
       ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && record.attendees.includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...(!hidden && record.occurrences?.length ? {
-        occurrences: record.occurrences.map((entry) => ({ ...entry, attendees: entry.attendees.map(guest) })),
+        occurrences: record.occurrences.map(entry => ({
+          recurrenceId: entry.recurrenceId, attendees: visible(entry.attendees).map(guest),
+          ...(entry.excluded && { excluded: visible(entry.excluded) }), ...(entry.unanswered && { unanswered: visible(entry.unanswered) }),
+        })),
       } : {}),
       ...(!hidden && record.responses?.length ? {
-        responses: record.responses.map((entry) => {
+        responses: record.responses.filter(entry => !ownOnly || entry.person === context.actor.id).map((entry) => {
           const personName = known.get(entry.person)?.name ?? entry.person;
           return {
             person: entry.person,
             ...(entry.recurrenceId ? { recurrenceId: entry.recurrenceId } : {}),
             response: entry.response,
+            ...(entry.response === "declined" && entry.declineMessage && (record.createdBy === context.actor.id || entry.person === context.actor.id)
+              && { declineMessage: entry.declineMessage }),
             ...(entry.response === "agent" && entry.agentName ? { agentName: entry.agentName } : {}),
             ...(entry.response === "agent" ? { label: `${entry.agentName ?? "Agent"} · attending for ${personName}` } : {}),
             ...(entry.response === "agent" && entry.person === context.actor.id && entry.update !== undefined ? { update: entry.update } : {}),
@@ -345,7 +361,7 @@ export function eventCapabilities(options: {
     return {
       id: `${record.id}/${occurrence.recurrenceId}`, event: record.id, calendar: record.calendar, recurrenceId: occurrence.recurrenceId, time: occurrence.time,
       start: occurrence.start, end: occurrence.end, title: hidden ? "" : record.title, busy: record.busy, visibility: record.visibility,
-      recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color, canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
+      recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color: hidden ? color : record.color ?? color, canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
       ...(!hidden && location ? { location } : {}),
       ...(!hidden && conferenceUrl ? { conferenceUrl } : {}),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
@@ -372,10 +388,19 @@ export function eventCapabilities(options: {
     if (!reach.level) throw notFound();
     return { record, reach };
   }
-  async function writable(context: ExecutionContext, id: string) {
+  async function writable(context: ExecutionContext, id: string, changes?: EventInput & { scope?: string }) {
     const found = await reachEvent(context, id);
     if (found.record.googleMeeting?.organizer === false) throw new WorkspaceError("forbidden", "Only the Google organizer can edit or cancel this event.");
-    if (!atLeast(found.reach.level, "write")) throw new WorkspaceError("forbidden", "Changing this event needs its calendar to be shared with you to make changes. Ask its owner.");
+    if (atLeast(found.reach.level, "write")) return found;
+    const guest = guestActions(context, found.record);
+    if (!guest || !changes || !access.authorization || (changes.scope && changes.scope !== "all")) {
+      throw new WorkspaceError("forbidden", "Changing this event needs its calendar to be shared with you to make changes. Ask its owner.");
+    }
+    await access.authorization.check(context, { workspace: context.workspace, type: EVENT, id }, "edit");
+    const allowed = new Set(["event", "expectedVersion", "scope", "reminderMinutes"]);
+    if (guest.modify) for (const key of ["title", "description", "descriptionLines", "location"]) allowed.add(key);
+    if (guest.invite) allowed.add("attendees");
+    if (Object.keys(changes).some(key => !allowed.has(key))) throw new WorkspaceError("forbidden", "This invitation does not allow that change.");
     return found;
   }
   /** That `recurrenceId` names an occurrence the series' rule gives. */
@@ -443,6 +468,7 @@ export function eventCapabilities(options: {
     !invitations || !recipients.length ? async () => {} : invitations.prepare(context, kind, {
       id: record.id, title: record.title, time: at, repeats: Boolean(record.series.recurrence || record.series.rdates?.length), version: record.version,
       // For the iTIP object sent by mail: the series, its organizer and who is invited to what is told (G7).
+      ...(record.guestPermissions?.seeList === false && { privateRoster: true }),
       series: record.series, organizer: record.createdBy, attendees: recurrenceId ? invitedTo(record, recurrenceId) : record.attendees,
       ...(recurrenceId ? { recurrenceId } : {}), ...(record.description ? { description: record.description } : {}), ...(record.location ? { location: record.location } : {}),
     }, recipients.filter(id => !id.startsWith("google-guest:")));
@@ -564,6 +590,14 @@ export function eventCapabilities(options: {
     if (!data) return;
     return personalOpenings(time, from, to, zone, { busy: data.busy, rules: data.rules?.rules }, duration);
   };
+  // Keep plain text for invitations, search and clients that do not edit formatting.
+  function eventDescription(input: EventInput, before?: EventRecord) {
+    const lines = input.descriptionLines ?? (input.description === undefined ? before?.descriptionLines : undefined);
+    if (lines?.some(line => line.runs.some(run => run.href !== undefined && !bookingLink(run.href)))) invalid("Use a valid web address.");
+    const text = (lines ? descriptionText(lines) : input.description ?? before?.description)?.trim();
+    if (text && text.length > 8000) invalid("The event description is too long.");
+    return text ? { description: text, ...(lines && { descriptionLines: lines }) } : {};
+  }
   async function createEvent(input: EventInput & { time: TimeInput }, context: ExecutionContext, guard?: (store: CalendarRepository) => Promise<boolean>) {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
@@ -578,7 +612,9 @@ export function eventCapabilities(options: {
     let record: EventRecord = {
       id, workspace: context.workspace, calendar: calendar.id, series, title: input.title?.trim() ?? "", attendees, attachments: input.attachments ?? [],
       busy: input.busy ?? (eventKind === "outOfOffice" || eventKind === "focusTime" ? true : when.kind !== "allDay"), visibility: input.visibility ?? "default",
-      ...(input.description?.trim() ? { description: input.description.trim() } : {}), ...(input.location?.trim() ? { location: input.location.trim() } : {}),
+      ...(input.guestPermissions && { guestPermissions: input.guestPermissions }),
+      ...eventDescription(input), ...(input.color && { color: input.color.toLowerCase() }),
+      ...(input.location?.trim() ? { location: input.location.trim() } : {}),
       ...(eventKind ? { eventKind } : {}), ...(autoDecline !== undefined ? { autoDecline } : {}),
       ...(input.declineMessage?.trim() ? { declineMessage: input.declineMessage.trim() } : {}),
       ...(input.agenda ? { agenda: input.agenda } : {}),
@@ -660,12 +696,13 @@ export function eventCapabilities(options: {
     }),
     capability<Record<string, never>>(ops.listCalendars, async (_input, context) => {
       const found = await reachable(context);
-      const [known, reminders, conferencing] = await Promise.all([
+      const [known, reminders, conferencing, defaultReminderMinutes] = await Promise.all([
         names(context.workspace, found.map((entry) => entry.calendar.owner)),
         context.actor.kind === "person" ? (options.reminders?.available(context.workspace).then(Boolean) ?? false) : false,
         options.defaultConferencing?.(context.workspace).then(Boolean) ?? false,
+        options.defaultReminderMinutes?.(context.workspace),
       ]);
-      return Promise.all(found.map((entry) => calendarView(context, entry.calendar, entry.level, known, { reminders, conferencing, ...(entry.subscribed ? { subscribed: true } : {}) })));
+      return Promise.all(found.map((entry) => calendarView(context, entry.calendar, entry.level, known, { reminders, defaultReminderMinutes, conferencing, ...(entry.subscribed ? { subscribed: true } : {}) })));
     }),
     capability<{ name: string; description?: string; color?: string; timeZone?: TimeZoneId; kind?: CalendarKind; organization?: OrganizationAccess; members?: { subject: { kind: "user" | "group"; id: string }; level: AccessLevel }[] }>(ops.createCalendar, async (input, context) => {
       if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A calendar is a person's: a program makes one for the person it acts for.");
@@ -833,6 +870,7 @@ export function eventCapabilities(options: {
             if (reach.invited && !invited.includes(context.actor.id)) continue;
             const person = search?.person;
             if (person && person !== record.createdBy && !invited.includes(person)) continue;
+            if (person && person !== record.createdBy && person !== context.actor.id && record.guestPermissions?.seeList === false && !atLeast(reach.level, "write")) continue;
             const view = occurrenceView(context, record, occurrence, color, reach, resources);
             if (search) {
               const text = [record.title, view.location, record.description].join(" ").toLowerCase();
@@ -874,7 +912,7 @@ export function eventCapabilities(options: {
       bound: { calendar: input.calendar ?? primaryId(context.actor.id), time: input.time ?? null, recurrence: input.recurrence ?? null },
     })),
     inviting(capability<EventInput & { event: string; expectedVersion: number; scope?: "all" | "this" | "following"; recurrenceId?: string }>(ops.updateEvent, async (input, context) => {
-      const { record: before, reach } = await writable(context, input.event);
+      const { record: before, reach } = await writable(context, input.event, input);
       if (before.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${before.version}. Read it again and make the change from there.`);
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
       if (target && (target.googleSync || (await repository.calendar(context.workspace, before.calendar))?.googleSync)) {
@@ -882,7 +920,12 @@ export function eventCapabilities(options: {
       }
       const changedTime = input.time ? eventTime(input.time, context) : undefined;
       const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence, (changedTime?.time ?? before.series.time).kind);
-      const attendees = input.attendees ? await checkedAttendees(context, input.attendees, Boolean((await repository.calendar(context.workspace, before.calendar))?.googleSync)) : undefined;
+      let attendees = input.attendees ? await checkedAttendees(context, input.attendees, Boolean((await repository.calendar(context.workspace, before.calendar))?.googleSync)) : undefined;
+      if (attendees && !atLeast(reach.level, "write")) {
+        // An invitee can add people without seeing or removing anyone already on the list.
+        attendees = [...new Set([...before.attendees, ...attendees])];
+        if (attendees.length > 200) invalid("An event can invite at most 200 people.");
+      }
       const series = before.series;
       const repeats = Boolean(series.recurrence || series.rdates?.length);
       let scope = repeats ? input.scope ?? "all" : "all";
@@ -894,8 +937,8 @@ export function eventCapabilities(options: {
         return { event: await eventView(context, before, reach) };
       }
       const details = (record: EventRecord): EventRecord => {
-        const { description: _description, location: _location, eventKind: _ek, autoDecline: _ad, declineMessage: _dm, ...rest } = record;
-        const description = input.description !== undefined ? input.description.trim() : record.description;
+        const { description: _description, descriptionLines: _lines, color: _color, location: _location, eventKind: _ek, autoDecline: _ad, declineMessage: _dm, ...rest } = record;
+        const color = input.color === undefined ? record.color : input.color?.toLowerCase();
         const location = input.location !== undefined ? input.location.trim() : record.location;
         const eventKind = input.eventKind !== undefined ? (input.eventKind === "default" ? undefined : input.eventKind) : record.eventKind;
         const autoDecline = input.autoDecline !== undefined ? input.autoDecline : record.autoDecline;
@@ -903,7 +946,8 @@ export function eventCapabilities(options: {
         return {
           ...rest, ...(target ? { calendar: target.id } : {}), ...(input.title !== undefined ? { title: input.title.trim() } : {}), ...(attendees ? { attendees } : {}),
           ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.agenda ? { agenda: input.agenda } : {}), ...(input.busy !== undefined ? { busy: input.busy } : {}), ...(input.visibility ? { visibility: input.visibility } : {}),
-          ...(description ? { description } : {}), ...(location ? { location } : {}),
+          ...(input.guestPermissions && { guestPermissions: input.guestPermissions }),
+          ...eventDescription(input, record), ...(color && { color }), ...(location ? { location } : {}),
           ...(eventKind ? { eventKind } : {}), ...(autoDecline !== undefined ? { autoDecline } : {}), ...(declineMessage ? { declineMessage } : {}),
         };
       };
@@ -991,6 +1035,10 @@ export function eventCapabilities(options: {
           ...details({ ...carried, id, series: following }), ...(changedTime?.defaults.length ? { defaults: changedTime.defaults } : {}),
           ...seriesBounds(following), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
         };
+        // Replies carry over, but a note was addressed only to the original organizer.
+        if (before.createdBy !== later.createdBy && later.responses) {
+          later.responses = later.responses.map(({ declineMessage: _note, ...reply }) => reply);
+        }
         // The following occurrences are a new event: who was invited before hears its time changed, whoever is new is invited.
         const recordFiles = await prepareFiles(context, later);
         const moved = changedTime || recurrence !== undefined ? await tell(context, "changed", later, both(later.attendees, before.attendees)) : async () => {};
@@ -1094,11 +1142,12 @@ export function eventCapabilities(options: {
       return { event: await eventView(context, after, target ? { level: "write", invited: false } : reach), ...(dropped.length ? { dropped } : {}) };
     }), async (input, context) => {
       // A change of time tells the event's guests as they are now, not as the input names them.
-      const { record } = await writable(context, String(input.event));
+      const { record, reach } = await writable(context, String(input.event), input);
+      const roster = !atLeast(reach.level, "write") && record.guestPermissions?.seeList === false ? [context.actor.id] : guestsOf(record);
       return {
-        shown: { guests: input.attendees ? [...new Set(input.attendees as string[])].sort() : guestsOf(record), targetVersion: `${record.version}`,
+        shown: { guests: input.attendees ? [...new Set(input.attendees as string[])].sort() : roster, targetVersion: `${record.version}`,
           calendar: { ...await reviewSchedule(input, record, context), ...(input.time ? { proposed: reviewTime(eventTime(input.time as TimeInput, context).time) } : {}) } },
-        bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null, before: guestsOf(record) },
+        bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null, before: roster },
       };
     }),
     inviting(capability<{ event: string; scope?: "all" | "this" | "following"; recurrenceId?: string; expectedVersion?: number }>(ops.deleteEvent, async (input, context) => {

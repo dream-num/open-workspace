@@ -97,6 +97,180 @@ test("Calendar search keeps the original view, finds occurrences across years an
   }
 });
 
+test("a second grid press dismisses quick create before another slot can open it", async ({ page }) => {
+  await page.goto("/#/calendar/week/2026-11-20");
+  const quick = dialog(page, "New event");
+  const thursday = page.locator('.cal-column[data-day="2026-11-19"]');
+  const friday = page.locator('.cal-column[data-day="2026-11-20"]');
+  const slot = { position: { x: 20, y: 10 * 48 } };
+  await thursday.click(slot);
+  await expect(quick).toBeVisible();
+  await quick.getByLabel("Add title").fill("Unsaved");
+  await friday.click(slot);
+  await expect(quick).toHaveCount(0);
+  await expect(page.getByTestId("cal-ghost-timed")).toHaveCount(0);
+  await friday.click(slot);
+  await expect(quick.getByLabel("Add title")).toHaveValue("");
+  await expect(quick.getByLabel("Start date")).toHaveValue("2026-11-20");
+  await friday.click(slot);
+  await expect(quick).toHaveCount(0);
+
+  const allDay = page.locator(".cal-allday-cell").last();
+  await allDay.click();
+  await expect(page.getByTestId("cal-ghost-allday")).toBeVisible();
+  await expect(quick.getByRole("tab")).toHaveCount(6);
+  await allDay.click();
+  await expect(quick).toHaveCount(0);
+  await expect(page.getByTestId("cal-ghost-allday")).toHaveCount(0);
+
+  await page.goto("/#/calendar/month/2026-11-20");
+  const cell = page.locator('[data-month-day="2026-11-20"]');
+  await cell.click();
+  await expect(quick.getByRole("tab")).toHaveText(["Event", "Task", "Out of office", "Focus time"]);
+  await cell.click();
+  await expect(quick).toHaveCount(0);
+  await expect(page.getByTestId("cal-ghost-month")).toHaveCount(0);
+});
+
+test("dragging the quick-create header moves only the form and keeps the draft in place", async ({ page }) => {
+  await page.goto("/#/calendar/week/2026-11-20");
+  const friday = page.locator('.cal-column[data-day="2026-11-20"]');
+  const slot = { position: { x: 20, y: 10 * 48 } };
+  await friday.click(slot);
+  const quick = dialog(page, "New event");
+  const header = quick.locator(".cal-dialog-head");
+  const title = quick.getByLabel("Add title");
+  await title.fill("Design review");
+  await expect(header).toHaveCSS("height", "42px");
+  const background = await header.evaluate(element => getComputedStyle(element).backgroundColor);
+  await header.hover();
+  await expect(header).toHaveCSS("cursor", "move");
+  await expect(header).not.toHaveCSS("background-color", background);
+  const ghost = page.getByTestId("cal-ghost-timed");
+  const selected = await ghost.boundingBox();
+  const initial = (await quick.boundingBox())!;
+  await page.mouse.move(initial.x + 120, initial.y + 23);
+  await page.mouse.down();
+  await page.mouse.move(initial.x + 300, initial.y - 87, { steps: 5 });
+  await expect(quick).toHaveCSS("left", `${initial.x + 180}px`);
+  await expect(quick).toHaveCSS("top", `${initial.y - 110}px`);
+  await page.mouse.up();
+  await page.mouse.move(10, 10);
+  await expect(header).toHaveCSS("background-color", background);
+  await expect(title).toBeFocused();
+  await quick.locator("summary").click();
+  await expect(quick.getByLabel("Start time")).toHaveValue("10:00");
+  await expect(title).toHaveValue("Design review");
+  await expect(quick).toHaveCSS("left", `${initial.x + 180}px`);
+  expect(await ghost.boundingBox()).toEqual(selected);
+
+  await header.hover();
+  await page.mouse.down();
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await expect(quick).toHaveCSS("left", "0px");
+  await expect(quick).toHaveCSS("top", "0px");
+  await quick.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(quick).toHaveCount(0);
+  await friday.click(slot);
+  await expect(quick).toHaveCSS("left", `${initial.x}px`);
+  await expect(quick).toHaveCSS("top", `${initial.y}px`);
+});
+
+test("dock, undock and More options keep one draft and save the expanded event settings", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/calendar/week/2026-11-20");
+  await page.locator('.cal-column[data-day="2026-11-20"]').click({ position: { x: 20, y: 10 * 48 } });
+  const form = dialog(page, "New event");
+  const title = form.getByLabel("Add title");
+  await title.fill("Project review");
+  await form.getByLabel("Add location").fill("Studio");
+  await form.getByRole("button", { name: "Dock to sidebar" }).click();
+  await expect(form.locator(".cal-quick-popover")).toHaveCSS("width", "448px");
+  await expect(form.locator(".cs-column")).toHaveCount(1);
+  await form.getByRole("button", { name: "Week", exact: true }).click();
+  await expect(form.locator(".cs-column")).toHaveCount(7);
+  await form.getByRole("button", { name: "Day", exact: true }).click();
+  await form.locator(".cs-column").click({ position: { x: 20, y: 12 * 48 } });
+  await form.getByLabel("Show as").selectOption("free");
+  await form.getByLabel("Visibility", { exact: true }).selectOption("private");
+  await form.getByLabel("Select event color").fill("#0b8043");
+  await form.getByRole("button", { name: "Undock sidebar" }).click();
+  await expect(title).toHaveValue("Project review");
+  await expect(form.locator("summary")).toContainText("12:00");
+  await expect(page.getByTestId("cal-ghost-timed")).toHaveCSS("top", "576px");
+  await expect(form.locator(".cal-options-summary")).toContainText("Free · Private");
+  await form.getByRole("button", { name: "More options" }).click();
+  await expect(form).toHaveCSS("width", "1440px");
+  await expect(form).toHaveCSS("height", "900px");
+  await expect(form.getByLabel("Add location")).toHaveValue("Studio");
+  await expect(form.getByLabel("Start time")).toHaveValue("12:00");
+  await form.getByRole("tab", { name: "Find a time" }).click();
+  await expect(form.locator(".cal-selected-time")).toBeVisible();
+  await form.getByRole("tab", { name: "Event details" }).click();
+  await expect(form.getByRole("button", { name: "Add a Drive attachment" })).toBeVisible();
+  await expect(form.getByRole("tab", { name: "Suggested times" })).toHaveCount(0);
+  await form.getByRole("tab", { name: "Guests", exact: true }).click();
+  await expect(form.getByLabel("Modify event")).not.toBeChecked();
+  await expect(form.getByLabel("Invite others")).toBeChecked();
+  await expect(form.getByLabel("See guest list")).toBeChecked();
+  await form.getByLabel("See guest list").uncheck();
+  const description = form.getByRole("textbox", { name: "Add description" });
+  await description.fill("Read the plan");
+  await description.selectText();
+  await form.getByRole("button", { name: "Bold", exact: true }).click();
+  const created = page.waitForResponse(response => response.url().endsWith("/calendar.event.create"));
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  const response = await created;
+  expect(response.ok(), await response.text()).toBe(true);
+  const { id } = await response.json();
+  expect(await capability(request, "calendar.event.get", { event: id })).toMatchObject({
+    title: "Project review", color: "#0b8043", visibility: "private", busy: false, location: "Studio",
+    guestPermissions: { modify: false, invite: true, seeList: false }, description: "Read the plan", descriptionLines: [{ runs: [{ text: "Read the plan", bold: true }] }],
+  });
+  await page.getByRole("button", { name: /^Project review, / }).click();
+  await expect(dialog(page, "Project review").locator("b")).toHaveText("Read the plan");
+});
+
+test("the month draft docks on its selected date and closes without leaving an overlay", async ({ page }) => {
+  await page.goto("/#/calendar/month/2026-11-20");
+  const cell = page.locator('[data-month-day="2026-11-20"]');
+  await cell.click();
+  const form = dialog(page, "New event");
+  await form.getByRole("button", { name: "Dock to sidebar" }).click();
+  await expect(form.locator(".cs-dates")).toContainText("20");
+  await expect(form.locator(".cs-dates")).toContainText("All day");
+  await form.getByRole("button", { name: "More options" }).click();
+  await expect(form.getByLabel("All day")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(form).toHaveCount(0);
+  await expect(page.getByTestId("cal-ghost-month")).toHaveCount(0);
+  await cell.click();
+  await expect(form.getByRole("tab")).toHaveCount(4);
+});
+
+test("time grids offer working location and appointment scheduling for the selected date", async ({ page }) => {
+  const quick = dialog(page, "New event");
+  for (const view of ["week", "fourDays", "day"]) {
+    await page.goto(`/#/calendar/${view}/2026-11-18`);
+    const day = view === "day" ? "2026-11-18" : "2026-11-20";
+    await page.locator(`.cal-column[data-day="${day}"]`).click({ position: { x: 20, y: 10 * 48 } });
+    const tabs = quick.getByRole("tab");
+    await expect(tabs).toHaveText(["Event", "Task", "Out of office", "Focus time", "Working location", "Appointment schedule"]);
+    expect(await tabs.evaluateAll(items => items.every(item => item.offsetTop === items[0].offsetTop))).toBe(true);
+    if (view === "fourDays") {
+      await quick.getByRole("tab", { name: "Appointment schedule" }).click();
+      await expect(dialog(page, "Create appointment schedule")).toBeVisible();
+    } else {
+      await quick.getByRole("tab", { name: "Working location" }).click();
+      await expect(dialog(page, "Working location").getByLabel("Date", { exact: true })).toHaveValue(day);
+    }
+    await expect(quick).toHaveCount(0);
+    await expect(page.getByTestId("cal-ghost-timed")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("drag-to-select multi-time and multi-day spans, move/resize timed events, and switch all 6 views with shortcuts", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/calendar/week/2026-11-20");

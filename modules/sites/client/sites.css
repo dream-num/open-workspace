@@ -1,3 +1,13 @@
+.ss-build {
+  position: fixed; z-index: 15; inset-inline-end: 24px; bottom: max(24px, env(safe-area-inset-bottom));
+  display: inline-flex; align-items: center; gap: 10px; height: var(--ow-control-height-48); padding-inline: 16px 20px;
+  border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container);
+  box-shadow: var(--ow-elevation-popup); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/20px var(--ow-font-family-display); cursor: pointer;
+}
+.ss-build:hover { background: var(--ow-color-surface-tonal); }
+body:has(.ph-fab) .ss-build { inset-inline-end: 92px; }
+body:has(.ph-scrim) .ss-build { display: none; }
+
 /* The editor retains the measured Sites header. The draft shares its canvas with the workspace assistant. */
 .ss-editor { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .ss-editor *, .ss-editor *::before, .ss-editor *::after, .ss-preview *, .ss-published * { box-sizing: border-box; }

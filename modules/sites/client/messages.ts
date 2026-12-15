@@ -1,5 +1,7 @@
 // Sites's messages in English, their source (ICU MessageFormat).
 export default {
+  "sites.buildWithAi": "Build with AI",
+  "sites.buildPrompt": "Help me build a website. Ask about my audience, goals and pages first, then create a draft for me to preview before publishing.",
   "sites.accept": "Accept",
   "sites.addItem": "Add item",
   "sites.addressStays": "People open the Site at this address. Publishing again keeps it.",

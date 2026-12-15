@@ -36,6 +36,7 @@ import {
   daysOf, inAllDayRow, layOut, monthDays, movedTimedRange, normalizedDateRange, normalizedMinuteRange,
   onDate, placeOf, routeOf, snapMinutes, step, type AnchorRect, type Place, type View,
 } from "./layout";
+import { useEventServices } from "./EventFields";
 import { QuickCreatePopover } from "./QuickCreatePopover";
 import { useTasksView } from "./Tasks";
 import { dueMarks, movedBlock, movedDue, placedBlock, tasksPlace } from "./tasks-layout";
@@ -58,14 +59,19 @@ import "./booking.css";
  */
 
 const HOUR = 48;
+const DUE_LABEL_MINUTES = 22 * 60 / HOUR;
+const columnStyle = ({ column, columns }: { column: number; columns: number }) => ({
+  left: `calc(${column} * (100% - 8px) / ${columns})`,
+  width: `calc((100% - 8px) / ${columns})`,
+});
 const time = createTimeService();
 const hiddenKey = (owner: string) => `ow.calendar.hidden.${owner}`;
 const doneKey = (owner: string) => `ow.calendar.tasks.done.${owner}`;
 const weekendsKey = (owner: string) => `ow.calendar.weekends.${owner}`;
 
 type Dialog =
-  | { kind: "quickNew"; draft: Draft; anchor?: AnchorRect; ghost?: GhostSelection }
-  | { kind: "new"; draft: Draft }
+  | { kind: "quickNew"; draft: Draft; anchor: AnchorRect; ghost: GhostSelection }
+  | { kind: "new"; draft: Draft; fullscreen?: boolean }
   | { kind: "details"; occurrence: Occurrence; anchor?: HTMLButtonElement; highlighted?: boolean }
   | { kind: "edit"; event: EventView; occurrence: Occurrence }
   | { kind: "sharing"; calendar: CalendarView }
@@ -75,7 +81,7 @@ type Dialog =
   | { kind: "insights" }
   | { kind: "mailEvents" }
   | { kind: "externalCalendars"; reconnect?: string; result?: string; account?: string }
-  | { kind: "appointments"; create?: true }
+  | { kind: "appointments"; create?: true; date?: PlainDate }
   | { kind: "todo"; todo?: Todo; draft?: TodoDraft };
 
 type GhostSelection =
@@ -161,6 +167,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [occurrencesWindow, setOccurrencesWindow] = useState("");
   const [others, setOthers] = useState<Other[]>([]);
   const [dialog, setDialog] = useState<Dialog>();
+  const eventServices = useEventServices(dialog?.kind === "quickNew" || dialog?.kind === "new" || dialog?.kind === "edit");
   useEffect(() => {
     if (!finding || dialog) return;
     const exitSearch = (event: KeyboardEvent) => {
@@ -352,6 +359,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [todoLists, setTodoLists] = useState<TodoList[]>([]);
   const [todosOff, setTodosOff] = useState<string>();
+  const [locationsEnabled, setLocationsEnabled] = useState(false);
   const [myLocations, setMyLocations] = useState<Map<string, ResolvedWorkLocation>>(() => new Map());
   useEffect(() => setMini(place.date), [place.date]);
 
@@ -404,11 +412,11 @@ function CalendarGrid({ app, route }: AppPageProps) {
   ), []);
   const firstVisibleDay = days[0], lastVisibleDay = days[days.length - 1];
   const loadLocations = useCallback(() => {
-    if (place.view === "year") { setMyLocations(new Map()); return; }
-    void calendarApi.workLocations({ from: firstVisibleDay, to: lastVisibleDay }).then((res) => {
+    void calendarApi.workLocations({ from: firstVisibleDay, to: place.view === "year" ? firstVisibleDay : lastVisibleDay }).then((res) => {
+      setLocationsEnabled(res.enabled);
       const mine = res.people.find((p) => p.person === me)?.locations ?? res.people[0]?.locations ?? [];
       setMyLocations(new Map(mine.map((loc) => [loc.date, loc])));
-    }, () => setMyLocations(new Map()));
+    }, () => { setLocationsEnabled(false); setMyLocations(new Map()); });
   }, [firstVisibleDay, lastVisibleDay, me, place.view]);
 
   const eventsAsked = useRef(0);
@@ -579,7 +587,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     <h1 className="cal-period">{title}</h1>
     <button ref={findButton} type="button" className="cal-round cal-search-button" aria-label={t("workspace.search")} title={t("workspace.search")} onClick={() => { location.hash = routeOf(place) + "?search="; }}><Search size={22}/></button>
     <Popover label={t("workspace.settings")} icon={<Settings size={22}/>} className="cal-settings-menu">
-      <button type="button" onClick={() => setDialog({ kind: "workLocation", date: place.date })}>{t("calendar.workloc.title")}</button>
+      {locationsEnabled && <button type="button" onClick={() => setDialog({ kind: "workLocation", date: place.date })}>{t("calendar.workloc.title")}</button>}
       <button type="button" onClick={() => setDialog({ kind: "mailEvents" })}>{t("calendar.mail.title")}</button>
       <button type="button" onClick={() => setDialog({ kind: "externalCalendars" })}>{t("calendar.coex.title")}</button>
     </Popover>
@@ -632,7 +640,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
       <button type="button" role="menuitem" disabled={Boolean(todosOff)} title={todosOff} onClick={() => { setCreating(false); setDialog({ kind: "todo", draft: { date: place.date } }); }}>{t("calendar.createTask")}</button>
       <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "outOfOffice" } }); }}>{t("calendar.eventKind.outOfOffice")}</button>
       <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "focusTime" } }); }}>{t("calendar.eventKind.focusTime")}</button>
-      <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "workLocation", date: place.date }); }}>{t("calendar.workloc.title")}</button>
+      {locationsEnabled && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "workLocation", date: place.date }); }}>{t("calendar.workloc.title")}</button>}
       {canSchedule && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "appointments", create: true }); }}>{t("calendar.schedule.new")}</button>}
     </>
   );
@@ -733,18 +741,23 @@ function CalendarGrid({ app, route }: AppPageProps) {
       </aside> : undefined}
       overlays={taskView ? <TodoMentionNotice onChanged={loadTodos}/> : <>
         {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}
-        {dialog?.kind === "quickNew" && <QuickCreatePopover
+        {dialog?.kind === "quickNew" && <QuickCreatePopover services={eventServices}
           key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay])}
           draft={dialog.draft} anchor={dialog.anchor} calendars={calendars} todoLists={todoLists} todosOff={todosOff} zone={zone}
           onClose={() => setDialog(undefined)} onSaved={saved}
-          onMoreOptions={(fullDraft) => setDialog({ kind: "new", draft: fullDraft })}/>}
-        {dialog?.kind === "new" && <EventDialog key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay, dialog.draft.attendees])}
-          me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
-        {dialog?.kind === "edit" && <EventDialog me={me} event={dialog.event} occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+          onWorkLocation={!locationsEnabled || place.view === "month" ? undefined : date => setDialog({ kind: "workLocation", date })}
+          onAppointmentSchedule={place.view !== "month" && canSchedule ? date => setDialog({ kind: "appointments", create: true, date }) : undefined}
+          onUndock={next => setDialog({ ...dialog, ghost: place.view === "month" || next.allDay
+            ? { kind: "days", start: next.date, end: next.endDate ?? next.date }
+            : { kind: "timed", day: next.date, startMin: next.minutes ?? 0, endMin: next.endDate && next.endDate > next.date ? 1440 : next.endMinutes ?? 0 } })}
+          onMoreOptions={(fullDraft) => setDialog({ kind: "new", draft: fullDraft, fullscreen: true })}/>}
+        {dialog?.kind === "new" && <EventDialog services={eventServices} key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay, dialog.draft.attendees])}
+          me={me} fullscreen={dialog.fullscreen} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+        {dialog?.kind === "edit" && <EventDialog services={eventServices} me={me} event={dialog.event} occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
         {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} anchor={dialog.anchor} highlighted={dialog.highlighted} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
           onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}
         {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
-        {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules date={place.date} firstDay={firstDay} calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
+        {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules date={dialog.date ?? place.date} firstDay={firstDay} calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
         {dialog?.kind === "newCalendar" && <NewCalendarDialog onClose={() => setDialog(undefined)} onMade={() => { setDialog(undefined); loadCalendars(); }}/>}
         {dialog?.kind === "discover" && <DiscoverCalendarsDialog onClose={() => setDialog(undefined)} onChanged={() => { loadCalendars(); load(); }}/>}
         {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
@@ -851,8 +864,12 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
   const label = useLabel();
   const hasLocation = days.some((d) => locations.has(d));
   const locText = (loc: ResolvedWorkLocation) => loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`);
-  const { bars, blocks } = layOut<Occurrence | ReturnType<typeof placedBlock>>([...occurrences, ...todos.filter((todo) => todo.planned).map(placedBlock)], days, toLocal);
   const marks = dueMarks(todos.filter((todo) => todo.state !== "pending"), days, toLocal);
+  const dueLabels = marks.times.map(mark => {
+    const top = Math.max(0, Math.min(mark.minutes - DUE_LABEL_MINUTES / 2, 24 * 60 - DUE_LABEL_MINUTES));
+    return { ...mark, top, bottom: top + DUE_LABEL_MINUTES };
+  });
+  const { bars, blocks, labels } = layOut([...occurrences, ...todos.filter((todo) => todo.planned).map(placedBlock)], days, toLocal, dueLabels);
   const columns = useRef<HTMLDivElement>(null);
   const columnWidth = () => (columns.current?.getBoundingClientRect().width ?? 700) / days.length;
   const dueRows = new Map<number, number>();
@@ -882,8 +899,12 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
   const lanes = Math.max(0, ...bars.map((bar) => bar.lane + 1));
   const rows = lanes + Math.max(0, ...[...dueRows.values()]);
 
+  // In Day view the selection spans the grid. Place the form beside the pointer.
+  const selectionAnchor = (rect: AnchorRect, x: number) => days.length === 1 ? { ...rect, left: x, right: x, width: 0 } : rect;
+
   const startTimeDrag = (day: PlainDate) => (down: ReactPointerEvent<HTMLDivElement>) => {
-    if (down.button !== 0 || down.target !== down.currentTarget) return;
+    // The outside press dismisses quick create. Its release must not start another draft.
+    if (activeGhost || down.button !== 0 || down.target !== down.currentTarget) return;
     const colEl = down.currentTarget;
     const rect = colEl.getBoundingClientRect();
     const startY = down.clientY - rect.top;
@@ -911,9 +932,9 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
         : { start: Math.min(Math.floor(anchorMin / 30) * 30, 23 * 60), end: Math.min(Math.floor(anchorMin / 30) * 30 + 60, 24 * 60) };
       const topPx = liveRect.top + (range.start * HOUR) / 60;
       const heightPx = ((range.end - range.start) * HOUR) / 60;
-      onSelectTime(day, range.start, range.end, {
+      onSelectTime(day, range.start, range.end, selectionAnchor({
         left: liveRect.left, top: topPx, right: liveRect.right, bottom: topPx + heightPx, width: liveRect.width, height: heightPx,
-      });
+      }, down.clientX));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -921,7 +942,7 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
   };
 
   const startAllDayDrag = (index: number) => (down: ReactPointerEvent<HTMLDivElement>) => {
-    if (down.button !== 0 || down.target !== down.currentTarget) return;
+    if (activeGhost || down.button !== 0 || down.target !== down.currentTarget) return;
     const container = down.currentTarget.parentElement;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -942,10 +963,10 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
       const low = Math.min(index, currentIndex);
       const high = Math.max(index, currentIndex);
       const cellW = rect.width / days.length;
-      onSelectDays(start, end, {
+      onSelectDays(start, end, selectionAnchor({
         left: rect.left + low * cellW, top: rect.top, right: rect.left + (high + 1) * cellW, bottom: rect.bottom,
         width: (high - low + 1) * cellW, height: rect.height,
-      });
+      }, down.clientX));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -1053,7 +1074,7 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
             if ("todo" in block.occurrence) {
               const { todo } = block.occurrence;
               return <TodoBlock key={`todo:${todo.id}/${day}`} todo={todo} hour={HOUR} zone={zone} columnWidth={columnWidth} short={block.bottom - block.top < 45}
-                style={{ top: block.top * HOUR / 60, height: (block.bottom - block.top) * HOUR / 60 - 2, left: `calc(${block.column} * (100% - 8px) / ${block.columns})`, width: `calc((100% - 8px) / ${block.columns})` }}
+                style={{ top: block.top * HOUR / 60, height: (block.bottom - block.top) * HOUR / 60 - 2, ...columnStyle(block) }}
                 onOpen={() => todoActions.open(todo)} onComplete={() => todoActions.complete(todo)} onMove={(move) => todoActions.schedule(todo, move)}/>;
             }
             const occurrence = block.occurrence;
@@ -1069,8 +1090,7 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
               style={{
                 top: topPx,
                 height: heightPx,
-                left: `calc(${block.column} * (100% - 8px) / ${block.columns})`,
-                width: `calc((100% - 8px) / ${block.columns})`,
+                ...columnStyle(block),
                 transform: dragHere?.mode === "move" && dragHere.dx ? `translateX(${dragHere.dx}px)` : undefined,
                 "--event": occurrence.color,
               } as CSSProperties}>
@@ -1098,8 +1118,9 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
               <span className="cal-event-time">{formatClock(shownTimedGhost.start, locale)} – {formatClock(shownTimedGhost.end, locale)}</span>
             </div>
           )}
-          {marks.times.filter((mark) => mark.day === day).map((mark) => <DueMark key={`due:${mark.todo.id}`} todo={mark.todo} timed hour={HOUR} zone={zone} columnWidth={columnWidth}
-            style={{ top: mark.minutes * HOUR / 60 }} onOpen={() => todoActions.open(mark.todo)} onMove={(move) => todoActions.moveDue(mark.todo, move)}/>)}
+          {labels.filter((mark) => mark.day === day).map((mark) => <DueMark key={`due:${mark.todo.id}`} todo={mark.todo} timed hour={HOUR} zone={zone} columnWidth={columnWidth}
+            style={{ top: mark.minutes * HOUR / 60, ...columnStyle(mark), "--label-offset": `${(mark.top - mark.minutes) * HOUR / 60}px` } as CSSProperties}
+            onOpen={() => todoActions.open(mark.todo)} onMove={(move) => todoActions.moveDue(mark.todo, move)}/>)}
           {day === today && <div className="cal-now" style={{ top: nowMinutes * HOUR / 60 }} aria-hidden/>}
         </div>)}
       </div>
@@ -1126,7 +1147,7 @@ function MonthGrid({ days, month, today, showWeekends, occurrences, highlightedO
   const dragRef = useRef<{ anchor: PlainDate; current: PlainDate } | undefined>(undefined);
 
   const startCellDrag = (day: PlainDate) => (down: ReactPointerEvent<HTMLDivElement>) => {
-    if (down.button !== 0) return;
+    if (activeGhost || down.button !== 0) return;
     if ((down.target as HTMLElement).closest("button")) return;
     const initial = { anchor: day, current: day };
     dragRef.current = initial;

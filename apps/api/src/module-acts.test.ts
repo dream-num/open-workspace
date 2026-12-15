@@ -130,8 +130,11 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(actsOf("chat.message.list").filter(entry => entry.unless !== undefined).map(({ act, resource, unless }) => [act, resource, unless]),
     [["read", "chat.conversation", "thread"]]);
   assert.deepEqual(conditions("chat.conversation.create"), [["add_member", "people"]]);
-  assert.deepEqual(conditions("calendar.event.create"), [["change_guests", "attendees"], ["send_invitation", "attendees"]]);
+  assert.deepEqual(conditions("calendar.event.create"), [
+    ["change_guests", "guestPermissions"], ["change_guests", "attendees"], ["send_invitation", "attendees"],
+  ]);
   assert.deepEqual(conditions("calendar.event.update"), [
+    ["change_guests", "guestPermissions"],
     ["change_guests", "attendees"], ["send_invitation", "attendees"], ["send_invitation", "time"], ["send_invitation", "recurrence"],
   ]);
   assert.deepEqual(conditions("calendar.event.delete"), []);
@@ -162,6 +165,9 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(grain("calendar.event.get"), ["read calendar.event event"]);
   const busy = (definitions.find(entry => entry.id === "calendar.freebusy.query")!.output as { properties: { calendars: { items: { properties: Record<string, { items?: { additionalProperties?: boolean; properties?: object } }> } } } }).properties.calendars.items.properties.busy.items!;
   assert.deepEqual([busy.additionalProperties, Object.keys(busy.properties!)], [false, ["start", "end"]]);
+  const guestPermissions = { modify: false, invite: false, seeList: false };
+  assert.deepEqual(grain("calendar.event.create", { guestPermissions }), ["create calendar.event", "change_guests calendar.event"]);
+  assert.deepEqual(grain("calendar.event.update", { event: "e1", guestPermissions }), ["edit calendar.event event", "change_guests calendar.event event"]);
   assert.deepEqual(grain("calendar.event.update", { event: "e1", attendees: [] }), ["edit calendar.event event", "change_guests calendar.event event", "send_invitation calendar.invitation"]);
   // Chat: reading a conversation, replying in a thread, making a room and adding members.
   assert.deepEqual(grain("chat.message.list"), ["read chat.conversation conversation"]);

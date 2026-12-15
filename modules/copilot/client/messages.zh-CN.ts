@@ -594,7 +594,7 @@ export default {
   "copilot.rule.agentAppCalendar": "日历",
   "copilot.rule.agentAppContacts": "通讯录",
   "copilot.rule.agentAppMeet": "Meet",
-  "copilot.rule.agentAppSites": "协作平台",
+  "copilot.rule.agentAppSites": "网站",
   "copilot.rule.agentAppAutomation": "流程",
   "copilot.rule.agentAppKnowledge": "知识",
   "copilot.rule.agentAppMedia": "图片和视频",

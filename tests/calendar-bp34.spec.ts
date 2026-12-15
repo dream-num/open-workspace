@@ -13,7 +13,7 @@ import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
  * 3. Personal time-allocation insights (Time Insights panel: hours, 1:1/group/focus breakdown, busiest day, collaborators)
  * 4. Shared team calendars (create team calendar, share with writers & readers, browse & subscribe)
  * 5. Automatically populate a calendar with events (Events from Mail dialog, scan inbox, provenance link, idempotency)
- * 6. Calendar assistant for scheduling (disabled reason without model; multi-attendee + room slot suggestion with model)
+ * 6. Calendar assistant for scheduling (hidden without model; multi-attendee + room slot suggestion with model)
  */
 
 const MAIL_SECRET = "bp34-e2e-mail-secret";
@@ -168,6 +168,7 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
     const oooDlg = dialog(hedy, "New event");
     await oooDlg.getByRole("radio", { name: "Out of office" }).click();
     await oooDlg.getByLabel("Add title").fill(`Vacation ${stamp}`);
+    await oooDlg.getByLabel("Decline message for the organizer").fill("Please book next week.");
     await oooDlg.getByLabel("Start date").fill("2036-05-21");
     await oooDlg.getByLabel("Start time").fill("09:00");
     await oooDlg.getByLabel("End time").fill("17:00");
@@ -183,6 +184,9 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
       time: { kind: "instant", start: "2036-05-21T11:00:00.000Z", end: "2036-05-21T12:00:00.000Z" },
     });
     expect(inv.responses?.find((r) => r.person === hedyCal.owner.id)?.response).toBe("declined");
+    await visit(grace, "#/calendar/day/2036-05-21");
+    await grace.getByRole("button", { name: new RegExp(`^Sync during leave ${stamp},`) }).click();
+    await expect(dialog(grace, `Sync during leave ${stamp}`)).toContainText("Please book next week.");
   } finally {
     await call(hedy, "calendar.worklocation.clear", { date: "2036-05-20" }).catch(() => {});
     await closeAccounts(pages);
@@ -385,7 +389,7 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
   }
 });
 
-test("BP34: Calendar AI scheduling assistant disables cleanly without a model and recommends group slots with a room once configured", async ({ page, browser }) => {
+test("BP34: Calendar AI scheduling assistant stays hidden without a model and recommends group slots with a room once configured", async ({ page, browser }) => {
   test.setTimeout(120_000);
   page.setDefaultTimeout(12_000);
   const server = await freshServer(CORE + ",files,drive,features,models,calendar", "embedded");
@@ -403,15 +407,16 @@ test("BP34: Calendar AI scheduling assistant disables cleanly without a model an
     const session = async (reader: Page) => (await (await reader.request.get(server.origin + "/workspace-api/session")).json()).principal;
     await expect.poll(async () => (await session(page))?.user?.name).toBe("Ada Lovelace");
 
-    // 1. Before configuring a model: AI scheduling assistant shows disabled with clear reason!
+    // 1. Before configuration, the editor offers only manual scheduling.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(server.origin + "/#/calendar/day/2037-05-11");
     await side(page).getByRole("button", { name: "Create", exact: true }).click();
     await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
     const dlgNoModel = dialog(page, "New event");
-    await dlgNoModel.getByRole("button", { name: "AI schedule assistant" }).click();
-    await expect(dlgNoModel.getByRole("button", { name: "Find optimal times" })).toBeDisabled();
-    await expect(dlgNoModel.getByTestId("ai-schedule-disabled-reason")).toBeVisible();
+    await expect(dlgNoModel.getByRole("button", { name: "Add a Drive attachment" })).toBeVisible();
+    await expect(dlgNoModel.getByRole("button", { name: "Add Open Meet video conferencing" })).toHaveCount(0);
+    await expect(dlgNoModel.getByRole("button", { name: "Create meeting notes" })).toHaveCount(0);
+    await expect(dlgNoModel.getByRole("button", { name: "AI schedule assistant" })).toHaveCount(0);
     await dlgNoModel.getByRole("button", { name: "Close" }).click();
 
     // 2. Invite Grace, configure model + enable calendar.scheduling + add conference room.

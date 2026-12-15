@@ -1,11 +1,11 @@
-import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
-import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
+import { DescriptionEditor } from "./BookingDescription";
+import { EventAvailability } from "./EventAvailability";
+import { AttachmentField, EventSettings, eventTimeZones, type EventServices, type EventFiles, type EventOptions } from "./EventFields";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
-import { useSession } from "@open-workspace/client-core/account";
-import { appById, turnedOff } from "@open-workspace/client-core/apps";
+import { appointmentMeetingType, descriptionText, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
@@ -13,12 +13,12 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Monitor, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Building, Clock3, Globe, Monitor, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import { addDays, createTimeService, dateOf, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
-import { CalendarRefusal, calendarApi, type AiScheduleSuggestion, type CalendarExternalAccountView, type CalendarView, type EventKind, type EventView, type Occurrence, type ResourceView, type Scope, type TimeInput, type Visibility } from "./api";
+import { CalendarRefusal, calendarApi, type AiScheduleSuggestion, type CalendarExternalAccountView, type CalendarView, type EventKind, type EventView, type Occurrence, type ResourceView, type Scope, type TimeInput } from "./api";
 import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
 import { AiScheduleAssistant } from "./AiScheduleAssistant";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
@@ -27,15 +27,17 @@ import { createEventMeeting } from "./event-meeting";
 import { editableRepeat, repeatChoices, type AnchorRect } from "./layout";
 
 /*
- * Making and changing an event, after Google Calendar's event dialog (docs/ui/calendar.md: 448px wide, radius 28px,
- * the title in 22px, rows of 40px with a 20px icon, Save filled in the primary color). Everything the full event page
- * has is here in one dialog: the dates and times with the time zone, all day, the repetition, guests, location,
- * description, calendar, busy and visibility. When the clocks skip or repeat the start, the server's reason is shown
+ * Quick-create opens this editor full screen. Direct creation and editing use the same fields in a dialog.
+ * When the clocks skip or repeat the start, the server's reason is shown
  * with the choices it gives, and the event is saved only once the person has chosen (GLB-030).
  */
 
 export interface Draft {
   addMeeting?: boolean;
+  timeZone?: TimeZoneId;
+  options?: EventOptions;
+  files?: EventFiles;
+  autoDecline?: boolean;
   date: PlainDate;
   endDate?: PlainDate;
   minutes?: number;
@@ -76,49 +78,28 @@ const clock = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(
 const wallClock = createTimeService();
 const minuteOf = (clockTime: string) => Number(clockTime.slice(0, 2)) * 60 + Number(clockTime.slice(3, 5));
 
-const leads = [0, 5, 10, 15, 30, 60, 1440, 10080];
-
-export function ReminderField({ value, change }: { value: number | null; change(minutes: number | null): void }) {
-  const t = useT();
-  const [custom, setCustom] = useState(value !== null && !leads.includes(value));
-  return <div className="cal-fields">
-    <label>{t("calendar.myReminder")} <SelectControl value={custom ? "custom" : value ?? "off"} onChange={event => {
-      const choice = event.target.value;
-      setCustom(choice === "custom");
-      change(choice === "off" ? null : choice === "custom" ? value ?? 15 : Number(choice));
-    }}>
-      <option value="off">{t("calendar.reminder.off")}</option>
-      {leads.map(minutes => <option key={minutes} value={minutes}>{t("calendar.reminder.lead", { minutes })}</option>)}
-      <option value="custom">{t("calendar.reminder.custom")}</option>
-    </SelectControl></label>
-    {custom && <label>{t("calendar.reminder.minutes")} <input type="number" min={0} max={10080} required defaultValue={value ?? 15}
-      onChange={event => { if (event.target.validity.valid) change(event.target.valueAsNumber); }}/></label>}
-  </div>;
-}
-
-export function EventDialog({ me, draft, event, occurrence, calendars, zone, onClose, onSaved }: {
-  me: string; draft?: Draft; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
+export function EventDialog({ services, me, draft, fullscreen = false, event, occurrence, calendars, zone, onClose, onSaved }: {
+  services: EventServices;
+  me: string; draft?: Draft; fullscreen?: boolean; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
   onClose: () => void; onSaved: (message: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
-  const session = useSession();
   const heading = useId();
   const titleField = useRef<HTMLInputElement>(null);
   const writable = calendars.filter((calendar) => calendar.access === "write" || calendar.access === "manage");
-  const meetApp = appById("meet");
-  const meetAvailable = Boolean(meetApp && meetApp.state !== "planned" && !turnedOff(meetApp, session?.servicesOff));
-  const isGuest = session?.principal?.workspace?.role === "guest";
-  const canAddMeet = meetAvailable && !isGuest;
+  const { meetAvailable, canAddMeet, canSuggest } = services;
   const defaultConferencing = !event && canAddMeet && calendars.some((entry) => entry.defaultConferencing);
   const initialMeeting = event?.attachments.find((item) => item.type === appointmentMeetingType);
   const initialAttachments = useMemo(
     () => (event?.attachments ?? []).filter((item) => item.type !== appointmentMeetingType),
     [event?.attachments],
   );
-  const [otherAttachments, setAttachments] = useState(initialAttachments);
-  const [attachmentNames, setAttachmentNames] = useState<Record<string, string>>({});
-  const [choosingFiles, setChoosingFiles] = useState(false);
+  const [files, setFiles] = useState<EventFiles>(draft?.files ?? { attachments: initialAttachments, names: {} });
+  const otherAttachments = files.attachments;
+  const [finding, setFinding] = useState(false);
+  const [suggestionsOpen, setSuggestions] = useState(false);
+  const suggestions = canSuggest && suggestionsOpen;
   const filesChanged = JSON.stringify(otherAttachments) !== JSON.stringify(initialAttachments);
   // A timed event is edited on its own zone's wall clock, the one it is kept in.
   // An occurrence of a series is shown at its own time; what the series is changed to is worked out when it is saved.
@@ -131,16 +112,23 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [endDate, setEndDate] = useState<string>(time ? (time.kind === "allDay" ? addDays(time.end, -1) : dateOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, ""))) : (draft!.endDate ?? draft!.date));
   const [startTime, setStartTime] = useState(time && time.kind !== "allDay" ? timeOf(time.start.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(startMinutes));
   const [endTime, setEndTime] = useState(time && time.kind !== "allDay" ? timeOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(Math.min(endMinutes, 24 * 60 - 1)));
-  const [timeZone, setTimeZone] = useState<TimeZoneId>(time?.kind === "zoned" ? time.timeZone : zone);
+  const [timeZone, setTimeZone] = useState<TimeZoneId>(time?.kind === "zoned" ? time.timeZone : draft?.timeZone ?? zone);
   const [rule, setRule] = useState<string | null>(event?.recurrence ?? draft?.recurrence ?? null);
   const [interval, setIntervalText] = useState(() => String(editableRepeat(event?.recurrence ?? draft?.recurrence ?? null)?.parsed.interval ?? 1));
-  const [reminder, setReminder] = useState<number | null>(event?.reminderMinutes ?? null);
+  const [options, setOptions] = useState<EventOptions>(draft?.options ?? {
+    busy: event?.busy, visibility: event?.visibility, color: event?.color, reminderMinutes: event?.reminderMinutes,
+  });
+  const { busy, visibility = "default", reminderMinutes: reminder = null, color } = options;
   const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
   const [description, setDescription] = useState(event?.description ?? draft?.description ?? "");
   // An occurrence's guests are the event's and those invited to that occurrence alone (G7).
   const exception = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId);
   const alone = exception?.attendees ?? [];
   const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees.filter(entry => !exception?.excluded?.includes(entry.id)) ?? [], ...alone, ...(event ? [] : draft?.attendees ?? [])]);
+  const [permissions, setPermissions] = useState<GuestPermissions>(event?.guestPermissions ?? { modify: false, invite: fullscreen && !event, seeList: true });
+  const permissionsChanged = permissions.modify !== (event?.guestPermissions?.modify ?? false)
+    || permissions.invite !== (event?.guestPermissions?.invite ?? false) || permissions.seeList !== (event?.guestPermissions?.seeList ?? true);
+  const [declineMessage, setDeclineMessage] = useState(event?.declineMessage ?? "");
   const [guest, setGuest] = useState("");
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestActive, setGuestActive] = useState(0);
@@ -150,10 +138,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   });
   const guestResults = guestSearch.results;
   const [calendar, setCalendar] = useState(event?.calendar ?? draft?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
-  const [busy, setBusy] = useState<boolean | undefined>(event?.busy);
-  const [visibility, setVisibility] = useState<Visibility>(event?.visibility ?? "default");
+  const [lines, setLines] = useState<DescriptionLine[] | undefined>(event?.descriptionLines);
   const [eventKind, setEventKind] = useState<EventKind>(event?.eventKind ?? draft?.eventKind ?? "default");
-  const [autoDecline, setAutoDecline] = useState<boolean>(event?.autoDecline ?? true);
+  const [autoDecline, setAutoDecline] = useState<boolean>(event?.autoDecline ?? draft?.autoDecline ?? true);
   const [selectedResources, setSelectedResources] = useState<string[]>(() => (event?.resources ?? []).map((r) => r.id));
   const [availableResources, setAvailableResources] = useState<ResourceView[]>([]);
   const [resourceChoice, setResourceChoice] = useState("");
@@ -206,7 +193,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     }, () => { if (active) setMeetingCode(null); });
     return () => { active = false; };
   }, [meetingState, initialMeeting?.id, meetAvailable]);
-  const zones = useMemo(() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return [zone]; } }, [zone]);
+  const zones = useMemo(() => eventTimeZones(zone), [zone]);
   const repeats = startDate ? repeatChoices(startDate as PlainDate, !allDay) : [];
   const repeating = editableRepeat(rule);
   const known = repeats.find((entry) => entry.rule === (repeating?.base ?? rule));
@@ -231,7 +218,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   }
   const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
   const initial = useRef(snapshot());
-  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState, otherAttachments, eventKind, autoDecline, selectedResources]);
+  const content = JSON.stringify([title, rule, description, lines, color, permissions, declineMessage, location, calendar, guests, visibility, busy, meetingState, otherAttachments, eventKind, autoDecline, selectedResources]);
   const initialContent = useRef(content);
   const meetingChanged = initialMeeting ? meetingState !== "attached" : meetingState !== "none";
   const kindChanged = eventKind !== (event?.eventKind ?? "default") || (eventKind !== "default" && autoDecline !== (event?.autoDecline ?? true));
@@ -250,6 +237,10 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   };
   // Those invited to this occurrence alone stay so when every occurrence is changed: only someone added now joins them all.
   const details = () => ({
+    ...(permissionsChanged && !calendar.startsWith("google-") && { guestPermissions: permissions }),
+    ...(eventKind !== "default" && declineMessage !== (event?.declineMessage ?? "") && { declineMessage }),
+    ...(color !== event?.color && { color: color ?? null }),
+    ...(lines && { descriptionLines: lines }),
     title: title.trim(), description, location, attendees: [...new Set([...guests.map((entry) => entry.id).filter((id) => !alone.some((entry) => entry.id === id)), ...exception?.excluded ?? []])], visibility,
     ...(busy !== undefined ? { busy } : {}),
     ...(eventKind !== "default" ? { eventKind, autoDecline } : event?.eventKind ? { eventKind: "default" as const } : {}),
@@ -267,7 +258,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   };
   async function resolveAttachments(ti: TimeInput, scope?: Scope): Promise<{ type: string; id: string }[] | undefined> {
     if (scope === "this") return undefined;
-    if (meetingState === "pending") {
+    if (meetingState === "pending" && canAddMeet) {
       // Avoid creating an orphan Meet meeting when the chosen zoned start still awaits a DST choice.
       if (ti.kind === "zoned" && !ti.dst && ti.timeZone && wallClock.resolve(ti.start, ti.timeZone).kind !== "exact") return undefined;
       let meetingId = createdMeeting.current;
@@ -365,129 +356,129 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     }
   }, [pendingGuest, guestSearch.loading]);
 
-  return <Modal className="cal-event-dialog cal-full-editor" labelledBy={heading} onClose={onClose} focus={titleField}>
+  const saveButton = <Button type="submit" variant="filled" className="cal-filled" disabled={saving || pendingGuest || !calendar}>{t("calendar.save")}</Button>;
+  return <Modal className={`cal-event-dialog cal-full-editor${fullscreen ? " cal-fullscreen" : ""}`} labelledBy={heading} onClose={onClose} focus={titleField}>
     <form onSubmit={submit}>
       <div className="cal-dialog-head">
         <h2 id={heading} className="cal-visually-hidden">{event ? t("calendar.editEvent") : t("calendar.newEvent")}</h2>
         <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={20}/></button>
+        <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} value={title} onChange={(change) => setTitle(change.target.value)}/>
+        {fullscreen && saveButton}
       </div>
-      <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} value={title} onChange={(change) => setTitle(change.target.value)}/>
-      <div className="cal-kind-tabs" role="radiogroup" aria-label={t("calendar.eventKind.label")}>
+      {!fullscreen && <div className="cal-kind-tabs" role="radiogroup" aria-label={t("calendar.eventKind.label")}>
         {(["default", "focusTime", "outOfOffice"] as const).map((kind) => (
-          <button key={kind} type="button" role="radio" aria-checked={eventKind === kind}
+          <Button key={kind} role="radio" aria-checked={eventKind === kind}
             className={`cal-kind-tab ${eventKind === kind ? "chosen" : ""}`}
             onClick={() => { setEventKind(kind); if (kind === "outOfOffice") setAutoDecline(true); }}>
             {t(`calendar.eventKind.${kind}`)}
-          </button>
+          </Button>
         ))}
-      </div>
+      </div>}
       {eventKind !== "default" && (
         <div className="cal-kind-option">
           <label className="cal-check">
             <Checkbox checked={autoDecline} onChange={(e) => setAutoDecline(e.target.checked)}/>
             <span>{t("calendar.eventKind.autoDecline")}</span>
           </label>
+          {autoDecline && <div className="cal-row"><input aria-label={t("calendar.declineNote")} placeholder={t("calendar.declineNote")}
+            maxLength={500} value={declineMessage} onChange={e => setDeclineMessage(e.target.value)}/></div>}
         </div>
       )}
+      <div className="cal-editor-when">
+        <div className="cal-row"><Clock3 size={20} aria-hidden/>
+          <div className="cal-fields">
+            <input type="date" aria-label={t("calendar.startDate")} value={startDate} required
+              onChange={(change) => { const next = change.target.value; if (endDate < next || endDate === startDate) setEndDate(next); setStartDate(next); }}/>
+            {!allDay && <input type="time" aria-label={t("calendar.startTime")} value={startTime} required onChange={(change) => setStartTime(change.target.value)}/>}
+            <span aria-hidden>–</span>
+            {!allDay && <input type="time" aria-label={t("calendar.endTime")} value={endTime} required onChange={(change) => setEndTime(change.target.value)}/>}
+            <input type="date" aria-label={t("calendar.endDate")} value={endDate} min={startDate} required onChange={(change) => setEndDate(change.target.value)}/>
+          </div>
+        </div>
+        {!allDay && <div className="cal-row"><Globe size={20} aria-hidden/>
+          <SelectControl aria-label={t("calendar.timeZone")} value={timeZone} onChange={(change) => setTimeZone(change.target.value)}>
+            {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+          </SelectControl>
+        </div>}
+        {choices && <div className="cal-dst" role="group" aria-label={t("calendar.dstChoice")}>
+          <p>{problem}</p>
+          {choices.options.map((option) => <label key={option}>
+            <input type="radio" name="dst" checked={choice === option} onChange={() => setChoice(option)}/> {t(`calendar.dst.${option}`)}
+          </label>)}
+        </div>}
+        <div className="cal-row cal-repeat-row"><Repeat size={20} aria-hidden/><div className="cal-fields">
+          <label className="cal-check"><Checkbox checked={allDay} onChange={change => {
+            setAllDay(change.target.checked);
+            if (change.target.checked && (repeating?.parsed.freq === "MINUTELY" || repeating?.parsed.freq === "HOURLY")) {
+              setRule(null); setIntervalText("1");
+            }
+          }}/> {t("calendar.allDay")}</label>
+          <SelectControl aria-label={t("calendar.repeat")} value={known ? known.id : "custom"}
+            onChange={(change) => { setRule(repeats.find((entry) => entry.id === change.target.value)?.rule ?? null); setIntervalText("1"); }}>
+            {repeats.map((entry) => <option key={entry.id} value={entry.id}>{t(`calendar.repeat.${entry.id}`, { day: new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${startDate}T12:00:00Z`)) })}</option>)}
+            {!known && <option value="custom">{rule}</option>}
+          </SelectControl>
+          {repeating && <label className="cal-check">{t("calendar.repeatInterval")}
+            <input type="number" min={1} max={100000} required value={interval} onChange={change => {
+              setIntervalText(change.target.value);
+              if (change.target.validity.valid) setRule(formatRecurrence({ ...repeating.parsed, interval: change.target.valueAsNumber }));
+            }}/><span>{t("calendar.repeatUnit", { unit: repeating.parsed.freq, count: repeating.parsed.interval })}</span>
+          </label>}
+        </div></div>
+      </div>
       <div className="cal-editor-columns">
         <div className="cal-editor-details">
-          <div className="cal-row"><Clock3 size={20} aria-hidden/>
-            <div className="cal-fields">
-              <input type="date" aria-label={t("calendar.startDate")} value={startDate} required
-                onChange={(change) => { const next = change.target.value; if (endDate < next || endDate === startDate) setEndDate(next); setStartDate(next); }}/>
-              {!allDay && <input type="time" aria-label={t("calendar.startTime")} value={startTime} required onChange={(change) => setStartTime(change.target.value)}/>}
-              <span aria-hidden>–</span>
-              {!allDay && <input type="time" aria-label={t("calendar.endTime")} value={endTime} required onChange={(change) => setEndTime(change.target.value)}/>}
-              <input type="date" aria-label={t("calendar.endDate")} value={endDate} min={startDate} required onChange={(change) => setEndDate(change.target.value)}/>
-              <label className="cal-check"><Checkbox checked={allDay} onChange={change => {
-                setAllDay(change.target.checked);
-                if (change.target.checked && (repeating?.parsed.freq === "MINUTELY" || repeating?.parsed.freq === "HOURLY")) {
-                  setRule(null); setIntervalText("1");
-                }
-              }}/> {t("calendar.allDay")}</label>
-            </div>
-          </div>
-          {!allDay && <div className="cal-row"><Globe size={20} aria-hidden/>
-            <SelectControl aria-label={t("calendar.timeZone")} value={timeZone} onChange={(change) => setTimeZone(change.target.value)}>
-              {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((entry) => <option key={entry} value={entry}>{entry}</option>)}
-            </SelectControl>
+          {fullscreen && <div className="cal-editor-tabs" role="tablist" aria-label={t("calendar.eventDetails")}>
+            <Button role="tab" aria-selected={!finding} onClick={() => setFinding(false)}>{t("calendar.eventDetails")}</Button>
+            <Button role="tab" aria-selected={finding} onClick={() => setFinding(true)}>{t("calendar.findTime")}</Button>
           </div>}
-          {choices && <div className="cal-dst" role="group" aria-label={t("calendar.dstChoice")}>
-            <p>{problem}</p>
-            {choices.options.map((option) => <label key={option}>
-              <input type="radio" name="dst" checked={choice === option} onChange={() => setChoice(option)}/> {t(`calendar.dst.${option}`)}
-            </label>)}
-          </div>}
-          <div className="cal-row"><Repeat size={20} aria-hidden/><div className="cal-fields">
-            <SelectControl aria-label={t("calendar.repeat")} value={known ? known.id : "custom"}
-              onChange={(change) => { setRule(repeats.find((entry) => entry.id === change.target.value)?.rule ?? null); setIntervalText("1"); }}>
-              {repeats.map((entry) => <option key={entry.id} value={entry.id}>{t(`calendar.repeat.${entry.id}`, { day: new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${startDate}T12:00:00Z`)) })}</option>)}
-              {!known && <option value="custom">{rule}</option>}
-            </SelectControl>
-            {repeating && <label className="cal-check">{t("calendar.repeatInterval")}
-              <input type="number" min={1} max={100000} required value={interval} onChange={change => {
-                setIntervalText(change.target.value);
-                if (change.target.validity.valid) setRule(formatRecurrence({ ...repeating.parsed, interval: change.target.valueAsNumber }));
-              }}/><span>{t("calendar.repeatUnit", { unit: repeating.parsed.freq, count: repeating.parsed.interval })}</span>
-            </label>}
-          </div></div>
-          {(event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)) && <div className="cal-row"><Bell size={20} aria-hidden/><ReminderField value={reminder} change={setReminder}/></div>}
-          <div className="cal-row"><div className="cal-fields">
-            <button type="button" className="cal-text-button" onClick={() => setChoosingFiles(true)}>{t("calendar.attachments")}</button>
-            {otherAttachments.filter((item) => item.type === FILE_RESOURCE_TYPE).map((item) => <div key={item.id} className="cal-meet-attached">
-              <a href={"#/file/" + encodeURIComponent(item.id)}>{attachmentNames[item.id] ?? t("calendar.openAttachment")}</a>
-              <button type="button" className="cal-round small" aria-label={t("workspace.remove")} onClick={() => setAttachments(otherAttachments.filter((ref) => ref !== item))}><X size={16}/></button>
-            </div>)}
-          </div></div>
-          {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
-            <div className="cal-fields cal-meet-row">
-              {meetingState === "none" && <Button variant="outlined" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</Button>}
-              {meetingState === "pending" && <div className="cal-meet-attached">
-                <span>{t("calendar.meet.pending")}</span>
-                <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>
-              </div>}
-              {meetingState === "attached" && <div className="cal-meet-attached">
-                <div className="cal-meet-info">
-                  <span>{t("calendar.meet.conferencing")}</span>
-                  {meetingCode && <span className="cal-muted">{meetingCode}</span>}
-                </div>
-                <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>
-              </div>}
+          {finding && startDate && endDate && <EventAvailability calendar={calendar} guests={guests} zone={timeZone}
+            slot={{ date: startDate, endDate, startTime, endTime, allDay }} select={slot => {
+              setStartDate(slot.date); setEndDate(slot.endDate); setStartTime(slot.startTime); setEndTime(slot.endTime);
+              setAllDay(false); setChoices(undefined); setChoice(undefined);
+            }}/>}
+          <div hidden={finding}>
+            {(meetingState === "attached" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
+              <div className="cal-fields cal-meet-row">
+                {meetingState === "none" && <Button variant="outlined" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</Button>}
+                {meetingState === "pending" && <div className="cal-meet-attached">
+                  <span>{t("calendar.meet.pending")}</span>
+                  <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>
+                </div>}
+                {meetingState === "attached" && <div className="cal-meet-attached">
+                  <div className="cal-meet-info">
+                    <span>{t("calendar.meet.conferencing")}</span>
+                    {meetingCode && <span className="cal-muted">{meetingCode}</span>}
+                  </div>
+                  <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>
+                </div>}
+              </div>
+            </div>}
+            <div className="cal-row"><Building size={20} aria-hidden/>
+              <input aria-label={t("calendar.addLocation")} placeholder={t("calendar.addLocation")} value={location} onChange={(change) => setLocation(change.target.value)}/>
             </div>
-          </div>}
-          <div className="cal-row"><Building size={20} aria-hidden/>
-            <input aria-label={t("calendar.addLocation")} placeholder={t("calendar.addLocation")} value={location} onChange={(change) => setLocation(change.target.value)}/>
-          </div>
-          <div className="cal-row"><AlignLeft size={20} aria-hidden/>
-            <textarea aria-label={t("calendar.addDescription")} placeholder={t("calendar.addDescription")} value={description} rows={3} onChange={(change) => setDescription(change.target.value)}/>
-          </div>
-          <div className="cal-row"><CalendarDays size={20} aria-hidden/>
-            <div className="cal-fields">
-              <SelectControl aria-label={t("calendar.calendar")} value={calendar} onChange={(change) => setCalendar(change.target.value)} disabled={Boolean(event && occurrence?.recurring)}>
-                {writable.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-              </SelectControl>
-              <SelectControl aria-label={t("calendar.showAs")} value={busy === undefined ? "auto" : busy ? "busy" : "free"} onChange={(change) => setBusy(change.target.value === "auto" ? undefined : change.target.value === "busy")}>
-                {!event && <option value="auto">{allDay ? t("calendar.free") : t("calendar.busy")}</option>}
-                <option value="busy">{t("calendar.busy")}</option>
-                <option value="free">{t("calendar.free")}</option>
-              </SelectControl>
+            <EventSettings calendars={writable} calendar={calendar} changeCalendar={setCalendar} locked={Boolean(event && occurrence?.recurring)}
+              defaultBusy={!allDay || eventKind !== "default"} reminders={event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)}
+              options={options} change={setOptions}/>
+            <div className="cal-row"><AlignLeft size={20} aria-hidden/>
+              <DescriptionEditor lines={lines} text={description} locked={saving} change={next => { setLines(next); setDescription(descriptionText(next)); }}/>
             </div>
+            <AttachmentField services={services} value={files} change={setFiles} title={title}/>
+            {!event && writableExternalAccounts.length > 0 && (
+              <div className="cal-row"><Globe size={20} aria-hidden/>
+                <label className="cal-coex-check">
+                  <Checkbox checked={writeToExternal} onChange={(e) => setWriteToExternal(e.target.checked)}/>
+                  <span>{t("calendar.coex.alsoWriteExternal", { label: writableExternalAccounts[0].externalAccountLabel })}</span>
+                </label>
+              </div>
+            )}
           </div>
-          <div className="cal-row"><Lock size={20} aria-hidden/>
-            <SelectControl aria-label={t("calendar.visibility")} value={visibility} onChange={(change) => setVisibility(change.target.value as Visibility)}>
-              {(["default", "public", "private"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.visibility.${entry}`)}</option>)}
-            </SelectControl>
-          </div>
-          {!event && writableExternalAccounts.length > 0 && (
-            <div className="cal-row"><Globe size={20} aria-hidden/>
-              <label className="cal-coex-check">
-                <Checkbox checked={writeToExternal} onChange={(e) => setWriteToExternal(e.target.checked)}/>
-                <span>{t("calendar.coex.alsoWriteExternal", { label: writableExternalAccounts[0].externalAccountLabel })}</span>
-              </label>
-            </div>
-          )}
         </div>
         <div className="cal-editor-guests">
+          {fullscreen && <div className="cal-editor-tabs" role="tablist" aria-label={t("calendar.guests")}>
+            <Button role="tab" aria-selected={!suggestions} onClick={() => setSuggestions(false)}>{t("calendar.guests")}</Button>
+            {canSuggest && <Button role="tab" aria-selected={suggestions} onClick={() => setSuggestions(true)}>{t("calendar.suggestedTimes")}</Button>}
+          </div>}
           <div className="cal-row"><Users size={20} aria-hidden/>
             <div className="cal-fields cal-guests">
               <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
@@ -515,9 +506,10 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
                   <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={14}/></button>
                 </li>)}
               </ul>}
-              {suggest && <SchedulingSuggestion key={JSON.stringify([me, calendar, guests[0].id, startDate, startTime, endTime, timeZone])}
+              {suggestions && allDay && <p>{t("calendar.noAvailability")}</p>}
+              {canSuggest && (!fullscreen || suggestions) && suggest && <SchedulingSuggestion key={JSON.stringify([me, calendar, guests[0].id, startDate, startTime, endTime, timeZone])}
                 input={{ guest: guests[0].id, date: startDate, timeZone, preferredStart: startTime, durationMinutes: duration }} apply={applyTime}/>}
-              {!allDay && (
+              {canSuggest && !fullscreen && !allDay && (
                 <div className="cal-ai-toggle-row">
                   <button type="button" className="cal-text-button" onClick={() => setShowAi(!showAi)}>
                     <AgentEntryMark size={16}/>
@@ -525,13 +517,21 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
                   </button>
                 </div>
               )}
-              {showAi && !allDay && (
+              {canSuggest && (suggestions || showAi) && !allDay && (
                 <AiScheduleAssistant attendees={guests.map((g) => g.id)} date={startDate as PlainDate} timeZone={timeZone}
                   durationMinutes={duration > 0 ? duration : 30} preferredStart={startTime} excludeEventId={event?.id}
                   onApply={applyAiSlot}/>
               )}
             </div>
           </div>
+          {!suggestions && !calendar.startsWith("google-") && (fullscreen || event?.guestPermissions || guests.length > 0) &&
+            <fieldset className="cal-guest-options">
+              <legend>{t("calendar.guestPermissions")}</legend>
+              {(["modify", "invite", "seeList"] as const).map(key => <label key={key} className="cal-check">
+                <Checkbox checked={permissions[key]} onChange={e => setPermissions({ ...permissions, [key]: e.target.checked })}/>
+                {t({ modify: "calendar.guestModify", invite: "calendar.guestInvite", seeList: "calendar.guestList" }[key])}
+              </label>)}
+            </fieldset>}
           {availableResources.length > 0 && <div className="cal-row"><Monitor size={20} aria-hidden/>
             <div className="cal-fields cal-guests">
               <div className="cal-resource-picker">
@@ -566,10 +566,8 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         </div>
       </div>
       {problem && !choices && <p className="cal-problem" role="alert">{problem}</p>}
-      <div className="cal-dialog-actions">
-        <button type="submit" className="cal-filled" disabled={saving || pendingGuest || !calendar}>{t("calendar.save")}</button>
-      </div>
+      {!fullscreen && <div className="cal-dialog-actions">{saveButton}</div>}
     </form>
-    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged || filesChanged || kindChanged || resourcesChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={permissionsChanged || declineMessage !== (event?.declineMessage ?? "") || color !== event?.color || lines !== event?.descriptionLines || rule !== event?.recurrence || meetingChanged || filesChanged || kindChanged || resourcesChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
   </Modal>;
 }

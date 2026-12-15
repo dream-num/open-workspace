@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { peopleDirectory } from "./people.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
 /*
@@ -15,6 +16,19 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     { id: "u-grace", name: "Grace", email: "grace@example.com" },
     { id: "u-eve", name: "Eve" },
   ];
+
+  test(`${name}: directory candidates preserve localized matches, initials, emails and ranking`, async () => {
+    const store = await make([...people, { id: "u-jose", name: "José" }, { id: "u-wang", name: "王小明" }]);
+    for (const id of ["u-ada", "u-grace", "u-eve", "u-jose", "u-wang"]) await store.putMember("default", id, "member", "active", "test", 1);
+    await store.setReading("default", "u-wang", "Wang Xiao Ming");
+    const directory = peopleDirectory(store, { places: () => [], agents: () => [] });
+    for (const [query, id] of [["jose", "u-jose"], ["王", "u-wang"], ["wxm", "u-wang"], ["wangx", "u-wang"], ["grace@exam", "u-grace"]]) {
+      const page = await directory.search({ query, kinds: ["person"], limit: 1 }, {
+        workspace: "default", role: "member", actor: { kind: "person", id: "u-ada", name: "Ada" }, scopes: ["read"], channel: "page", requestId: "directory",
+      });
+      assert.deepEqual(page.results.map(entry => entry.id), [id], query);
+    }
+  });
 
   test(`${name}: active role ids respect membership, department state and organization boundaries`, async () => {
     const store = await make(people);

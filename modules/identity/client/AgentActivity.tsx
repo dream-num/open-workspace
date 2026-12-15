@@ -1,7 +1,7 @@
 import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { ActivityStep, ActivityTask } from "@open-workspace/core/agent-activity";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityText } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { embedded, UserText } from "@open-workspace/client-core/text";
@@ -30,7 +30,7 @@ function hrefOf(resource: ActivityStep["resource"]): string | undefined {
  * is never shown by its kind's code: the step's details give the kind and id.
  */
 export function stepPhrase(t: Translate, locale: string, step: Pick<ActivityStep, "acts" | "resource" | "title">): string {
-  if (!step.resource?.name || !step.acts.length) return step.title;
+  if (!step.resource?.name || !step.acts.length) return capabilityText(t, step.title);
   const resource = embedded(step.resource.name);
   const phrases = step.acts.map(({ act }) => {
     const key = `workspace.grantAct.${act}`;

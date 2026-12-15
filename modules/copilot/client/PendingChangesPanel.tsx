@@ -1,7 +1,7 @@
 import { attentionDefaultText } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@open-workspace/client-core/ui/Button";
-import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, ExternalLink, X } from "@open-workspace/client-core/ui/icons";
@@ -148,7 +148,7 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
           {(item.siblingConflict || item.conflictMessage) && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.conflictBadge")}</span>}
           {item.status === "changes_requested" && <span className="cp-bp-badge">{t("copilot.pending.changesRequestedBadge")}</span>}
         </div>
-        <strong><UserText>{item.summary}</UserText></strong>
+        <strong><UserText>{capabilityText(t, item.summary)}</UserText></strong>
         {item.targetLabel && <span className="ag-detail"><UserText>{item.targetLabel}</UserText></span>}
       </div>
 
@@ -246,7 +246,7 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
         </li>)}
         {undoableConfirmed.map((item) => <li key={item.id} className="ag-row" data-confirmed-undo-id={item.id}>
           <div className="ag-text">
-            <strong><UserText>{item.summary}</UserText></strong>
+            <strong><UserText>{capabilityText(t, item.summary)}</UserText></strong>
             <span className="ag-detail">{t("copilot.pending.confirmedCanUndo")}</span>
           </div>
           <Button variant="outlined" disabled={busyId === item.id} onClick={() => void undoPending(item)}>

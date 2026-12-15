@@ -1,5 +1,6 @@
 // The texts of the notifications this module writes itself, in Simplified Chinese.
 export default {
+  "notifications.unavailable": "暂时无法显示通知详情。",
   "notifications.someone": "有人",
   "notifications.time.origin": "{time}（{origin}）",
   "notifications.mention.title": "{where, select, comment {{actor}在评论中提到了你} message {{actor}在消息中提到了你} todo {{actor}在待办事项中提到了你} other {{actor}提到了你}}",

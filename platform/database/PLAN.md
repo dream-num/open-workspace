@@ -118,6 +118,8 @@ Proves: the contract in `modules/drive/server/testing.ts` on both databases, `sr
 
 ## RT1 Writer admission
 
+Measure the timeline and page feature probe separately with 100,000 top-level messages. Check that a reply committed on a second pool changes only the matching page and that the main timeline marker never counts as a reply.
+
 Exercise a room burst with repeated authors, out-of-order timestamps, a conflicting notification, a waiting successor and two independent pools. Count primary queries for a joint organization and room proof. Repeat after a suspension or removal on the other pool.
 
 Exercise overlapping primary reads across collectors, a full page, a second pool and a failing query. Check that a revoked reader cannot attach to a statement already in flight. Measure driver calls per submitted post together with scheduled latency and admission in the [company profiles](../../tests/perf/chat-live.md#company-profiles-and-host-placement).

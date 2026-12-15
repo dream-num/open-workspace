@@ -1110,6 +1110,7 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   const flags = (user: string, ids: string[]) => chat.pageFeatures!(workspace, room, user, ids);
   const pages = await Promise.all([flags("ada", ["post1", "post2"]), flags("grace", ["post2"]), flags("ada", ["post1"])]);
   assert.deepEqual(pages.map(item => item.stars), [true, false, false]);
+  assert.deepEqual(pages.map(item => item.replies), [false, false, false]);
   await writer.unstarMessage(workspace, "ada", "post2");
   assert.equal((await flags("ada", ["post2"])).stars, false);
   const fetch = () => chat.providerEventsByIds(workspace, room, ["post1", "post2"]);
@@ -1126,6 +1127,10 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   await writer.clearHistory(workspace, room, "ada", 2, 12);
   await compare("ada", 13);
   assert.equal((await snapshot("ada", 13)).details.get(room)?.last, undefined);
+  await writer.putMessage({ workspace, conversation: room, id: "reply", eventId: "reply", position: 3,
+    thread: "post1", sender: "grace", mentions: [], everyone: false, files: [], sentAt: 13 });
+  const changed = await Promise.all([flags("grace", ["post2", "post1"]), flags("grace", ["post2"]), flags("grace", [""])]);
+  assert.deepEqual(changed.map(item => item.replies), [true, false, false]);
   await writer.putMember({ ...member(workspace, "ada"), state: "left" });
   assert.deepEqual(await snapshot("ada", 14), { details: new Map(), unread: [] });
 });

@@ -85,8 +85,11 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
         indexes.push(index);
       }
     }
+    // The empty thread is the main timeline. With few replies the planner
+    // can otherwise scan every root for each page of unknown message ids.
     const { rows } = await on.query<Features & { ordinal: number }>(`SELECT asked.ordinal,
-      EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND conversation_id = asked.room AND thread_id = ANY(asked.ids)) AS replies,
+      EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND conversation_id = asked.room
+        AND thread_id > '' AND thread_id = ANY(asked.ids)) AS replies,
       EXISTS (SELECT 1 FROM chat_thread_resolutions WHERE workspace_id = $1 AND thread_id = ANY(asked.ids)) AS resolutions,
       EXISTS (SELECT 1 FROM chat_follows WHERE workspace_id = $1 AND conversation_id = asked.room AND user_id = asked.person AND thread_id = ANY(asked.ids)) AS follows,
       EXISTS (SELECT 1 FROM chat_reactions WHERE workspace_id = $1 AND message_id = ANY(asked.ids)) AS reactions,

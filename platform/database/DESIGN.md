@@ -86,6 +86,8 @@ Tasks join the publishing transaction. Publishers from different stores or organ
 
 ## Writer admission (RT1)
 
+The PostgreSQL page probe checks for replies in the nonempty thread range of the timeline index. A room with only top-level messages can otherwise scan its history on each page when the planner estimates the selectivity of a batch of unknown ids. A positive probe still goes through the ordinary visibility checks.
+
 Concurrent ordinary posts may share a transaction even in one room. A local successor can collect work while its predecessor uses the primary. The database still orders transactions across processes. Reserve a contiguous range only for prepared entries. Update room activity and each author's cursor once, using the last position and the maximum activity timestamp. A sibling SQL write cannot clear an alert inserted in the same statement. If a later author would need that alert cleared, use the ordinary locked path for that room. A retry key or a changed recipient set cannot skip the locked snapshot.
 
 The primary adapter can prove organization, room and direct resource rule revisions in one statement. Each scope must match its own marker. Missing role inputs, a different revision or an unseen reader require a fresh lookup. No check joins a statement after dispatch.

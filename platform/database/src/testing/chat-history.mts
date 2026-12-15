@@ -37,13 +37,22 @@ function history(series: (size: number) => string) {
 
 async function measure(engine: string, repository: ChatRepository) {
   const pages: number[] = [];
+  const features: number[] = [];
   for (let before = 100001; before > 1; before -= 1000) {
     const start = performance.now();
     const messages = await repository.timeline("default", "c1", { thread: "", from: 1, before, limit: 50, order: "desc" });
     pages.push(performance.now() - start);
     assert.deepEqual(messages.map(message => message.position), Array.from({ length: 50 }, (_, index) => before - 1 - index));
+    if (repository.pageFeatures) {
+      const ids = messages.map(message => message.id);
+      const check = performance.now();
+      const flags = await repository.pageFeatures("default", "c1", "reader", ids);
+      features.push(performance.now() - check);
+      assert.equal(flags.replies, false);
+    }
   }
-  console.log({ engine, history: 100000, pageP95Ms: pages.toSorted((a, b) => a - b)[94] });
+  console.log({ engine, history: 100000, pageP95Ms: pages.toSorted((a, b) => a - b)[94],
+    featuresP95Ms: features.toSorted((a, b) => a - b)[94] });
   for (const ids of [["c1"], Array.from({ length: 50 }, (_, i) => "c" + (i + 1)), undefined]) {
     const milliseconds = [];
     for (let sample = 0; sample < 4; sample++) {

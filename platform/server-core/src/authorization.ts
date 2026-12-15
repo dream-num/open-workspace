@@ -85,6 +85,8 @@ export interface ResourceResolver {
   resolve(workspace: string, ids: string[], context: ExecutionContext): Promise<Map<string, Placement>>;
   /** The same resource for several readers in one event. An absent placement denies access. */
   resolveReaders?(workspace: string, id: string, readers: ExecutionContext[]): Promise<Map<ExecutionContext, Placement>>;
+  /** Direct grant and policy inputs can be read alongside placement for a resource without ancestors or creator defaults. */
+  directReaderRules?: true;
 }
 
 /** One resource as a caller may reach it: their role and what they may do. */

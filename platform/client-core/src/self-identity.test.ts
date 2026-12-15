@@ -53,7 +53,9 @@ test("accountDisplayName, workspaceRoleMessage and formatIdentityDetails format 
   assert.equal(accountDisplayName({ id: "u1", name: "Leon LL", email: "leon@threadin.io" }, true, translate), "Leon LL");
   assert.equal(accountDisplayName({ id: "u1", name: "  ", email: "leon@threadin.io" }, true, translate), "leon@threadin.io");
   assert.equal(accountDisplayName({ id: "u1", name: "" }, true, translate), "t(workspace.account)");
-  assert.equal(accountDisplayName({ id: "local-user", name: "Local user" }, false, translate), "t(Local user)");
+  assert.equal(accountDisplayName({ id: "local-user", name: "Local user" }, false, translate), "t(workspace.localUser)");
+  assert.equal(accountDisplayName({ id: "local-user", name: "Alex" }, false, translate), "Alex");
+  assert.equal(accountDisplayName({ id: "local-user", name: "Local user" }, true, translate), "Local user");
 
   assert.equal(workspaceRoleMessage("owner"), "workspace.account.role.owner");
   assert.equal(workspaceRoleMessage("admin"), "workspace.account.role.admin");

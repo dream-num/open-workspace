@@ -10,7 +10,7 @@ import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, f
 import {
   aiSteps, aiUses, draftOperations, flowPlanSchema, type FlowDiscover, type FlowDraft, type FlowPlan, type FlowPlanPath, type FlowPlanStep, type FlowTemplate,
 } from "@open-workspace/automation-contracts/ai";
-import { isExpression } from "@open-workspace/automation-contracts/expression";
+import { isExpression, valueOf } from "@open-workspace/automation-contracts/expression";
 import { isSheetRangeEvent, withSheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import { withCalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
@@ -311,7 +311,7 @@ const starterTemplates = (copy: typeof englishStarterWords): (Omit<FlowTemplate,
       starter: { kind: "manual", values: [{ name: "topic", type: "string", description: copy.topic, required: true }] },
       steps: [
         { kind: "step", name: "writeBrief", function: aiSteps.document.id, input: {
-          name: "${ " + JSON.stringify(copy.brief) + " + \"\\($workflow.input.topic)\" }", instructions: copy.briefInstructions, material: "${ $workflow.input.topic }",
+          name: valueOf([copy.brief, { variable: "workflow", path: ["input", "topic"] }]), instructions: copy.briefInstructions, material: "${ $workflow.input.topic }",
         } },
       ],
     },
@@ -333,7 +333,7 @@ const starterTemplates = (copy: typeof englishStarterWords): (Omit<FlowTemplate,
     plan: {
       name: "Tell a conversation when a spreadsheet is made",
       starter: { kind: "event", event: "files.file.created", where: { kind: "sheet" } },
-      steps: [{ kind: "step", name: "tell", function: "chat.message.send", input: { text: "${ " + JSON.stringify(copy.spreadsheet) + " + \"\\($workflow.input[0].data.name)\" }" } }],
+      steps: [{ kind: "step", name: "tell", function: "chat.message.send", input: { text: valueOf([copy.spreadsheet, { variable: "workflow", path: ["input", 0, "data", "name"] }]) } }],
     },
   },
   {

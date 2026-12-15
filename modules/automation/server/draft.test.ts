@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import { aiSteps, aiUses, type FlowPlan } from "@open-workspace/automation-contracts/ai";
+import { piecesOf } from "@open-workspace/automation-contracts/expression";
 import { readFlow, walk } from "@open-workspace/automation-contracts/tree";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -146,13 +147,26 @@ test("the templates are plans built for their reader: offered where every step i
   assert.deepEqual(shown.templates.find((template) => template.id === "brief")!.missing, [`${aiSteps.document.id} is not installed or not offered to flows here.`]);
   // Every template is a plan of the schema a drafted one is held to, and builds where its steps exist.
   const everything: PlanCatalog = { functions: new Map(["automation.announcement.review", "automation.connection.read", ...Object.values(aiSteps).map((step) => step.id), "office.document.create", "chat.message.send", "minutes.summary.generate", "office.minutes.create", "minutes.summary.notify", "calendar.event.get", "calendar.event.create", "calendar.scheduling.personal", "calendar.scheduling.reserve", "minutes.summary.get", "minutes.summary.propose", "automation.decision.ask", "automation.datanode.read", "automation.datasync.sync", "mail.mailbox.list", "mail.draft.save", "office.doc.read", "mail.message.send"].map((id) => [id, { id, version: 1 }])), events: new Map([["chat.organizationgoal.addressed", { type: "chat.organizationgoal.addressed" }], ["calendar.event.created", { type: "calendar.event.created" }], ["files.file.created", { type: "files.file.created" }], ["transcription.transcript.ready", { type: "transcription.transcript.ready" }], ["minutes.summary.ready", { type: "minutes.summary.ready" }], ["minutes.actions.available", { type: "minutes.actions.available" }]]), steps: 500 };
-  const alert = chineseFlowTemplates.find(template => template.id === "new-file")!;
-  assert.match(JSON.stringify(alert.plan), /新建了一个电子表格/);
   for (const template of [...flowTemplates, ...chineseFlowTemplates]) {
     const functions = new Map(everything.functions);
     for (const id of ["copilot.routine.weekly", "copilot.routine.mail"]) functions.set(id, { id, version: 1 });
     const built = buildPlan(template.plan, { ...everything, functions }, "default");
     assert.deepEqual(built.problems, [], template.id);
     assert.equal(workflowSchemaError(built.definition!), undefined, template.id);
+  }
+});
+
+test("localized starter inputs keep editable variable chips in the flow editor", () => {
+  for (const [templates, brief, alert] of [
+    [flowTemplates, "Brief: ", "A new spreadsheet was made: "],
+    [chineseFlowTemplates, "简报：", "新建了一个电子表格："],
+  ] as const) {
+    const input = (id: string) => {
+      const step = templates.find(template => template.id === id)!.plan.steps[0];
+      assert.ok(step.kind === "step" && step.input);
+      return step.input;
+    };
+    assert.deepEqual(piecesOf(input("brief").name), [brief, { variable: "workflow", path: ["input", "topic"] }]);
+    assert.deepEqual(piecesOf(input("new-file").text), [alert, { variable: "workflow", path: ["input", 0, "data", "name"] }]);
   }
 });

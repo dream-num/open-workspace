@@ -648,9 +648,10 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     resetComposer("");
   }, [store, store.generation, setSelected]);
 
-  // Explicit questions from an app take precedence over the restored draft. A focus request keeps it.
+  // Wait for the scoped draft above before filling an empty composer. Explicit questions still replace it.
+  const sessionReady = who !== undefined;
   useEffect(() => {
-    if (setupStore || privateThread) return;
+    if (setupStore || privateThread || !sessionReady) return;
     const take = () => {
       const prompt = consumeSecretaryPrompt();
       if (prompt !== undefined) {
@@ -662,7 +663,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     take();
     const stopWatch = watchSecretaryRequests(take);
     return () => { stopWatch(); clearSecretaryFocus(); };
-  }, [setupStore, privateThread, setSelected]);
+  }, [setupStore, privateThread, sessionReady, setSelected]);
 
   const sessionKey = `${privateThread?.session ?? conversation.session ?? ""}:${privateThread?.generation ?? 0}`;
   const prevSessionKey = useRef(sessionKey);

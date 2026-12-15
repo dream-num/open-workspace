@@ -3,12 +3,11 @@
 .ml-inline .ml-range { white-space: nowrap; }
 @media (min-width: 721px) {
   .ch:has(.ch-layout > .ml-rail) .ch-bar {
-    padding-inline-start: 10px;
+    padding-inline-start: 14px;
     background: linear-gradient(var(--ml-rail-direction, to right), var(--ow-color-surface-container) 68px, transparent 68px);
   }
   .ch:dir(rtl) .ch-bar { --ml-rail-direction: to left; }
-  .ch:has(.ch-layout > .ml-rail) .ch-bar-start { gap: 28px; }
-  .ch:has(.ch-layout > .ml-rail) .ch-bar-start .ch-icon-button { width: 48px; height: 48px; }
+  .ch:has(.ch-layout > .ml-rail) .ch-bar-start { gap: 32px; }
   .ml-inline .ml-bar { border: 0; padding-inline-start: 10px; }
   .ml-inline .ml-bar::before { width: 68px; inset-inline-end: auto; background: var(--ow-color-surface-container); backdrop-filter: none; }
   .ml-inline .ph-bar-start { gap: 28px; }

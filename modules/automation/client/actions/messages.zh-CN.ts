@@ -170,6 +170,7 @@ export default {
   "flows.actionDescription.chat.conversation.avatar.set": "上传图片并用作当前会话的头像。",
   "flows.actionDescription.chat.conversation.browse": "浏览组织中可发现的聊天空间。",
   "flows.actionDescription.chat.conversation.clear": "清空本人各设备上的会话记录，其他成员不受影响。",
+  "flows.actionDescription.chat.conversation.common": "列出你和另一位有效成员共同加入的群聊和空间，最近活跃的排在最前。每页最多 10 项，继续查询时使用上一页返回的翻页位置。",
   "flows.actionDescription.chat.conversation.create": "发起私信、群聊或创建聊天空间。",
   "flows.actionDescription.chat.conversation.delete": "为所有成员删除空间及其中的内容。",
   "flows.actionDescription.chat.conversation.get": "读取会话资料、成员和个人设置。",

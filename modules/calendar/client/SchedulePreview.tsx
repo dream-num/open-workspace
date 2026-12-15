@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -8,7 +8,7 @@ import type { PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { addDays, createTimeService, localMilliseconds, weekDayOf } from "@open-workspace/intl/time";
 import { calendarApi, type BusyAnswer } from "./api";
 import { dateText, datesText, hourText, offsetLabel, wallClockText } from "./format";
-import { daysOf } from "./layout";
+import { busyWallTimes, daysOf } from "./layout";
 
 const time = createTimeService();
 const hour = 48;
@@ -17,8 +17,8 @@ const position = (start: number, end: number) => ({ top: start * hour / 60, heig
 
 /** Preview the draft's weekly hours, including days outside the public booking horizon.
  * Only free/busy is needed here. The booking server applies lead time, daily limits and buffers. */
-export function SchedulePreview({ date, firstDay, zone, calendar, windows, duration, onBack }: {
-  date: PlainDate; firstDay: WeekDay; zone: string; calendar: string; windows: BookingWindow[]; duration: number; onBack: () => void;
+export function SchedulePreview({ date, firstDay, zone, calendar, windows, duration, expanded, onBack }: {
+  date: PlainDate; firstDay: WeekDay; zone: string; calendar: string; windows: BookingWindow[]; duration: number; expanded: boolean; onBack: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -39,10 +39,9 @@ export function SchedulePreview({ date, firstDay, zone, calendar, windows, durat
   const earliest = Math.min(9 * 60, ...windows.map(row => row.startMinute).filter(Number.isFinite));
   useEffect(() => {
     if (grid.current) grid.current.scrollTop = Math.max(0, earliest / 60 - 2.5) * hour;
-  }, [earliest]);
-  const busy = (answer?.busy ?? []).map(row => ({
-    start: localMilliseconds(time.toLocal(row.start, zone)), end: localMilliseconds(time.toLocal(row.end, zone)),
-  }));
+  }, [earliest, expanded]);
+  const busy = useMemo(() => (answer?.busy ?? []).flatMap(row =>
+    busyWallTimes(time, zone, row.start, row.end)), [answer, zone]);
   return <section className="cs-preview" aria-label={t("calendar.schedule.preview")}>
     <header>
       <IconButton className="cs-preview-toggle" icon={ArrowLeft} label={t("calendar.schedule.back")} onClick={onBack}/>

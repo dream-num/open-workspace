@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
 import { captureSmtp, mailText } from "../apps/api/src/testing-smtp";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
@@ -33,9 +34,42 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     const settings = {
       title: "Office hours", includeInvitation: true, hostName: "Ada Lovelace", description: "Discuss your calendar question", timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0,
       advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 570 }] };
-    const schedule = await call<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings });
-    const { publicId, version } = await call<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id: schedule.id, expectedVersion: schedule.version });
-    const url = `${server.origin}/#/bookings/${publicId}`;
+    const schedules = () => call<AppointmentSchedule[]>("calendar.appointment.list", { calendar });
+    await page.goto(`${server.origin}/#/calendar/week/${target}`);
+    await page.getByRole("button", { name: "Create appointment schedule", exact: true }).click();
+    const editor = page.getByRole("dialog");
+    const next = editor.getByRole("button", { name: "Next", exact: true });
+    await next.click();
+    await expect(editor.getByLabel("Schedule title")).toBeFocused();
+    await editor.getByLabel("Schedule title").fill(settings.title);
+    await editor.getByLabel("Appointment duration", { exact: true }).selectOption("30");
+    for (let i = 0; i < 5; i++) await editor.getByRole("button", { name: "Remove time period" }).last().click();
+    const dayName = new Date(`${target}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+    await editor.getByRole("group", { name: dayName, exact: true }).getByRole("button", { name: "Add a time period" }).click();
+    await editor.getByLabel("Until", { exact: true }).fill("09:30");
+    await editor.getByLabel("Time zone").selectOption("UTC");
+    await editor.getByText("Scheduling window", { exact: true }).click();
+    await editor.getByLabel("Minimum notice").fill("0");
+    await editor.getByLabel("Maximum advance").fill("14");
+    await next.click();
+    await editor.getByText("Booking page name").click();
+    await editor.getByLabel("Public host name").fill(settings.hostName);
+    await editor.getByLabel("Add description").fill(settings.description);
+    await editor.getByLabel("Video conferencing").selectOption("meet");
+    await editor.getByText("Booking confirmations").click();
+    await editor.getByLabel("Confirmation email").selectOption("invite");
+    expect(await schedules()).toEqual([]);
+    await editor.getByRole("button", { name: "Save draft" }).click();
+    await expect(editor.getByText("Draft", { exact: true })).toBeVisible();
+    const [draft] = await schedules();
+    expect(draft).toMatchObject({ ...settings, conferencing: "meet" });
+    expect(draft.publicId).toBeUndefined();
+    await editor.getByRole("button", { name: "Publish booking page" }).click();
+    const url = await editor.getByLabel("Public link for anyone to book").inputValue();
+    const [schedule] = await schedules();
+    const { publicId, version } = schedule;
+    expect(url).toBe(`${server.origin}/#/bookings/${publicId}`);
+    await editor.getByRole("button", { name: "Close" }).click();
     const preview = await page.context().newPage();
     const privateReads: string[] = [];
     preview.on("request", request => {
@@ -246,7 +280,21 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await phone.reload();
     await pickDate(phone);
     await expect(available).toHaveText([/^9:00/, /^10:00/, /^11:00/]);
-    await call("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: revision, settings: { ...longer, conferencing: "none" } });
+    await page.goto(`${server.origin}/#/calendar/week/${target}`);
+    await page.getByRole("button", { name: "Booking pages", exact: true }).click();
+    await editor.getByRole("button", { name: "Edit schedule" }).click();
+    await expect(editor.getByLabel("Until", { exact: true })).toHaveValue("12:00");
+    await editor.getByLabel("Until", { exact: true }).fill("10:00");
+    await next.click();
+    await expect(editor.getByLabel("Video conferencing")).toHaveValue("meet");
+    await editor.getByLabel("Video conferencing").selectOption("none");
+    await editor.getByText("Booking confirmations").click();
+    await expect(editor.getByLabel("Confirmation email")).toHaveValue("invite");
+    await editor.getByLabel("Confirmation email").selectOption("text");
+    await editor.getByRole("button", { name: "Update public page" }).click();
+    await expect(editor.getByLabel("Public link for anyone to book")).toHaveValue(url);
+    expect((await schedules())[0]).toMatchObject({ publicId, conferencing: "none", includeInvitation: false, windows: longer.windows });
+    await editor.getByRole("button", { name: "Close" }).click();
     await phone.reload();
     await pickDate(phone);
     await expect(available).toHaveCount(1);
@@ -258,6 +306,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     const offline = () => relay.received.find(mail => mail.to === "offline@example.test");
     await expect.poll(() => Boolean(offline())).toBe(true);
     expect(mailText(offline()!.data)).not.toContain("/#/meet/");
+    expect(offline()!.data).not.toContain("Content-Type: text/calendar");
     await page.goto(`${server.origin}/#/calendar/day/${target}`);
     const entry = page.getByRole("button", { name: /^Office hours,/ });
     const details = page.getByRole("dialog");

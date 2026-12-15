@@ -129,6 +129,12 @@ export function ScheduleEditor({ schedule, date, firstDay, zone, calendars, cale
   const [invite, setInvite] = useState(schedule?.includeInvitation ?? false);
   const [invalid, setInvalid] = useState(false);
   useEffect(() => { scroll.current?.scrollTo(0, 0); }, [details]);
+  useEffect(() => {
+    const compact = window.matchMedia("(max-width: 960px)");
+    const reset = () => setPreview(false);
+    compact.addEventListener("change", reset);
+    return () => compact.removeEventListener("change", reset);
+  }, []);
   function close() {
     if (busy) return;
     if (preview) setPreview(false);
@@ -219,7 +225,7 @@ export function ScheduleEditor({ schedule, date, firstDay, zone, calendars, cale
       </footer>
     </form>
     <SchedulePreview date={date} firstDay={firstDay} zone={timeZone} windows={windows} calendar={calendar} duration={Number(duration)}
-      onBack={() => setPreview(false)}/>
+      expanded={preview} onBack={() => setPreview(false)}/>
     {asking && <Modal className="cs-discard" labelledBy={discard} onClose={() => setAsking(false)}>
       <h2 id={discard}>{t("calendar.schedule.discardQuestion")}</h2>
       <div className="dialog-actions"><Button onClick={() => setAsking(false)}>{t("calendar.cancel")}</Button>

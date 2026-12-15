@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTimeService } from "@open-workspace/intl/time";
 import {
-  anchoredPopoverPosition, daysOf, editableRepeat, layOut, monthDays, movedTimedRange,
+  anchoredPopoverPosition, busyWallTimes, daysOf, editableRepeat, layOut, monthDays, movedTimedRange,
   normalizedDateRange, normalizedMinuteRange, onDate, placeOf, repeatChoices, routeOf, snapMinutes, step,
   type Placed,
 } from "./layout.ts";
@@ -11,6 +11,17 @@ const time = createTimeService();
 const inNewYork = (at: string) => time.toLocal(at, "America/New_York");
 const inTokyo = (at: string) => time.toLocal(at, "Asia/Tokyo");
 const timed = (id: string, start: string, end: string): Placed => ({ id, start, end, time: { kind: "instant", start, end } });
+
+test("the schedule preview covers the repeated hour and leaves skipped wall times empty", () => {
+  const visible = (start: string, end: string) => busyWallTimes(time, "America/New_York", start, end);
+  assert.deepEqual(visible("2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"), [
+    { start: Date.UTC(2026, 10, 1, 1), end: Date.UTC(2026, 10, 1, 2) },
+  ]);
+  assert.deepEqual(visible("2026-03-08T06:30:00Z", "2026-03-08T07:30:00Z"), [
+    { start: Date.UTC(2026, 2, 8, 1, 30), end: Date.UTC(2026, 2, 8, 2) },
+    { start: Date.UTC(2026, 2, 8, 3), end: Date.UTC(2026, 2, 8, 3, 30) },
+  ]);
+});
 
 test("an address names a view and a date; anything else is the week of today", () => {
   assert.deepEqual(placeOf("/calendar/month/2026-11-20", "2026-01-01"), { view: "month", date: "2026-11-20" });

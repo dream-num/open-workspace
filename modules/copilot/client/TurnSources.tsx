@@ -25,14 +25,14 @@ export function SelectedSources({ sources, disabled }: { sources: Sources; disab
   </div>;
 }
 
-export function SourceTrigger({ open, onOpen, disabled }: { open: boolean; onOpen(): void; disabled: boolean }) {
+export function SourceTrigger({ open, onOpen, disabled, conflict }: { open: boolean; onOpen(): void; disabled: boolean; conflict?: string }) {
   const t = useT();
-  return <button type="button" className="cp-source-trigger" onClick={onOpen} disabled={disabled}
+  return <button type="button" className="cp-source-trigger" onClick={onOpen} disabled={disabled || Boolean(conflict)} title={conflict}
     aria-haspopup="dialog" aria-expanded={open}><Layers size={18}/>{t("copilot.sources")}</button>;
 }
 
-export function SourcePicker({ sources, close, beforeAuthorize }: {
-  sources: Sources; close(): void; beforeAuthorize(): void;
+export function SourcePicker({ sources, close, beforeAuthorize, returnHash }: {
+  sources: Sources; returnHash: string; close(): void; beforeAuthorize(): void;
 }) {
   const t = useT();
   const title = useId();
@@ -42,11 +42,15 @@ export function SourcePicker({ sources, close, beforeAuthorize }: {
   const Manager = sources.catalog?.manage === false ? undefined : appById("connections")?.connectionManager;
   const options = sources.catalog?.entries.filter(option => sourceName(option).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   if (manage && Manager) return <Suspense fallback={null}><Manager onClose={() => { setManage(false); sources.refresh(); }} onChanged={sources.refresh}
-    beforeAuthorize={beforeAuthorize} returnTo={location.pathname + location.search + location.hash}/></Suspense>;
+    beforeAuthorize={beforeAuthorize} returnTo={location.pathname + location.search + returnHash}/></Suspense>;
   return <Modal labelledBy={title} className="cp-source-dialog" focus={input} onClose={close}>
     <header><h2 id={title}>{t("copilot.sources")}</h2><button type="button" className="cp-icon" aria-label={t("workspace.close")} onClick={close}><X size={20}/></button></header>
     <div className="cp-source-query"><Search size={18}/><input type="search" ref={input} placeholder={t("copilot.source.find")}
       aria-label={t("copilot.source.find")} value={query} onChange={e => setQuery(e.target.value)}/></div>
+    <div className="cp-source-summary">
+      <span role="status">{sources.selected.length ? t("copilot.source.count", { count: sources.selected.length }) : t("copilot.source.hint")}</span>
+      {sources.selected.length > 0 && <button type="button" className="cp-link" onClick={() => { sources.setSelected([]); input.current?.focus(); }}>{t("copilot.source.clear")}</button>}
+    </div>
     <div className="cp-source-options">
       {!options && <p role="status">{t("copilot.loading")}</p>}
       {sources.catalog?.error && <p role="alert">{t("copilot.source.loadFailed")} <button type="button" className="cp-link" onClick={sources.refresh}>{t("workspace.tryAgain")}</button></p>}

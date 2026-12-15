@@ -5,7 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
-import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, meetingPreviewSourceChanges, secretarySourceChanges, type AgentConversation, type RunSourceSelection } from "@open-workspace/copilot-contracts";
+import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, type AgentConversation, type RunSourceSelection } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
 import { HighlightSettings } from "./ChatHighlights";
@@ -13,9 +13,6 @@ import { Conversation } from "./Conversation";
 import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { usePrivateThread } from "./private-thread";
-import { sourceChanges } from "./turn-sources";
-
-const sourceEvents = [...meetingPreviewSourceChanges, "minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
 
 function Recorder({ session, generation, selection, sent }: { session: string; generation?: number; selection: RunSourceSelection[]; sent(): Promise<void> }) {
   const t = useT();
@@ -84,24 +81,6 @@ export default function PrivateConversation() {
     if (event.type === copilotSessionRemoved && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
-  const showsSource = conversation?.notices.some(notice => notice.preparation || notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight) ?? false;
-  const refreshSources = useCallback((invalidate: boolean) => {
-    if (showsSource && !document.hidden) void load();
-    if (thread.hasSources) void thread.store.checkedAnswers.refresh(document.hidden ? "hidden" : invalidate ? "invalidate" : "check");
-  }, [showsSource, load, thread.hasSources, thread.store]);
-  useLiveEvents(thread.hasSources ? [...new Set([...sourceEvents, ...sourceChanges])] : showsSource ? sourceEvents : [], () => refreshSources(true), () => refreshSources(true));
-  useEffect(() => {
-    if (!showsSource && !thread.hasSources) return;
-    const focus = () => refreshSources(true);
-    const timer = window.setInterval(() => { if (!document.hidden) refreshSources(false); }, 30_000);
-    window.addEventListener("focus", focus);
-    document.addEventListener("visibilitychange", focus);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", focus);
-      document.removeEventListener("visibilitychange", focus);
-    };
-  }, [showsSource, thread.hasSources, refreshSources]);
   const failure = error || (!thread.ready && thread.error);
   const name = agent?.name ?? t("copilot.agent.title");
   return <section className="cp-agent-thread" aria-label={name}>

@@ -5,7 +5,7 @@ import { synthesizedMicrophone } from "./support/microphone";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
- * The Workspace Agent at work on its own in the page (WA2): the Agent entry in the launcher under the agent's own name
+ * The Workspace Agent at work on its own in the page (WA2): the Agent entry in the account menu under the agent's own name
  * while proactive mode is on, and its page with state, current work, proposals, outputs, budget and settings, and the
  * way to its activity in My agents; gone when the mode is off (WAT-19). A proposal accepted on the page and an act
  * undone in My agents, also in this workspace without accounts (WAT-12, WAT-13, AGP-040),
@@ -65,10 +65,13 @@ test.beforeEach(async ({ request }) => {
 async function agentOf(request: APIRequestContext) {
   return (await capability(request, "copilot.agent.get")).body as { id: string; name: string; label: string };
 }
-async function openLauncher(page: Page) {
+async function checkAgentLauncher(page: Page) {
   await page.goto("/");
   await page.getByLabel("Apps").click();
-  return page.locator(".apps-card");
+  const launcher = page.locator(".apps-card");
+  await expect(launcher.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
+  await expect(launcher.locator('a[href$="#/copilot"], a[href$="#/agent"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
 }
 const agentPage = (page: Page) => page.getByRole("main", { name: "Autonomous tasks" });
 
@@ -133,14 +136,10 @@ test("a monthly AI budget has its own employee-facing notice in English and Chin
   }
 });
 
-test("with proactive mode on, the account menu has an Agent entry under the agent's name and face without duplicating Ask Copilot in the launcher, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
+test("the launcher omits both agent tiles, the account menu offers autonomous tasks only in proactive mode, and the panel opens the full conversation page (WAT-19)", async ({ page, request }) => {
   const agent = await agentOf(request);
   await ownRule(request, "copilot.agentProactive", true);
-  // The 9-dot launcher shows Ask <Agent> once without a duplicate <Agent> tile beside it.
-  const launcher = await openLauncher(page);
-  await expect(launcher.getByRole("link", { name: `Ask ${agent.name}`, exact: true })).toBeVisible();
-  await expect(launcher.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await checkAgentLauncher(page);
 
   // The person's autonomous workspace agent lives in the personal Account menu alongside My agents.
   await page.locator(".popover.account > .popover-trigger").click();
@@ -168,20 +167,17 @@ test("with proactive mode on, the account menu has an Agent entry under the agen
   await expect(page.locator(".account-panel").getByRole("link", { name: `Autonomous tasks · ${agent.name}`, exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  const again = await openLauncher(page);
-  const chat = again.getByRole("link", { name: `Ask ${agent.name}`, exact: true });
-  await expect(chat.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
-  await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
-  const source = page.url();
-  const [copilot] = await Promise.all([page.waitForEvent("popup"), chat.click()]);
-  await expect(page).toHaveURL(source);
-  await expect(copilot).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
-  await expect(copilot.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
-  await expect(copilot.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
-  const header = copilot.locator(".ph-logo");
+  await checkAgentLauncher(page);
+  await page.locator('button[data-panel="copilot"]').click();
+  await page.locator(".cp-panel").getByRole("button", { name: "Open full page" }).click();
+  await expect(page).toHaveURL(/#\/copilot$/);
+  await expect(page.locator(".cp-panel")).toHaveCount(0);
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  await expect(page.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
+  const header = page.locator(".ph-logo");
   await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
   await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
-  await copilot.close();
   await ownRule(request, "copilot.agentProactive", null);
 });
 

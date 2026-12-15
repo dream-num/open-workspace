@@ -5,14 +5,14 @@ import { AgentFaceView } from "./face";
 import OrganizationRequestIdentity from "./OrganizationRequestIdentity";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Assistant, BookOpen } from "@open-workspace/client-core/ui/icons";
-import { PersonalAgentMark, PersonalIdentity, PersonalRequestIdentity } from "./agent-mark";
+import { PanelIdentity, PersonalAgentMark, PersonalIdentity, PersonalRequestIdentity } from "./agent-mark";
 import { agentOffered } from "./work-store";
 
 registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**
  * Copilot: the workspace's own assistant (C1). Its button sits in every app's header and opens its panel beside the
- * page; its own page is the global entry with the person's conversations. Both load when first opened.
+ * page. The full page opens from that panel or an existing link, without an app tile.
  */
 export const copilot: AppManifest = {
   id: "copilot",
@@ -22,6 +22,7 @@ export const copilot: AppManifest = {
   Mark: PersonalAgentMark,
   Identity: PersonalIdentity,
   namedLabel: "copilot.askNamed",
+  offered: async () => false,
   Page: lazy(() => import("./Page")),
   AgentFace: AgentFaceView,
   AgentIdentityFields: lazy(() => import("./AgentIdentityFields")),
@@ -32,7 +33,7 @@ export const copilot: AppManifest = {
     SkillsStep: lazy(() => import("./SetupAgent").then((m) => ({ default: m.AgentWorkAndSkillsStep }))),
   },
   header: lazy(() => import("./AgentCallHeader")),
-  sidePanel: { label: "Ask Copilot", icon: AgentEntryMark, Identity: PersonalIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
+  sidePanel: { label: "Ask Copilot", icon: AgentEntryMark, Identity: PanelIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),
   // A person's skill is a Drive file of its own kind (WA6): opened from Drive, it is Copilot's skill editor.
   kinds: [{
@@ -43,8 +44,8 @@ export const copilot: AppManifest = {
 
 /**
  * The Agent entry (WA2; WSA-016, WAT-19): the person's autonomous workspace agent under its own name and face,
- * placed in the personal account settings menu (alongside My agents) rather than duplicating Ask Copilot in the
- * 9-dot app launcher. Offered while proactive mode is on, with its page at `#/agent`. It is Copilot's, so it goes
+ * placed in the personal account settings menu (alongside My agents).
+ * Offered while proactive mode is on, with its page at `#/agent`. It is Copilot's, so it goes
  * when Copilot is turned off.
  */
 export const agent: AppManifest = {

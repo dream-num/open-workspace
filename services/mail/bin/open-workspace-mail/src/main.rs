@@ -27,6 +27,7 @@ use open_workspace_mail_store::{
 };
 use server::{build_router, AppState, HybridEventSink, OutboxSubmissionBridge};
 use sqlx::Row;
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;

@@ -6,8 +6,13 @@ async function box(control: Locator) {
 }
 
 async function expectCenteredIcon(button: Locator) {
-  const target = await box(button);
-  const icon = await box(button.locator("svg"));
+  // Read both boxes in the same frame while the responsive header settles.
+  const glyph = button.locator("svg");
+  await expect(glyph).toBeVisible();
+  const { target, icon } = await glyph.evaluate(svg => ({
+    target: svg.closest("button")!.getBoundingClientRect().toJSON(),
+    icon: svg.getBoundingClientRect().toJSON(),
+  }));
   expect(Math.abs(icon.x + icon.width / 2 - target.x - target.width / 2)).toBeLessThanOrEqual(1);
   expect(Math.abs(icon.y + icon.height / 2 - target.y - target.height / 2)).toBeLessThanOrEqual(1);
   expect(icon.width).toBe(icon.height);

@@ -167,6 +167,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 @media (hover: none) { .ch-row-summary { opacity: 1; } }
 .ch-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-row-name { display: flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); }
+.ch-row-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-row.unread .ch-row-name, .ch-row.unread .ch-row-last { font-weight: var(--ow-font-weight-bold); color: var(--ow-color-on-surface); }
 .ch-row-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); }
 .ch-row-end { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -377,9 +378,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-receipt button .ch-receipt-ring { width: auto; height: auto; aspect-ratio: 1; min-width: 20px; padding: 2px; font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: 1; font-variant-numeric: tabular-nums; }
 .app-dialog.ch-readers { display: flex; overflow: visible; flex-direction: column; width: min(360px, calc(100vw - 32px)); max-height: min(520px, 80dvh); padding: 0 0 12px; }
 .ch-readers .ch-settings-head h2 { margin: 0; font-size: 20px; line-height: 28px; }
-.ch-readers ul { list-style: none; margin: 0; padding: 4px 12px; overflow-y: auto; }
+.ch-readers > ul { list-style: none; margin: 0; padding: 4px 12px; overflow-y: auto; }
 .ch-readers .ch-reader { display: block; }
-.ch-reader .pc-popup.placed { max-height: calc(100dvh - 16px); overflow-y: auto; border-radius: var(--ow-radius-12); }
 .ch-readers .ch-reader > .pc-trigger { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--ow-radius-12); text-decoration: none; }
 .ch-reader-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ch-readers > p, .ch-readers-more { padding: 8px 24px; overflow-wrap: anywhere; }
@@ -786,6 +786,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 @media (max-width: 600px) {
   .ch-bar { height: auto; grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
   .ch-bar-start { grid-area: 1 / 1; }
+  .ch-bar .ch-logo { padding-inline-end: 0; }
   .ch-bar-end { grid-area: 1 / 2; flex-wrap: wrap; gap: 0; padding: 0; }
   .ch-bar > .ch-search-box { grid-area: 2 / 1 / 3 / -1; }
   .ch-bar > .ch-search-box button { flex-shrink: 0; }
@@ -794,6 +795,14 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-composer { padding: 0 12px 12px; }
   .ch-mentions { inset-inline: 12px; }
   .ch-tools .ch-plus .popover-trigger { margin-inline-end: 0; }
+}
+
+/* Put the home link beside search when it competes with the account button. */
+@media (max-width: 383px) {
+  .ch-bar { padding-inline: 0; column-gap: 0; }
+  .ch-bar-start { display: contents; }
+  .ch-bar .ch-logo { grid-area: 2 / 1; }
+  .ch-bar > .ch-search-box { grid-area: 2 / 2; margin-inline: 4px 8px; }
 }
 
 /* Translation (A5; docs/ui/chat.md, "Translate"): the text button under a translated message, as Google Chat's. */

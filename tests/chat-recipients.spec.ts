@@ -120,7 +120,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(me).toContainText("Your own conversation in Chat");
     await expect(me).toHaveAttribute("aria-selected", "true");
     await expect(me).toHaveCSS("height", "44px");
-    await expect(list.getByRole("option").filter({ hasText: word })).toContainText("Space · 2 members");
+    const suggestion = list.getByRole("option").filter({ hasText: word });
+    await expect(suggestion).toContainText("Space · 2 members");
+    await expect(suggestion.getByTestId("conversation-avatar")).toHaveAttribute("data-collage-count", "2");
     expect(await ada.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
 
     // Typing narrows from the first letter; the keyboard picks.
@@ -150,6 +152,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async ({ browser }, info) => {
   const [, ada, grace] = accounts;
   const own = await call<Conversation>(ada, "chat.conversation.self", {});
+  const longName = `Planning ${Date.now()} · Customer experience and product design across international markets`;
+  await call(ada, "chat.conversation.create", { kind: "space", name: longName, people: [] });
   const text = `Source for forwarding ${Date.now()}`;
   const file = await make(ada, "doc", `Private figures ${Date.now()}`);
   const sent = await call<Message>(ada, "chat.message.send", { conversation: own.id, text, files: [file] });
@@ -164,6 +168,12 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   await forwardAction.click();
   const dialog = ada.getByRole("dialog", { name: "Forward message", exact: true });
   const picker = dialog.getByRole("combobox", { name: "Recipients" });
+  await picker.fill(longName);
+  await dialog.getByRole("option").filter({ hasText: longName }).click();
+  const chip = dialog.locator(".rp-chip").filter({ hasText: longName });
+  await expect(chip.getByTestId("conversation-avatar")).toHaveAttribute("data-avatar-size", "24");
+  expect(await dialog.locator(".rp-box").evaluate(box => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(1);
+  await chip.getByRole("button", { name: `Remove ${longName}` }).click();
   await picker.click();
   await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
   await picker.fill("Grace Hopper");

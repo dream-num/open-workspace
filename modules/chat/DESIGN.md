@@ -93,6 +93,8 @@ Only opening the roster asks for names and optional pictures. This follows the o
 
 ## Live delivery at scale
 
+A conversation has direct reader rules. The authorization service can read them while Chat resolves current membership. During embedded dispatch, read a room's agent appointment and forwarding eligibility on demand once per page. An unrelated page or a retry consults the repository again. These lookups select work and never confer permission.
+
 Creating a room publishes an event per initial member. The transaction already knows the full set of accepted members. Within the same bound used for message routing, send this set with the room and join events as a candidate hint. This keeps the burst out of unrelated subscribers' queues. Pending invitations use their own inbox events. Larger audiences fall back to normal routing. The hub still checks every reader, including after a wait and on replay.
 
 For a room with only one local user, reuse the repository's joined conversation and membership lookup for all of that user's ready devices. Resolve the current organization role in parallel. Missing, inactive and deleted entries yield no placement. A private inbox uses the same owner-only boundary for individual and batched lookups. These are inputs to the authorization service. Every delivery still needs a current decision, including after a device waits for a personalized page.

@@ -4,7 +4,7 @@ import {
   type KnowledgePassage, type KnowledgeSearchPage, type NotebookAskResult, type NotebookBriefKind,
   type NotebookBriefResult, type NotebookCitation, type NotebookDetail, type NotebookSummary,
 } from "@open-workspace/core/knowledge";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Plus, Search, Send, Trash2, X } from "@open-workspace/client-core/ui/icons";
@@ -103,18 +103,10 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
   useEffect(() => {
     let live = true;
     void refreshList(initialId).catch(err => { if (live) setError(errorText(err)); });
-    void fetch("/workspace-api/capabilities")
-      .then(res => res.ok ? res.json() : [])
-      .then((catalog: { id: string; availability?: { state: string; reason?: string } }[]) => {
-        if (!live) return;
-        const askCap = catalog.find(entry => entry.id === "knowledge.notebook.ask");
-        if (askCap?.availability && askCap.availability.state !== "ready") {
-          setModelStatus({ ready: false, reason: askCap.availability.reason });
-        } else {
-          setModelStatus({ ready: true });
-        }
-      })
-      .catch(() => {});
+    void capabilityAvailability("knowledge.notebook.ask").then(availability => {
+      if (!live) return;
+      setModelStatus(availability?.state === "ready" ? { ready: true } : { ready: false, reason: availability?.reason });
+    }).catch(() => {});
     return () => { live = false; };
   }, []);
 

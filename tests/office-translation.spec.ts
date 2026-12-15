@@ -17,7 +17,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     let complete = false;
     const calls: object[] = [];
     const queued = new Set<string>();
-    await page.route("**/workspace-api/capabilities", route => route.fulfill({ json: [{
+    await page.route(`**/workspace-api/capabilities?availability=*${id}*`, route => route.fulfill({ json: [{
       id, availability: configured ? { state: "ready" } : { state: "not_configured", reason: "Choose a translator in Admin." },
     }] }));
     await page.route("**/workspace-api/capabilities/translation.document.create", route => {

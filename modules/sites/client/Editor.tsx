@@ -4,7 +4,7 @@ import { CELL_ADDRESS, isPage, siteEventTypes, type SiteNavigationItem } from "@
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import type { FileViewProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { capabilityCatalog, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { capabilityAvailability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
@@ -100,8 +100,8 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
   useEffect(() => {
     if (!assistantInstalled) { setReady(false); return; }
     let active = true;
-    const refresh = () => void capabilityCatalog().then(entries => {
-      if (active) setReady(entries.some(({ id: capability, availability }) => capability === "copilot.run.start" && availability.state === "ready"));
+    const refresh = () => void capabilityAvailability("copilot.run.start", { refresh: availabilityVersion > 0 }).then(availability => {
+      if (active) setReady(availability?.state === "ready");
     }, () => { if (active) setReady(false); });
     refresh();
     return () => { active = false; };

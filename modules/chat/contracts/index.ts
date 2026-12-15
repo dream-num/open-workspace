@@ -508,10 +508,10 @@ export type MessageQuote = { state: "unavailable" } | {
   state: "available"; message: string; thread?: string; sender: ChatAuthor; text: string; kind: "text" | "file" | "voice" | "meeting";
 };
 
-export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "text" | "removed" | "unavailable"> & { voice?: unknown; meeting?: unknown; files: readonly unknown[] }): MessageQuote {
+export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "text" | "removed" | "unavailable" | "pendingCards"> & { voice?: unknown; meeting?: unknown; files: readonly unknown[] }): MessageQuote {
   if (source.removed || source.unavailable) return { state: "unavailable" };
   return { state: "available", message: source.id, ...(source.thread && { thread: source.thread }), sender: source.sender,
-    text: snippet(source.text), kind: source.voice ? "voice" : source.files.length ? "file" : source.meeting ? "meeting" : "text" };
+    text: snippet(source.text), kind: source.voice ? "voice" : source.files.length || source.pendingCards?.files ? "file" : source.meeting ? "meeting" : "text" };
 }
 
 /** Live interactive approval card posted into Chat: approvers decide directly from the card (BP55 Step 2; B.2). */
@@ -588,6 +588,8 @@ export interface ChatMessage {
   task?: ThreadTask;
   everyone: boolean;
   files: FileCard[];
+  /** Counts only, when the timeline reader requested deferred attachments. */
+  pendingCards?: { files: number; links: number };
   /** Per-reader resolved cards for workspace links recognized in this message (LK3; CHAT-130, CHAT-134). */
   links?: ResolvedCard[];
   meeting?: MeetingCard;
@@ -899,6 +901,8 @@ export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyo
 
 export interface ConversationView {
   id: string;
+  /** On request, validates the reader's latest plain timeline page against chat.message.list. */
+  timelineRevision?: string;
   kind: ConversationKind;
   /** A space's name; empty for direct and group conversations, which the page names after their people, and for the conversation with oneself. */
   name: string;

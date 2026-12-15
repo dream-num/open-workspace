@@ -844,7 +844,8 @@ async function perform(terminal: Terminal, session: Session, id: string, input: 
 }
 
 async function catalogOf(terminal: Terminal, session: Session) {
-  const answer = await call(terminal, session, routes.capabilities);
+  // Node 24 can abort in Undici when a proxy closes while the large catalog is still inflating.
+  const answer = await call(terminal, session, routes.capabilities, undefined, { "Accept-Encoding": "identity" });
   if (!answer.ok) throw refused("The catalog", answer.status, answer.body);
   // Keep HTTP entries for explicit invocations. The server's channel check returns unsupported (exit 9).
   return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http"));

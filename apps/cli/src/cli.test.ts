@@ -56,7 +56,8 @@ function fakeServer() {
     const url = new URL(String(input));
     const form = new URLSearchParams(typeof init.body === "string" ? init.body : "");
     calls.push(`${init.method ?? "GET"} ${url.pathname}${form.get("grant_type") ? ` ${form.get("grant_type")}` : ""}`);
-    const bearer = new Headers(init.headers).get("authorization");
+    const headers = new Headers(init.headers);
+    const bearer = headers.get("authorization");
     switch (url.pathname) {
       case "/.well-known/oauth-authorization-server":
         return answer(200, {
@@ -129,7 +130,10 @@ function fakeServer() {
           if (name !== "core") return answer(404, { code: "not_found", message: `There is no skill ${name}.`, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.", retryable: false });
           return answer(200, { name, description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md", text: "---\nname: core\n---\n\nThis is Open Workspace 4.5.6. Find before you write: `ows drive file list`.\n" });
         }
-        if (url.pathname === "/workspace-api/capabilities") return answer(200, catalog);
+        if (url.pathname === "/workspace-api/capabilities") {
+          assert.equal(headers.get("accept-encoding"), "identity");
+          return answer(200, catalog);
+        }
         return answer(404, { code: "not_found", message: "No such capability." });
     }
   }) as typeof globalThis.fetch;

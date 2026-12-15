@@ -1,4 +1,7 @@
-import { routes } from "@open-workspace/core/api";
+import { MAX_AVAILABILITY_IDS, routes } from "@open-workspace/core/api";
+import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -28,11 +31,19 @@ const refusal = (code: ErrorCode, message: string): ErrorBody => errorForChannel
 
 /** What an Idempotency-Key may be. */
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
+const compress = promisify(gzip);
+
+function acceptsGzip(header: string | undefined) {
+  return header?.split(",").some(value => {
+    const match = /^gzip(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(value.trim());
+    return match && (match[1] === undefined || Number(match[1]) > 0);
+  });
+}
 
 export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" | "identify">, registry: CapabilityRegistry, taskBearer?: AuthenticateTaskBearer) {
   const catalog = catalogDocumentation(errorResponses(statusOf, false));
   const errors = errorResponses(statusOf, true);
-  app.get(routes.capabilities, {
+  app.get<{ Querystring: { availability?: string } }>(routes.capabilities, {
     schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
     config: { swaggerTransform: ({ schema, url }) => ({ schema: { ...schema, ...catalog }, url }) },
   }, async (request, reply) => {
@@ -40,7 +51,23 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       const principal = await identify(request.raw);
       if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
       request.principal = principal;
-      return reply.header("Cache-Control", "no-store").send(await registry.catalog(withInboundTrace(contextFor(principal, "http", request.id), request.headers)));
+      reply.header("Cache-Control", "no-store");
+      const context = withInboundTrace(contextFor(principal, "http", request.id), request.headers);
+      const selection = request.query.availability;
+      if (selection !== undefined) {
+        const ids = typeof selection === "string" ? selection.split(",") : [];
+        if (!ids.length || ids.length > MAX_AVAILABILITY_IDS || ids.some(id => !CAPABILITY_ID.test(id))) {
+          return reply.code(400).send(refusal("invalid_input", "Choose 1 to 50 comma-separated capability IDs."));
+        }
+        const entries = await registry.catalog(context, ids);
+        return reply.send(entries.map(({ id, availability }) => ({ id, availability })));
+      }
+      const entries = await registry.catalog(context);
+      const vary = reply.getHeader("Vary");
+      reply.header("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+      if (!acceptsGzip(request.headers["accept-encoding"])) return reply.send(entries);
+      const body = await compress(JSON.stringify(entries));
+      return reply.type("application/json").header("Content-Encoding", "gzip").send(body);
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
       if (error.code === "internal") {

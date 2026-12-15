@@ -207,7 +207,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_inactive_decide", "chat_inactive_list", "chat_inactive_scan", "chat_invitation_list", "chat_invitation_respond",
     "chat_join_request", "chat_link_preview", "chat_link_resolve", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
     "chat_meeting_propose", "chat_meeting_vote", "chat_member_add", "chat_member_list", "chat_member_remove",
-    "chat_member_update", "chat_mention_list", "chat_message_edit", "chat_message_forward", "chat_message_get",
+    "chat_member_update", "chat_mention_list", "chat_message_cards", "chat_message_edit", "chat_message_forward", "chat_message_get",
     "chat_message_list", "chat_message_locate", "chat_message_pin", "chat_message_remove", "chat_message_search",
     "chat_message_send", "chat_message_star", "chat_message_to_inbox", "chat_message_to_task", "chat_message_unpin", "chat_message_unstar",
     "chat_notification_get", "chat_notification_list", "chat_pin_list",

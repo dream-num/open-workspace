@@ -10,6 +10,7 @@ interface OperationDocumentation {
   response: Record<number, JsonSchema>;
   "x-workspace-scopes"?: CapabilityDefinition["requires"]["scopes"];
   body?: JsonSchema;
+  querystring?: JsonSchema;
   headers?: JsonSchema;
 }
 
@@ -156,11 +157,18 @@ export function capabilityDocumentation(
 export function catalogDocumentation(errors: Record<number, JsonSchema>): OperationDocumentation {
   return {
     operationId: "workspace.capability.catalog",
+    querystring: { type: "object", properties: {
+      availability: { type: "string", description: "Comma-separated list of 1 to 50 capability IDs. Returns only id and availability for visible entries." },
+    } },
     response: {
-      200: output("Capabilities available to the caller, with their definitions and current availability.", {
+      200: output("The caller's full catalog, or only id and availability when availability is specified.", {
         type: "array",
         items: {
-          type: "object", required: ["id", "version", "module", "description", "kind", "input", "output", "channels", "acts", "requires", "availability"],
+          type: "object", required: ["id", "availability"],
+          anyOf: [
+            { required: ["version", "module", "description", "kind", "input", "output", "channels", "acts", "requires"] },
+            { maxProperties: 2 },
+          ],
           properties: {
             id: { type: "string" }, version: { type: "integer" }, module: { type: "string" }, description: { type: "string" },
             kind: { type: "string", enum: ["query", "command"] }, input: { type: "object" }, output: { type: "object" },

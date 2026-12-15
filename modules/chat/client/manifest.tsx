@@ -1,9 +1,23 @@
 import { lazy } from "react";
+import { currentSession, sessionScope, subscribeSession } from "@open-workspace/client-core/account";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerEmojiProvider } from "@open-workspace/client-core/emoji";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { registerPersonAction } from "@open-workspace/client-core/people/actions";
 import { MessagesSquare } from "@open-workspace/client-core/ui/icons";
+import { changeTimelineScope } from "./timeline-session";
+
+// Sign-out reloads the shell, which may never mount Chat again.
+function syncTimelineScope() {
+  const session = currentSession();
+  if (!session) return;
+  const discarded = changeTimelineScope(sessionScope(session));
+  if (discarded.length) void import("./timeline-cache").then(({ clearTimelines }) => {
+    for (const scope of discarded) clearTimelines(scope);
+  }).catch(() => {});
+}
+subscribeSession(syncTimelineScope);
+syncTimelineScope();
 
 registerEmojiProvider({
   service: "chat",
@@ -69,45 +83,6 @@ const capability = (id: string) => id;
 const CHAT_MESSAGE_TYPE = ["chat", "message"].join(".");
 const CHAT_THREAD_TYPE = ["chat", "thread"].join(".");
 const UNREAD_CAPABILITY = capability("chat.unread.get");
-const CAPABILITY_CACHE_TTL_MS = 20_000;
-
-let unreadReadyCache: { ready: boolean; expiresAt: number } | null = null;
-let unreadReadyInFlight: Promise<boolean> | null = null;
-
-async function isUnreadReady(): Promise<boolean> {
-  const now = Date.now();
-  if (unreadReadyCache && now < unreadReadyCache.expiresAt) return unreadReadyCache.ready;
-  if (unreadReadyInFlight) return unreadReadyInFlight;
-  const pending = (async () => {
-    const { routes } = await import("@open-workspace/core/api");
-    const res = await fetch(routes.capabilities, { cache: "no-store" });
-    if (!res.ok) {
-      unreadReadyCache = null;
-      return false;
-    }
-    const catalog: unknown = await res.json();
-    if (!Array.isArray(catalog)) {
-      unreadReadyCache = null;
-      return false;
-    }
-    const unread = catalog.find(
-      (entry): entry is { id: string; availability?: { state?: string } } =>
-        Boolean(entry && typeof entry === "object" && (entry as { id?: unknown }).id === UNREAD_CAPABILITY),
-    );
-    const ready = unread?.availability?.state === "ready";
-    unreadReadyCache = { ready, expiresAt: Date.now() + CAPABILITY_CACHE_TTL_MS };
-    return ready;
-  })()
-    .catch(() => {
-      unreadReadyCache = null;
-      return false;
-    })
-    .finally(() => {
-      if (unreadReadyInFlight === pending) unreadReadyInFlight = null;
-    });
-  unreadReadyInFlight = pending;
-  return pending;
-}
 
 /**
  * Chat: direct messages, group conversations and spaces, laid out as Google Chat (docs/ui/chat.md). The page and
@@ -132,9 +107,9 @@ export const chat: AppManifest = {
   },
   // Conversations with something unread, each once, muted ones not (CHAT-031, CAT-14).
   count: async () => {
-    if (!(await isUnreadReady())) return 0;
     try {
-      const { callCapability } = await import("@open-workspace/client-core/capabilities");
+      const { callCapability, capabilityAvailability } = await import("@open-workspace/client-core/capabilities");
+      if ((await capabilityAvailability(UNREAD_CAPABILITY))?.state !== "ready") return 0;
       return (await callCapability<{ conversations: number }>(UNREAD_CAPABILITY)).conversations;
     } catch {
       return 0;

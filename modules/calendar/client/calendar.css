@@ -620,14 +620,17 @@
 .cal-ai-slot-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--ow-font-size-12); }
 
 /* Admin › Apps › Calendar resources */
-.cal-admin-page { display: flex; flex-direction: column; gap: 16px; max-width: 1120px; width: 100%; padding: 8px 0 32px; color: var(--ow-color-on-surface); }
+.cal-admin-page { display: flex; flex-direction: column; gap: 16px; width: 100%; padding: 8px 0 32px; color: var(--ow-color-on-surface); }
 .cal-admin-header h1 { margin: 0 0 4px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
 .cal-admin-notice { margin: 0; padding: 10px 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .cal-admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
 .cal-admin-card { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); min-width: 0; }
 .cal-admin-card h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .cal-admin-form { display: flex; flex-direction: column; gap: 10px; }
-.cal-admin-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.cal-admin-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); gap: 10px; }
+@media (max-width: 600px) {
+  .cal-admin-row { grid-template-columns: minmax(0, 1fr); }
+}
 .cal-admin-form > label:not(.cal-coex-check), .cal-admin-row > label:not(.cal-coex-check) { display: flex; flex-direction: column; gap: 4px; min-width: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .cal-admin-form :is(input:not([type="checkbox"]):not([type="radio"]), select) { width: 100%; min-width: 0; }
 .cal-admin-form > .ow-ui-btn { align-self: flex-start; }

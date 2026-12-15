@@ -68,8 +68,8 @@ export default function Cluster() {
             <tr><th scope="row">{t("admin.cluster.features")}</th><td><details><summary>{t("admin.cluster.featureCount", { count: cluster.features.length })}</summary>
               <p className="rg-missing">{cluster.features.map((feature) => <code key={feature} className="ad-code">{feature}</code>)}</p></details></td></tr>
             <tr><th scope="row">{t("admin.cluster.fingerprint")}</th><td><code className="ad-code">{cluster.fingerprint}</code></td></tr>
-            <tr><th scope="row">{t("admin.cluster.stores")}</th><td>{cluster.stores.database}, {cluster.stores.objects}
-              <span className={`ad-status${cluster.stores.shared ? "" : " rg-degraded"}`}>{t(cluster.stores.shared ? "admin.cluster.shared" : "admin.cluster.oneMachine")}</span></td></tr>
+            <tr><th scope="row">{t("admin.cluster.stores")}</th><td><div className="rg-region-cell"><span>{cluster.stores.database}, {cluster.stores.objects}</span>
+              <span className={`ad-status${cluster.stores.shared ? "" : " rg-degraded"}`}>{t(cluster.stores.shared ? "admin.cluster.shared" : "admin.cluster.oneMachine")}</span></div></td></tr>
           </tbody>
         </table>
       </section>

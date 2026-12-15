@@ -82,8 +82,13 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
   }, [revision]);
 
   const back = <a className="id-platform-back" href={home}><ArrowLeft size={18}/>{t("identity.platformSetup.title")}</a>;
-  if (failed) return <section className="id-platforms">{back}<p className="ad-error" role="alert">{t("identity.platformSetup.loadError")}</p>
-    <button className="ad-button" onClick={refresh}>{t("identity.platformSetup.refresh")}</button></section>;
+  if (failed) return <section className="id-platforms">
+    {route ? back : <h1>{t("identity.platformSetup.title")}</h1>}
+    <div className="ad-card">
+      <p className="ad-error" role="alert">{t("identity.platformSetup.loadError")}</p>
+      <div className="ad-actions"><button type="button" className="ad-button" onClick={refresh}>{t("identity.platformSetup.refresh")}</button></div>
+    </div>
+  </section>;
   if (!catalog) return <p role="status">{t("identity.platformSetup.loading")}</p>;
   const { platforms, installations, targets, webhooks } = catalog;
   if (route.startsWith("targets/")) {

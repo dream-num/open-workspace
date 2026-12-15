@@ -1,8 +1,18 @@
 /* The Drive dialog uses the workspace modal. Admin keeps the console's own tables and controls. */
-.td-table-wrap { max-width: 1040px; overflow-x: auto; }
+.td-table-wrap { width: 100%; overflow-x: auto; }
 .td-section { margin-top: 24px; }
 .td-section > h2, .td-section > h3 { margin: 0 0 8px; font-size: var(--ow-font-size-16); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
-.td-form { flex-wrap: wrap; align-items: center; gap: 8px; }
+.td-form { flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.td-filter-row { align-items: center; }
+.td-admin > h1 + .ad-filters { margin-top: 16px; }
+.td-admin > section + section { margin-top: 28px; }
+.td-admin > section > h2 { margin: 0 0 12px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.td-protect-form { margin-bottom: 16px; padding: 16px 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.td-protect-form .ad-field { flex: 1 1 200px; min-width: 170px; max-width: 300px; }
+.td-protect-form .ad-field.td-protect-approvers { flex: 1.5 1 320px; min-width: 240px; max-width: 440px; }
+.td-protect-form .ad-field.td-protect-num { flex: 0.7 1 160px; min-width: 140px; max-width: 220px; }
+.td-protect-form select.ad-input { min-height: var(--ow-control-height-40); height: auto; padding-block: 8px; line-height: 1.35; }
+.td-protect-form .ad-switch { height: var(--ow-control-height-40); }
 .td-section > .td-form { margin-top: 12px; }
 .td-form :is(input, select) { min-width: 0; }
 .td-table th[scope=row] { font-weight: var(--ow-font-weight-medium); }
@@ -59,7 +69,7 @@
 .td-limit-cell dd { margin: 0; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); overflow-wrap: anywhere; }
 
 .td-person-member { display: grid; gap: 2px; align-content: center; }
-.td-gov { max-width: 1040px; }
+.td-gov { width: 100%; }
 .td-gov-form { display: grid; gap: 12px; margin-block-start: 8px; }
 .td-gov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .td-gov-field { display: grid; gap: 4px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }

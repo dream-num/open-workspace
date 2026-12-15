@@ -126,12 +126,14 @@ export default function ScimProvisioning() {
 
     <section className="ad-section id-accounts" aria-labelledby="id-scim-tokens-title">
       <div className="id-heading">
-        <h2 id="id-scim-tokens-title">{t("identity.scim.tokensHeading")}</h2>
+        <div>
+          <h2 id="id-scim-tokens-title">{t("identity.scim.tokensHeading")}</h2>
+          <p className="ad-lead">{t("identity.scim.tokensLead")}</p>
+        </div>
         <button type="button" className="ad-button primary" onClick={() => setCreating(true)}>
           {t("identity.scim.createToken")}
         </button>
       </div>
-      <p className="ad-lead">{t("identity.scim.tokensLead")}</p>
       {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
       {!view && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
       {view && view.tokens.length === 0 && <p className="ad-message">{t("identity.scim.none")}</p>}

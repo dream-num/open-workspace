@@ -46,26 +46,39 @@ export default function PushDiagnostics() {
     try { setGateway((await callCapability<{ state: "ready" | "incomplete" | "unavailable" | "rejected" }>("notifications.gateway.check", {})).state); }
     catch (cause) { setGateway(undefined); setError(cause instanceof Error ? cause.message : String(cause)); }
   }
-  return <section className="ad-section">
-    <h2>{t("notifications.push.credentials")}</h2>
-    <p>{t("notifications.push.statusNote")}</p>
-    <a className="ad-button" href="#/admin/p/notifications.settings">{t("notifications.push.configure")}</a>
-    {status && <><p>{t(status.push ? "notifications.push.enabled" : "notifications.push.disabled")}</p>
-      <table className="ad-table" aria-label={t("notifications.push.credentials")}><thead><tr>
-        <th>{t("notifications.push.provider")}</th><th>{t("notifications.push.credentials")}</th>
-      </tr></thead><tbody>{pushServices.map(provider => <tr key={provider}><td>{names[provider]}</td>
-        <td>{t(status.services[provider] ? "notifications.push.configured" : "notifications.push.missing")}</td>
-      </tr>)}</tbody></table>
-      <p>{t(status.manufacturerCalls?.enabled ? status.manufacturerCalls.configured ? "notifications.push.gatewayOn" : "notifications.push.gatewayMissing" : "notifications.push.gatewayOff")}</p>
-      <button className="ad-button" disabled={gateway === "checking"} onClick={() => void checkGateway()}>{t("notifications.push.gatewayCheck")}</button>
-      {gateway && <p role="status">{t(`notifications.push.gateway.${gateway}`)}</p>}</>}
-    <h2>{t("notifications.push.testHeading")}</h2>
-    <p>{t("notifications.push.testNote")}</p>
-    <button className="ad-button" disabled={sending || !status?.push} onClick={() => void send()}>{t("notifications.test.send")}</button>
-    {test && <button className="ad-button" onClick={() => setReload(value => value + 1)}>{t("notifications.push.refresh")}</button>}
-    {error && <p role="alert">{error}</p>}
-    {status?.test && <div role="status">{status.test.length ? <ul>{status.test.map(device => <li key={device.device}>
-      {device.name} ({names[device.service]}) · {t(`notifications.push.receipt.${device.state}`)}
-    </li>)}</ul> : <p>{t("notifications.devices.none")}</p>}</div>}
-  </section>;
+  return <>
+    <h1>{t("notifications.push.title")}</h1>
+    <p className="ad-lead">{t("notifications.push.statusNote")}</p>
+    <div className="ad-actions">
+      <a className="ad-button" href="#/admin/p/notifications.settings">{t("notifications.push.configure")}</a>
+    </div>
+    <section className="ad-section" aria-labelledby="nt-push-credentials">
+      <h2 id="nt-push-credentials">{t("notifications.push.credentials")}</h2>
+      {status && <>
+        <p className="ad-message">{t(status.push ? "notifications.push.enabled" : "notifications.push.disabled")}</p>
+        <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.push.credentials")}><thead><tr>
+          <th>{t("notifications.push.provider")}</th><th>{t("notifications.push.credentials")}</th>
+        </tr></thead><tbody>{pushServices.map(provider => <tr key={provider}><td>{names[provider]}</td>
+          <td><span className={`ad-status${status.services[provider] ? "" : " not_loaded"}`}>{t(status.services[provider] ? "notifications.push.configured" : "notifications.push.missing")}</span></td>
+        </tr>)}</tbody></table></div>
+        <p className="ad-message">{t(status.manufacturerCalls?.enabled ? status.manufacturerCalls.configured ? "notifications.push.gatewayOn" : "notifications.push.gatewayMissing" : "notifications.push.gatewayOff")}</p>
+        <div className="ad-actions">
+          <button type="button" className="ad-button" disabled={gateway === "checking"} onClick={() => void checkGateway()}>{t("notifications.push.gatewayCheck")}</button>
+        </div>
+        {gateway && <p className="ad-message" role="status">{t(`notifications.push.gateway.${gateway}`)}</p>}
+      </>}
+    </section>
+    <section className="ad-section" aria-labelledby="nt-push-test">
+      <h2 id="nt-push-test">{t("notifications.push.testHeading")}</h2>
+      <p className="ad-message">{t("notifications.push.testNote")}</p>
+      <div className="ad-actions">
+        <button type="button" className="ad-button primary" disabled={sending || !status?.push} onClick={() => void send()}>{t("notifications.test.send")}</button>
+        {test && <button type="button" className="ad-button" onClick={() => setReload(value => value + 1)}>{t("notifications.push.refresh")}</button>}
+      </div>
+      {error && <p className="ad-error" role="alert">{error}</p>}
+      {status?.test && <div className="ad-message" role="status">{status.test.length ? <ul>{status.test.map(device => <li key={device.device}>
+        {device.name} ({names[device.service]}) · {t(`notifications.push.receipt.${device.state}`)}
+      </li>)}</ul> : <p>{t("notifications.devices.none")}</p>}</div>}
+    </section>
+  </>;
 }

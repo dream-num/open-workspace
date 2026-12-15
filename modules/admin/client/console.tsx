@@ -137,7 +137,7 @@ export function Overview() {
     <p className="ad-lead">{t("admin.overview.lead")}</p>
     {failure && <p className="ad-message" role="alert">{failure}</p>}
     {!failure && !modules && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-    {modules && <table className="ad-table">
+    {modules && <div className="ad-scroll"><table className="ad-table ad-overview-table">
       <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.organization")}</th><th>{t("admin.overview.version")}</th></tr></thead>
       <tbody>
         {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left).localeCompare(serviceName(right), locale)).map((module) =>
@@ -152,6 +152,6 @@ export function Overview() {
             <td>{module.state === "planned" ? "" : module.version}</td>
           </tr>)}
       </tbody>
-    </table>}
+    </table></div>}
   </>;
 }

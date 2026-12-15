@@ -1,11 +1,11 @@
-.id-platforms { max-width: 1040px; overflow-wrap: anywhere; }
+.id-platforms { width: 100%; overflow-wrap: anywhere; }
 .id-platforms .ad-section, .id-platform-detail .ad-card, .id-platform-detail > .id-actions { margin-top: 16px; }
 .id-platforms h3, .id-platforms dl, .id-platform-detail p:not(.ad-lead) { margin: 0; }
 .id-platform-card + .id-platform-card { margin-top: 8px; }
 .id-platform-card dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 24px; }
 .id-platform-card dt { font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 .id-platform-card dd { margin: 4px 0 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
-.id-platform-detail { max-width: 828px; margin-inline: auto; }
+.id-platform-detail { width: 100%; }
 .id-platform-next { margin-block: 16px; padding-inline-start: 32px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-24); }
 .id-platform-back, .id-platforms .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .id-platform-back { margin-bottom: 16px; color: var(--ow-color-primary); }

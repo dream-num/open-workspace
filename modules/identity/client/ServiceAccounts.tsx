@@ -65,10 +65,12 @@ export default function ServiceAccounts() {
 
   return <section className="ad-section id-accounts" aria-labelledby="id-accounts-title">
     <div className="id-heading">
-      <h2 id="id-accounts-title">{t("identity.sa.title")}</h2>
+      <div>
+        <h2 id="id-accounts-title">{t("identity.sa.title")}</h2>
+        <p className="ad-lead">{t("identity.sa.lead")}</p>
+      </div>
       <button type="button" className="ad-button primary" disabled={!accounts} onClick={() => setEditing("new")}>{t("identity.sa.create")}</button>
     </div>
-    <p className="ad-lead">{t("identity.sa.lead")}</p>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {!accounts && failure && <button type="button" className="ad-button" onClick={load}>{t("identity.apps.retry")}</button>}
     {!accounts && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}

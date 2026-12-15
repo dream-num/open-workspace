@@ -684,7 +684,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           <span>{sectionName(entry.section)}</span>{name(entry)}
         </a></li>)}
       </ul>}
-      {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
+      {module === "localization" && !words && deployment && <div className="ad-actions"><a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a></div>}
       {module === "knowledge" && !words && principal?.workspace && <div key={principal.workspace.id}>
         {listed.length > 0 && <>
           <Indexing workspace={principal.workspace.id}/><SearchBackend key={searchVersion} deployment={deployment} mode={ocrMode}>

@@ -6,6 +6,23 @@
   gap: 20px;
 }
 
+.ad-fb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.ad-fb-head > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.ad-fb-head .ad-lead {
+  margin-bottom: 0;
+}
+
 .ad-fb-grid {
   display: grid;
   grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.15fr);

@@ -82,14 +82,20 @@ export default function Passwords() {
           if (Number(lengths.max) !== settings?.[passwordKeys.maxLength]?.effective.value) await change(passwordKeys.maxLength, Number(lengths.max));
         })();
       }}>
-        <label htmlFor={`${id}-min`}>{t("identity.passwords.minLength")}</label>
-        <input id={`${id}-min`} type="number" min={settings?.[passwordKeys.minLength]?.minimum} max={settings?.[passwordKeys.minLength]?.maximum} value={lengths.min}
-          disabled={!settings || Boolean(lockedAbove(passwordKeys.minLength))} onChange={(event) => setLengths({ ...lengths, min: event.target.value })}/>
-        {lockNote(passwordKeys.minLength)}
-        <label htmlFor={`${id}-max`}>{t("identity.passwords.maxLength")}</label>
-        <input id={`${id}-max`} type="number" min={settings?.[passwordKeys.maxLength]?.minimum} max={settings?.[passwordKeys.maxLength]?.maximum} value={lengths.max}
-          disabled={!settings || Boolean(lockedAbove(passwordKeys.maxLength))} onChange={(event) => setLengths({ ...lengths, max: event.target.value })}/>
-        {lockNote(passwordKeys.maxLength)}
+        <div className="id-field-pair">
+          <div>
+            <label htmlFor={`${id}-min`}>{t("identity.passwords.minLength")}</label>
+            <input id={`${id}-min`} type="number" min={settings?.[passwordKeys.minLength]?.minimum} max={settings?.[passwordKeys.minLength]?.maximum} value={lengths.min}
+              disabled={!settings || Boolean(lockedAbove(passwordKeys.minLength))} onChange={(event) => setLengths({ ...lengths, min: event.target.value })}/>
+            {lockNote(passwordKeys.minLength)}
+          </div>
+          <div>
+            <label htmlFor={`${id}-max`}>{t("identity.passwords.maxLength")}</label>
+            <input id={`${id}-max`} type="number" min={settings?.[passwordKeys.maxLength]?.minimum} max={settings?.[passwordKeys.maxLength]?.maximum} value={lengths.max}
+              disabled={!settings || Boolean(lockedAbove(passwordKeys.maxLength))} onChange={(event) => setLengths({ ...lengths, max: event.target.value })}/>
+            {lockNote(passwordKeys.maxLength)}
+          </div>
+        </div>
         <p className="id-note">{t("identity.passwords.lengthNote")}</p>
         <div className="ad-actions"><button type="submit" className="ad-button" disabled={!settings}>{t("identity.passwords.saveLengths")}</button></div>
         <label className="id-check">
@@ -102,19 +108,25 @@ export default function Passwords() {
             onChange={(event) => void change(passwordKeys.reuse, event.target.checked)}/>
           <span>{t("identity.passwords.reuse")}<small>{t("identity.passwords.reuseNote")}</small></span>
         </label>
-        <label htmlFor={`${id}-history`}>{t("identity.passwords.history")}</label>
-        <select id={`${id}-history`} className="ad-input" value={typeof history === "number" ? history : 24}
-          disabled={!settings || settings?.[passwordKeys.reuse]?.effective.value === true || Boolean(lockedAbove(passwordKeys.history))}
-          onChange={(event) => void change(passwordKeys.history, Number(event.target.value))}>
-          {[...new Set([...historyChoices, typeof history === "number" ? history : 24])].sort((a, b) => a - b).map((count) =>
-            <option key={count} value={count}>{t("identity.passwords.historyCount", { count })}</option>)}
-        </select>
-        <label htmlFor={`${id}-expiry`}>{t("identity.passwords.expiry")}</label>
-        <select id={`${id}-expiry`} className="ad-input" disabled={!settings || Boolean(lockedAbove(passwordKeys.expiryDays))} value={typeof expiry === "number" ? expiry : 0}
-          onChange={(event) => void change(passwordKeys.expiryDays, Number(event.target.value))}>
-          {[...new Set([...expiryChoices, typeof expiry === "number" ? expiry : 0])].sort((a, b) => a - b).map((days) =>
-            <option key={days} value={days}>{days === 0 ? t("identity.passwords.never") : t("identity.sessions.days", { count: days })}</option>)}
-        </select>
+        <div className="id-field-pair">
+          <div>
+            <label htmlFor={`${id}-history`}>{t("identity.passwords.history")}</label>
+            <select id={`${id}-history`} className="ad-input" value={typeof history === "number" ? history : 24}
+              disabled={!settings || settings?.[passwordKeys.reuse]?.effective.value === true || Boolean(lockedAbove(passwordKeys.history))}
+              onChange={(event) => void change(passwordKeys.history, Number(event.target.value))}>
+              {[...new Set([...historyChoices, typeof history === "number" ? history : 24])].sort((a, b) => a - b).map((count) =>
+                <option key={count} value={count}>{t("identity.passwords.historyCount", { count })}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${id}-expiry`}>{t("identity.passwords.expiry")}</label>
+            <select id={`${id}-expiry`} className="ad-input" disabled={!settings || Boolean(lockedAbove(passwordKeys.expiryDays))} value={typeof expiry === "number" ? expiry : 0}
+              onChange={(event) => void change(passwordKeys.expiryDays, Number(event.target.value))}>
+              {[...new Set([...expiryChoices, typeof expiry === "number" ? expiry : 0])].sort((a, b) => a - b).map((days) =>
+                <option key={days} value={days}>{days === 0 ? t("identity.passwords.never") : t("identity.sessions.days", { count: days })}</option>)}
+            </select>
+          </div>
+        </div>
         <label className="id-check">
           <input type="checkbox" disabled={!settings || Boolean(lockedAbove(passwordKeys.enforceAtNextSignIn))} checked={settings?.[passwordKeys.enforceAtNextSignIn]?.effective.value === true}
             onChange={(event) => void change(passwordKeys.enforceAtNextSignIn, event.target.checked)}/>

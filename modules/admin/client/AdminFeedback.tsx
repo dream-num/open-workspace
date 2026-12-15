@@ -64,7 +64,7 @@ export default function AdminFeedback(_props: AdminPageProps) {
 
   return (
     <div className="ad-fb-page" data-testid="admin-product-feedback-page">
-      <header style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px" }}>
+      <header className="ad-fb-head">
         <div>
           <h1>{t("admin.feedback.title")}</h1>
           <p className="ad-lead">{t("admin.feedback.lead")}</p>
@@ -80,7 +80,7 @@ export default function AdminFeedback(_props: AdminPageProps) {
       {loading ? (
         <p role="status">{t("admin.feedback.loading")}</p>
       ) : issues.length === 0 ? (
-        <p className="ad-lead" data-testid="admin-feedback-empty">{t("admin.feedback.empty")}</p>
+        <p className="ad-message" data-testid="admin-feedback-empty">{t("admin.feedback.empty")}</p>
       ) : (
         <div className="ad-fb-grid">
           <div className="ad-fb-list" role="list">

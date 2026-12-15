@@ -210,10 +210,6 @@ export function ChatPolicyPanel() {
             <option value="off">{t("chat.policy.historyOff")}</option>
           </select>
         </label>
-        <label className="ch-policy-check">
-          <input type="checkbox" checked={historyDefaultLocked} onChange={(event) => setHistoryDefaultLocked(event.target.checked)}/>
-          <span>{t("chat.policy.historyLocked")}</span>
-        </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.historyToggleAllowedBy")}</span>
           <select value={historyToggleAllowedBy} onChange={(event) => setHistoryToggleAllowedBy(event.target.value as HistoryToggleRole)}>
@@ -229,18 +225,6 @@ export function ChatPolicyPanel() {
         <label className="ch-policy-field">
           <span>{t("chat.policy.messageExpiryDays")}</span>
           <input type="number" min={0} step={1} value={messageExpiryDays} onChange={(event) => setMessageExpiryDays(Number(event.target.value))}/>
-        </label>
-        <label className="ch-policy-check">
-          <input type="checkbox" checked={autoAcceptInvitations} onChange={(event) => setAutoAcceptInvitations(event.target.checked)}/>
-          <span>{t("chat.policy.autoAcceptInvitations")}</span>
-        </label>
-        <label className="ch-policy-check">
-          <input type="checkbox" checked={emojiUploads} onChange={(event) => setEmojiUploads(event.target.checked)}/>
-          <span>{t("chat.policy.emojiUploads")}</span>
-        </label>
-        <label className="ch-policy-check">
-          <input type="checkbox" checked={emojiReview} onChange={(event) => setEmojiReview(event.target.checked)}/>
-          <span>{t("chat.policy.emojiReview")}</span>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.externalMessaging")}</span>
@@ -266,10 +250,6 @@ export function ChatPolicyPanel() {
             <option value="off">{t("chat.policy.fileSharingOff")}</option>
           </select>
         </label>
-        <label className="ch-policy-check">
-          <input type="checkbox" checked={externalFileSharing} onChange={(event) => setExternalFileSharing(event.target.checked)}/>
-          <span>{t("chat.policy.externalFileSharing")}</span>
-        </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.thirdPartyApps")}</span>
           <select value={thirdPartyApps} onChange={(event) => setThirdPartyApps(event.target.value as ThirdPartyAppsPolicy)}>
@@ -281,6 +261,28 @@ export function ChatPolicyPanel() {
         <label className="ch-policy-field">
           <span>{t("chat.policy.thirdPartyAppsAllowlist")}</span>
           <input type="text" value={allowlistText} placeholder={t("chat.policy.thirdPartyAppsAllowlistHint")} onChange={(event) => setAllowlistText(event.target.value)}/>
+        </label>
+      </div>
+      <div className="ch-policy-checks">
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={historyDefaultLocked} onChange={(event) => setHistoryDefaultLocked(event.target.checked)}/>
+          <span>{t("chat.policy.historyLocked")}</span>
+        </label>
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={autoAcceptInvitations} onChange={(event) => setAutoAcceptInvitations(event.target.checked)}/>
+          <span>{t("chat.policy.autoAcceptInvitations")}</span>
+        </label>
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={emojiUploads} onChange={(event) => setEmojiUploads(event.target.checked)}/>
+          <span>{t("chat.policy.emojiUploads")}</span>
+        </label>
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={emojiReview} onChange={(event) => setEmojiReview(event.target.checked)}/>
+          <span>{t("chat.policy.emojiReview")}</span>
+        </label>
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={externalFileSharing} onChange={(event) => setExternalFileSharing(event.target.checked)}/>
+          <span>{t("chat.policy.externalFileSharing")}</span>
         </label>
       </div>
       <fieldset className="ch-takeback-group">

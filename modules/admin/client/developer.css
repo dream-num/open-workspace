@@ -1,16 +1,19 @@
-.ad-developer-scroll { max-width: 1040px; overflow-x: auto; }
+.ad-developer-scroll { width: 100%; overflow-x: auto; }
 .ad-developer-catalog { table-layout: fixed; min-width: 420px; }
 .ad-developer-catalog th:last-child { width: 28%; }
 .ad-developer-catalog td { vertical-align: top; }
-.ad-developer-catalog summary { cursor: pointer; color: var(--ow-color-primary); overflow-wrap: anywhere; }
-.ad-developer-catalog summary .ad-code { color: inherit; }
+.ad-developer-catalog summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; color: var(--ow-color-primary); overflow-wrap: anywhere; list-style: none; }
+.ad-developer-catalog summary::-webkit-details-marker { display: none; }
+.ad-developer-catalog summary::before { content: "▸"; flex: none; font-size: 12px; line-height: 1; transition: transform 120ms ease; }
+.ad-developer-catalog details[open] > summary::before { transform: rotate(90deg); }
+.ad-developer-catalog summary code, .ad-developer-catalog summary .ad-code { color: inherit; overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .ad-developer-catalog .ad-hint { margin-top: 4px; }
 .ad-developer-details { padding: 8px 0; }
 .ad-developer-details ul { padding-inline-start: 20px; }
 .ad-developer-details h3 { margin: 12px 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .ad-developer-details pre { margin: 0; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); overflow-x: auto; }
-.ad-developer-nav { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 24px; max-width: 1040px; border-bottom: 1px solid var(--ow-color-outline-variant); }
-.ph .ad-developer-nav a { padding: 12px 8px 9px; border-bottom: 3px solid transparent; color: var(--ow-color-on-surface-variant); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.ad-developer-nav { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; gap: 0 16px; margin: 0 0 24px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ph .ad-developer-nav a { flex: 0 0 auto; white-space: nowrap; padding: 12px 8px 9px; border-bottom: 3px solid transparent; color: var(--ow-color-on-surface-variant); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .ph .ad-developer-nav a:hover { background: var(--ow-color-state-hover); }
 .ph .ad-developer-nav a[aria-current] { border-color: var(--ow-color-primary); color: var(--ow-color-primary); }
 .ad-developer-subscriptions { min-width: 560px; }
@@ -24,7 +27,12 @@
 .ad-developer-event-types { overflow-wrap: anywhere; }
 .ad-developer-back { display: inline-block; margin-bottom: 16px; }
 .ad-developer-event-id { font-family: var(--ow-font-family-mono); }
-.ad-developer-apps { max-width: 1040px; padding: 0; list-style: none; }
+.ad-developer-apps { padding: 0; list-style: none; }
 .ad-developer-apps > li { padding: 12px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .ad-developer-apps .ad-hint, .ad-developer-apps .ad-status { margin-inline-start: 12px; }
 .ad-developer-apps .ad-developer-scroll { margin-top: 8px; }
+@media (max-width: 600px) {
+  .ad-developer-catalog { min-width: 0; }
+  .ad-developer-catalog th:last-child { width: 100px; }
+  .ad-developer-catalog th, .ad-developer-catalog td { padding: 10px 8px; }
+}

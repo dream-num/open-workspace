@@ -1,11 +1,13 @@
 .dl-section { margin-block-start: 20px; }
-.dl-form { display: grid; gap: 16px; max-width: 720px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); margin-block-end: 24px; }
+.dl-form { display: grid; gap: 16px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); margin-block-end: 24px; }
+.dl-form .ad-input { max-width: none; width: 100%; }
 .dl-form h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
-.dl-row { display: grid; gap: 8px; }
+.dl-meta-grid { display: grid; grid-template-columns: minmax(220px, 1.2fr) minmax(240px, 1.8fr) minmax(180px, 240px); gap: 14px 16px; align-items: end; }
+.dl-row { display: grid; gap: 8px; min-width: 0; }
 .dl-row > label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
-.dl-fields { display: grid; gap: 10px; }
+.dl-fields { display: grid; gap: 10px; max-width: 960px; }
 .dl-field-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
-.dl-field-grid { display: grid; grid-template-columns: 1fr 140px auto auto; gap: 10px; align-items: center; }
+.dl-field-grid { display: grid; grid-template-columns: minmax(180px, 1.4fr) 150px auto auto; gap: 10px; align-items: center; }
 .dl-actions { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
 .dl-form > .dl-actions:last-child { padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-outline-variant); }
 .dl-toolbar { margin-bottom: 12px; }
@@ -18,6 +20,11 @@
 .dl-badge-red { background: var(--ow-color-error-container); color: var(--ow-color-error); }
 .dl-badge-purple { background: var(--ow-color-tertiary-container); color: var(--ow-color-tertiary); }
 .dl-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+@media (max-width: 960px) {
+  .dl-meta-grid { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 720px) {
-  .dl-field-grid { grid-template-columns: 1fr; }
+  .dl-field-grid { grid-template-columns: minmax(0, 1fr) auto; }
+  .dl-field-grid > input.ad-input, .dl-field-grid > select.ad-input { grid-column: 1 / -1; }
+  .dl-field-grid > button.ad-button { justify-self: end; }
 }

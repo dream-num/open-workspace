@@ -66,7 +66,7 @@ export default function AdminChat() {
     <AdminForwardRules/>
     <h2>{t("chat.adminConversations")}</h2>
     {conversations && !conversations.length && <p className="ad-message">{t("chat.adminNone")}</p>}
-    {conversations && conversations.length > 0 && <table className="ad-table" aria-label={t("chat.adminConversations")}>
+    {conversations && conversations.length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("chat.adminConversations")}>
       <thead><tr><th>{t("chat.adminName")}</th><th>{t("chat.adminKind")}</th><th>{t("chat.adminMembers")}</th><th>{t("chat.adminActivity")}</th><th/></tr></thead>
       <tbody>{conversations.map((entry) => <tr key={entry.id}>
         <td>{entry.name || entry.members.map((member) => member.name).join(", ")}</td>
@@ -79,6 +79,6 @@ export default function AdminChat() {
         <td>{formatWhen(entry.lastActivityAt, locale)}</td>
         <td>{entry.kind === "space" && <button type="button" className="ad-button" onClick={() => act(callCapability("chat.admin.conversation.delete", { conversation: entry.id }))}>{t("chat.deleteSpace")}</button>}</td>
       </tr>)}</tbody>
-    </table>}
+    </table></div>}
   </>;
 }

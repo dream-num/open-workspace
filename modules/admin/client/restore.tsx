@@ -67,7 +67,7 @@ export default function BackupAndRestore() {
     {report === null && <section className="ad-section" aria-labelledby="rs-last">
       <h2 id="rs-last">{t("admin.restore.last")}</h2>
       <p className="ad-message">{t("admin.restore.never")}</p>
-      <p className="ad-hint">{t("admin.restore.howToBackUp")} <code className="ad-code">ows backup --to /backups/nightly --key-file /etc/workspace/backup.key</code></p>
+      <p className="ad-hint">{t("admin.restore.howToBackUp")}<code className="ad-code ad-cli-block">ows backup --to /backups/nightly --key-file /etc/workspace/backup.key</code></p>
     </section>}
 
     {report && <section className="ad-section" aria-labelledby="rs-last">

@@ -141,9 +141,11 @@ export default function Regions() {
       <table className="ad-table rg-facts" aria-labelledby="rg-home">
         <tbody>
           <tr><th scope="row">{t("admin.regions.region")}</th><td>
-            <strong>{assignment.region.name}</strong> <code className="ad-code">{assignment.region.id}</code>
-            {assignment.region.home && <span className="ad-status">{t("admin.regions.thisDeployment")}</span>}
-            {!assignment.region.registered && !assignment.region.home && <span className="ad-status refused">{t("admin.regions.notRegistered")}</span>}
+            <div className="rg-region-cell">
+              <strong>{assignment.region.name}</strong><code className="ad-code">{assignment.region.id}</code>
+              {assignment.region.home && <span className="ad-status">{t("admin.regions.thisDeployment")}</span>}
+              {!assignment.region.registered && !assignment.region.home && <span className="ad-status refused">{t("admin.regions.notRegistered")}</span>}
+            </div>
             {assignment.region.place && <div className="ad-hint">{assignment.region.place}</div>}
           </td></tr>
           <tr><th scope="row">{t("admin.regions.since")}</th><td>{assignment.since ? when(assignment.since) : t("admin.regions.always")}</td></tr>
@@ -169,7 +171,7 @@ export default function Regions() {
           overrides: compliance.summary.departmentOverrides,
         })}</span>
       </div>
-      <table className="ad-table" aria-labelledby="rg-compliance">
+      <div className="ad-scroll"><table className="ad-table" aria-labelledby="rg-compliance">
         <thead><tr>
           <th>{t("admin.regions.compliance.service")}</th>
           <th>{t("admin.regions.compliance.providers")}</th>
@@ -186,7 +188,7 @@ export default function Regions() {
             </span></td>
           </tr>
         ))}</tbody>
-      </table>
+      </table></div>
     </section>}
 
     {compliance && <section className="ad-section" aria-labelledby="rg-departments">
@@ -195,7 +197,7 @@ export default function Regions() {
       {compliance.departments.length === 0
         ? <p className="ad-message">{t("admin.regions.departments.empty")}</p>
         : <>
-          <table className="ad-table" aria-labelledby="rg-departments">
+          <div className="ad-scroll"><table className="ad-table" aria-labelledby="rg-departments">
             <thead><tr>
               <th>{t("admin.regions.departments.department")}</th>
               <th>{t("admin.regions.departments.effective")}</th>
@@ -217,7 +219,7 @@ export default function Regions() {
                 </td>
               </tr>
             ))}</tbody>
-          </table>
+          </table></div>
           <form className="rg-form" aria-label={t("admin.regions.departments.assign")} onSubmit={assignDepartment}>
             <h3>{t("admin.regions.departments.assign")}</h3>
             <div className="rg-fields">

@@ -70,18 +70,21 @@ export function IncidentsSummary() {
 
   return <section className={`aiops-card ${stopState?.active ? "active" : ""}`} aria-label={t("admin.aiops.homeTitle")} data-testid="admin-home-incidents">
     <div className="aiops-card-head">
-      <h2 className="aiops-card-title">
-        {stopState?.active && <TriangleAlert size={18} aria-hidden="true"/>}
-        {t("admin.aiops.homeTitle")}
-        {openIncidents.length > 0 && <span className="aiops-badge danger">{t("admin.aiops.openCount", { count: openIncidents.length })}</span>}
-        {stopState?.active && <span className="aiops-badge danger">{t("admin.aiops.emergencyStop.activeBadge")}</span>}
-      </h2>
+      <div className="aiops-card-lead">
+        <h2 className="aiops-card-title">
+          <span className="aiops-card-name">
+            {stopState?.active && <TriangleAlert size={18} aria-hidden="true"/>}
+            <span>{t("admin.aiops.homeTitle")}</span>
+          </span>
+          {openIncidents.length > 0 && <span className="aiops-badge danger">{t("admin.aiops.openCount", { count: openIncidents.length })}</span>}
+          {stopState?.active && <span className="aiops-badge danger">{t("admin.aiops.emergencyStop.activeBadge")}</span>}
+        </h2>
+        {stopState?.active && <p className="ad-hint">{t("admin.aiops.emergencyStop.activeSummary", { reason: stopState.reason || t("admin.aiops.emergencyStop.noReason") })}</p>}
+        {openIncidents.length === 0 && <p className="ad-message">{t("admin.aiops.noOpenIncidents")}</p>}
+      </div>
       <a className="ad-button" href="#/admin/p/console.alerts">{t("admin.aiops.openCenter")}</a>
     </div>
-    {stopState?.active && <p className="ad-hint">{t("admin.aiops.emergencyStop.activeSummary", { reason: stopState.reason || t("admin.aiops.emergencyStop.noReason") })}</p>}
-    {openIncidents.length === 0
-      ? <p className="ad-message">{t("admin.aiops.noOpenIncidents")}</p>
-      : <ul className="aiops-list">
+    {openIncidents.length > 0 && <ul className="aiops-list">
           {openIncidents.slice(0, 5).map((incident) => <li key={incident.id} className="aiops-list-item">
             <div className="aiops-item-main">
               <span className="aiops-item-title">
@@ -331,13 +334,18 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
     {/* 1. Org-wide Emergency Stop Control */}
     <div className={`aiops-card ${stopState?.active ? "active" : ""}`} data-testid="emergency-stop-card">
       <div className="aiops-card-head">
-        <h2 className="aiops-card-title">
-          <TriangleAlert size={20} aria-hidden="true"/>
-          {t("admin.aiops.emergencyStop.title")}
-          <span className={`aiops-badge ${stopState?.active ? "danger" : "ok"}`} data-testid="emergency-stop-status">
-            {stopState?.active ? t("admin.aiops.emergencyStop.activeBadge") : t("admin.aiops.emergencyStop.inactiveBadge")}
-          </span>
-        </h2>
+        <div className="aiops-card-lead">
+          <h2 className="aiops-card-title">
+            <span className="aiops-card-name">
+              <TriangleAlert size={20} aria-hidden="true"/>
+              <span>{t("admin.aiops.emergencyStop.title")}</span>
+            </span>
+            <span className={`aiops-badge ${stopState?.active ? "danger" : "ok"}`} data-testid="emergency-stop-status">
+              {stopState?.active ? t("admin.aiops.emergencyStop.activeBadge") : t("admin.aiops.emergencyStop.inactiveBadge")}
+            </span>
+          </h2>
+          <p className="ad-hint">{t("admin.aiops.emergencyStop.lead")}</p>
+        </div>
         <div className="aiops-card-actions">
           {canToggleEmergencyStop && !stopState?.active && (
             <button
@@ -363,7 +371,6 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
           )}
         </div>
       </div>
-      <p className="ad-hint">{t("admin.aiops.emergencyStop.lead")}</p>
       {stopState?.active && (
         <div className="aiops-meta">
           <span><strong>{t("admin.aiops.emergencyStop.reasonLabel")}:</strong> {stopState.reason || t("admin.aiops.emergencyStop.noReason")}</span>

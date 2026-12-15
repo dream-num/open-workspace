@@ -2,8 +2,10 @@
  * The organization's Admin pages, on the console's own parts (modules/admin/client/admin.css): a heading with the
  * page's buttons at its end, tables of people, groups and domains, and the dialogs that add to them.
  */
-.og-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; max-width: 1040px; }
-.og-heading-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; }
+.og-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin-block-end: 20px; }
+.og-heading > div:first-child { flex: 1 1 240px; min-width: 0; }
+.og-heading .ad-lead { margin-block-end: 0; }
+.og-heading-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; }
 .og-heading .ad-button { display: inline-flex; align-items: center; gap: 8px; }
 .og-table td { vertical-align: middle; }
 .og-table th:last-child, .og-row-actions { text-align: end; white-space: nowrap; }
@@ -24,16 +26,22 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 @supports (appearance: base-select) {
   .og-select { padding-inline: 10px 8px; }
 }
-.og-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
+.og-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; padding: 0; }
 .og-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.og-section { margin-top: 40px; max-width: 1040px; min-width: 0; }
-.og-section h2 { margin: 0 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.og-section { margin-block-start: 40px; min-width: 0; }
+.og-section h2 { margin-block: 0 8px; margin-inline: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.og-section > .ad-hint { margin-block-end: 12px; }
+.og-trusted-hint { padding-inline-start: 26px; }
+.og-core-roles-table th:last-child, .og-core-roles-table td:last-child { text-align: end; white-space: nowrap; }
+.og-roles-table { min-inline-size: 680px; }
+.og-roles-table td { vertical-align: top; }
+.og-roles-table th:first-child, .og-roles-table td:first-child { min-inline-size: 220px; }
 .ph a.og-link, a.og-link { color: var(--ow-color-primary); text-decoration: none; font-weight: var(--ow-font-weight-medium); }
 .ph a.og-link:hover, a.og-link:hover { text-decoration: underline; }
 .ph a.og-back, a.og-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--ow-color-primary); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
-.og-inline { display: flex; flex-wrap: wrap; gap: 8px; max-width: 1040px; margin: 8px 0; }
+.og-inline { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .og-inline .ad-input { flex: 1; max-width: 480px; }
-.og-card { max-width: 1040px; min-width: 0; }
+.og-card { min-width: 0; }
 .og-card .ad-setting { max-width: none; min-width: 0; }
 .og-choices { margin: 0; padding: 0; border: 0; gap: 12px; min-width: 0; max-width: 100%; }
 .og-choice { display: flex; align-items: flex-start; gap: 12px; min-width: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface); }
@@ -57,8 +65,10 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-dialog form { width: 100%; min-width: 0; }
 .og-dialog p { margin: 0 0 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .og-field { display: grid; gap: 6px; margin-bottom: 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
-.og-field input, .og-field select, .og-field textarea { width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); }
-.og-field textarea { height: auto; padding: 8px 12px; resize: vertical; }
+.og-field input:not([type="checkbox"]):not([type="radio"]), .og-field select, .og-field textarea { box-sizing: border-box; width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); }
+.og-field textarea { height: auto; padding-block: 10px; padding-inline: 12px; border-radius: var(--ow-radius-8); resize: vertical; }
+.og-csv-card .og-field { margin-block-start: 14px; }
+.og-csv-card .og-field textarea { font-family: var(--ow-font-family-mono); font-size: var(--ow-font-size-13); white-space: pre-wrap; overflow-wrap: anywhere; }
 .og-dialog .text-button.destructive { color: var(--ow-color-error); }
 .og-check { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 /* Removing a member: the "Transfer data" step of Google's Delete user dialog (ENT-014). */
@@ -95,7 +105,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-inline .pp-field { min-width: 320px; }
 
 /* Directory › Departments (BP51): tree + detail split pane using GM3 tokens. */
-.og-dept-layout { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); gap: 24px; margin-top: 20px; max-width: 1160px; align-items: start; }
+.og-dept-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 24px; margin-top: 20px; align-items: start; }
 @media (max-width: 900px) {
   .og-dept-layout { grid-template-columns: 1fr; }
 }
@@ -142,16 +152,16 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-dept-empty { margin-top: 20px; display: grid; gap: 12px; }
 .og-dept-empty .ad-message { margin: 0; }
 .og-it-lock { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
-.og-lock-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
-.og-info-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.og-lock-banner { display: flex; align-items: center; gap: 10px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.og-info-banner { display: flex; align-items: center; gap: 10px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
 .og-dept-group-badge { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .og-dept-group-links { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
 .og-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
 /* Directory › Bulk CSV import (BP31). */
-.og-csv-card { max-width: 1040px; margin-block-start: 16px; }
+.og-csv-card { margin-block-start: 16px; }
 .og-csv-card h2 { margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .og-csv-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-block-start: 8px; }
-.og-csv-scroll { max-width: 1040px; overflow-x: auto; }
+.og-csv-scroll { overflow-x: auto; }
 
 /* CSV Dry-Run Import dialog (BP51 Step C; DEP-026). */
 .app-dialog.og-csv-dialog { width: min(680px, calc(100vw - 32px)); }
@@ -164,9 +174,9 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-csv-table-wrap { max-height: 200px; overflow-y: auto; margin-block-start: 8px; }
 
 /* Interactive Org Chart (BP51 Step C; DEP-024). */
-.og-orgchart-controls { display: flex; flex-wrap: wrap; gap: 16px; max-width: 1040px; margin-block: 16px; }
+.og-orgchart-controls { display: flex; flex-wrap: wrap; gap: 16px; margin-block: 16px 24px; }
 .og-orgchart-filter { display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); min-width: 220px; }
-.og-orgchart-canvas { display: grid; gap: 20px; max-width: 1040px; margin-block-start: 12px; }
+.og-orgchart-canvas { display: grid; gap: 20px; margin-block-start: 12px; }
 .og-orgchart-section { display: grid; gap: 10px; }
 .og-orgchart-heading { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .og-orgchart-chain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -176,7 +186,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-orgchart-chain-btn:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .og-orgchart-chain-text { display: grid; gap: 2px; }
 .og-orgchart-chain-text small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
-.og-orgchart-focus { border: 2px solid var(--ow-color-primary); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); padding-block: 16px; padding-inline: 20px; display: grid; gap: 14px; }
+.og-orgchart-focus { max-inline-size: 680px; border: 2px solid var(--ow-color-primary); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); padding-block: 16px; padding-inline: 20px; display: grid; gap: 14px; }
 .og-orgchart-focus-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .og-orgchart-focus-info { display: grid; gap: 4px; min-width: 0; }
 .og-orgchart-focus-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
@@ -190,6 +200,17 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-orgchart-tile-body { display: grid; gap: 2px; min-width: 0; }
 .og-orgchart-tile-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .og-orgchart-tile-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+@media (max-width: 1024px) {
+  .og-users-table th, .og-users-table td { padding-block: 8px; padding-inline: 8px; font-size: var(--ow-font-size-13); }
+  .og-person { white-space: nowrap; gap: 8px; }
+  .og-users-actions { flex-wrap: nowrap; }
+  .og-users-table .og-users-actions .ad-button { height: var(--ow-control-height-28); padding-inline: 10px; font-size: var(--ow-font-size-12); }
+}
+@media (max-width: 960px) {
+  .og-card .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 16px; padding-inline: 20px; }
+  .og-attr-grid { grid-template-columns: 1fr; }
+  .og-checkbox-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 600px) {
   .og-orgchart-filter { min-width: 0; width: 100%; }
   .og-orgchart-grid { grid-template-columns: 1fr; }
@@ -197,18 +218,23 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   .og-checkbox-grid { grid-template-columns: 1fr; }
   .og-card .ad-setting { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
   .og-card .ad-input { width: 100%; max-width: 100%; }
+  .og-orgs-table { min-inline-size: 520px; }
+  .og-orgs-table th, .og-orgs-table td { padding-block: 10px; padding-inline: 10px; }
 }
 .og-seat-banner, .og-seat-summary { display: grid; gap: 10px; min-width: 0; max-width: 100%; padding: 14px 16px; margin-block-end: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-sizing: border-box; }
 .og-seat-bar-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.og-seat-bar-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .og-seat-meter { height: 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-track); overflow: hidden; }
 .og-seat-fill { height: 100%; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); transition: width 0.2s ease; }
 .og-seat-fill.og-seat-warning { background: var(--ow-color-warning); }
 .og-seat-fill.og-seat-at_limit, .og-seat-fill.og-seat-over_limit { background: var(--ow-color-error); }
 .og-seat-stats { display: flex; flex-wrap: wrap; gap: 12px 20px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-muted); }
-.og-checkbox-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; }
+.og-checkbox-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.og-checkbox-grid .og-check { margin-bottom: 0; }
 .og-attr-form { display: grid; gap: 12px; padding: 16px; margin-block-start: 14px; }
 .og-attr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.og-table-wrap { width: 100%; overflow-x: auto; }
+.og-table-wrap { width: 100%; overflow-x: auto; margin-top: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.og-table-wrap > .ad-table { margin-top: 0; border: 0; border-radius: 0; max-width: none; }
 /* Dynamic groups rule editor & Cross-app Access Review (BP57 Steps C & D). */
 .og-dynamic-group-badge { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .app-dialog.og-dynamic-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; }
@@ -225,7 +251,17 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 }
 .og-dynamic-expr { display: grid; gap: 4px; padding-top: 4px; }
 .og-dynamic-preview-actions { display: flex; justify-content: flex-start; margin-block: 8px 12px; }
-.og-review-controls { padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); margin-block: 12px; }
+.og-review-controls { padding-block: 16px; padding-inline: 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); margin-block: 12px; }
+.og-review-controls .og-orgchart-controls { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.4fr) auto; align-items: end; gap: 12px 16px; margin-block: 0; }
+.og-review-controls .og-orgchart-filter { min-width: 0; }
+.og-review-controls .ad-input { width: 100%; max-inline-size: none; }
+@media (max-width: 960px) {
+  .og-review-controls .og-orgchart-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .og-review-controls .og-review-run { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .og-review-controls .og-orgchart-controls { grid-template-columns: minmax(0, 1fr); }
+}
 .og-review-run { display: flex; align-items: flex-end; }
 .og-review-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--ow-font-size-13); }
 
@@ -235,7 +271,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-activation-link-cell { max-width: 280px; overflow-wrap: anywhere; }
 
 /* O5 Enterprise Starter Packs wizard & Admin manager. */
-.og-sp-shell { display: grid; gap: 18px; min-width: 0; max-width: 1040px; }
+.og-sp-shell { display: grid; gap: 18px; min-width: 0; }
 .og-sp-scope-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .og-sp-applied { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); }
 .og-sp-applied h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
@@ -244,7 +280,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-sp-applied-meta { display: grid; gap: 2px; min-width: 0; }
 .og-sp-applied-meta strong { font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 .og-sp-applied-meta small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-muted); }
-.og-sp-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.og-sp-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 10px 16px; }
 .og-sp-search {
   flex: 1 1 260px;
   max-width: 420px;
@@ -324,12 +360,13 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-sp-item-chip { padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .og-sp-safety { margin: 0; padding: 10px 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-18); }
 @media (max-width: 600px) {
+  .og-sp-search { flex: 1 1 100%; max-inline-size: none; }
   .og-sp-grid { grid-template-columns: 1fr; }
 }
 
 /* Directory › Users › Former members archive (OFF1). */
-.og-tabs { display: flex; flex-wrap: wrap; gap: 8px; max-width: 1040px; margin-block: 12px 16px; }
-.og-former-section { max-width: 1040px; min-width: 0; }
+.og-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px 16px; }
+.og-former-section { min-width: 0; }
 .og-former-policy {
   display: flex;
   flex-wrap: wrap;
@@ -365,7 +402,6 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   align-items: center;
   justify-content: space-between;
   gap: 12px 16px;
-  max-width: 1040px;
   margin-block: 0 16px;
   padding: 12px 16px;
   border: 1px solid color-mix(in srgb, var(--ow-color-warning) 35%, var(--ow-color-outline-variant));
@@ -384,7 +420,6 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  max-width: 1040px;
   margin-block: 8px 4px;
 }
 .og-users-toolbar .og-inline { margin: 0; }
@@ -430,6 +465,9 @@ p.og-lock-banner, p.og-info-banner { display: block; }
 .og-activation-controls { display: flex; flex-wrap: wrap; gap: 12px; }
 .og-expiry-field { max-width: 260px; margin-bottom: 4px; }
 .og-csv-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px 12px; }
+@container admin-content (max-width: 760px) {
+  .og-roles-table.ad-records { min-inline-size: 0; }
+}
 @media (max-width: 600px) {
   .og-users-search { flex: 1 1 100%; max-width: none; }
   .og-copy-row { flex-wrap: wrap; }

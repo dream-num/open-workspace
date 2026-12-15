@@ -281,7 +281,7 @@ export default function AdminNotifications() {
 
       <h3 className="nt-admin-subhead">{t("notifications.admin.kindOverridesHeading")}</h3>
       <p className="ad-note">{t("notifications.admin.kindOverridesLead")}</p>
-      <table className="ad-table" aria-label={t("notifications.admin.kindOverridesHeading")}>
+      <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.admin.kindOverridesHeading")}>
         <thead>
           <tr>
             <th>{t("notifications.admin.colKind")}</th>
@@ -325,7 +325,7 @@ export default function AdminNotifications() {
             </tr>;
           })}
         </tbody>
-      </table>
+      </table></div>
       <div className="ad-actions">
         <button type="button" className="ad-button primary" disabled={busy !== ""} onClick={() => void saveKindOverrides()} data-testid="admin-attention-save-overrides">
           {t("notifications.admin.saveOverrides")}
@@ -343,7 +343,7 @@ export default function AdminNotifications() {
       </div>
       <p className="ad-note">{t("notifications.admin.capAlertsLead")}</p>
       {alerts.length === 0 ? <p className="ad-note">{t("notifications.admin.capAlertsEmpty")}</p> : (
-        <table className="ad-table" aria-label={t("notifications.admin.capAlertsHeading")}>
+        <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.admin.capAlertsHeading")}>
           <thead>
             <tr>
               <th>{t("notifications.admin.colDay")}</th>
@@ -366,7 +366,7 @@ export default function AdminNotifications() {
               </td>
             </tr>)}
           </tbody>
-        </table>
+        </table></div>
       )}
     </section>
 
@@ -375,7 +375,7 @@ export default function AdminNotifications() {
       <h2 id="nt-admin-metrics">{t("notifications.admin.metricsHeading")}</h2>
       <p className="ad-note">{t("notifications.admin.metricsLead", { min: metrics?.minimumGroupSize ?? 10 })}</p>
       {!metrics || metrics.groups.length === 0 ? <p className="ad-note">{t("notifications.admin.metricsEmpty")}</p> : (
-        <table className="ad-table" aria-label={t("notifications.admin.metricsHeading")}>
+        <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.admin.metricsHeading")}>
           <thead>
             <tr>
               <th>{t("notifications.admin.colDepartment")}</th>
@@ -404,7 +404,7 @@ export default function AdminNotifications() {
               <td>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.escalationRate)}</td>
             </tr>)}
           </tbody>
-        </table>
+        </table></div>
       )}
     </section>
   </div>;

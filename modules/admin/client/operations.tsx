@@ -53,7 +53,7 @@ export default function Operations() {
     {report && <>
       <section className="ad-section" aria-labelledby="op-checks">
         <h2 id="op-checks">{t("admin.operations.checks")}</h2>
-        <table className="ad-table" aria-labelledby="op-checks">
+        <div className="ad-scroll"><table className="ad-table rg-checks-table" aria-labelledby="op-checks">
           <thead><tr><th>{t("admin.operations.check")}</th><th>{t("admin.operations.state")}</th><th>{t("admin.operations.affects")}</th><th>{t("admin.operations.says")}</th></tr></thead>
           <tbody>{report.checks.map((check) => <tr key={check.id}>
             <td>{translateText(`admin.operations.check.${check.id}`, check.id)}</td>
@@ -61,12 +61,12 @@ export default function Operations() {
             <td>{t(`admin.operations.affects.${check.affects}`)}</td>
             <td>{check.message}</td>
           </tr>)}</tbody>
-        </table>
+        </table></div>
       </section>
 
       <section className="ad-section" aria-labelledby="op-runtime">
         <h2 id="op-runtime">{t("admin.operations.runtime")}</h2>
-        <table className="ad-table rg-facts" aria-labelledby="op-runtime">
+        <div className="ad-scroll"><table className="ad-table rg-facts" aria-labelledby="op-runtime">
           <tbody>
             <tr><th scope="row">{t("admin.operations.region")}</th><td><code className="ad-code">{report.region.id}</code></td></tr>
             <tr><th scope="row">Node.js</th><td>{report.runtime.node}</td></tr>
@@ -77,12 +77,12 @@ export default function Operations() {
             <tr><th scope="row">{t("admin.operations.tzdb")}</th><td>{t("admin.operations.zones", { release: report.timeZones.tzdb, zones: report.timeZones.zones })}</td></tr>
             <tr><th scope="row">{t("admin.operations.fonts")}</th><td>{report.fonts.managed ? report.fonts.families.join(", ") : t("admin.operations.noFonts")}</td></tr>
           </tbody>
-        </table>
+        </table></div>
       </section>
 
       <section className="ad-section" aria-labelledby="op-languages">
         <h2 id="op-languages">{t("admin.operations.languages")}</h2>
-        <table className="ad-table" aria-labelledby="op-languages">
+        <div className="ad-scroll"><table className="ad-table" aria-labelledby="op-languages">
           <thead><tr><th>{t("admin.operations.language")}</th><th>{t("admin.operations.texts")}</th><th>{t("admin.operations.missing")}</th><th>{t("admin.operations.formats")}</th></tr></thead>
           <tbody>{report.languages.map((language) => {
             const own = pack(language.tag);
@@ -96,12 +96,12 @@ export default function Operations() {
               <td>{language.formats ? t("admin.operations.yes") : t("admin.operations.no")}</td>
             </tr>;
           })}</tbody>
-        </table>
+        </table></div>
       </section>
 
       <section className="ad-section" aria-labelledby="op-providers">
         <h2 id="op-providers">{t("admin.operations.providers")}</h2>
-        {report.providers.length === 0 ? <p className="ad-message">{t("admin.operations.noProviders")}</p> : <table className="ad-table" aria-labelledby="op-providers">
+        {report.providers.length === 0 ? <p className="ad-message">{t("admin.operations.noProviders")}</p> : <div className="ad-scroll"><table className="ad-table" aria-labelledby="op-providers">
           <thead><tr><th>{t("admin.operations.provider")}</th><th>{t("admin.operations.kind")}</th><th>{t("admin.operations.providerRegion")}</th><th>{t("admin.operations.does")}</th><th>{t("admin.operations.policy")}</th></tr></thead>
           <tbody>{report.providers.map((provider) => <tr key={provider.id}>
             <td>{provider.name} <code className="ad-code">{provider.id}</code></td>
@@ -110,7 +110,7 @@ export default function Operations() {
             <td>{[provider.stores && t("admin.operations.stores"), provider.processes && t("admin.operations.processes")].filter(Boolean).join(", ")}</td>
             <td><span className={`ad-status${provider.allowed ? "" : " refused"}`}>{provider.allowed ? t("admin.operations.allowed") : t("admin.operations.notAllowed")}</span></td>
           </tr>)}</tbody>
-        </table>}
+        </table></div>}
       </section>
 
       <section className="ad-section" aria-labelledby="op-pending">

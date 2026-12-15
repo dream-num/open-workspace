@@ -1,4 +1,4 @@
-.ad-https { max-width: 828px; }
+.ad-https { width: 100%; }
 .ad-https-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; border: 1px solid var(--ow-color-outline-variant); padding: 16px 20px 20px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .ad-https-fields legend, .ad-https h3 { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ad-https-fields .ad-field { max-width: none; min-width: 0; }

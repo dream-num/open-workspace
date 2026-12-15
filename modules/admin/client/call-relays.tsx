@@ -64,19 +64,23 @@ export function RelaySettings({ onSaved }: { onSaved(): void }) {
     <h2 id="calls-relays">{t("admin.calls.relays.title")}</h2>
     {profile && <form className="ad-relay-form" onSubmit={submit}>
       <p className="ad-relay-lead">{t(profile.managed ? "admin.calls.relays.managed" : "admin.calls.relays.host")}</p>
-      <div className="ad-relay-group">
-        <label className="ad-field">{t("admin.calls.relays.addresses")}<textarea rows={3} value={addresses}
-          onChange={event => { setAddresses(event.target.value); setSaved(false); }}/></label>
-        <p className="ad-hint">{t("admin.calls.relays.tls443Hint")}</p>
-      </div>
-      <div className="ad-relay-group">
-        <label className="ad-field">{t("admin.calls.relays.key")}<input type="password" autoComplete="new-password" value={key}
-          onChange={event => { setKey(event.target.value); setSaved(false); }}/></label>
-        <p className="ad-hint">{t(profile.secretSet ? "admin.calls.relays.hasKey" : "admin.calls.relays.needsKey")}</p>
-      </div>
-      <div className="ad-relay-group">
-        <label className="ad-field">{t("admin.calls.relays.lifetime")}<input type="number" min={60} max={86400} required value={lifetime}
-          onChange={event => { setLifetime(event.target.value); setSaved(false); }}/></label>
+      <div className="ad-relay-grid">
+        <div className="ad-relay-group">
+          <label className="ad-field">{t("admin.calls.relays.addresses")}<textarea className="ad-input" rows={4} value={addresses}
+            onChange={event => { setAddresses(event.target.value); setSaved(false); }}/></label>
+          <p className="ad-hint">{t("admin.calls.relays.tls443Hint")}</p>
+        </div>
+        <div className="ad-relay-col">
+          <div className="ad-relay-group">
+            <label className="ad-field">{t("admin.calls.relays.key")}<input className="ad-input" type="password" autoComplete="new-password" value={key}
+              onChange={event => { setKey(event.target.value); setSaved(false); }}/></label>
+            <p className="ad-hint">{t(profile.secretSet ? "admin.calls.relays.hasKey" : "admin.calls.relays.needsKey")}</p>
+          </div>
+          <div className="ad-relay-group">
+            <label className="ad-field">{t("admin.calls.relays.lifetime")}<input className="ad-input" type="number" min={60} max={86400} required value={lifetime}
+              onChange={event => { setLifetime(event.target.value); setSaved(false); }}/></label>
+          </div>
+        </div>
       </div>
       <div className="rg-relay-actions">
         <button type="submit" className="ad-button primary" disabled={busy || testing}>{t("admin.calls.relays.save")}</button>

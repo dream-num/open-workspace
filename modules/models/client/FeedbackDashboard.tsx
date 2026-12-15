@@ -298,12 +298,14 @@ export function FeedbackDashboard({
         data-testid="learning-feedback-stats"
       >
         <div className="md-heading">
-          <h2>{t("models.feedback.statsTitle")}</h2>
+          <div>
+            <h2>{t("models.feedback.statsTitle")}</h2>
+            <p className="md-hint">{t("models.feedback.statsLead")}</p>
+          </div>
           <button type="button" className="ad-button" disabled={busy} onClick={() => void loadFeedback(candidateState)}>
             {t("models.feedback.refresh")}
           </button>
         </div>
-        <p className="md-hint">{t("models.feedback.statsLead")}</p>
 
         {stats && (
           stats.overall.suppressed ? (

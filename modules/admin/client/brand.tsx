@@ -206,6 +206,7 @@ export default function BrandPage(_props: AdminPageProps) {
       <p className="ad-hint">{t("admin.brand.previewHint")}</p>
     </section>
 
+    <div className="ad-settings-group">
     <section className="ad-setting" aria-labelledby="brand-name">
       <div className="ad-setting-head"><h3 id="brand-name">{t("admin.brand.name")}</h3><p>{t("admin.brand.nameHint")}</p></div>
       <div className="ad-setting-body">
@@ -274,6 +275,7 @@ export default function BrandPage(_props: AdminPageProps) {
         {source("navigation")}
       </div>
     </section>
+    </div>
 
     {error && <div className="ad-error ad-brand-result" role="alert">
       {error.code === "conflict" ? t("admin.conflict") : error.message}

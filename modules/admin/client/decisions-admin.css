@@ -3,10 +3,16 @@
 .da-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-end;
+  justify-content: flex-start;
   gap: 12px;
   margin: 16px 0;
+}
+
+.da-toolbar .ad-input {
+  flex: 1 1 280px;
+  min-width: 220px;
+  max-width: 440px;
 }
 
 .da-actions {

@@ -1,8 +1,8 @@
 .ct-page { min-height: var(--ow-frame-height, 100dvh); color: var(--ow-color-on-surface); background: var(--ow-color-page); }
 .ct-layout { display: grid; grid-template-columns: minmax(190px, 256px) minmax(0, 1fr); gap: 16px; padding: 4px 16px 16px; }
 .ct-nav { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
-.ct-layout button, .ct-modal button, .ct-admin button { font: inherit; cursor: pointer; }
-.ct-nav button, .ct-panel button, .ct-modal button, .ct-admin button { border: 0; background: transparent; border-radius: var(--ow-radius-pill); color: var(--ow-color-primary); padding: 9px 16px; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ct-layout button, .ct-modal button, .ct-admin button:not(.ad-button) { font: inherit; cursor: pointer; }
+.ct-nav button, .ct-panel button, .ct-modal button, .ct-admin button:not(.ad-button) { border: 0; background: transparent; border-radius: var(--ow-radius-pill); color: var(--ow-color-primary); padding: 9px 16px; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ct-nav button { display: flex; align-items: center; gap: 14px; height: var(--ow-control-height-44); color: var(--ow-color-on-surface-variant); text-align: start; font-weight: var(--ow-font-weight-medium); }
 .ct-nav .ct-create { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); align-self: flex-start; border-radius: var(--ow-radius-16); margin: 8px 0 18px; height: var(--ow-control-height-56); padding-inline: 20px; }
 .ct-nav .ct-create:hover { box-shadow: var(--ow-elevation-control); }
@@ -40,7 +40,7 @@
 .ct-dir-row { min-height: var(--ow-control-height-56); padding: 5px 10px; border-radius: var(--ow-radius-8); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
 .ct-dir-row:hover { background: var(--ow-color-state-hover); }
 .ct-dir-row > span, .ct-table button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.ct-table button:hover, .ct-nav button:hover, .ct-panel button:not(.ct-primary):hover, .ct-admin button:not(.ct-primary):hover { background: var(--ow-color-state-hover); }
+.ct-table button:hover, .ct-nav button:hover, .ct-panel button:not(.ct-primary):hover, .ct-admin button:not(.ct-primary):not(.ad-button):hover { background: var(--ow-color-state-hover); }
 .ct-name, .ct-person, .ct-actions, .ct-match, .ct-modal footer, .ct-row-actions { display: flex; align-items: center; gap: 12px; }
 .ct-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-list-rows { display: grid; gap: 8px; }
@@ -92,7 +92,9 @@
 .ct-modal footer { justify-content: flex-end; padding-top: 18px; }
 .ct-modal button:disabled { opacity: .38; cursor: default; }
 .ct-admin { display: grid; gap: 16px; }
-.ct-admin-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ct-admin-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
+.ct-admin-head > div:first-child { flex: 1 1 260px; min-width: 0; }
+.ct-admin-head .ad-lead { margin-bottom: 0; }
 .ct-admin-head button { display: inline-flex; align-items: center; gap: 6px; }
 .ct-admin-table { display: grid; gap: 8px; }
 .ct-admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }

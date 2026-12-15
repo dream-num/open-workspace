@@ -58,6 +58,7 @@ export default function Account() {
         ...(groupMembers !== (current.groupMembers ?? "organization") ? { groupMembers } : {}),
       }).then(() => { setSaved(true); organization.reload(); }).catch((error: unknown) => setFailure(refusal(error)));
     }}>
+      <div className="ad-settings-group">
       <div className="ad-setting">
         <div className="ad-setting-head"><h3>{t("organization.account.name")}</h3><p>{t("organization.account.nameLead")}</p></div>
         <div className="ad-setting-body">
@@ -86,6 +87,7 @@ export default function Account() {
             <span><strong>{t(`organization.groupMembers.${each}`)}</strong><small>{t(`organization.groupMembers.${each}.lead`)}</small></span>
           </label>)}
         </fieldset>
+      </div>
       </div>
       {reader.administers && <div className="og-form-actions">
         <Failure text={failure}/>
@@ -127,6 +129,7 @@ export default function Account() {
           seats.reload();
         }).catch((error: unknown) => setSeatFailure(refusal(error))).finally(() => setSeatBusy(false));
       }}>
+        <div className="ad-settings-group">
         <div className="ad-setting">
           <div className="ad-setting-head">
             <h3>{t("organization.seats.limitLabel")}</h3>
@@ -166,6 +169,7 @@ export default function Account() {
               min={MIN_SEAT_WARNING_PERCENT} max={MAX_SEAT_WARNING_PERCENT} value={seatWarning} disabled={!reader.administers || seatBusy}
               onChange={(event) => setSeatWarning(Number(event.target.value))} required/>
           </div>
+        </div>
         </div>
         {reader.administers && <div className="og-form-actions">
           <Failure text={seatFailure}/>

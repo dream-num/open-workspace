@@ -65,10 +65,12 @@ export default function SingleSignOn() {
 
     <section className="ad-section id-accounts" aria-labelledby="id-sso-providers-title">
       <div className="id-heading">
-        <h2 id="id-sso-providers-title">{t("identity.ssoPage.providersHeading")}</h2>
+        <div>
+          <h2 id="id-sso-providers-title">{t("identity.ssoPage.providersHeading")}</h2>
+          <p className="ad-lead">{t("identity.ssoPage.providersLead")}</p>
+        </div>
         <button type="button" className="ad-button primary" onClick={() => setEditing("new")}>{t("identity.ssoPage.addProvider")}</button>
       </div>
-      <p className="ad-lead">{t("identity.ssoPage.providersLead")}</p>
       {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
       {!providers && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
       {providers && providers.length === 0 && <p className="ad-message">{t("identity.ssoPage.noneProviders")}</p>}

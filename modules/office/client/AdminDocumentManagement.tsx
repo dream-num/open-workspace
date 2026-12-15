@@ -171,6 +171,7 @@ export default function AdminDocumentManagement() {
     <h1>{t("office.admin.docMgmt.title")}</h1>
     <p className="ad-lead">{t("office.admin.docMgmt.lead")}</p>
 
+    <div className="odm-sections">
     <section className="odm-section" aria-labelledby="odm-branding-heading">
       <h2 id="odm-branding-heading">{t("office.admin.docMgmt.brandingTitle")}</h2>
       <p className="odm-muted">{t("office.admin.docMgmt.brandingLead")}</p>
@@ -297,5 +298,6 @@ export default function AdminDocumentManagement() {
         </tbody>
       </table></div>}
     </section>
+    </div>
   </>;
 }

@@ -290,7 +290,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
       <a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("models.roles.goConnections")}</a>
     </div>}
     {!roles.answer && !roles.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
-    {roles.answer && <table className="ad-table md-table" aria-label={t("models.tab.roles")}>
+    {roles.answer && <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.tab.roles")}>
       <thead><tr>
         <th>{t("models.roles.role")}</th>
         <th>{t("models.roles.model")}</th>
@@ -356,7 +356,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
           </tr>}
         </Fragment>;
       })}</tbody>
-    </table>}
+    </table></div>}
     {editing && <EditRoleDialog key={`${editing.role}:${editing.version}`} role={editing} models={models.answer ?? []} connections={connections.answer ?? []} enabledConnections={enabledConnections} label={label}
       canEdit={canEdit} canReplay={canReplay}
       onClose={() => setEditingRole(undefined)} onDone={reloadAll}/>}
@@ -654,7 +654,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
     {!connections.answer && !connections.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {connections.answer && (connections.answer.length === 0
       ? <p className="ad-message">{t("models.connections.none")}</p>
-      : <table className="ad-table md-table" aria-label={t("models.tab.connections")}>
+      : <div className="ad-scroll"><table className="ad-table md-table md-table-connections" aria-label={t("models.tab.connections")}>
         <thead><tr>
           <th>{t("models.name")}</th><th>{t("models.connections.kind")}</th><th>{t("models.connections.region")}</th><th>{t("models.connections.data")}</th>
           <th>{t("models.connections.key")}</th><th>{t("models.connections.status")}</th><th><span className="ad-hidden">{t("models.actions")}</span></th>
@@ -682,7 +682,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
               title={t("models.remove")} onClick={() => setRemoving(connection)}><Trash2 size={16}/></button>
           </td>
         </tr>)}</tbody>
-      </table>)}
+      </table></div>)}
     {deployment && adding && presets.answer && <AddConnection presets={presets.answer} onClose={() => setAdding(false)} onDone={reloadConnections}/>}
     {deployment && editing && <EditConnection key={editing.id + ":" + editing.version} connection={editing} preset={presets.answer?.find((preset) => preset.id === editing.preset)} onClose={() => setEditing(undefined)} onDone={reloadConnections}/>}
     {deployment && removing && <FormDialog title={t("models.connections.removeTitle", { name: removing.name })} action={t("models.remove")} onClose={() => setRemoving(undefined)}
@@ -794,7 +794,7 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
     <Failure text={models.failure || failure}/>
     {!models.answer && !models.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {models.answer && (models.answer.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
-      : <table className="ad-table md-table" aria-label={t("models.tab.models")}>
+      : <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.tab.models")}>
         <thead><tr><th>{t("models.models.model")}</th><th>{t("models.models.connection")}</th><th>{t("models.models.can")}</th><th>{t("models.models.price")}</th>
           <th>{t("models.connections.data")}</th><th>{t("models.models.on")}</th><th><span className="ad-hidden">{t("models.actions")}</span></th></tr></thead>
         <tbody>{models.answer.map((model) => <tr key={keyOf(model)} className={model.enabled ? undefined : "md-off"}>
@@ -811,7 +811,7 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
           <td className="md-row-actions"><button type="button" className="ad-button md-icon" disabled={!deployment} title={t("models.edit")}
             aria-label={t("models.models.editName", { name: model.name })} onClick={() => setEditing(model)}><Pencil size={16}/></button></td>
         </tr>)}</tbody>
-      </table>)}
+      </table></div>)}
     {editing && <EditModel model={editing} onClose={() => setEditing(undefined)} onDone={models.reload}/>}
   </section>;
 }
@@ -909,7 +909,7 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
       {modules.length === 0 && <p className="ad-message">{t("models.features.none")}</p>}
       {modules.map((module) => <div key={module} className="ad-section">
         <h2>{t("models.uses.module", { module })}</h2>
-        <table className="ad-table md-table" aria-label={t("models.features.of", { module })}>
+        <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.features.of", { module })}>
           <thead><tr><th>{t("models.features.feature")}</th><th>{t("models.uses.model")}</th><th>{t("models.features.calls")}</th><th>{t("models.uses.status")}</th><th>{t("models.models.on")}</th></tr></thead>
           <tbody>{list.filter((feature) => feature.module === module).map((feature) => {
             const on = turning[feature.id] ?? feature.enabled;
@@ -1039,7 +1039,7 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
               })}
             </Fragment>;
           })}</tbody>
-        </table>
+        </table></div>
       </div>)}
       {opening && <TurnOn feature={opening} usable={usable} label={label} onClose={() => setOpening(undefined)} onDone={features.reload}/>}
       {modelsConfigured && setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={features.reload}/>}
@@ -1394,7 +1394,7 @@ function UsageTab() {
     <Failure text={failure}/>
     {!shown && !failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {shown && (shown.length === 0 ? <p className="ad-message">{t("models.usage.none")}</p>
-      : <table className="ad-table md-table" aria-label={t("models.tab.usage")}>
+      : <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.tab.usage")}>
         <thead><tr><th>{t("models.usage.when")}</th><th>{t("models.uses.use")}</th><th>{t("models.usage.who")}</th><th>{t("models.usage.meter")}</th><th>{t("models.models.model")}</th>
           <th>{t("models.usage.tokens")}</th><th>{t("models.usage.cost")}</th><th>{t("models.usage.time")}</th><th>{t("models.usage.outcome")}</th></tr></thead>
         <tbody>{shown.map((entry) => <tr key={entry.id}>
@@ -1411,7 +1411,7 @@ function UsageTab() {
           <td><span className={`ad-status ${entry.outcome === "done" ? "" : entry.outcome === "waited" || entry.outcome === "rate_limited" ? "task-waiting" : "refused"}`}>{t(`models.outcome.${entry.outcome}`)}</span>
             {entry.detail && <span className="md-sub">{entry.detail}</span>}</td>
         </tr>)}</tbody>
-      </table>)}
+      </table></div>)}
     {hasMore && shown && <button type="button" className="ad-button ad-more" disabled={loading} onClick={() => void load(shown.at(-1))}>{t("models.usage.more")}</button>}
   </section>;
 }
@@ -1492,7 +1492,7 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
   const amount = (key: string) => budget[key]?.trim() ? Number(budget[key]) : undefined;
   const allowanceAmount = (key: string) => allowances[key]?.trim() ? Number(allowances[key]) : undefined;
   return <section>
-    <p className="ad-message">{t("models.policies.lead")}</p>
+    <p className="ad-lead">{t("models.policies.lead")}</p>
     <Failure text={failure}/>
 
     <div className="ad-section">
@@ -1502,7 +1502,7 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
         onChange={(event) => void save([{ key: policy.allowed, value: event.target.checked ? models.map(keyOf) : undefined }])}/>{t("models.policies.limitModels")}</label>
       <Lock name={policy.allowed}/>
       {models.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
-        : <table className="ad-table md-table" aria-labelledby="md-policy-models">
+        : <div className="ad-scroll"><table className="ad-table md-table md-policies-models" aria-labelledby="md-policy-models">
           <thead><tr><th>{t("models.models.model")}</th><th>{t("models.models.connection")}</th><th>{t("models.connections.data")}</th><th>{t("models.policies.allowed")}</th></tr></thead>
           <tbody>{models.map((model) => <tr key={keyOf(model)} className={model.enabled ? undefined : "md-off"}>
             <td><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}</td>
@@ -1513,7 +1513,7 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
               onChange={(event) => void save([{ key: policy.allowed, value: models.map(keyOf).filter((each) => each === keyOf(model) ? event.target.checked : allowed.has(each)) }])}/>
               <span>{allowed.has(keyOf(model)) ? t("models.policies.yes") : t("models.policies.no")}</span></label></td>
           </tr>)}</tbody>
-        </table>}
+        </table></div>}
       <label className="md-check"><input type="checkbox" checked={personal} disabled={!canEdit || busy || Boolean(locked(policy.personal))}
         onChange={(event) => void save([{ key: policy.personal, value: event.target.checked }])}/>{t("models.policies.personal")}</label>
       <p className="md-hint">{t("models.policies.personalLead")}</p>

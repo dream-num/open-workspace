@@ -29,7 +29,7 @@ function ScopeSwitch({ workspace, source, place, name, generation = 0, onChanged
     } catch (error) { setFailure(errorText(error)); refresh(value => value + 1); }
     finally { setPending(undefined); }
   }
-  return <div className="ad-card ad-indexing-card">
+  return <div className="ad-indexing-switch">
     <label className="ad-switch"><input type="checkbox" checked={pending ?? state?.enabled ?? false} disabled={!state || pending !== undefined} onChange={() => void change()}/>{name}</label>
     {state?.enabled && !state.effective && <p role="status">{t("admin.indexing.inherited")}</p>}
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
@@ -113,14 +113,16 @@ export default function Indexing({ workspace }: { workspace: string }) {
   return <section className="ad-section" aria-label={t("admin.indexing.title")}>
     <h2>{t("admin.indexing.title")}</h2>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
-    {modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><select className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
-      {modules.map(item => <option key={item.module} value={item.module}>{name(item.module)}</option>)}
-    </select></label>}
-    {source && <ScopeSwitch key={source} workspace={workspace} source={source} onChanged={() => setGeneration(value => value + 1)} name={t("admin.indexing.whole", { source: name(source) })}/>}
-    {source === "drive" && <Places key="drive-places" load={driveFolders} field="admin.indexing.folder" find="admin.indexing.find" none="admin.indexing.noPlaces"
-      choose={row => setFolder({ name: row.name, place: fileRef(workspace, row.id) })}/>}
-    {source === "chat" && <Places key="chat-places" load={chatSpaces} field="admin.indexing.space" find="admin.indexing.findSpaces" none="admin.indexing.noSpaces"
-      choose={row => setFolder({ name: row.name, place: { workspace, type: "chat.conversation", id: row.id } })}/>}
-    {folder && <ScopeSwitch key={folder.place.id} generation={generation} workspace={workspace} source={source} place={folder.place} name={t("admin.indexing.place", { name: folder.name })}/>}
+    <div className="ad-card ad-indexing-panel">
+      {modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><select className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
+        {modules.map(item => <option key={item.module} value={item.module}>{name(item.module)}</option>)}
+      </select></label>}
+      {source && <ScopeSwitch key={source} workspace={workspace} source={source} onChanged={() => setGeneration(value => value + 1)} name={t("admin.indexing.whole", { source: name(source) })}/>}
+      {source === "drive" && <Places key="drive-places" load={driveFolders} field="admin.indexing.folder" find="admin.indexing.find" none="admin.indexing.noPlaces"
+        choose={row => setFolder({ name: row.name, place: fileRef(workspace, row.id) })}/>}
+      {source === "chat" && <Places key="chat-places" load={chatSpaces} field="admin.indexing.space" find="admin.indexing.findSpaces" none="admin.indexing.noSpaces"
+        choose={row => setFolder({ name: row.name, place: { workspace, type: "chat.conversation", id: row.id } })}/>}
+      {folder && <ScopeSwitch key={folder.place.id} generation={generation} workspace={workspace} source={source} place={folder.place} name={t("admin.indexing.place", { name: folder.name })}/>}
+    </div>
   </section>;
 }

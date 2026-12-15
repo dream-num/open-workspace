@@ -233,12 +233,14 @@ function ConnectorList({ returning }: { returning: string | null }) {
         <Menu.Item onClick={() => setRemoving(connector)}>{t("flows.connections.remove")}</Menu.Item>
       </>}/>}
     <div className="cn-mcp-settings">
-    <p><a href="#/admin/p/automation.connections">{t("flows.connectors.forFlows")}</a> · <a href="#/admin/p/automation.datasync">{t("flows.datasync.admin.title")}</a></p>
-    <label className="fl-conn-check">
-      <input type="checkbox" checked={mayAdd} disabled={!setting.value}
-        onChange={(event) => void act(() => callCapability("admin.setting.change", { key: PEOPLE_ADD, value: event.target.checked, expectedVersion: setting.value?.own?.version ?? 0 }))}/>
-      {t("flows.connectors.peopleAdd")}
-    </label>
+    <div className="cn-mcp-bar">
+      <label className="ad-switch fl-conn-check">
+        <input type="checkbox" checked={mayAdd} disabled={!setting.value}
+          onChange={(event) => void act(() => callCapability("admin.setting.change", { key: PEOPLE_ADD, value: event.target.checked, expectedVersion: setting.value?.own?.version ?? 0 }))}/>
+        <span>{t("flows.connectors.peopleAdd")}</span>
+      </label>
+      <span><a href="#/admin/p/automation.connections">{t("flows.connectors.forFlows")}</a> · <a href="#/admin/p/automation.datasync">{t("flows.datasync.admin.title")}</a></span>
+    </div>
 
     <h2 id="cn-waiting">{t("flows.connectors.waitingTitle")}</h2>
     {!waiting.length ? <p className="ad-message">{t("flows.connectors.noneWaiting")}</p>

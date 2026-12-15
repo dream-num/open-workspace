@@ -25,7 +25,7 @@ export default function Organizations() {
       <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><Building size={18}/>{t("organization.organizations.create")}</button>
     </Heading>
     <Failure text={organizations.failure || failure}/>
-    {organizations.answer && <table className="ad-table og-table" aria-label={t("organization.organizations.title")}>
+    {organizations.answer && <div className="og-table-wrap"><table className="ad-table og-table og-orgs-table" aria-label={t("organization.organizations.title")}>
       <thead><tr><th>{t("organization.name")}</th><th>{t("organization.organizations.members")}</th><th>{t("organization.account.joining")}</th>
         <th>{t("organization.organizations.created")}</th><th><span className="og-hidden">{t("organization.actions")}</span></th></tr></thead>
       <tbody>{organizations.answer.map((organization) => <tr key={organization.id}>
@@ -34,7 +34,7 @@ export default function Organizations() {
         <td className="og-row-actions"><button type="button" className="ad-button"
           onClick={() => { setFailure(""); switchWorkspace(organization.id).catch((error: unknown) => setFailure(refusal(error))); }}>{t("organization.organizations.open")}</button></td>
       </tr>)}</tbody>
-    </table>}
+    </table></div>}
     {creating && <Create onClose={() => setCreating(false)} onDone={organizations.reload}/>}
   </>;
 }

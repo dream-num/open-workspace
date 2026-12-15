@@ -477,7 +477,7 @@ export function Audit({ route }: { route?: string } = {}) {
         const attr = auditAttributionOf(record);
         const knownKind = attr.agentKind && (AGENT_KINDS as readonly string[]).includes(attr.agentKind) ? attr.agentKind : undefined;
         return <tr key={record.id}>
-        <td className="ad-record-title">{when(record.at)}</td>
+        <td className="ad-record-title ad-audit-when">{when(record.at)}</td>
         <td>
           <div className="ad-actor-cell">
             <span>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
@@ -605,7 +605,7 @@ export function Tasks() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {queues && <section className="ad-section">
       <h2>{t("admin.tasks.queues")}</h2>
-      <table className="ad-table ad-records ad-queues" aria-label={t("admin.tasks.queues")}>
+      <div className="ad-scroll"><table className="ad-table ad-records ad-queues ad-tasks-queues" aria-label={t("admin.tasks.queues")}>
         <thead><tr><th>{t("admin.tasks.queue")}</th><th>{t("admin.tasks.waiting")}</th><th>{t("admin.tasks.running")}</th><th>{t("admin.tasks.failed")}</th><th>{t("admin.tasks.limits")}</th></tr></thead>
         <tbody>{queues.map(({ queue, counts, restingUntil }) => <tr key={queue.name}>
           <td><code className="ad-code">{queue.name}</code>{restingUntil && <span className="ad-status refused">{t("admin.tasks.resting")}</span>}</td>
@@ -614,10 +614,10 @@ export function Tasks() {
           <td className="ad-queue-count" data-label={t("admin.tasks.failed")}>{counts.failed ?? 0}</td>
           <td className="ad-queue-limits">{t("admin.tasks.limitsOf", { concurrency: queue.concurrency, share: queue.organizationShare, waiting: queue.maxWaiting })}</td>
         </tr>)}</tbody>
-      </table>
+      </table></div>
     </section>}
     {!tasks && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-    {tasks && (tasks.length === 0 ? <p className="ad-message">{t("admin.tasks.none")}</p> : <table className="ad-table" aria-label={t("admin.tasks.title")}>
+    {tasks && (tasks.length === 0 ? <p className="ad-message">{t("admin.tasks.none")}</p> : <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.tasks.title")}>
       <thead><tr><th>{t("admin.tasks.what")}</th><th>{t("admin.tasks.state")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.tasks.asked")}</th><th>{t("admin.tasks.attempts")}</th><th><span className="ad-hidden">{t("admin.tasks.actions")}</span></th></tr></thead>
       <tbody>{tasks.map((task) => <tr key={task.id}>
         <td><code className="ad-code">{task.kind}</code>{task.error && <div className="ad-hint">{task.error.message}</div>}</td>
@@ -632,6 +632,6 @@ export function Tasks() {
           {(task.state === "failed" || task.state === "cancelled") && <button type="button" className="ad-button" onClick={() => act(task.id, "retry")}>{t("admin.tasks.retry")}</button>}
         </td>
       </tr>)}</tbody>
-    </table>)}
+    </table></div>)}
   </>;
 }

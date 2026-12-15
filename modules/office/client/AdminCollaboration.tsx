@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { resetLicenseCache } from "./license";
 import { parseLicenseUpload } from "./license-file";
+import "./admin-doc-mgmt.css";
 
 interface Nodes { mode: "one" | "several" | "refused"; nodesLimit: number | null; nodesStatus: string }
 interface Machine { id: string; name: string; reachable: boolean; heartbeatAt?: string; partialRoles?: string[]; running?: Nodes & { licenseStatus: "valid" | "expired" | "not_configured"; source: "host" | "admin" | "development" | "rejected"; revision: number } }
@@ -72,7 +73,7 @@ export default function AdminCollaboration() {
         {savedMessage && <p className="ad-message" role="status">{savedMessage}</p>}
         {license && <>
           <form className="ad-setting-body" onSubmit={submit}>
-            <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json,application/zip,.zip" required disabled={busy}/></label>
+            <label className="odm-file-field"><span>{t("office.admin.license.file")}</span><input type="file" name="license" accept="application/json,.json,application/zip,.zip" required disabled={busy}/></label>
             <div><button type="submit" className="ad-button primary" disabled={busy}>{t("office.admin.license.save")}</button></div>
           </form>
           <h4>{t("office.admin.license.machines")}</h4>
@@ -81,7 +82,7 @@ export default function AdminCollaboration() {
             const current = machine.running;
             return <tr key={machine.id}><td>{machine.name}</td><td>
               {current ? <>
-                <div className="ad-value"><span className={`ad-status${current.mode === "refused" ? " refused" : current.mode === "one" ? " not_loaded" : ""}`}>{modeLabel(current)}</span> <span>{t(`office.admin.license.${current.source}`)}</span></div>
+                <div className="ad-value odm-status-row"><span className={`ad-status${current.mode === "refused" ? " refused" : current.mode === "one" ? " not_loaded" : ""}`}>{modeLabel(current)}</span><span>{t(`office.admin.license.${current.source}`)}</span></div>
                 <div>{current.nodesLimit === null ? t("office.admin.collaboration.noLimit") : t("office.admin.collaboration.limit", { count: current.nodesLimit })}</div>
                 {machine.partialRoles && <p className="ad-hint">{t(machine.partialRoles.length ? "office.admin.license.splitRoles" : "office.admin.license.splitUnknown", { roles: machine.partialRoles.join(", ") })}</p>}
                 {current.licenseStatus !== "valid" && <p className="ad-error">{t(`office.admin.license.${current.licenseStatus}`)}</p>}
@@ -91,7 +92,7 @@ export default function AdminCollaboration() {
             </td></tr>;
           })}</tbody></table></div>
         </>}
-        <div><button type="button" className="ad-button" disabled={busy} onClick={() => { setLicenseError(""); void refresh().catch(failure => setLicenseError(errorText(failure))); }}>{t("office.admin.license.refresh")}</button></div>
+        <div className="odm-refresh-row"><button type="button" className="ad-button" disabled={busy} onClick={() => { setLicenseError(""); void refresh().catch(failure => setLicenseError(errorText(failure))); }}>{t("office.admin.license.refresh")}</button></div>
       </div>
     </section>
   </>;

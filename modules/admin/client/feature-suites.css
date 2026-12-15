@@ -39,7 +39,7 @@
 
 .fs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -154,7 +154,7 @@
   cursor: pointer;
 }
 
-.fs-switch input {
+.fs-switch input:not([role="switch"]) {
   width: 18px;
   height: 18px;
   accent-color: var(--ow-color-primary);

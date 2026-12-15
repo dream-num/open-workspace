@@ -148,20 +148,22 @@ export default function AdminLabels() {
 
     <form className="dl-form" onSubmit={save} aria-label={t(editing ? "drive.labels.admin.editHeading" : "drive.labels.admin.createHeading")}>
       <h2>{t(editing ? "drive.labels.admin.editHeading" : "drive.labels.admin.createHeading")}</h2>
-      <div className="dl-row">
-        <label htmlFor="dl-name">{t("drive.labels.admin.name")}</label>
-        <input id="dl-name" className="ad-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder={t("drive.labels.admin.namePlaceholder")}/>
-      </div>
-      <div className="dl-row">
-        <label htmlFor="dl-desc">{t("drive.labels.admin.description")}</label>
-        <input id="dl-desc" className="ad-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("drive.labels.admin.descriptionPlaceholder")}/>
-      </div>
-      <div className="dl-row">
-        <label htmlFor="dl-color">{t("drive.labels.admin.color")}</label>
-        <select id="dl-color" className="ad-input" value={color} onChange={(e) => setColor(e.target.value as LabelColorToken | "")}>
-          <option value="">{t("drive.labels.color.none")}</option>
-          {LABEL_COLOR_TOKENS.map((token) => <option key={token} value={token}>{t(`drive.labels.color.${token}`)}</option>)}
-        </select>
+      <div className="dl-meta-grid">
+        <div className="dl-row">
+          <label htmlFor="dl-name">{t("drive.labels.admin.name")}</label>
+          <input id="dl-name" className="ad-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder={t("drive.labels.admin.namePlaceholder")}/>
+        </div>
+        <div className="dl-row">
+          <label htmlFor="dl-desc">{t("drive.labels.admin.description")}</label>
+          <input id="dl-desc" className="ad-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("drive.labels.admin.descriptionPlaceholder")}/>
+        </div>
+        <div className="dl-row">
+          <label htmlFor="dl-color">{t("drive.labels.admin.color")}</label>
+          <select id="dl-color" className="ad-input" value={color} onChange={(e) => setColor(e.target.value as LabelColorToken | "")}>
+            <option value="">{t("drive.labels.color.none")}</option>
+            {LABEL_COLOR_TOKENS.map((token) => <option key={token} value={token}>{t(`drive.labels.color.${token}`)}</option>)}
+          </select>
+        </div>
       </div>
       <div className="dl-row">
         <label>{t("drive.labels.admin.rules")}</label>

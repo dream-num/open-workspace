@@ -44,7 +44,7 @@ export default function AdminTeamDrives() {
 
   return <div className="td-admin">
     <h1>{title}</h1>
-    <div className="ad-filters td-form">
+    <div className="ad-filters td-form td-filter-row">
       <input className="ad-input" aria-label={t("drive.adminFiles.name")} placeholder={t("drive.adminFiles.name")} type="search"
         value={query} onChange={(event) => setQuery(event.target.value)}/>
       <label className="ad-switch"><input type="checkbox" checked={withoutManagers}

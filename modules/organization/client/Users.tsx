@@ -304,8 +304,10 @@ export default function Users() {
     /> : <>
     {seats.answer && <div className="og-seat-banner" role="region" aria-label={t("organization.seats.title")}>
       <div className="og-seat-bar-head">
-        <span>{t("organization.seats.usage", { active: seats.answer.activeSeats, limit: seats.answer.limit, percent: seats.answer.utilizationPercent })}</span>
-        <span className={`ad-status og-seat-${seats.answer.status}`}>{t(`organization.seats.status.${seats.answer.status}`)}</span>
+        <div className="og-seat-bar-lead">
+          <span>{t("organization.seats.usage", { active: seats.answer.activeSeats, limit: seats.answer.limit, percent: seats.answer.utilizationPercent })}</span>
+          <span className={`ad-status og-seat-${seats.answer.status}`}>{t(`organization.seats.status.${seats.answer.status}`)}</span>
+        </div>
         {reader.administers && <a href="#/admin/p/organization.account" className="ad-button">{t("organization.seats.manage")}</a>}
       </div>
     </div>}

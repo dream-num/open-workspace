@@ -1,15 +1,22 @@
 /* Admin › Document management (AdminDocumentManagement.tsx): GM3 cards, previews and template controls. */
-.odm-section { margin-block-start: 24px; }
+.odm-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+@media (max-width: 1180px) {
+  .odm-sections { grid-template-columns: minmax(0, 1fr); }
+}
+.odm-section { margin-block-start: 0; min-width: 0; }
 .odm-section h2 { margin-block: 0 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.odm-section > .odm-muted { margin-block: 0 12px; max-inline-size: 78ch; }
 .odm-card {
-  display: grid; gap: 14px; max-inline-size: 720px; padding-block: 20px; padding-inline: 24px;
+  display: grid; gap: 14px; padding-block: 20px; padding-inline: 24px;
   border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
   background: var(--ow-color-surface); margin-block-end: 16px;
 }
-.odm-row { display: grid; gap: 6px; }
+.odm-card .ad-input { inline-size: 100%; max-inline-size: 100%; }
+.odm-row { display: grid; gap: 6px; min-width: 0; }
 .odm-row label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .odm-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.odm-swatch { display: inline-block; inline-size: 24px; block-size: var(--ow-control-height-24); border-radius: var(--ow-radius-6); border: 1px solid var(--ow-color-outline-variant); }
+.odm-inline .ad-input { flex: 1 1 200px; min-width: 0; }
+.odm-swatch { flex: none; display: inline-block; inline-size: 24px; block-size: var(--ow-control-height-24); border-radius: var(--ow-radius-6); border: 1px solid var(--ow-color-outline-variant); }
 .odm-preview {
   padding-block: 12px; padding-inline: 16px;
   border-radius: var(--ow-radius-12); border: 1px solid var(--ow-color-outline-variant);
@@ -17,4 +24,7 @@
   display: grid; gap: 4px; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18);
 }
 .odm-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }
-.odm-textarea { min-block-size: 84px; font-family: inherit; resize: vertical; }
+.odm-textarea { min-block-size: 84px; height: auto; padding-block: 8px; padding-inline: 12px; font-family: inherit; resize: vertical; }
+.odm-file-field { display: flex; flex-direction: column; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.odm-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-block-end: 4px; }
+.odm-refresh-row { margin-block-start: 12px; }

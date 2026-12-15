@@ -69,6 +69,7 @@ export default {
   "notifications.push.gatewayOff": "国产 Android 手机使用普通推送。如已获厂商通话推送权益，可启用专用来电网关。",
   "notifications.admin.notifications.push.name": "移动推送",
   "notifications.admin.notifications.settings.name": "通知",
+  "notifications.push.title": "移动推送",
   "notifications.push.credentials": "服务凭据",
   "notifications.push.statusNote": "凭据状态显示各服务是否已完成必填配置。发送测试通知可验证连接。",
   "notifications.push.configure": "配置推送凭据",

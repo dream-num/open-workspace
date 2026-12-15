@@ -141,6 +141,7 @@ export default function AlertCenter() {
 
     <IncidentsSection onOpenIncident={setOpenIncidentId}/>
 
+    <section className="ad-section" aria-label={t("admin.alerts.securityHeading")}>
     <h2>{t("admin.alerts.securityHeading")}</h2>
     <div className="al-toolbar">
       <label className="ad-field">
@@ -222,6 +223,7 @@ export default function AlertCenter() {
         </table>
       </div>
     ))}
+    </section>
 
     {selected && (
       <Dialog title={selected.title} onClose={() => setSelected(undefined)}>

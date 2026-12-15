@@ -223,7 +223,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
       </button>}
     </div>
 
-    {tab === "connections" && <>
+    {tab === "connections" && <div className="fl-admin-section">
       <div className="fl-conn-heading">
         <div>
           <h2>{t("flows.datasync.tab.connections")}</h2>
@@ -282,9 +282,9 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
             </tr>)}
           </tbody>
         </table></div>}
-    </>}
+    </div>}
 
-    {tab === "nodes" && <>
+    {tab === "nodes" && <div className="fl-admin-section">
       <div className="fl-conn-heading">
         <div>
           <h2>{t("flows.datasync.tab.nodes")}</h2>
@@ -341,9 +341,9 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
             </tr>)}
           </tbody>
         </table></div>}
-    </>}
+    </div>}
 
-    {tab === "personal" && isOrgAdmin && <>
+    {tab === "personal" && isOrgAdmin && <div className="fl-admin-section">
       <div className="fl-conn-heading">
         <div>
           <h2>{t("flows.datasync.personalOversightTitle")}</h2>
@@ -399,7 +399,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
           {t("flows.datasync.pruneNow")}
         </button>
       </div>
-    </>}
+    </div>}
 
     {addingConn && <CreateConnectionModal
       isOrgAdmin={isOrgAdmin}

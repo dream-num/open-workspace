@@ -315,10 +315,16 @@
  * Google has no page to measure for it (docs/ui/flows.md, "Connections").
  */
 .fl-admin h2 { margin: 24px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.fl-conn-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1200px; margin-top: 24px; }
+.fl-admin-section { margin-top: 20px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.fl-admin-section > h2:first-child { margin-top: 0; }
+.fl-admin-section .ad-message:last-child { margin-bottom: 0; }
+.fl-conn-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin: 24px 0 12px; }
+.fl-admin-section > .fl-conn-heading:first-child { margin-top: 0; }
+.fl-conn-heading > div:first-child { flex: 1 1 260px; min-width: 0; }
 .fl-conn-heading h2 { margin: 0; }
+.fl-conn-heading .ad-lead, .fl-conn-heading .fl-field-hint { margin: 4px 0 0; }
 /* Eight columns: wider than the console's other tables, with less room between them, so that an address stays on a line. */
-.ad-table.fl-conn-table { max-width: 1200px; }
+.ad-table.fl-conn-table { max-width: none; }
 .fl-conn-table th, .fl-conn-table td { padding: 12px 16px; vertical-align: top; }
 .fl-conn-table td:first-child { min-width: 200px; }
 .fl-conn-table td strong { font-weight: var(--ow-font-weight-medium); }

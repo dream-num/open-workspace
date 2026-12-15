@@ -60,7 +60,7 @@ export default function SearchBackend({ deployment, mode, children }: {
     catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
-  return <><section className="ad-setting" aria-label={t("admin.searchBackend.title")}><div className="ad-setting-head"><h3>{t("admin.searchBackend.title")}</h3>
+  return <><div className="ad-settings-group"><section className="ad-setting" aria-label={t("admin.searchBackend.title")}><div className="ad-setting-head"><h3>{t("admin.searchBackend.title")}</h3>
     {state?.enabled && <p>{t(!state.configured ? "admin.searchBackend.missing" : state.current ? "admin.searchBackend.current" : "admin.searchBackend.sync")}</p>}
     {state?.local && <p aria-live="polite">{t(`admin.searchBackend.${state.local.state}`)} {t("admin.searchBackend.statistics", {
       docs: state.local.docs, lag: state.local.lag, bytes: state.local.diskBytes,
@@ -70,8 +70,8 @@ export default function SearchBackend({ deployment, mode, children }: {
     {deployment && <button type="button" className="ad-button" disabled={busy} onClick={() => void test()}>{t("admin.searchBackend.test")}</button>}</div>
     {result && <p role="status">{t(`admin.searchBackend.result.${result}`)}</p>}
     {error && <p role="alert">{error}</p>}</div>
-  </section><section aria-label={t("admin.ocr.title")}>
-    <h3>{t("admin.ocr.title")}</h3>
+  </section></div><section className="ad-section" aria-label={t("admin.ocr.title")}>
+    <h2>{t("admin.ocr.title")}</h2>
     {children}
     {mode === "local" && <OcrReference/>}
     {deployment && <div className="ad-setting-body">

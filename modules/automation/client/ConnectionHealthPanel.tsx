@@ -97,7 +97,7 @@ export function ConnectionHealthPanel({ onMutated }: { onMutated?: () => void })
   const agents = telemetry.value?.agents ?? [];
 
   return (
-    <div className="fl-health-panel" data-testid="connection-health-panel">
+    <div className="fl-health-panel fl-admin-section" data-testid="connection-health-panel">
       <div className="fl-conn-heading">
         <div>
           <h2 id="fl-health-heading">{t("flows.health.heading")}</h2>

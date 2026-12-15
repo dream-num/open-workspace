@@ -18,8 +18,8 @@ import type { OntologyGraphEdge, OntologyGraphNode, OntologyGraphView } from "@o
 
 const NODE_W = 196;
 const NODE_H = 68;
-const COL_GAP = 72;
-const ROW_GAP = 22;
+const COL_GAP = 144;
+const ROW_GAP = 24;
 const LANE_PAD_X = 16;
 const LANE_PAD_TOP = 44;
 const LANE_PAD_BOTTOM = 20;
@@ -211,24 +211,25 @@ export default function OntologyGraph({
       const sy = from.y + from.h / 2;
       const ex = to.x + to.w;
       const ey = to.y + to.h / 2;
-      const bulge = 34 + Math.min(48, Math.abs(ey - sy) * 0.18) + (sameColSlot % 4) * 18;
+      const bulge = 38 + Math.min(44, Math.abs(ey - sy) * 0.16) + (sameColSlot % 4) * 28;
+      const tPos = [0.24, 0.5, 0.74, 0.37][sameColSlot % 4];
       return {
         d: `M ${sx} ${sy} C ${sx + bulge} ${sy}, ${ex + bulge} ${ey}, ${ex} ${ey}`,
-        midX: sx + bulge * 0.78,
-        midY: (sy + ey) / 2 + (sameColSlot % 2 === 0 ? -7 : 9),
+        midX: sx + bulge * 0.8,
+        midY: sy + (ey - sy) * tPos,
       };
     }
     const sx = leftToRight ? from.x + from.w : from.x;
     const sy = from.y + from.h / 2;
     const ex = leftToRight ? to.x : to.x + to.w;
     const ey = to.y + to.h / 2;
-    const dx = Math.max(36, Math.abs(ex - sx) * 0.45);
+    const dx = Math.max(44, Math.abs(ex - sx) * 0.45);
     const c1x = leftToRight ? sx + dx : sx - dx;
     const c2x = leftToRight ? ex - dx : ex + dx;
     return {
       d: `M ${sx} ${sy} C ${c1x} ${sy}, ${c2x} ${ey}, ${ex} ${ey}`,
-      midX: (sx + ex) / 2,
-      midY: (sy + ey) / 2 - 8 + (sameColSlot % 3) * 14,
+      midX: (sx + ex) / 2 + ((sameColSlot % 3) - 1) * 18,
+      midY: (sy + ey) / 2 + ((sameColSlot % 5) - 2) * 16,
     };
   }
 
@@ -307,10 +308,10 @@ export default function OntologyGraph({
             </g>
           ))}
 
-          {/* Relation edges */}
+          {/* Relation edges: render paths first, then labels on top so curves never paint across text halos. */}
           {(() => {
             const laneSlots = new Map<string, number>();
-            return graph.edges.map((edge) => {
+            const prepared = graph.edges.map((edge) => {
               const isSelfLoop = edge.from === edge.to;
               const fromPos = layout.nodes.get(edge.from);
               const toPos = layout.nodes.get(edge.to);
@@ -326,7 +327,10 @@ export default function OntologyGraph({
               if (!geom) return null;
               const isSelected = selectedEdgeKey === edge.edgeKey || selectedId === edge.id || selectedId === edge.from || selectedId === edge.to;
               const isDraft = edge.status === "draft";
-              return (
+              return { edge, geom, isSelected, isDraft };
+            }).filter((item): item is NonNullable<typeof item> => item !== null);
+            return <>
+              {prepared.map(({ edge, geom, isSelected, isDraft }) => (
                 <g
                   key={edge.edgeKey}
                   className={`ad-onto-edge ad-onto-edge-${edge.sourceKind}${isDraft ? " is-draft" : ""}${isSelected ? " is-selected" : ""}`}
@@ -339,10 +343,22 @@ export default function OntologyGraph({
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clickEdge(edge); } }}
                 >
                   <path d={geom.d} markerEnd="url(#onto-arrow)"/>
-                  <text x={geom.midX} y={geom.midY} textAnchor="middle" className="ad-onto-edge-label">{edge.label}</text>
                 </g>
-              );
-            });
+              ))}
+              {prepared.map(({ edge, geom }) => (
+                <text
+                  key={`${edge.edgeKey}-label`}
+                  x={geom.midX}
+                  y={geom.midY}
+                  textAnchor="middle"
+                  className="ad-onto-edge-label"
+                  data-graph-interactive="true"
+                  onClick={() => clickEdge(edge)}
+                >
+                  {edge.label}
+                </text>
+              ))}
+            </>;
           })()}
 
           {/* Entity type nodes */}

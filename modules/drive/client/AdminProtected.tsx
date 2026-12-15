@@ -6,6 +6,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import "./admin-files.css";
+import "./team-drive.css";
 
 interface Listed { id: string; name: string; kind: string }
 
@@ -57,35 +58,35 @@ export default function AdminProtected() {
     <p className="ad-lead">{t("drive.protected.lead")}</p>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
 
-    <section aria-labelledby="protected-places">
+    <section className="ad-section" aria-labelledby="protected-places">
       <h2 id="protected-places">{t("drive.protected.places")}</h2>
-      <form className="ad-filters td-form" onSubmit={(event) => {
+      <form className="ad-filters td-form td-protect-form" onSubmit={(event) => {
         event.preventDefault();
         if (chosen) void attempt(() => callCapability("authorization.protection.set", { resource: { type: FILE_RESOURCE_TYPE, id: chosen }, ...setting }));
       }}>
-        <label>{t("drive.protected.place")}
+        <label className="ad-field">{t("drive.protected.place")}
           <select className="ad-input" aria-label={t("drive.protected.place")} value={chosen} onChange={(event) => setChosen(event.target.value)}>
             <option value="">{t("drive.protected.choose")}</option>
             {files.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
           </select>
         </label>
-        <label>{t("drive.protected.approvers")}
+        <label className="ad-field td-protect-approvers">{t("drive.protected.approvers")}
           <select className="ad-input" aria-label={t("drive.protected.approvers")} value={setting.approvers} onChange={(event) => setSetting({ ...setting, approvers: event.target.value })}>
             <option value="managers">{t("drive.protected.approvers.managers")}</option>
             <option value="administrators">{t("drive.protected.approvers.administrators")}</option>
           </select>
         </label>
-        <label>{t("drive.protected.reverifyHours")}
+        <label className="ad-field td-protect-num">{t("drive.protected.reverifyHours")}
           <input className="ad-input" aria-label={t("drive.protected.reverifyHours")} type="number" min={1} max={24} value={setting.reverifyHours}
             onChange={(event) => setSetting({ ...setting, reverifyHours: Number(event.target.value) })}/>
         </label>
-        <label>{t("drive.protected.approvalDays")}
+        <label className="ad-field td-protect-num">{t("drive.protected.approvalDays")}
           <input className="ad-input" aria-label={t("drive.protected.approvalDays")} type="number" min={1} max={365} value={setting.approvalDays}
             onChange={(event) => setSetting({ ...setting, approvalDays: Number(event.target.value) })}/>
         </label>
         <label className="ad-switch"><input type="checkbox" checked={setting.exportVerify}
           onChange={(event) => setSetting({ ...setting, exportVerify: event.target.checked })}/>{t("drive.protected.exportVerify")}</label>
-        <button className="ad-button" type="submit" disabled={busy || !chosen}>{t("drive.protected.protect")}</button>
+        <button className="ad-button primary" type="submit" disabled={busy || !chosen}>{t("drive.protected.protect")}</button>
       </form>
       {!places && !failure && <p className="ad-message" role="status">{t("drive.protected.loading")}</p>}
       {places && !places.length && <p className="ad-message">{t("drive.protected.nonePlaces")}</p>}

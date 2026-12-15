@@ -138,11 +138,11 @@ export default function PublicHttps() {
   const changed = Boolean(state && (domain !== (state.domain ?? "") || email !== (state.email ?? "") || Number(port) !== (state.port ?? 8443) ||
     provider !== (state.provider ?? "cloudflare") || provider === "alidns" && account !== (state.account ?? "") || credential));
   const busy = pending || Boolean(state?.busy);
-  return <section className="ad-section ad-https" aria-labelledby="https-title">
-    <h2 id="https-title">{t("admin.admin.console.https.name")}</h2>
+  return <div className="ad-https">
+    <h1 id="https-title">{t("admin.admin.console.https.name")}</h1>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {!state && !error && <p role="status">{t("admin.loading")}</p>}
-    {state && !state.supported && <p>{t("admin.https.unsupported")}</p>}
+    {!state && !error && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {state && !state.supported && <p className="ad-lead">{t("admin.https.unsupported")}</p>}
     {state?.supported && <>
       {state.startupFailure && <p role="alert" className="ad-error">{t("admin.https.startup")}</p>}
       <form onSubmit={save}><fieldset disabled={busy} className="ad-https-fields">
@@ -178,5 +178,5 @@ export default function PublicHttps() {
         {state.serving.restartNeeded && <p role="status">{t("admin.https.restart")}</p>}</section>}
       <DeviceTrust lan={state.lan}/>
     </>}
-  </section>;
+  </div>;
 }

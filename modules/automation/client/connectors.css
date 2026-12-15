@@ -71,7 +71,7 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
 .cn-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .cn-crumb { display: flex; align-items: center; gap: 8px; padding: 0 0 16px; margin: 0 0 20px; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .cn-crumb a, .cn-crumb span:first-child { color: var(--ow-color-on-surface-variant); text-decoration: none; }
-.cn-admin .cn-heading h1 { margin: 0; font: 400 24px/32px var(--ow-font-family-display); }
+.cn-admin .cn-heading h1 { margin: 0 0 6px; font: 400 24px/32px var(--ow-font-family-display); }
 .cn-heading .ad-lead { margin: 0; max-width: none; }
 .cn-heading .ad-button, .cn-details .ad-button, .cn-audience .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; height: auto; border-radius: 20px; text-decoration: none; }
 .cn-heading .ad-button { min-width: 157px; border-color: var(--ow-color-swatch-outline); }
@@ -107,16 +107,16 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
 .cn-menu [aria-checked="true"] { font-weight: 600; }
 .cn-menu [data-highlighted] { background: var(--ow-color-tonal-surface-hover); }
 .cn-menu [role="separator"] { margin: 8px 0; border-top: 1px solid var(--ow-color-outline-variant); }
-.cn-mcp-settings { margin-top: 32px; border-top: 1px solid var(--ow-color-outline-variant); padding-top: 16px; }
-.cn-mcp-settings > a { float: inline-end; }
-.cn-mcp-settings .fl-conn-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.cn-mcp-settings { margin-top: 32px; border-top: 1px solid var(--ow-color-outline-variant); padding-top: 20px; }
+.cn-mcp-settings h2 { margin: 24px 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cn-mcp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px; padding: 14px 18px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.cn-mcp-settings .fl-conn-check { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
 @media (max-width: 800px) {
   .cn-heading { flex-wrap: wrap; }
   .cn-catalog-table { min-width: 780px; }
-  .cn-mcp-settings > a { float: none; display: block; width: fit-content; }
 }
 
-.cn-details { max-width: 828px; margin: 0 auto; overflow-wrap: anywhere; }
+.cn-details { width: 100%; overflow-wrap: anywhere; }
 .cn-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; text-decoration: none; }
 .cn-detail-heading { display: flex; align-items: flex-start; gap: 12px; }
 .cn-initial { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--ow-color-on-secondary-container); background: var(--ow-color-secondary-container); font: 500 18px/24px var(--ow-font-family-display); }
@@ -164,6 +164,11 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
   .cn-facts { grid-template-columns: 1fr; }
   .cn-audience-options { padding: 16px; }
 }
-.cn-presets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 12px 0 24px; }
-.cn-preset-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.cn-presets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 14px; margin: 12px 0 24px; }
+@media (min-width: 1100px) {
+  .cn-presets-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.cn-preset-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.cn-preset-card p { margin: 0; }
+.cn-preset-card > .ad-button { margin-top: auto; align-self: flex-start; }
 .cn-preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

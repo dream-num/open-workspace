@@ -66,19 +66,21 @@ export default function TrustedDomains() {
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
     <section className="ad-section" aria-labelledby={`${id}-policy`}>
       <h2 id={`${id}-policy`}>{t("organization.trustedDomains.policy")}</h2>
-      <p className="ad-lead">{t("organization.trustedDomains.policyLead")}</p>
-      <label className="og-field">
-        <input type="checkbox" disabled={!setting || Boolean(lockedAbove)} checked={only}
-          onChange={(event) => void toggleOnly(event.target.checked)}/>
-        <span>{t("organization.trustedDomains.only")}</span>
-      </label>
-      <p className="ad-hint">{t("organization.trustedDomains.onlyNote")}</p>
-      {lock && <p className="ad-hint">{t("admin.lockedBy", { layer: t(`admin.layer.${lock.by}`), reason: lock.reason })}</p>}
+      <div className="ad-card">
+        <p className="ad-lead">{t("organization.trustedDomains.policyLead")}</p>
+        <label className="og-check">
+          <input type="checkbox" disabled={!setting || Boolean(lockedAbove)} checked={only}
+            onChange={(event) => void toggleOnly(event.target.checked)}/>
+          <span>{t("organization.trustedDomains.only")}</span>
+        </label>
+        <p className="ad-hint og-trusted-hint">{t("organization.trustedDomains.onlyNote")}</p>
+        {lock && <p className="ad-hint og-trusted-hint">{t("admin.lockedBy", { layer: t(`admin.layer.${lock.by}`), reason: lock.reason })}</p>}
+      </div>
     </section>
     <section className="ad-section" aria-labelledby={`${id}-list`}>
       <h2 id={`${id}-list`}>{t("organization.trustedDomains.list")}</h2>
-      {view && (view.domains.length === 0 ? <p className="ad-message">{t("organization.trustedDomains.none")}</p>
-        : <table className="ad-table og-table" aria-label={t("organization.trustedDomains.list")}>
+      {view && (view.domains.length === 0 ? <div className="ad-card"><p className="ad-message">{t("organization.trustedDomains.none")}</p></div>
+        : <div className="og-table-wrap"><table className="ad-table og-table" aria-label={t("organization.trustedDomains.list")}>
           <thead><tr>
             <th>{t("organization.trustedDomains.domain")}</th>
             <th>{t("organization.trustedDomains.note")}</th>
@@ -93,7 +95,7 @@ export default function TrustedDomains() {
               <button type="button" className="ad-button" onClick={() => setRemoving(entry)}>{t("organization.trustedDomains.remove")}</button>
             </td>
           </tr>)}</tbody>
-        </table>)}
+        </table></div>)}
     </section>
     {adding && <AddTrustedDomain onClose={() => setAdding(false)} onDone={() => { setSaved(""); void load(); }}/>}
     {removing && <FormDialog title={t("organization.trustedDomains.removeTitle", { domain: removing.domain })} action={t("organization.trustedDomains.remove")} destructive

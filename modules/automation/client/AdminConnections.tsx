@@ -93,10 +93,11 @@ export default function AdminConnections() {
     {problem && <p className="ad-error" role="alert">{problem}</p>}
     {failure ? <p className="ad-error" role="alert">{failure instanceof CapabilityRefusal ? failure.message : errorText(failure)}</p> : null}
 
+    <div className="fl-admin-section">
     <h2 id="fl-conn-approvals">{t("flows.connections.approvals")}</h2>
     {!approvals.value ? !approvals.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
       : !approvals.value.length ? <p className="ad-message">{t("flows.connections.noApprovals")}</p>
-      : <table className="ad-table fl-conn-table" aria-labelledby="fl-conn-approvals">
+      : <div className="ad-scroll"><table className="ad-table fl-conn-table" aria-labelledby="fl-conn-approvals">
         <thead><tr><th>{t("flows.connections.flow")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.connections.connection")}</th><th>{t("flows.connections.asksFor")}</th><th>{t("flows.connections.asked")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
         <tbody>{approvals.value.map((approval) => <tr key={approval.id}>
           <td><strong>{approval.flow.name}</strong></td>
@@ -111,15 +112,17 @@ export default function AdminConnections() {
               onClick={() => setDeclining(approval)}><X size={16}/>{t("flows.connections.decline")}</button>
           </td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
+    </div>
 
+    <div className="fl-admin-section">
     <div className="fl-conn-heading">
       <h2 id="fl-conn-list">{t("flows.connections.services")}</h2>
       <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setAdding(true)}><Plus size={18}/>{t("flows.connections.add")}</button>
     </div>
     {!connections.value ? !connections.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
       : !connections.value.length ? <p className="ad-message">{t("flows.connections.none")}</p>
-      : <table className="ad-table fl-conn-table" aria-labelledby="fl-conn-list">
+      : <div className="ad-scroll"><table className="ad-table fl-conn-table" aria-labelledby="fl-conn-list">
         <thead><tr>
           <th>{t("flows.mine.name")}</th><th>{t("flows.connections.proof")}</th><th>{t("flows.connections.operations")}</th><th>{t("flows.connections.who")}</th>
           <th>{t("flows.connections.data")}</th><th>{t("flows.connections.approval")}</th><th>{t("flows.admin.status")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th>
@@ -146,7 +149,8 @@ export default function AdminConnections() {
             <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connections.removeName", { name: connection.name })} title={t("flows.connections.remove")} onClick={() => setRemoving(connection)}><Trash2 size={16}/></button>
           </td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
+    </div>
 
     <ConnectionHealthPanel onMutated={reload} />
 

@@ -3,17 +3,33 @@
  * tables of connections, models, features and usage, and the dialogs that add to them. Not measured against the Google
  * Admin console yet (docs/ui/admin.md, "AI models").
  */
-.md-tabs { display: flex; flex-wrap: wrap; gap: 0; max-width: 1040px; margin: 0 0 16px; border-bottom: 1px solid var(--ow-color-outline-variant); }
-.ph a.md-tab, .md-tab { display: inline-flex; align-items: center; height: var(--ow-control-height-48); padding: 0 16px; color: var(--ow-color-on-surface-variant); text-decoration: none;
+.md-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; gap: 0; margin: 0 0 16px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ph a.md-tab, .md-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; height: var(--ow-control-height-48); padding: 0 16px; color: var(--ow-color-on-surface-variant); text-decoration: none;
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+@media (max-width: 1024px) {
+  .ph a.md-tab, .md-tab { padding: 0 12px; }
+}
 .ph a.md-tab:hover, .md-tab:hover { background: var(--ow-color-state-hover); }
 .ph a.md-tab[aria-selected="true"], .md-tab[aria-selected="true"] { color: var(--ow-color-primary); border-bottom-color: var(--ow-color-primary); }
-.md-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; max-width: 1040px; }
+.md-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin-bottom: 16px; }
+.md-heading > div:first-child { flex: 1 1 260px; min-width: 0; }
 .md-heading .ad-message { margin: 0; max-width: 720px; }
+.md-heading .md-hint { margin: 4px 0 0; }
+.md-learning-card > .md-heading { margin-bottom: 0; }
 .md-icon-button { display: inline-flex; align-items: center; gap: 8px; }
 .md-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
-.md-table td { vertical-align: middle; }
+.md-table td { vertical-align: top; }
 .md-table td strong { font-weight: var(--ow-font-weight-medium); }
+.md-table td:first-child { min-width: 170px; }
+.md-table-connections td:first-child { min-width: 180px; overflow-wrap: anywhere; }
+@media (max-width: 1024px) {
+  .md-table th, .md-table td { padding: 10px 8px; font-size: var(--ow-font-size-13); }
+  .md-table th { white-space: normal; }
+  .md-table td:first-child { min-width: 130px; }
+  .md-table-connections td:first-child { min-width: 140px; }
+  .md-table td.md-row-actions .ad-button { height: var(--ow-control-height-32); padding: 0 12px; font-size: var(--ow-font-size-13); }
+  .md-table-connections .md-icon-button { padding: 0 10px; }
+}
 .md-table tr[data-role] td:nth-child(2) .md-sub { white-space: nowrap; }
 td.md-row-actions { display: table-cell; text-align: end; vertical-align: middle; white-space: nowrap; }
 td.md-row-actions > * + * { margin-inline-start: 8px; }
@@ -38,29 +54,42 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
   background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .md-unlink:hover { background: var(--ow-color-state-hover); }
 .md-hint { margin: 4px 0 12px; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); max-width: 720px; }
+.ad-filters + .md-hint { margin-top: 10px; }
 /* The dialogs: comfortably wide, never overflowing horizontally or clipping vertically. */
 .app-dialog.md-dialog { width: min(560px, calc(100vw - 32px)); }
 .md-dialog form { width: 100%; min-width: 0; max-width: none; }
 .md-dialog p { margin: 0 0 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .md-dialog .md-hint { margin-top: -8px; }
-.md-field { display: grid; gap: 6px; margin-bottom: 14px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
-.md-field input, .md-field select { width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+.md-field { display: grid; gap: 6px; margin-bottom: 14px; min-width: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
+.md-field input, .md-field select { box-sizing: border-box; width: 100%; min-height: var(--ow-control-height-40); height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
   color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); }
+.md-field select { height: auto; padding-block: 8px; line-height: 1.35; }
+.md-field input[type="file"] { width: auto; max-width: min(480px, 100%); height: auto; padding: 8px 12px; }
 .md-standards-textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: 400 var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); resize: vertical; box-sizing: border-box; }
-.md-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 12px; }
+.md-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0 14px; align-items: start; }
+@media (max-width: 600px) {
+  .md-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .md-check { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
-.md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0 0 14px; padding: 0; border: 0; }
-.md-network { grid-template-columns: repeat(auto-fit, minmax(min(212px, 100%), 1fr)); min-width: 0; gap: 0 12px; }
+.md-choices { display: flex; flex-wrap: wrap; gap: 10px 28px; max-width: 820px; margin: 0 0 14px; padding: 0; border: 0; }
+.md-choices .md-check { margin-bottom: 0; }
+.md-network { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(212px, 100%), 1fr)); min-width: 0; max-width: none; gap: 0 12px; }
 .md-network .md-check { align-items: center; min-height: 36px; margin: 0; cursor: pointer; }
 .md-network .md-check:has(:disabled) { color: var(--ow-color-on-surface-muted); cursor: default; }
 .md-network input { margin: 0; accent-color: var(--ow-color-primary); }
-.md-choices legend { margin-bottom: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.md-choices legend { margin-bottom: 10px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
 :root[data-form-factor="mobile"] .md-table { display: block; overflow-x: auto; }
+:root[data-form-factor="mobile"] .ad-scroll > .md-table { display: table; min-width: 640px; }
+:root[data-form-factor="mobile"] .ad-scroll > .md-table.md-policies-models { min-width: 0; }
+:root[data-form-factor="mobile"] .ad-scroll > .md-table.md-policies-models th,
+:root[data-form-factor="mobile"] .ad-scroll > .md-table.md-policies-models td { padding: 8px 6px; font-size: var(--ow-font-size-12); }
+:root[data-form-factor="mobile"] .ad-scroll > .md-table.md-policies-models td:first-child { min-width: 0; overflow-wrap: anywhere; }
+:root[data-form-factor="mobile"] .md-policies-models .ad-switch span { display: none; }
 /*
  * Features (A6). The notice of new features and the set-up's offer are the console's information strip, as measured on
  * Domain-wide delegation (docs/ui/admin.md): #e8f0fe, radius 3px, 14px/20px text and a text button at its end.
  */
-.md-notice { display: flex; align-items: center; gap: 16px; max-width: 1040px; min-height: 68px; box-sizing: border-box; margin: 0 0 16px; padding: 12px 16px;
+.md-notice { display: flex; align-items: center; gap: 16px; min-height: 68px; box-sizing: border-box; margin: 0 0 16px; padding: 12px 16px;
   border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .md-notice p { flex: 1; margin: 0; }
 .ph a.md-notice-link, a.md-notice-link { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); text-decoration: none; }
@@ -75,14 +104,14 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
 .md-setup li { padding: 8px 0; border-bottom: 1px solid var(--ow-color-divider-subtle); }
 .md-setup .md-check { align-items: flex-start; margin: 0; }
 .md-setup input { margin-top: 2px; }
-:root[data-form-factor="mobile"] .md-notice { flex-wrap: wrap; }
+:root[data-form-factor="mobile"] .md-notice { flex-direction: column; align-items: flex-start; gap: 10px; }
 /* The Policies tab: a budget's fields side by side, and where it stands beside the amount spent. */
-.md-budget { max-width: 720px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.md-budget { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
 .md-budget .md-field { min-width: 0; }
 .md-budget input, .md-budget select { box-sizing: border-box; min-width: 0; width: 100%; }
 .md-state { margin-inline-start: 8px; }
 /* Learning Data tab (BP54). */
-.md-learning { display: flex; flex-direction: column; gap: 20px; max-width: 1040px; }
+.md-learning { display: flex; flex-direction: column; gap: 20px; }
 .md-learning-card { gap: 14px; }
 .md-learning-card h3 { margin: 8px 0 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .md-learning-form { display: flex; flex-direction: column; gap: 10px; }
@@ -136,13 +165,13 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
 .md-mine-page .ad-table th, .md-mine-page .ad-table td { padding: 10px 14px; border-block-end: 1px solid var(--ow-color-outline-variant); text-align: start; }
 .md-mine-page .ad-table tbody tr:last-child td { border-block-end: 0; }
 .md-mine-page .ad-table th { background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-12); }
-.md-disclosure-page { display: flex; flex-direction: column; gap: 20px; max-width: 1040px; }
+.md-disclosure-page { display: flex; flex-direction: column; gap: 20px; }
 .md-disclosure-head h1 { margin: 0 0 6px; }
 .md-disclosure-regime h2, .md-disclosure-form h2, .md-disclosure-inspector h2, .md-disclosure-audit h2 {
   display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: var(--ow-font-size-16);
 }
 .md-disclosure-citation { margin: 8px 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
-.md-disclosure-citations { margin: 6px 0 8px; padding-inline-start: 20px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-disclosure-citations { margin: 4px 0 8px; padding-inline-start: 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); max-width: 78ch; }
 .md-disclosure-immutable { margin: 8px 0 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .md-disclosure-toggles { display: flex; flex-direction: column; gap: 12px; margin-block: 12px 16px; }
 .md-disclosure-toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
@@ -154,12 +183,13 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
   border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium);
   background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container);
 }
-.md-disclosure-field { display: flex; flex-direction: column; gap: 4px; margin-block: 12px 16px; max-width: 480px; }
+.md-disclosure-field { display: flex; flex-direction: column; gap: 6px; margin-block: 12px 16px; max-width: 68ch; }
 .md-disclosure-field input {
+  max-width: 480px; width: 100%; box-sizing: border-box;
   padding: 8px 10px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline);
   background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit;
 }
-.md-disclosure-field small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-disclosure-field small { margin-top: 2px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .md-required-note { color: var(--ow-color-error); font-style: normal; font-weight: 500; }
 .md-disclosure-table-wrap { overflow-x: auto; margin-block: 8px 16px; }
 .md-disclosure-table-wrap select, .md-disclosure-table-wrap input {

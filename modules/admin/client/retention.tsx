@@ -142,7 +142,7 @@ export default function Retention() {
   return <>
     <h1>{t("admin.retention.title")}</h1>
     <p className="ad-lead">{t("admin.retention.lead")}</p>
-    <p className="ad-message" role="note" data-testid="retention-decisions-discovery-notice">
+    <p className="ad-message ret-discovery-notice" role="note" data-testid="retention-decisions-discovery-notice">
       {t("admin.retention.decisionsDiscoveryNotice")}
     </p>
     <div className="ad-actions">

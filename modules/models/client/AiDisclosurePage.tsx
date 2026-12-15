@@ -242,7 +242,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
           <div className="md-heading">
             <div>
               <h2>
-                <ShieldCheck size={18} aria-hidden="true" />{" "}
+                <ShieldCheck size={20} aria-hidden="true" />{" "}
                 {t("models.disclosure.regimeHeading")}
               </h2>
               <p className="md-sub">

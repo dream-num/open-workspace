@@ -44,7 +44,7 @@ function Overview() {
     {!list && !error && <p className="ad-message" role="status">{t("localization.packs.loading")}</p>}
     {list && <>
       <p className="ad-message">{t(list.mode === "managed" ? "localization.packs.mode.managed" : "localization.packs.mode.bundled")}</p>
-      <table className="ad-table lp-table" aria-label={t("localization.packs.languages")}>
+      <div className="ad-scroll"><table className="ad-table lp-table" aria-label={t("localization.packs.languages")}>
         <thead><tr><th>{t("localization.packs.language")}</th><th>{t("localization.packs.release")}</th><th>{t("localization.packs.organizationPack")}</th><th/></tr></thead>
         <tbody>{list.languages.map((language) => {
           const usable = language.bundled === "complete" || list.mode === "managed" || language.pack;
@@ -57,7 +57,7 @@ function Overview() {
               : <span className="ad-hint">{t("localization.packs.needsManaged")}</span>}</td>
           </tr>;
         })}</tbody>
-      </table>
+      </table></div>
     </>}
   </>;
 }
@@ -171,51 +171,61 @@ function Language({ locale }: { locale: string }) {
 
     {view !== undefined && <section className="ad-section" aria-labelledby="lp-coverage">
       <h2 id="lp-coverage">{t("localization.packs.coverage")}</h2>
-      <p className="ad-message">{view ? t("localization.packs.current", { version: view.current.version, when: formatWhen(Date.parse(view.current.publishedAt), shown) }) : t("localization.packs.notPublished")}</p>
-      {counted && <p className="ad-message" data-testid="lp-coverage">
-        <span className={`ad-status lp-${counted.state}`}>{t(stateLabel(counted.state))}</span>{" "}
-        {t("localization.packs.counts", { total: counted.total, translated: counted.translated, reviewed: counted.reviewed, stale: counted.stale.length })}
-      </p>}
+      <div className="ad-card lp-panel">
+        <p className="ad-message">{view ? t("localization.packs.current", { version: view.current.version, when: formatWhen(Date.parse(view.current.publishedAt), shown) }) : t("localization.packs.notPublished")}</p>
+        {counted && <div className="ad-message lp-coverage-status" data-testid="lp-coverage">
+          <span className={`ad-status lp-${counted.state}`}>{t(stateLabel(counted.state))}</span>
+          <span>{t("localization.packs.counts", { total: counted.total, translated: counted.translated, reviewed: counted.reviewed, stale: counted.stale.length })}</span>
+        </div>}
+      </div>
     </section>}
 
     {view !== undefined && <section className="ad-section" aria-labelledby="lp-texts">
       <h2 id="lp-texts">{t("localization.packs.texts")}</h2>
-      <form className="lp-add" onSubmit={addText}>
-        <label className="ad-field">{t("localization.packs.messageId")}
-          <input className="ad-input" value={id} onChange={(event) => setId(event.target.value)} list="lp-ids" required/></label>
-        <datalist id="lp-ids">{[...english?.keys() ?? []].slice(0, 5000).map((message) => <option key={message} value={message}/>)}</datalist>
-        <label className="ad-field lp-text">{t("localization.packs.text")}
-          <input className="ad-input" value={text} onChange={(event) => setText(event.target.value)} required/></label>
-        <label className="ad-switch"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)}/>{t("localization.packs.reviewed")}</label>
-        <button type="submit" className="ad-button">{t("localization.packs.add")}</button>
-      </form>
-      {id && english?.has(id.trim()) && <p className="ad-hint">{t("localization.packs.source", { source: english.get(id.trim())! })}</p>}
-      <div className="ad-actions">
-        <label className="ad-button lp-file">{t("localization.packs.upload")}
-          <input type="file" accept="application/json,.json" className="ad-hidden" onChange={(event) => void upload(event)}/></label>
-        <button type="button" className="ad-button" onClick={download} disabled={!english}>{t("localization.packs.download")}</button>
+      <div className="ad-card lp-panel">
+        <form className="lp-add" onSubmit={addText}>
+          <label className="ad-field">{t("localization.packs.messageId")}
+            <input className="ad-input" value={id} onChange={(event) => setId(event.target.value)} list="lp-ids" required/></label>
+          <datalist id="lp-ids">{[...english?.keys() ?? []].slice(0, 5000).map((message) => <option key={message} value={message}/>)}</datalist>
+          <label className="ad-field lp-text">{t("localization.packs.text")}
+            <input className="ad-input" value={text} onChange={(event) => setText(event.target.value)} required/></label>
+          <div className="lp-add-end">
+            <label className="ad-switch"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)}/>{t("localization.packs.reviewed")}</label>
+            <button type="submit" className="ad-button">{t("localization.packs.add")}</button>
+          </div>
+        </form>
+        {id && english?.has(id.trim()) && <p className="ad-hint">{t("localization.packs.source", { source: english.get(id.trim())! })}</p>}
+        <div className="lp-subpanel">
+          <div className="ad-actions">
+            <label className="ad-button lp-file">{t("localization.packs.upload")}
+              <input type="file" accept="application/json,.json" className="ad-hidden" onChange={(event) => void upload(event)}/></label>
+            <button type="button" className="ad-button" onClick={download} disabled={!english}>{t("localization.packs.download")}</button>
+          </div>
+        </div>
+        {Object.keys(entries).length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("localization.packs.texts")}>
+          <thead><tr><th>{t("localization.packs.messageId")}</th><th>{t("localization.packs.sourceColumn")}</th><th>{t("localization.packs.text")}</th><th/></tr></thead>
+          <tbody>{Object.entries(entries).slice(0, 200).map(([message, entry]) => <tr key={message}>
+            <td><code className="ad-code">{message}</code></td>
+            <td>{entry.source}{english && english.get(message) !== entry.source && <span className="ad-pending"> {t("localization.packs.outdated")}</span>}</td>
+            <td lang={locale}>{entry.text}{!entry.reviewed && <span className="ad-hint"> {t("localization.packs.draft")}</span>}</td>
+            <td className="ad-row-actions"><button type="button" className="ad-link" onClick={() => remove(message)} aria-label={t("localization.packs.removeText", { id: message })}>{t("localization.packs.remove")}</button></td>
+          </tr>)}</tbody>
+        </table></div>}
+        {Object.keys(entries).length > 200 && <p className="ad-hint">{t("localization.packs.more", { count: Object.keys(entries).length - 200 })}</p>}
+        <div className="lp-subpanel">
+          <label className="ad-field lp-glossary">{t("localization.packs.glossary")}
+            <input className="ad-input" value={glossary} onChange={(event) => { setGlossary(event.target.value); setChecked(undefined); }}/></label>
+          <div className="ad-actions">
+            <button type="button" className="ad-button" onClick={() => void check()} disabled={busy}>{t("localization.packs.check")}</button>
+            <button type="button" className="ad-button primary" onClick={() => void publish()} disabled={busy || !changed || !Object.keys(entries).length}>{t("localization.packs.publish")}</button>
+          </div>
+        </div>
+        {checked && <div className="lp-findings" role="status">
+          <p className="ad-message">{checked.valid ? t("localization.packs.valid", { entries: checked.entries, reviewed: checked.reviewed }) : t("localization.packs.invalid", { count: checked.problems.length })}</p>
+          {[...checked.problems.map((finding) => ({ ...finding, warning: false })), ...checked.warnings.map((finding) => ({ ...finding, warning: true }))].slice(0, 100)
+            .map((finding, index) => <p key={index} className={finding.warning ? "ad-hint" : "ad-error"}>{finding.message}</p>)}
+        </div>}
       </div>
-      {Object.keys(entries).length > 0 && <table className="ad-table" aria-label={t("localization.packs.texts")}>
-        <thead><tr><th>{t("localization.packs.messageId")}</th><th>{t("localization.packs.sourceColumn")}</th><th>{t("localization.packs.text")}</th><th/></tr></thead>
-        <tbody>{Object.entries(entries).slice(0, 200).map(([message, entry]) => <tr key={message}>
-          <td><code className="ad-code">{message}</code></td>
-          <td>{entry.source}{english && english.get(message) !== entry.source && <span className="ad-pending"> {t("localization.packs.outdated")}</span>}</td>
-          <td lang={locale}>{entry.text}{!entry.reviewed && <span className="ad-hint"> {t("localization.packs.draft")}</span>}</td>
-          <td className="ad-row-actions"><button type="button" className="ad-link" onClick={() => remove(message)} aria-label={t("localization.packs.removeText", { id: message })}>{t("localization.packs.remove")}</button></td>
-        </tr>)}</tbody>
-      </table>}
-      {Object.keys(entries).length > 200 && <p className="ad-hint">{t("localization.packs.more", { count: Object.keys(entries).length - 200 })}</p>}
-      <label className="ad-field lp-glossary">{t("localization.packs.glossary")}
-        <input className="ad-input" value={glossary} onChange={(event) => { setGlossary(event.target.value); setChecked(undefined); }}/></label>
-      <div className="ad-actions">
-        <button type="button" className="ad-button" onClick={() => void check()} disabled={busy}>{t("localization.packs.check")}</button>
-        <button type="button" className="ad-button primary" onClick={() => void publish()} disabled={busy || !changed || !Object.keys(entries).length}>{t("localization.packs.publish")}</button>
-      </div>
-      {checked && <div className="lp-findings" role="status">
-        <p className="ad-message">{checked.valid ? t("localization.packs.valid", { entries: checked.entries, reviewed: checked.reviewed }) : t("localization.packs.invalid", { count: checked.problems.length })}</p>
-        {[...checked.problems.map((finding) => ({ ...finding, warning: false })), ...checked.warnings.map((finding) => ({ ...finding, warning: true }))].slice(0, 100)
-          .map((finding, index) => <p key={index} className={finding.warning ? "ad-hint" : "ad-error"}>{finding.message}</p>)}
-      </div>}
     </section>}
 
     {view && <section className="ad-section" aria-labelledby="lp-history">

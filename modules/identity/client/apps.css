@@ -2,9 +2,12 @@
  * Security › App access control & Authentication: the section of service accounts and authentication settings, in the
  * Admin console's own table, cards, buttons and status marks (modules/admin/client/admin.css).
  */
-.id-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 1040px; }
-.id-heading h2 { margin: 0; }
-.id-scroll { max-width: 1040px; overflow-x: auto; }
+.id-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin-bottom: 12px; }
+.id-heading > div:first-child { flex: 1 1 260px; min-width: 0; }
+.id-heading h2 { margin: 0 0 4px; }
+.id-heading .ad-lead { margin-bottom: 0; }
+.id-accounts { padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.id-scroll { width: 100%; overflow-x: auto; }
 .id-note { margin: 0; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .id-code { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); overflow-wrap: anywhere; }
 .id-link { margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--ow-color-primary); font: inherit; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); text-align: start; cursor: pointer; }
@@ -13,7 +16,17 @@
 .id-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .app-dialog.id-dialog { box-sizing: border-box; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border-radius: var(--ow-radius-28); overflow-y: auto; }
 .app-dialog.id-dialog h2 { margin: 0 0 16px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
-.id-form { display: grid; gap: 8px; max-width: 520px; }
+.id-form { display: grid; gap: 10px; max-width: 680px; }
+.ad-section:not(.id-auth-card) > .id-form:not(.ad-card) { max-width: none; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ad-section:not(.id-auth-card) > .id-form:not(.ad-card) > :is(input, select, textarea),
+.ad-section:not(.id-auth-card) > .id-form:not(.ad-card) fieldset > :is(input, select, textarea) { max-width: 560px; }
+.id-field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; max-width: 720px; align-items: start; }
+.id-field-pair > div { display: grid; gap: 6px; min-width: 0; }
+.id-field-pair label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.id-auth-card .id-form, .ad-card.id-form { max-width: none; border: 0; padding: 0; background: transparent; border-radius: 0; }
+.id-auth-card .id-form > :is(input, select, textarea),
+.id-auth-card .id-form fieldset > :is(input, select, textarea),
+.ad-card.id-form > :is(input, select, textarea) { max-width: 560px; }
 .app-dialog.id-dialog .id-form { max-width: none; }
 .id-form > label, .id-form fieldset > label:not(.id-check), .id-form legend { margin-top: 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .id-form > label:first-child { margin-top: 0; }
@@ -30,12 +43,14 @@
 .id-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; margin: 12px 0; }
 .id-copy span { grid-column: 1 / -1; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 .id-copy code { padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); overflow-wrap: anywhere; user-select: all; }
-.id-auth-card { max-width: 1040px; padding: 20px 24px; margin-bottom: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.id-auth-card { padding: 20px 24px; margin-bottom: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.id-auth-card h2 { margin: 0 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .id-auth-card .ad-lead { margin-bottom: 16px; }
+.id-auth-card .id-note { max-width: 78ch; }
 @media (max-width: 720px) {
-  .id-heading { flex-wrap: wrap; }
   .id-copy { grid-template-columns: 1fr; }
-  .id-auth-card { padding: 16px; }
+  .id-field-pair { grid-template-columns: 1fr; }
+  .id-auth-card, .id-accounts, .ad-section:not(.id-auth-card) > .id-form:not(.ad-card) { padding: 16px; }
 }
 
 .id-unavailable { display: flex; align-items: flex-start; gap: 10px; }

@@ -161,10 +161,10 @@ export default function AdminSkills() {
   return <>
     <h1>{t("copilot.adminSkills.title")}</h1>
     <p className="ad-lead">{t("copilot.adminSkills.lead")}</p>
-    <p><a href="#/admin/copilot">{t("copilot.adminSkills.switch")}</a></p>
+    <p className="ad-message cp-skills-switch"><a href="#/admin/copilot">{t("copilot.adminSkills.switch")}</a></p>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {status && <p className="cp-outcome" role="status">{status}</p>}
-    {skills && !skills.length && <p>{t("copilot.adminSkills.empty")}</p>}
+    {skills && !skills.length && <p className="ad-message">{t("copilot.adminSkills.empty")}</p>}
     {skills && skills.length > 0 && <table className="cp-admin-agents" aria-label={t("copilot.adminSkills.title")}>
       <thead>
         <tr>

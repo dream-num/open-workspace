@@ -166,9 +166,14 @@ body.panel-open .nt-at-card { inset-inline-end: clamp(16px, calc(var(--side-pane
 .nt-at-card-facts { padding: 6px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 
 /* Admin › Apps › Notifications policy grid & override select polish. */
-.nt-admin-policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; max-width: 1040px; margin-block: 14px 24px; }
+.nt-admin-policy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-block: 14px 24px; }
+.nt-admin-policy-grid:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 720px) {
+  .nt-admin-policy-grid,
+  .nt-admin-policy-grid:has(> :nth-child(2):last-child) { grid-template-columns: minmax(0, 1fr); }
+}
 .nt-admin-policy-card { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 16px 18px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
-.nt-admin-policy-card > span { font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.nt-admin-policy-card > span { font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); text-wrap: balance; }
 .nt-admin-policy-row { display: flex; align-items: center; gap: 10px; }
 .nt-admin-policy-row .ad-input { flex: 1; min-width: 0; max-width: 140px; }
 .nt-admin-subhead { margin: 24px 0 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }

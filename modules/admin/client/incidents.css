@@ -1,8 +1,12 @@
 /* AIOps Incidents, Daily Patrol & Emergency Stop controls (BP63 Part O). */
-.aiops-card { max-width: 1040px; margin-bottom: 24px; padding: 18px 22px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); display: flex; flex-direction: column; gap: 12px; }
+.aiops-card { margin-bottom: 24px; padding: 18px 22px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); display: flex; flex-direction: column; gap: 12px; }
 .aiops-card.active { border-color: var(--ow-color-error); background: color-mix(in srgb, var(--ow-color-error-container) 36%, var(--ow-color-surface)); }
-.aiops-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.aiops-card-title { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.aiops-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.aiops-card-lead { display: flex; flex-direction: column; gap: 6px; flex: 1 1 260px; min-width: 0; }
+.aiops-card-lead > .ad-message { margin: 0; }
+.aiops-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.aiops-card-name { display: inline-flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.aiops-card-name svg { flex: none; margin-top: 2px; }
 .aiops-card-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .aiops-severity { display: inline-flex; align-items: center; padding-block: 2px; padding-inline: 10px; border-radius: var(--ow-radius-12); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); text-transform: uppercase; white-space: nowrap; }

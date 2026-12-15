@@ -120,14 +120,14 @@ export default function AdminContacts() {
   return <section className="ct-admin">
     <header className="ct-admin-head">
       <div>
-        <h2>{t("contacts.admin.title")}</h2>
-        <p className="ct-muted">{t("contacts.admin.lead")}</p>
+        <h1>{t("contacts.admin.title")}</h1>
+        <p className="ad-lead">{t("contacts.admin.lead")}</p>
       </div>
-      <button type="button" className="ct-primary" onClick={() => openEditor("new")}><Plus size={18}/>{t("contacts.admin.create")}</button>
+      <button type="button" className="ad-button primary" onClick={() => openEditor("new")}><Plus size={18}/>{t("contacts.admin.create")}</button>
     </header>
-    {error && !editing && !deleting && <p role="alert">{error}</p>}
+    {error && !editing && !deleting && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p role="status" className="ct-notice">{notice}</p>}
-    {loading ? <p role="status">{t("contacts.loading")}</p> : contacts.length === 0 ? <p className="ct-muted">{t("contacts.external.empty")}</p> : (
+    {loading ? <p role="status">{t("contacts.loading")}</p> : contacts.length === 0 ? <div className="ad-card"><p className="ad-message">{t("contacts.external.empty")}</p></div> : (
       <div className="ct-admin-table">
         {contacts.map(entry => <div key={entry.id} className="ct-admin-row">
           <div className="ct-admin-info">

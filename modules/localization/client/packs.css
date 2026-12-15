@@ -1,17 +1,29 @@
 /* Admin › Account › Language packs. Sizes follow the console's own pages (docs/ui/admin.md, "Language packs"). */
 .lp-back { margin: 0 0 8px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.lp-table td:first-child { white-space: nowrap; }
 .lp-table td:first-child span { margin-inline-end: 8px; }
+.lp-table td.ad-row-actions { white-space: normal; }
 .ad-status.lp-partial { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
 .ad-status.lp-fallback { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
-.lp-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 8px; max-width: 1040px; margin-bottom: 8px; }
-.lp-add .lp-text { max-width: 360px; }
+.lp-coverage-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.lp-panel { display: flex; flex-direction: column; gap: 16px; }
+.lp-panel > .ad-message { margin: 0; }
+.lp-subpanel { padding-top: 16px; border-top: 1px solid var(--ow-color-outline-variant); display: flex; flex-direction: column; gap: 12px; }
+.lp-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; margin: 0; }
+.lp-add .ad-field { flex: 1 1 220px; max-width: none; }
+.lp-add .lp-text { flex: 2 1 320px; max-width: none; }
+.lp-add-end { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .lp-add .ad-switch { height: var(--ow-control-height-40); }
 .lp-file { display: inline-flex; align-items: center; cursor: pointer; }
 .lp-file:focus-within { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
-.lp-glossary { margin-top: 16px; max-width: 360px; }
-.lp-findings { margin-top: 12px; max-width: 1040px; display: flex; flex-direction: column; gap: 4px; }
+.lp-glossary { flex: 0 0 auto; margin: 0; max-width: 480px; }
+.lp-findings { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
 .lp-findings p { margin: 0; }
 @media (max-width: 600px) {
+  .lp-table td:first-child { white-space: normal; }
+  .lp-table td:first-child code { display: block; margin-top: 2px; }
+  .lp-table th, .lp-table td { padding: 10px 8px; font-size: var(--ow-font-size-13); }
   .lp-add { flex-direction: column; align-items: stretch; }
+  .lp-add-end { align-items: center; justify-content: flex-start; }
   .lp-add .ad-field, .lp-add .lp-text, .lp-glossary { max-width: none; }
 }

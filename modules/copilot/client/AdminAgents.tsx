@@ -228,7 +228,7 @@ function PolicyControlsPanel({
     return t(`copilot.adminControls.ruling.${opt}`);
   };
 
-  function renderRow(key: string) {
+  function renderRow(key: string, showLock: boolean) {
     const entry = byKey.get(key);
     if (!entry) return null;
     const lockedAbove = Boolean(entry.effective.locked && entry.effective.locked.by !== scope);
@@ -236,7 +236,7 @@ function PolicyControlsPanel({
     const isBusy = busy === key;
     const effectiveVal = entry.effective.value;
     return <tr key={key} data-setting-key={key}>
-      <td>
+      <td className="cp-policy-rule">
         <strong>{labelOf(key)}</strong>
         <div className="ad-hint">{descriptionOf(key)}</div>
         <div className="ad-hint">
@@ -244,7 +244,7 @@ function PolicyControlsPanel({
           {entry.effective.locked && <> · <span className="ad-status task-waiting">{t("copilot.adminControls.locked", { reason: entry.effective.locked.reason })}</span></>}
         </div>
       </td>
-      <td>
+      <td className="cp-policy-val">
         {entry.type === "boolean" && <label className="ad-switch">
           <input type="checkbox" role="switch" aria-label={labelOf(key)} checked={effectiveVal !== false} disabled={isBusy || lockedAbove}
             onChange={(event) => void saveSetting(entry, event.target.checked)}/>
@@ -254,7 +254,7 @@ function PolicyControlsPanel({
           disabled={isBusy || lockedAbove} onChange={(event) => void saveSetting(entry, event.target.value)}>
           {entry.options.map((opt) => <option key={opt} value={opt}>{optionOf(key, opt)}</option>)}
         </select>}
-        {(entry.type === "number" || entry.type === "integer") && <div className="ad-row-actions">
+        {(entry.type === "number" || entry.type === "integer") && <div className="ad-row-actions cp-policy-num-row">
           <input className="ad-input" type="number" step={entry.type === "number" ? "any" : 1} min={0} aria-label={labelOf(key)}
             placeholder={t("copilot.adminControls.unset")} value={drafts[key] ?? ""} disabled={isBusy || lockedAbove}
             onChange={(event) => setDrafts((prev) => ({ ...prev, [key]: event.target.value }))}/>
@@ -264,13 +264,16 @@ function PolicyControlsPanel({
           }}>{t("copilot.adminControls.save")}</button>
         </div>}
       </td>
-      <td className="ad-row-actions">
+      {showLock && <td className="ad-row-actions cp-policy-lock">
         {entry.narrows && !lockedAbove && (lockedHere
           ? <button type="button" className="ad-button" disabled={isBusy} onClick={() => void saveSetting(entry, entry.own?.value, null)}>{t("copilot.adminControls.unlock")}</button>
           : <button type="button" className="ad-button" disabled={isBusy} onClick={() => void saveSetting(entry, entry.own?.value ?? effectiveVal, lockReason.trim() || t("copilot.adminControls.defaultLockReason"))}>{t("copilot.adminControls.lock")}</button>)}
-      </td>
+      </td>}
     </tr>;
   }
+
+  const rulesHaveLock = ruleKeys.some((key) => byKey.get(key)?.narrows);
+  const limitsHaveLock = limitKeys.some((key) => byKey.get(key)?.narrows);
 
   return <section aria-label={t(`copilot.adminControls.${area}.title`)}>
     <p className="ad-lead">{t(`copilot.adminControls.${area}.lead`)}</p>
@@ -294,7 +297,7 @@ function PolicyControlsPanel({
           {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select>
       </label>}
-      <label className="ad-field">{t("copilot.adminControls.lockReason")}
+      <label className="ad-field ad-field-wide">{t("copilot.adminControls.lockReason")}
         <input className="ad-input" aria-label={t("copilot.adminControls.lockReason")} placeholder={t("copilot.adminControls.lockReasonHint")} value={lockReason} onChange={(event) => setLockReason(event.target.value)}/>
       </label>
     </div>
@@ -305,23 +308,23 @@ function PolicyControlsPanel({
       <div className="ad-section">
         <h2>{t(`copilot.adminControls.${area}.rulesHeading`)}</h2>
         <p className="ad-hint">{t("copilot.adminControls.narrowingHint")}</p>
-        <table className="ad-table" aria-label={t(`copilot.adminControls.${area}.rulesHeading`)}>
-          <thead><tr><th>{t("copilot.adminControls.rule")}</th><th>{t("copilot.adminControls.value")}</th><th>{t("copilot.adminControls.lockColumn")}</th></tr></thead>
-          <tbody>{ruleKeys.map(renderRow)}</tbody>
-        </table>
+        <div className="ad-scroll"><table className="ad-table cp-policy-table" aria-label={t(`copilot.adminControls.${area}.rulesHeading`)}>
+          <thead><tr><th>{t("copilot.adminControls.rule")}</th><th>{t("copilot.adminControls.value")}</th>{rulesHaveLock && <th>{t("copilot.adminControls.lockColumn")}</th>}</tr></thead>
+          <tbody>{ruleKeys.map((key) => renderRow(key, rulesHaveLock))}</tbody>
+        </table></div>
       </div>
       {scope === "organization" && <div className="ad-section">
         <h2>{t(`copilot.adminControls.${area}.limitsHeading`)}</h2>
         <p className="ad-hint">{t("copilot.adminControls.budgetsLinkLead")} <a href="#/admin/p/models.ai/policies">{t("copilot.adminControls.openAiModels")}</a></p>
-        <table className="ad-table" aria-label={t(`copilot.adminControls.${area}.limitsHeading`)}>
-          <thead><tr><th>{t("copilot.adminControls.rule")}</th><th>{t("copilot.adminControls.value")}</th><th>{t("copilot.adminControls.lockColumn")}</th></tr></thead>
-          <tbody>{limitKeys.map(renderRow)}</tbody>
-        </table>
+        <div className="ad-scroll"><table className="ad-table cp-policy-table" aria-label={t(`copilot.adminControls.${area}.limitsHeading`)}>
+          <thead><tr><th>{t("copilot.adminControls.rule")}</th><th>{t("copilot.adminControls.value")}</th>{limitsHaveLock && <th>{t("copilot.adminControls.lockColumn")}</th>}</tr></thead>
+          <tbody>{limitKeys.map((key) => renderRow(key, limitsHaveLock))}</tbody>
+        </table></div>
       </div>}
       {features && features.length > 0 && <div className="ad-section">
         <h2>{t("copilot.adminControls.featuresHeading")}</h2>
         <p className="ad-hint"><a href="#/admin/p/models.ai/features">{t("copilot.adminControls.manageFeatures")}</a></p>
-        <table className="ad-table" aria-label={t("copilot.adminControls.featuresHeading")}>
+        <div className="ad-scroll"><table className="ad-table" aria-label={t("copilot.adminControls.featuresHeading")}>
           <thead><tr><th>{t("copilot.adminControls.feature")}</th><th>{t("copilot.adminAgents.state")}</th></tr></thead>
           <tbody>{features.map((feature) => {
             const names = feature.translations && Object.fromEntries(Object.entries(feature.translations).flatMap(([tag, entry]) => entry.name !== undefined ? [[tag, entry.name]] : []));
@@ -332,7 +335,7 @@ function PolicyControlsPanel({
               </span></td>
             </tr>;
           })}</tbody>
-        </table>
+        </table></div>
       </div>}
     </>}
   </section>;
@@ -413,7 +416,7 @@ function PendingSafetyPanel() {
       <h2>{t("copilot.adminControls.pending.injectionHeading")}</h2>
       <p className="ad-hint">{t("copilot.adminControls.pending.injectionLead")}</p>
       {flags && flags.length === 0 && <p className="ad-message">{t("copilot.adminControls.pending.injectionEmpty")}</p>}
-      {flags && flags.length > 0 && <table className="ad-table" aria-label={t("copilot.adminControls.pending.injectionHeading")}>
+      {flags && flags.length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("copilot.adminControls.pending.injectionHeading")}>
         <thead><tr>
           <th>{t("copilot.adminControls.when")}</th>
           <th>{t("copilot.adminControls.pending.sourceCol")}</th>
@@ -438,7 +441,7 @@ function PendingSafetyPanel() {
             </div> : (flag.clearReason ?? "—")}
           </td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
     </section>
   </>;
 }
@@ -614,28 +617,32 @@ function WakeCadencePanel() {
     {notice && <p className="ad-message" role="status">{notice}</p>}
     <div className="ad-section">
       <h2>{t("copilot.adminControls.cadence.settingsHeading")}</h2>
-      <div className="ad-filters">
-        <label className="ad-field">{t("copilot.adminControls.cadence.intervalLabel")}
-          <input className="ad-input" type="number" min={1} max={1440} value={wakeMinutes}
-            onChange={(event) => setWakeMinutes(event.target.value)} disabled={busy}/>
-        </label>
-        <label className="ad-field">{t("copilot.adminControls.cadence.minIntervalLabel")}
-          <input className="ad-input" type="number" min={1} max={1440} value={minMinutes}
-            onChange={(event) => setMinMinutes(event.target.value)} disabled={busy}/>
-        </label>
-        {scope === "organization" && <label className="ad-field">{t("copilot.adminControls.cadence.concurrencyLabel")}
-          <input className="ad-input" type="number" min={1} max={64} value={concurrency}
-            onChange={(event) => setConcurrency(event.target.value)} disabled={busy}/>
-        </label>}
+      <div className="ad-card cp-cadence-card">
+        <div className="cp-cadence-fields">
+          <label className="ad-field">{t("copilot.adminControls.cadence.intervalLabel")}
+            <input className="ad-input" type="number" min={1} max={1440} value={wakeMinutes}
+              onChange={(event) => setWakeMinutes(event.target.value)} disabled={busy}/>
+          </label>
+          <label className="ad-field">{t("copilot.adminControls.cadence.minIntervalLabel")}
+            <input className="ad-input" type="number" min={1} max={1440} value={minMinutes}
+              onChange={(event) => setMinMinutes(event.target.value)} disabled={busy}/>
+          </label>
+          {scope === "organization" && <label className="ad-field">{t("copilot.adminControls.cadence.concurrencyLabel")}
+            <input className="ad-input" type="number" min={1} max={64} value={concurrency}
+              onChange={(event) => setConcurrency(event.target.value)} disabled={busy}/>
+          </label>}
+        </div>
+        <div className="ad-actions cp-cadence-actions">
+          <button type="button" className="ad-button primary" disabled={busy || (scope !== "organization" && !targetId)} onClick={() => void saveCadence()}>
+            {t("copilot.adminControls.save")}
+          </button>
+        </div>
       </div>
-      <p><button type="button" className="ad-button" disabled={busy || (scope !== "organization" && !targetId)} onClick={() => void saveCadence()}>
-        {t("copilot.adminControls.save")}
-      </button></p>
     </div>
     {preview && <div className="ad-section" data-testid="wake-preview">
       <h2>{t("copilot.adminControls.cadence.previewHeading")}</h2>
       <p className="ad-hint">{t("copilot.adminControls.cadence.idleGuarantee")}</p>
-      <table className="ad-table" aria-label={t("copilot.adminControls.cadence.previewHeading")}>
+      <div className="cp-cadence-preview-wrap"><table className="ad-table cp-cadence-preview" aria-label={t("copilot.adminControls.cadence.previewHeading")}>
         <tbody>
           <tr><th>{t("copilot.adminControls.cadence.affectedPeople")}</th><td>{preview.affectedPeople}</td></tr>
           <tr><th>{t("copilot.adminControls.cadence.wakesPerMonth")}</th><td>{preview.totalWakesPerMonth}</td></tr>
@@ -644,7 +651,7 @@ function WakeCadencePanel() {
           <tr><th>{t("copilot.adminControls.cadence.recommendedConcurrency")}</th><td>{preview.recommendedConcurrency}</td></tr>
           <tr><th>{t("copilot.adminControls.cadence.queueWait")}</th><td>{preview.estimatedQueueWaitSeconds}s</td></tr>
         </tbody>
-      </table>
+      </table></div>
     </div>}
   </section>;
 }
@@ -663,13 +670,13 @@ function ActivityPanel() {
     }, (failure) => setError(errorText(failure)));
   }, []);
 
-  return <section aria-label={t("copilot.adminControls.tab.activity")}>
+  return <section className="ad-section" aria-label={t("copilot.adminControls.tab.activity")}>
     <p className="ad-lead">{t("copilot.adminControls.activityLead")}</p>
-    <p><a href="#/admin/p/console.audit">{t("copilot.adminControls.openAudit")}</a></p>
+    <div className="ad-actions"><a className="ad-button" href="#/admin/p/console.audit">{t("copilot.adminControls.openAudit")}</a></div>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {!records && !error && <p className="ad-message" role="status">{t("copilot.adminControls.loading")}</p>}
     {records && records.length === 0 && <p className="ad-message">{t("copilot.adminControls.activityEmpty")}</p>}
-    {records && records.length > 0 && <table className="ad-table" aria-label={t("copilot.adminControls.tab.activity")}>
+    {records && records.length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("copilot.adminControls.tab.activity")}>
       <thead><tr>
         <th>{t("copilot.adminControls.when")}</th>
         <th>{t("copilot.adminAgents.agent")}</th>
@@ -684,7 +691,7 @@ function ActivityPanel() {
         <td>{(record.operation?.appointment ?? record.delegation?.grant) ? <code className="ad-code">{record.operation?.appointment ?? record.delegation?.grant}</code> : "—"}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{record.outcome}</span></td>
       </tr>)}</tbody>
-    </table>}
+    </table></div>}
   </section>;
 }
 
@@ -714,14 +721,14 @@ export default function AdminAgents({ route = "" }: Partial<AdminPageProps>) {
       <p><a href="#/admin/copilot">{t("copilot.adminAgents.rules")}</a></p>
       {error && <p className="ad-error" role="alert">{error}</p>}
       {agents && !agents.length && <p>{t("copilot.adminAgents.empty")}</p>}
-      {agents && agents.length > 0 && <table className="cp-admin-agents" aria-label={t("copilot.adminAgents.title")}>
+      {agents && agents.length > 0 && <div className="ad-scroll"><table className="cp-admin-agents" aria-label={t("copilot.adminAgents.title")}>
         <thead><tr><th scope="col">{t("copilot.adminAgents.agent")}</th><th scope="col">{t("copilot.agent.persona")}</th><th scope="col">{t("copilot.adminAgents.state")}</th></tr></thead>
         <tbody>{agents.map((agent) => <tr key={agent.id}>
-          <td><AgentAvatar agentId={agent.id} agentName={agent.label} face={agent.face} size={32} still owner={agent.owner ?? { kind: "person", id: agent.person }}/> {agent.label}</td>
+          <td><div className="cp-agent-cell"><AgentAvatar agentId={agent.id} agentName={agent.label} face={agent.face} size={32} still owner={agent.owner ?? { kind: "person", id: agent.person }}/><span>{agent.label}</span></div></td>
           <td>{t(`copilot.persona.${agent.persona}`)}</td>
           <td>{t(`copilot.adminAgents.${agent.state}`)}</td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
     </>}
     {tab === "cadence" && <WakeCadencePanel/>}
     {tab === "meetings" && <PolicyControlsPanel area="meetings" ruleKeys={MEETING_RULE_KEYS} limitKeys={MEETING_LIMIT_KEYS} featureIds={MEETING_FEATURES}/>}

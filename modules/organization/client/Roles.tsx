@@ -95,7 +95,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
   return <>
     <Heading title={t("organization.roles.title")} lead={t("organization.roles.lead")}/>
     <Failure text={members.failure}/>
-    <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles" aria-label={t("organization.roles.title")}>
+    <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles og-core-roles-table" aria-label={t("organization.roles.title")}>
       <thead><tr><th>{t("organization.role")}</th><th>{t("organization.roles.may")}</th><th>{t("organization.roles.held")}</th></tr></thead>
       <tbody>{workspaceRoles.map((role) => {
         const who = holders(role);
@@ -122,7 +122,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
       </div>
       <Failure text={adminRoles.failure || actionError}/>
       {!adminRoles.answer && !adminRoles.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-      {adminRoles.answer && <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles" aria-label={t("organization.adminroles.title")}>
+      {adminRoles.answer && <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles og-roles-table" aria-label={t("organization.adminroles.title")}>
         <thead><tr>
           <th>{t("organization.name")}</th>
           <th>{t("organization.adminroles.scope")}</th>

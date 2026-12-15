@@ -51,10 +51,12 @@ export function SignInAppsSection() {
 
   return <section className="ad-section id-accounts" aria-labelledby="id-sso-title">
     <div className="id-heading">
-      <h2 id="id-sso-title">{t("identity.sso.heading")}</h2>
+      <div>
+        <h2 id="id-sso-title">{t("identity.sso.heading")}</h2>
+        <p className="ad-lead">{t("identity.sso.lead")}</p>
+      </div>
       <button type="button" className="ad-button primary" onClick={() => setEditing("new")}>{t("identity.sso.add")}</button>
     </div>
-    <p className="ad-lead">{t("identity.sso.lead")}</p>
     {issuer && <div className="id-copy">
       <span>{t("identity.sso.discoveryUrl")}</span>
       <code aria-label={t("identity.sso.discoveryUrl")}>{discoveryUrl}</code>

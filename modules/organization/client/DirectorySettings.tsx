@@ -222,6 +222,7 @@ export default function DirectorySettings() {
     {!settings.answer && !settings.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
 
     {settings.answer && <form className="og-card" onSubmit={(event) => void savePolicy(event)}>
+      <div className="ad-settings-group">
       <div className="ad-setting">
         <div className="ad-setting-head">
           <h3>{t("organization.dirAdmin.sharing")}</h3>
@@ -330,6 +331,7 @@ export default function DirectorySettings() {
             </label>
           ))}
         </fieldset>
+      </div>
       </div>
 
       {reader.administers && <div className="og-form-actions">

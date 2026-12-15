@@ -59,3 +59,15 @@ test("CAP-06: a network error and a temporary provider failure can both be retri
   assert.deepEqual(await cache.read(id), { state: "ready" });
   assert.equal(reads, 3);
 });
+
+test("CAP-06: reopening a disabled action sees newly configured features without waiting for expiry", async () => {
+  for (const state of ["not_configured", "not_enabled", "unsupported"] as const) {
+    let reads = 0;
+    const id = "notes.note.list";
+    const cache = createAvailabilityCache(async () => ++reads === 1 ? [{ id, availability: { state } }] : [ready(id)]);
+    assert.deepEqual(await cache.read(id), { state });
+    assert.deepEqual(await cache.read(id), { state: "ready" });
+    assert.deepEqual(await cache.read(id), { state: "ready" });
+    assert.equal(reads, 2);
+  }
+});

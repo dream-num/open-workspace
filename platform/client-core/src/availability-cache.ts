@@ -34,7 +34,7 @@ export function createAvailabilityCache(load: (ids: string[]) => Promise<Entry[]
     const promise = batch.result.then(entries => {
       if (started !== generation) return undefined;
       const value = entries.get(id);
-      if (value?.state !== "unavailable") saved.set(id, { value, until: now() + FRESH_MS });
+      if (!value || value.state === "ready") saved.set(id, { value, until: now() + FRESH_MS });
       return value;
     }).finally(() => {
       if (pending.get(id) === promise) pending.delete(id);

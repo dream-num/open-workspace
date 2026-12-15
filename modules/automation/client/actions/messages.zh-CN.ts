@@ -222,6 +222,7 @@ export default {
   "flows.actionDescription.chat.member.remove": "从群聊或空间中移除指定成员。",
   "flows.actionDescription.chat.member.update": "授予或撤销成员的空间管理权限。",
   "flows.actionDescription.chat.mention.list": "查找会话中提及本人的消息。",
+  "flows.actionDescription.chat.message.cards": "按当前权限读取会话主时间线中消息附带的文件和工作区链接，跳过无权查看的消息。",
   "flows.actionDescription.chat.message.edit": "修改本人已发布消息的文字。",
   "flows.actionDescription.chat.message.forward": "将一条可读消息转发到选定会话。",
   "flows.actionDescription.chat.message.get": "读取本人有权查看的单条消息。",

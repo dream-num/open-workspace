@@ -36,6 +36,7 @@ export interface AgentsOptions {
   accounts?: AgentAccounts;
   memberships?: Memberships;
   events?: Events;
+  prepareFace?: (face: AgentFace) => Promise<void>;
   now?: () => number;
 }
 
@@ -92,10 +93,14 @@ export function createAgents(options: AgentsOptions) {
   }
 
   /** The caller's agent, made at their first use (WSA-002). */
-  async function ensure(context: ExecutionContext): Promise<StoredAgent> {
+  async function ensure(context: ExecutionContext, prepareExisting = false): Promise<StoredAgent> {
     if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only a person has a Workspace Agent.");
     const found = await repository.agent(context.workspace, context.actor.id);
-    if (found) return found;
+    if (found) {
+      // A failed backfill must leave an older profile readable. The next profile read retries.
+      if (prepareExisting) await options.prepareFace?.(found.face).catch(() => undefined);
+      return found;
+    }
     if (!await member(context.workspace, context.actor.id)) throw new WorkspaceError("forbidden", "Only a member of the organization has an agent in it.");
     const seed = randomUUID();
     const name = await offeredName(context, seed);
@@ -107,6 +112,7 @@ export function createAgents(options: AgentsOptions) {
     };
     // Its face's definition is checked before the face is kept (decision 0061, point 7).
     checkedDefinition(made.face);
+    await options.prepareFace?.(made.face);
     const kept = await repository.atomically(async (store) => {
       if (!await store.putAgent(made, 0)) return undefined;
       await events?.publish(context, "copilot.agent.created", { agent: id, name: made.name }, { subject: id });
@@ -146,7 +152,7 @@ export function createAgents(options: AgentsOptions) {
       return agent ? [{ resource: { workspace: context.workspace, type: "copilot.agent", id: agent.id }, action }] : [];
     },
     async get(context: ExecutionContext): Promise<AgentView> {
-      return view(await ensure(context), context.actor.name);
+      return view(await ensure(context, true), context.actor.name);
     },
 
     /**
@@ -187,6 +193,7 @@ export function createAgents(options: AgentsOptions) {
         if (JSON.stringify(face) !== JSON.stringify(current.face)) { next.face = face; changed.push("face"); }
       }
       if (!changed.length) return view(current, context.actor.name);
+      if (changed.includes("face")) await options.prepareFace?.(next.face);
       const commit = (rename?: () => Promise<void>) => repository.atomically(async (store) => {
         if (!await store.putAgent(next, current.version)) throw new WorkspaceError("conflict", "The agent was changed meanwhile. Read it again.");
         await rename?.();

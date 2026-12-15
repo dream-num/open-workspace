@@ -58,7 +58,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SETUP } from "@open-workspace/server-core/setup";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentStep, finishAgentSetup } from "./setup.ts";
-import { registerFaceImages } from "./face-image.ts";
+import { createFaceImages, registerFaceImages } from "./face-image.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
 import { PERSONAL_REPORT_CHAT } from "@open-workspace/server-core/chat-posts";
@@ -353,7 +353,9 @@ export const copilot: ServerModule = {
     }, copilotImageFeatureDeclaration], { "zh-CN": featuresZhCN }),
   },
   async start({ app, allow, config, isOn, now: contextNow }, services) {
-    registerFaceImages(app, config.trustedProxies ?? []);
+    const storage = services.find(BLOB_STORAGE);
+    const faceImages = createFaceImages(storage?.area("agent-faces"));
+    registerFaceImages(app, faceImages, config.trustedProxies ?? []);
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
     const region = services.find(REGION_POLICY);
@@ -434,7 +436,7 @@ export const copilot: ServerModule = {
       hearing: (workspace, person) => policy.hearing(workspace, person),
       space: (workspace, person) => policy.space(workspace, person),
     });
-    const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
+    const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events, prepareFace: faceImages.prepare });
     registry.registerAgentPolicy({
       async decide(context, capability) {
         // A worker has a fresh request. Read the agent's current limits before Drive rechecks them in its transaction.
@@ -515,7 +517,6 @@ export const copilot: ServerModule = {
     // Finding meeting times and drafting agendas for a Chat space (CA6).
     services.provide(SPACE_MEETING_PLANNER, spaceMeetingPlanner({ models, use: CHAT_USE, log: (error) => app.log.error(error) }));
     services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
-    const storage = services.find(BLOB_STORAGE);
     const recordings = storage && voiceFiles(repository, storage.area("agent-voice"));
     const runs = createRuns({
       voiceFiles: recordings,

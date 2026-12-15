@@ -525,7 +525,9 @@ test.describe("with accounts, default conferencing policy", () => {
       await optOutDialog.getByLabel("Start date").fill("2027-05-06");
       await optOutDialog.getByLabel("Start time").fill("14:00");
       await optOutDialog.getByLabel("End time").fill("15:00");
+      // The first invitation also recorded this colleague in Other contacts. One address must still yield one guest.
       await optOutDialog.getByLabel("Add guests").fill("Hedy Lamarr");
+      await expect(optOutDialog.getByRole("option", { name: /Hedy Lamarr/ })).toHaveCount(1);
       await optOutDialog.getByLabel("Add guests").press("Enter");
       await expect(optOutDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
       await optOutDialog.getByRole("button", { name: "Remove video conferencing", exact: true }).click();

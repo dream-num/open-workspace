@@ -93,7 +93,18 @@ export function usePeopleSearch(query: string | undefined, { kinds, sources, inc
           const page = await searchPeople({ ...request, kinds: directoryKinds }, signal);
           found = { results: page.results.map(fromDirectoryEntry), more: page.more };
         }
-        const available = found.results.filter(entry => !skip.has(entry.id));
+        // Inviting a colleague can also save them in Other contacts. Don't turn that copy into a second namesake.
+        const directoryEmails = new Set<string>();
+        if (resolveContacts) {
+          for (const entry of found.results) {
+            if (entry.source === "directory" && entry.email) directoryEmails.add(entry.email.trim().toLowerCase());
+          }
+        }
+        const available = found.results.filter(entry => {
+          if (skip.has(entry.id)) return false;
+          if (entry.source === "other" && entry.email && directoryEmails.has(entry.email.trim().toLowerCase())) return false;
+          return true;
+        });
         const results = available.slice(0, 20);
         const members = resolveContacts ? await membersForContacts(results, signal) : empty.members;
         if (!signal.aborted) setAnswer({ key, results, more: found.more || available.length > results.length, failed: false, members });

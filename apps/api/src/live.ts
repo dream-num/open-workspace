@@ -39,13 +39,15 @@ export type AttachLive = (request: IncomingMessage, peer: LivePeer, accept: () =
 export function serveLive(context: ServerContext, options: {
   events: Events;
   transport?(attach: AttachLive): void;
+  localBinding?: Parameters<typeof createLiveHub>[0]["localBinding"];
   authorization(): Authorization | undefined;
   modulesOff(workspace: string): Promise<ReadonlySet<string>>;
 }): { hub: LiveHub; close(): Promise<void> } {
   const { app, http, config, identify, allow } = context;
   const hub = createLiveHub({
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
-    modulesOff: options.modulesOff, router: config.liveRouter, record: config.testing, log: (error) => app.log.error(error),
+    modulesOff: options.modulesOff, router: config.liveRouter, localBinding: options.localBinding,
+    record: config.testing, log: (error) => app.log.error(error),
   });
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
   const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);

@@ -1,10 +1,11 @@
 // Checks the page's messages (docs/design/globalization.md, section 5): every message id the code names is in its
 // module's English catalog or is one whose English stays beside it in code, every message in a catalog is used,
-// and no text is written into the page without an id. The translations themselves are checked by the catalogs'
-// unit tests and, as the page shows them, by tests/languages.spec.ts.
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+// and no text is written into the page without an id. Check the paired catalogs on both sides before browser tests.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, relative } from "node:path";
+import { loadFeatures } from "./features.mjs";
+import { catalogProblems } from "./message-catalogs.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 function files(directory, out = []) {
@@ -34,6 +35,28 @@ for (const path of client.filter((path) => /(^|[\\/])(i18n[\\/])?messages\.ts$/.
 const namespaces = new Set([...english.keys()].map((id) => id.split(".")[0]));
 
 const problems = [];
+for (const feature of loadFeatures(root)) {
+  for (const field of ["name", "description"]) {
+    if (!feature.translations["zh-CN"]?.[field]?.trim()) problems.push(`${feature.id}: missing zh-CN feature ${field}`);
+  }
+}
+// Some server files named messages.ts implement operations on messages. Only catalogs export a default dictionary.
+const server = readdirSync(join(root, "modules")).map(name => join(root, "modules", name, "server"))
+  .filter(existsSync).flatMap(path => files(path));
+let pairs = 0;
+for (const path of [...client, ...server].filter(path => /[\\/]messages\.ts$/.test(path))) {
+  if (!/export\s+default\b/.test(readFileSync(path, "utf8"))) continue;
+  const target = path === join(root, "platform/client-core/src/i18n/messages.ts")
+    ? join(root, "platform/client-core/src/i18n/zh-CN.ts") : path.replace(/messages\.ts$/, "messages.zh-CN.ts");
+  if (!existsSync(target)) {
+    problems.push(`${relative(root, path)}: missing ${relative(root, target)}`);
+    continue;
+  }
+  const source = (await import(pathToFileURL(path).href)).default;
+  const translation = (await import(pathToFileURL(target).href)).default;
+  for (const problem of await catalogProblems(source, translation)) problems.push(`${relative(root, target)}: ${problem}`);
+  pairs++;
+}
 const where = (path, text, index) => `${relative(root, path)}:${text.slice(0, index).split("\n").length}`;
 const named = new Set();
 const prefixes = new Set();
@@ -58,8 +81,16 @@ for (const path of client) {
     if (/\btimeZone\b|\.\.\./.test(match[1]) || /\?\?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index))) continue;
     problems.push(`${where(path, text, match.index)}: use displayDate or supply an explicit time zone`);
   }
-  for (const match of text.matchAll(/\.toLocale(?:Date|Time)String\(\)|\.toLocaleString\([^)]*style:\s*["']currency["']|\$\$\{/g)) {
-    problems.push(`${where(path, text, match.index)}: use the workspace date or money formatter`);
+  for (const match of text.matchAll(/\.toLocale(?:Date|Time)?String\(\s*\)|\.toLocaleString\([^)]*style:\s*["']currency["']|\$\$\{/g)) {
+    problems.push(`${where(path, text, match.index)}: use the workspace date, number or money formatter`);
+  }
+  // Also catch unknown namespaces, plain prose passed to t(), and ids containing a hyphen.
+  for (const match of text.matchAll(/(?<![.\w])(?:t|translate|translateParts)\(\s*["']([^"'\n]+)["']\s*[,)]/g)) {
+    if (!english.has(match[1])) problems.push(`${where(path, text, match.index)}: "${match[1]}" needs an English message id`);
+    named.add(match[1]);
+  }
+  for (const match of text.matchAll(/\.(?:message|error)\s*(?:\|\||\?\?)\s*["']([^"'\n]+)["']/g)) {
+    if (/[a-zA-Z]\s+[a-zA-Z]|\p{Script=Han}/u.test(match[1])) problems.push(`${where(path, text, match.index)}: translate the fallback "${match[1]}"`);
   }
 }
 
@@ -93,7 +124,7 @@ for (const [name, { path }] of english) {
 }
 
 if (problems.length) {
-  console.error(`${problems.length} problem${problems.length === 1 ? "" : "s"} with the page's messages:\n  ${problems.join("\n  ")}`);
+  console.error(`${problems.length} problem${problems.length === 1 ? "" : "s"} with workspace messages:\n  ${problems.join("\n  ")}`);
   process.exit(1);
 }
-console.log(`Messages hold: ${english.size} in English, ${named.size} named in code.`);
+console.log(`Messages hold: ${english.size} in English, ${named.size} named in code, ${pairs} bilingual catalogs.`);

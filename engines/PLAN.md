@@ -15,6 +15,9 @@ Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md)
 
 ## RT1 Portable live routing
 
+Compare the native transport in [the RT1 qualification plan](../docs/decisions/0119-native-live-transport.md)
+independently of the selector below. The single-machine install needs neither experiment.
+
 1. Install the Rust target on the build machine with `rustup target add wasm32-unknown-unknown`. From the checkout run `cargo test --locked --manifest-path engines/live/Cargo.toml`, then `cargo build --locked --profile live --target wasm32-unknown-unknown --manifest-path engines/live/Cargo.toml`.
 2. [CI](../.github/workflows/live-delivery.yml) uploads `engines/target/wasm32-unknown-unknown/live/ows_live.wasm` once. Windows, macOS and Linux download the same artifact and test subscription isolation, wildcard overlap, memory growth and removal in Node 24.
 3. Compare sparse and dense candidates against the scan with [the routing probe](../tests/perf/chat-routing.mts). Exercise the bounded fallback after a partial match and reuse the same index after the fallback.

@@ -1002,6 +1002,8 @@ export default {
   "flows.actionInput.contacts.batch.create.contacts.item.name.language.hint": "填写 BCP 47 语言标签，如 en-US 或 zh-Hant-HK。",
   "flows.actionInput.contacts.contact.create.contact.addresses.item.language.hint": "填写 BCP 47 语言标签，如 en-US 或 zh-Hant-HK。",
   "flows.actionInput.contacts.contact.create.contact.name.language.hint": "填写 BCP 47 语言标签，如 en-US 或 zh-Hant-HK。",
+  "flows.actionInput.contacts.contact.hide.expectedVersion.label": "已核对的联系人版本",
+  "flows.actionInput.contacts.contact.hide.id.label": "联系人标识",
   "flows.actionInput.contacts.contact.update.contact.addresses.item.language.hint": "填写 BCP 47 语言标签，如 en-US 或 zh-Hant-HK。",
   "flows.actionInput.contacts.contact.update.contact.name.language.hint": "填写 BCP 47 语言标签，如 en-US 或 zh-Hant-HK。",
 

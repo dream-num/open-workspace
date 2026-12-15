@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import { serviceAccountCapabilities } from "@open-workspace/core/service-account";
 import { Info } from "@open-workspace/client-core/ui/icons";
-import { capabilityCatalog, callCapability } from "@open-workspace/client-core/capabilities";
+import { capabilityAvailability, callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -37,14 +37,10 @@ export default function Apps() {
   useEffect(() => {
     let live = true;
     setAvailable(undefined);
-    void capabilityCatalog().then((entries) => {
-      if (!live) return;
-      const capability = (id: string) => entries.some((entry) => entry.id === id
-        && entry.availability.state !== "not_enabled" && entry.availability.state !== "unsupported");
-      setAvailable(entries.length ? {
-        clients: capability("identity.client.list"),
-        accounts: capability(serviceAccountCapabilities.list.id),
-      } : null);
+    const capability = (id: string) => capabilityAvailability(id, { refresh: attempt > 0 })
+      .then(value => Boolean(value && value.state !== "not_enabled" && value.state !== "unsupported"));
+    void Promise.all([capability("identity.client.list"), capability(serviceAccountCapabilities.list.id)]).then(([clients, accounts]) => {
+      if (live) setAvailable({ clients, accounts });
     }, () => { if (live) setAvailable(null); });
     return () => { live = false; };
   }, [attempt]);

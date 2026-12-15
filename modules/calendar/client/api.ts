@@ -1,4 +1,4 @@
-import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability as readAvailability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type {
   OccurrenceTimeChoice,
   OccurrenceTimeConflict,
@@ -231,10 +231,7 @@ export const calendarApi = {
 
 export async function capabilityAvailability(id: string): Promise<{ state: string; reason?: string }> {
   try {
-    const response = await fetch(routes.capabilities, { cache: "no-store" });
-    if (!response.ok) return { state: "unavailable" };
-    const list = await response.json() as { id: string; availability?: { state: string; reason?: string } }[];
-    return list.find((entry) => entry.id === id)?.availability ?? { state: "unavailable" };
+    return await readAvailability(id) ?? { state: "unavailable" };
   } catch {
     return { state: "unavailable" };
   }

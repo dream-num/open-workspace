@@ -176,7 +176,7 @@ test("a visitor sees bound data by their own access to the sheet, and it leaves 
 
 test("the draft uses the full canvas when Copilot is unavailable", async ({ page, request }) => {
   const { id } = await capability<{ id: string }>(request, "sites.project.create", { name: "Static page", files: [{ path: "index.html", content: "<h1>Static page</h1>" }] });
-  await page.route("**/workspace-api/capabilities", async route => {
+  await page.route("**/workspace-api/capabilities?availability=*copilot.run.start*", async route => {
     const response = await route.fetch();
     const entries = await response.json();
     for (const entry of entries) if (entry.id === "copilot.run.start") entry.availability = { state: "not_enabled" };

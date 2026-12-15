@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { api as accountsApi, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { openProduct, SERVER, startEmpty, tool } from "./support/workspace";
 
 /*
@@ -57,24 +58,25 @@ test.describe("Flows in a workspace of one's own", () => {
   test.beforeEach(startEmpty);
   test.afterEach(async ({ request }) => deleteFlows(request));
 
-  test("FAT-01: Flows opens from the launcher and from the Flows button in Chat, on Discover, My flows and Activity", async ({ page, request }) => {
-    await openProduct(page, "Flows");
-    const nav = page.getByRole("navigation", { name: "Flows", exact: true });
+  test("FAT-01: Studio opens from the launcher and Chat, on Discover, Flows and Activity", async ({ page, request }) => {
+    await openProduct(page, "Studio");
+    const nav = page.getByRole("navigation", { name: "Studio", exact: true });
+    await expect(nav.getByRole("link", { name: "Skills" })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("heading", { name: "Automate your work", level: 1 })).toBeVisible();
-    await nav.getByRole("link", { name: "My flows" }).click();
-    await expect(page.getByRole("heading", { name: "My flows", level: 1 })).toBeVisible();
-    await page.getByRole("navigation", { name: "My flows" }).getByRole("link", { name: "Activity" }).click();
-    await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
+    await nav.getByRole("link", { name: "Flows" }).click();
+    await expect(page.getByRole("heading", { name: "Flows", level: 1 })).toBeVisible();
+    await page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" }).click();
+    await expect(page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
 
     // The quick panel belongs to Chat, including when a document editor is installed.
     const doc = await tool(request, "office_document_create", { kind: "doc", name: "Minutes", text: "Agenda" });
     await page.goto(`/#/file/${doc.id}`);
     await expect(page.getByRole("textbox", { name: "File name" })).toHaveValue("Minutes");
-    await expect(page.getByRole("button", { name: "Flows", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Studio", exact: true })).toHaveCount(0);
     await page.goto("/#/chat");
-    await page.getByRole("button", { name: "Flows", exact: true }).click();
-    const panel = page.getByRole("complementary", { name: "Flows" });
+    await page.getByRole("button", { name: "Studio", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Studio" });
     await expect(panel.getByRole("tab", { name: "Discover" })).toHaveAttribute("aria-selected", "true");
     await expect(panel.getByRole("button", { name: "Start from scratch" })).toBeVisible();
     await panel.getByRole("tab", { name: "Discover" }).focus();
@@ -83,16 +85,168 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(panel.getByText("No flows yet.")).toBeVisible();
     await panel.getByRole("tab", { name: "Activity" }).click();
     await expect(panel.getByRole("combobox", { name: "Flow" })).toHaveValue("");
-    await panel.getByRole("link", { name: "Open Flows" }).click();
-    await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
+    await panel.getByRole("link", { name: "Open Studio" }).click();
+    await expect(page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("Studio opens approval starters from Discover in the same navigation rail", async ({ page }) => {
+    await page.goto("/#/flows");
+    await page.getByRole("link", { name: /Customize in Approvals: Expense Claim/i }).click();
+    await expect(page).toHaveURL(/#\/flows\/approvals\/templates\?starter=expense-claim$/);
+    await expect(page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { name: "Approval templates" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Template name" })).toHaveValue(/expense claim/i);
+  });
+
+  test("Studio shows Chinese starter and action labels while keeping the published IDs", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("labels", "Localized labels"), do: [],
+    } });
+    await setLanguage(request, "zh-CN");
+    try {
+      await page.goto(`/#/flows/f/${flow.id}`);
+      await page.locator('[data-pointer="starter"]').click();
+      const starts = page.getByRole("combobox", { name: "触发方式" });
+      await expect(starts.locator('option[value="copilot.skill.created"]')).toHaveText("技能已创建");
+      await starts.selectOption("calendar.occurrence.due");
+      await expect(starts.locator("option:checked")).toHaveText("会议到达设定的触发时间");
+      await expect(page.locator(".fl-starter")).not.toContainText("calendar.occurrence.due");
+      await page.getByRole("button", { name: "选择步骤" }).click();
+      const search = page.getByRole("searchbox", { name: "搜索步骤" });
+      for (const [id, label] of [["workspace.startpage.get", "查看起始页"], ["workspace.request.list", "列出工作区请求"], ["office.doc.image.place", "在文档中插入图片"]]) {
+        await search.fill(id);
+        const option = page.locator(".fl-option").filter({ hasText: label });
+        await expect(option).toBeVisible();
+        await expect(option).not.toContainText(id);
+        await expect(option.locator(".fl-option-line")).toHaveText(/\p{Script=Han}/u);
+      }
+      await search.fill("插入文末");
+      await expect(page.locator(".fl-option").filter({ hasText: "在文档中插入图片" })).toBeVisible();
+      await search.fill("calendar.timezone.list");
+      const choice = page.getByRole("button", { name: /^查看时区列表/ });
+      await expect(choice).toBeVisible();
+      await search.fill("list timezone");
+      await expect(choice).toBeVisible();
+      await search.fill("查看时区列表");
+      await choice.click();
+      await expect(page.getByRole("heading", { name: "查看时区列表" })).toBeVisible();
+      const details = page.locator(".fl-panel-form details").filter({ hasText: "操作详情" });
+      await details.locator("summary").first().click();
+      await expect(details.locator("p")).toContainText("时区数据库的版本");
+      await expect(details).not.toContainText("Lists the IANA time zones");
+      await expect(details.locator("code")).toBeHidden();
+      await details.getByText("技术详情", { exact: true }).click();
+      await expect(details.locator("code")).toHaveText("calendar.timezone.list");
+      await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition)
+        .toMatchObject({ schedule: { on: { one: { with: { type: "calendar.occurrence.due" } } } }, do: [expect.anything()] });
+      const saved = await capability<Flow>(request, "automation.flow.get", { id: flow.id });
+      expect(Object.values(saved.definition.do[0])).toContainEqual(expect.objectContaining({ call: "calendar.timezone.list:1@default" }));
+      await page.reload();
+      await expect(page.locator(".fl-card-title").filter({ hasText: "查看时区列表" })).toBeVisible();
+    } finally {
+      await resetPreferences({ request });
+    }
+  });
+
+  test("Studio translates action inputs and keeps the selected API value in the draft", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("inputs", "请求列表"), do: [{ list: { call: "workspace.request.list:1@default", with: {} } }],
+    } });
+    await setLanguage(request, "zh-CN");
+    try {
+      await page.goto(`/?pack=slack#/flows/f/${flow.id}`);
+      await page.locator(".fl-card-title").filter({ hasText: "列出工作区请求" }).click();
+      const panel = page.locator(".fl-panel-form");
+      await panel.getByText("操作详情", { exact: true }).click();
+      await expect(panel).toContainText("默认显示最近的 50 条");
+      await expect(panel).toContainText("选择自己提交、待自己处理或已亲自处理的请求");
+      await expect(panel).not.toContainText("The caller's own requests");
+      const role = panel.getByRole("combobox", { name: "范围" });
+      await role.selectOption({ label: "待我处理" });
+      const states = panel.getByRole("group", { name: "请求状态" });
+      await states.getByRole("checkbox", { name: "等待中" }).check();
+      await states.getByRole("checkbox", { name: "已批准" }).check();
+      await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition.do[0])
+        .toMatchObject({ list: { with: { role: "decider", states: ["waiting", "approved"] } } });
+      const line = page.locator(".fl-card-line").filter({ hasText: "待我处理" });
+      await expect(line).toContainText("范围");
+      await expect(line).toContainText("已批准");
+      await expect(line).not.toContainText("waiting");
+    } finally {
+      await resetPreferences({ request });
+    }
+  });
+
+  test("Studio translates nested settings, nullable numbers and user-defined AI field controls", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("field-catalog", "字段设置"),
+      do: [
+        { group: { call: "organization.group.create:1@default", with: { name: "Research" } } },
+        { delay: { call: "mail.undo.preference.update:1@default", with: { seconds: null } } },
+        { extract: { call: "automation.ai.extract:1@default", with: { text: "Invoice", fields: { invoiceTotal: { type: "number" } } } } },
+        { writeNode: { call: "automation.datanode.write:1@default", with: {} } },
+      ],
+    } });
+    await setLanguage(request, "zh-CN");
+    try {
+      await page.goto(`/#/flows/f/${flow.id}`);
+      const panel = page.locator(".fl-panel-form");
+      await page.locator('[data-pointer="/do/0/group"]').click();
+      await expect(panel).toContainText("选择自由加入、申请加入或仅限受邀者");
+      await panel.getByRole("combobox", { name: "加入规则" }).selectOption({ label: "申请加入" });
+      await expect(page.locator('[data-pointer="/do/0/group"]')).toContainText("加入规则：申请加入");
+      await page.locator('[data-pointer="/do/1/delay"]').click();
+      const delay = panel.getByRole("combobox", { name: "撤回时限" });
+      await expect(delay.locator("option:checked")).toHaveText("恢复默认值");
+      await delay.selectOption({ label: "20 秒" });
+      await page.locator('[data-pointer="/do/2/extract"]').click();
+      await expect(panel.locator(".fl-pair > input").first()).toHaveValue("invoiceTotal");
+      await expect(panel).toContainText("描述模型要查找的内容");
+      await expect(panel).not.toContainText("What the model looks for");
+      await panel.getByRole("combobox", { name: "类型", exact: true }).selectOption({ label: "日期" });
+      await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition.do).toMatchObject([
+        { group: { with: { settings: { joinPolicy: "ask" } } } },
+        { delay: { with: { seconds: 20 } } },
+        { extract: { with: { fields: { invoiceTotal: { type: "date" } } } } },
+        { writeNode: { call: "automation.datanode.write:1@default" } },
+      ]);
+      await page.locator('[data-pointer="/do/3/writeNode"]').click();
+      await expect(panel.locator(".fl-panel-note")).toContainText("会影响工作区外部");
+      await expect(panel.locator(".fl-ds-step-form")).not.toContainText("reaches outside the workspace");
+    } finally {
+      await resetPreferences({ request });
+    }
+  });
+
+  test("Studio translates nested alternatives in a JSON field guide and the card summary", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("recipient-guide", "转发预览"),
+      do: [{ preview: { call: "chat.forward.preview:1@default", with: {
+        recipients: [{ recipient: { kind: "me" } }], conversation: "sample", message: "example",
+      } } }],
+    } });
+    await setLanguage(request, "zh-CN");
+    try {
+      await page.goto(`/#/flows/f/${flow.id}`);
+      const card = page.locator('[data-pointer="/do/0/preview"]');
+      await expect(card).toContainText("类型：我");
+      await card.click();
+      const guide = page.locator(".fl-json-fields");
+      await guide.getByText("JSON 字段说明").click();
+      await expect(guide).toContainText("我 · 成员 · 会话 · 目标 · 外部人员");
+      await expect(guide).toContainText("从收件人搜索结果获取成员");
+      await expect(guide).not.toContainText("outsidePerson");
+    } finally {
+      await resetPreferences({ request });
+    }
   });
 
   test("My flows opens the first draft and Activity refreshes runs without losing its filters", async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 747 });
     await page.goto("/#/flows/mine");
-    const nav = page.getByRole("navigation", { name: "Flows", exact: true });
-    await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("width", "216px");
-    await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("height", "44px");
+    const nav = page.getByRole("navigation", { name: "Studio", exact: true });
+    await expect(nav.getByRole("link", { name: "Flows" })).toHaveCSS("width", "218px");
+    await expect(nav.getByRole("link", { name: "Flows" })).toHaveCSS("height", "44px");
     await expect(page.getByRole("heading", { name: "No flows yet." })).toBeVisible();
     await page.getByRole("button", { name: "Start from scratch" }).click();
     await expect(page.getByRole("button", { name: "Choose a step" })).toBeVisible();
@@ -120,6 +274,28 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(page.locator(`a[href="#/flows/r/${run.run}"]`)).toHaveText("Refresh fixture");
     await flowFilter.selectOption(flow.id);
     await expect(page.locator("html")).toHaveJSProperty("scrollWidth", 390);
+  });
+
+  test("Studio filters drafts separately from enabled and turned-off flows", async ({ page, request }) => {
+    await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("statuses", "Status changes"),
+      do: [{ list: { call: "calendar.timezone.list:1@default", with: {} } }],
+    } });
+    await page.goto("/#/flows/mine");
+    const filter = page.getByRole("combobox", { name: "Filter by" });
+    const row = page.getByRole("row", { name: /Status changes/ });
+    await filter.selectOption("draft");
+    await expect(row).toContainText("Draft");
+    await row.getByRole("switch").click();
+    await expect(page.getByText("No flows match this status.")).toBeVisible();
+    await filter.selectOption("on");
+    await expect(row.getByRole("switch")).toBeChecked();
+    await row.getByRole("switch").click();
+    await expect(row).toHaveCount(0);
+    await filter.selectOption("off");
+    await expect(row).toContainText("Off");
+    await filter.selectOption("");
+    await expect(page.getByRole("link", { name: "Status changes" })).toBeVisible();
   });
 
   test("flow tiles follow the starter and nested actions in order and update after an edit", async ({ page, request }) => {
@@ -209,6 +385,73 @@ test.describe("Flows in a workspace of one's own", () => {
     expect(on.schedule?.next?.occurrence).toMatch(/^\d{4}-\d{2}-\d{2}T09:00:00$/);
     const there = await capability<{ local: string }>(request, "calendar.time.resolve", { instant: on.schedule!.next!.at, timeZone: "America/New_York" });
     expect(there.local).toBe(on.schedule!.next!.occurrence);
+  });
+
+  test("Studio keeps zoom icons square and aligned as the percentage changes (FLW-011)", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("zoom", "Zoom"),
+      do: Array.from({ length: 5 }, (_, index) => ({ [`pause${index}`]: { wait: { minutes: 5 } } })),
+    } });
+    for (const [pack, size] of [["google", 40], ["slack", 36]] as const) {
+      await page.setViewportSize({ width: 1440, height: 860 });
+      await page.goto(`/?pack=${pack}#/flows/f/${flow.id}`);
+      const zoom = page.getByRole("toolbar", { name: "Zoom" });
+      const zoomOut = zoom.getByRole("button", { name: "Zoom out" });
+      const zoomIn = zoom.getByRole("button", { name: "Zoom in" });
+      const fit = zoom.getByRole("button", { name: "Fit to screen" });
+      await expect(zoom).toHaveText("100%");
+      for (const button of [zoomOut, zoomIn, fit]) {
+        const target = (await button.boundingBox())!;
+        const mark = (await button.locator("svg path").boundingBox())!;
+        expect(target).toMatchObject({ width: size, height: size });
+        expect(mark).toMatchObject({ width: 18, height: 18 });
+        expect(mark.x + mark.width / 2).toBeCloseTo(target.x + size / 2);
+        expect(mark.y + mark.height / 2).toBeCloseTo(target.y + size / 2);
+      }
+      const before = await fit.boundingBox();
+      await zoomOut.click();
+      await expect(zoom).toHaveText("90%");
+      expect(await fit.boundingBox()).toEqual(before);
+      await zoomIn.click();
+      await expect(zoom).toHaveText("100%");
+      const canvas = page.locator(".fl-canvas");
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 860 });
+        await canvas.evaluate(box => { box.scrollTop = box.scrollHeight; });
+        await fit.click();
+        await expect(canvas).toHaveJSProperty("scrollTop", 0);
+        await expect(canvas.locator(".fl-root")).toBeInViewport({ ratio: 1 });
+      }
+    }
+  });
+
+  test("Studio keeps the flow insertion buttons round in both interface packs", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("insertion", "Request review"),
+      do: [
+        { list: { call: "workspace.request.list:1@default", with: { role: "decider" } } },
+        { pause: { wait: { minutes: 5 } } },
+      ],
+    } });
+    for (const pack of ["google", "slack"]) {
+      await page.goto(`/?pack=${pack}#/flows/f/${flow.id}`);
+      const nav = page.getByRole("navigation", { name: "Studio", exact: true });
+      const icon = nav.getByRole("link", { name: "Flows" }).locator("svg");
+      await expect(icon).toBeVisible();
+      if (pack === "google") await expect(page.locator(".ph-logo use")).toHaveAttribute("href", /#app-flows$/);
+      else {
+        const studio = page.locator('[data-rail-app="flows"] svg path');
+        await expect(studio).toBeAttached();
+        expect(await icon.locator("path").getAttribute("d")).not.toBe(await studio.getAttribute("d"));
+      }
+      const insert = page.locator(".fl-root > .fl-plus:not(.last) > button");
+      await expect(insert).toHaveCount(2);
+      for (const button of await insert.all()) {
+        await expect(button).toHaveCSS("border-radius", "50%");
+        expect(await button.boundingBox()).toMatchObject({ width: 24, height: 24 });
+      }
+      await expect(page.locator(".fl-root > .fl-plus.last button")).toHaveCSS("height", "40px");
+    }
   });
 
   test("a missing first action can be added from its card on desktop and a narrow screen", async ({ page, request }) => {
@@ -333,6 +576,7 @@ test.describe("Flows in a workspace of one's own", () => {
 
     // FAT-04: a step at the + inside the "Over 1,000" path.
     const over = chart.getByRole("region", { name: "Over 1,000" });
+    await expect(over.locator(".fl-plus.last button")).toHaveCSS("width", "24px");
     await over.getByRole("button", { name: "Add a step here" }).last().click();
     const add = page.getByRole("dialog");
     await add.getByRole("searchbox", { name: "Search steps" }).fill("list chat message");
@@ -512,8 +756,8 @@ test.describe("Flows in a workspace of one's own", () => {
     } });
     await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
     await page.goto("/#/chat");
-    await page.getByRole("button", { name: "Flows", exact: true }).click();
-    const panel = page.getByRole("complementary", { name: "Flows" });
+    await page.getByRole("button", { name: "Studio", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Studio" });
     await panel.getByRole("tab", { name: "Discover" }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(panel.getByRole("tab", { name: "Flows", exact: true })).toBeFocused();

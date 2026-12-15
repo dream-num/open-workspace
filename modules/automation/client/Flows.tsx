@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
-import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
+import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { BookOpen, CircleCheckBig, Compass, Globe, List, Plus, Workflow } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, CircleCheckBig, Compass, ConversionPath, Menu, Plus } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { FlowEditor } from "./Editor";
 import { ExternalReferenceView } from "./ExternalReferenceView";
@@ -16,20 +16,21 @@ import { ReportDeliveryPage } from "./ShareReport";
 import { TraceTimelinePanel } from "./TraceTimelinePanel";
 import "./flows.css";
 
-/*
- * The Flows app at its own address (FLW-001), after Workspace Studio: a column with Discover, My flows and Activity,
- * the page of the one chosen, and a flow's editor or a run on a page of their own. `#/flows` is Discover,
- * `#/flows/mine` and `#/flows/activity` the others, `#/flows/f/<id>` a flow and `#/flows/r/<id>` a run.
- */
+/** Studio keeps one navigation rail across the flow library, skills and approvals (FLW-001). */
 export default function Flows({ app, route }: AppPageProps) {
   const t = useT();
   const headerAction = useSidebarHeaderAction();
+  const docked = currentPack()?.capabilities?.sidebarActionStyle === "header";
   const session = useSession();
   const me = session?.principal?.user.id;
-  const available = (id: string) => {
-    const app = appById(id);
-    return app && !turnedOff(app, session?.servicesOff);
+  const [collapsed, setCollapsed] = useState(false);
+  const embedded = (appId: string, name: string) => {
+    const owner = appById(appId);
+    if (!owner || owner.state === "planned" || turnedOff(owner, session?.servicesOff)) return;
+    return owner.embeddedPages?.[name];
   };
+  const Skills = session?.modelsConfigured ? embedded("copilot", "skills") : undefined;
+  const Approvals = embedded("approvals", "inbox");
   const [problem, setProblem] = useState("");
   const { creating, create } = useCreateFlow(setProblem);
   const [rawPath, rawQuery = ""] = route.split("?", 2);
@@ -40,34 +41,34 @@ export default function Flows({ app, route }: AppPageProps) {
   if (place === "report" && /^[\w.~-]+$/.test(id) && /^[a-f0-9]{64}$/.test(digest)) return <PageSurface mode="workspace" app={app} className="ph fl-shell">
     <ReportDeliveryPage key={id + digest} report={{ file: id, digest }}/></PageSurface>;
   if (place === "r" && id) return <PageSurface mode="workspace" app={app} className="ph fl-shell"><RunOf key={id} id={id} me={me}/></PageSurface>;
-  const page = place === "mine" ? "mine" : place === "activity" ? "activity" : place === "traces" ? "traces" : "discover";
   const editor = place === "f" && Boolean(id);
-  const library = page === "mine" || page === "activity";
-  const hasSkills = available("copilot") && session?.modelsConfigured;
+  const library = place === "mine" || place === "activity" || place === "traces";
+  const contributed = place === "skills" || place === "approvals";
+  const Content = place === "skills" ? Skills : Approvals;
   const links = [
-    { href: "#/flows", label: "flows.nav.discover", Icon: Compass, current: !editor && page === "discover" },
-    { href: "#/flows/mine", label: "flows.nav.mine", Icon: List, current: editor || library },
-    ...(hasSkills ? [{ href: "#/copilot/skills", label: "flows.nav.skills", Icon: BookOpen, current: false }] : []),
-    ...(available("approvals") ? [{ href: "#/approvals", label: "flows.nav.approvals", Icon: CircleCheckBig, current: false }] : []),
-    { href: "#/flows/traces", label: "flows.nav.traces", Icon: Globe, current: !editor && page === "traces" },
+    { href: "#/flows", label: "flows.nav.discover", Icon: Compass, current: !editor && !library && !contributed },
+    { href: "#/flows/mine", label: "flows.nav.label", Icon: ConversionPath, current: editor || library },
+    ...(Skills ? [{ href: "#/flows/skills", label: "flows.nav.skills", Icon: BookOpen, current: place === "skills" }] : []),
+    ...(Approvals ? [{ href: "#/flows/approvals", label: "flows.nav.approvals", Icon: CircleCheckBig, current: place === "approvals" }] : []),
   ];
   const traceParams = new URLSearchParams(rawQuery);
   const initialTraceId = place === "traces" ? (id || traceParams.get("trace") || undefined) : undefined;
   const initialCorrelationId = place === "traces" ? (traceParams.get("correlation") || undefined) : undefined;
   const createMenuItems = (
     <>
-      <button type="button" disabled={creating} onClick={create}><Workflow size={18}/>{t("flows.nav.create")}</button>
-      <a href="#/copilot/skills/new"><BookOpen size={18}/>{t("flows.nav.newSkill")}</a>
+      <a href="#/flows/skills/new" aria-label={t("flows.nav.newSkill")}><BookOpen size={18}/><span>{t("flows.nav.newSkill")}<small>{t("flows.nav.skillHint")}</small></span></a>
+      <button type="button" aria-label={t("flows.nav.create")} disabled={creating} onClick={create}><ConversionPath size={18}/><span>{t("flows.nav.create")}<small>{t("flows.nav.flowHint")}</small></span></button>
     </>
   );
   const sidebarAction = headerAction ? (
-    hasSkills
-      ? <Popover label={t("flows.nav.new")} icon={<Plus size={18}/>} align="start">{createMenuItems}</Popover>
+    Skills
+      ? <Popover className="fl-header-menu" label={t("flows.nav.new")} icon={<Plus size={18}/>} align="start">{createMenuItems}</Popover>
       : <IconButton icon={Plus} size="sm" label={t("flows.nav.create")} disabled={creating} onClick={create}/>
   ) : undefined;
+  const rail = headerAction ? "fl-docked" : editor ? "fl-collapsed fl-editor-rail" : collapsed ? "fl-collapsed" : "";
   const sidebar = (
-    <nav className={`fl-nav ${editor ? "fl-editor-rail" : ""}`} aria-label={t("flows.nav.label")}>
-      {!headerAction && (hasSkills ? <Popover className="fl-create-menu" label={t("flows.nav.new")} icon={<Plus size={24}/>} align="start">
+    <nav className={`fl-nav ${rail}`} aria-label={t("flows.nav.studio")}>
+      {!headerAction && (Skills ? <Popover className="fl-create-menu" label={t("flows.nav.new")} icon={<Plus size={24}/>} align="start">
         {createMenuItems}
       </Popover> : <button type="button" className="fl-create" aria-label={t("flows.nav.create")} title={t("flows.nav.create")} disabled={creating} onClick={create}>
         <Plus size={24}/><span>{t("flows.nav.create")}</span></button>)}
@@ -76,17 +77,27 @@ export default function Flows({ app, route }: AppPageProps) {
       </a>)}
     </nav>
   );
-  return <PageSurface mode="workspace" app={app} className="ph fl-shell" sidebar={sidebar} sidebarAction={sidebarAction} chrome={{ bodyClassName: "fl-body" }}>
+  const toggle = !docked && !editor && <IconButton className="fl-nav-toggle" icon={Menu}
+    label={t(collapsed ? "flows.nav.expand" : "flows.nav.collapse")} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}/>;
+  return <PageSurface mode="workspace" app={app} className={docked ? "ph fl-shell fl-inset" : "ph fl-shell"} sidebar={sidebar} sidebarAction={sidebarAction}
+    barNavigation={toggle} chrome={{ bodyClassName: "fl-body" }}>
     {editor ? <div className="fl-editor-page">{problem && <p role="alert" className="fl-error">{problem}</p>}
       <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
-    <main className={`fl-main ${library ? "fl-library" : ""}`}>
-      {library && <nav className="fl-library-tabs" aria-label={t("flows.nav.mine")}>
-        <a href="#/flows/mine" aria-current={page === "mine" ? "page" : undefined}>{t("flows.nav.mine")}</a>
-        <a href="#/flows/activity" aria-current={page === "activity" ? "page" : undefined}>{t("flows.nav.activity")}</a>
-      </nav>}
+    <div key={library ? "library" : place} className={`fl-main ${library || contributed ? "fl-library" : ""} ${place === "skills" ? "fl-skills" : ""}`}>
       {problem && <p role="alert" className="fl-error">{problem}</p>}
-      {page === "discover" ? <Discover/> : page === "mine" ? <MyFlows me={me}/> : page === "traces" ? <TraceTimelinePanel initialTraceId={initialTraceId} initialCorrelationId={initialCorrelationId}/> : <Activity/>}
-    </main>}
+      {contributed ? <Suspense fallback={<p role="status">{t("flows.loading")}</p>}>
+        {Content ? <Content base={`/flows/${place}`} route={route}/> : <p role="status">{t("flows.nav.unavailable")}</p>}
+      </Suspense> : library ? <main>
+        <h1>{t("flows.nav.label")}</h1>
+        <nav className="fl-library-tabs" aria-label={t("flows.nav.label")}>
+          <a href="#/flows/mine" aria-current={place === "mine" ? "page" : undefined}>{t("flows.nav.label")}</a>
+          <a href="#/flows/activity" aria-current={place === "activity" ? "page" : undefined}>{t("flows.nav.activity")}</a>
+          <a href="#/flows/traces" aria-current={place === "traces" ? "page" : undefined}>{t("flows.nav.traces")}</a>
+        </nav>
+        {place === "mine" ? <MyFlows me={me}/> : place === "traces" ?
+          <TraceTimelinePanel initialTraceId={initialTraceId} initialCorrelationId={initialCorrelationId}/> : <Activity/>}
+      </main> : <main><Discover approvals={Boolean(Approvals)}/></main>}
+    </div>}
   </PageSurface>;
 }
 

@@ -193,8 +193,8 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
 
-      // Drive offers Flows through the launcher. Its quick action belongs to Chat.
-      await expect(page.getByRole("button", { name: /^Flows$/ })).toHaveCount(0);
+      // Drive offers Studio through the launcher. Its quick action belongs to Chat.
+      await expect(page.getByRole("button", { name: /^Studio$/ })).toHaveCount(0);
 
       // Tasks is in the Apps menu by default (not top-right) and can be pinned to the top bar as a 40x40 target
       await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);

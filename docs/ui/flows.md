@@ -1,6 +1,6 @@
 # Flows, compared with Google Workspace Studio
 
-The Flows app ([modules/automation](../../modules/automation/README.md), [requirements-flows.md](../requirements-flows.md), [decision 0034](../decisions/0034-flows.md)) follows Google Workspace Studio, formerly Workspace Flows.
+Studio, the app for flows ([modules/automation](../../modules/automation/README.md), [requirements-flows.md](../requirements-flows.md), [decision 0034](../decisions/0034-flows.md)) follows Google Workspace Studio, formerly Workspace Flows.
 
 ## Measured on 2026-11-23
 
@@ -122,23 +122,37 @@ Not read: a flow's steps for Sheets after a spreadsheet is chosen, the connector
 
 The app is compared on the light theme at 1440px, and that is all Workspace Studio has. It has no phone layout: a phone browser gets the desktop page in a 980px layout viewport ([references.md](references.md#what-google-serves-to-a-phone-browser)), so the workspace's phone layout follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)). It has no dark theme either: read on 2026-11-24 at 1440×900 with the system asking for dark (`prefers-color-scheme: dark` matched), Discover stayed on its white page with text in `rgb(0 0 0 / .87)`. The workspace's dark Flows app therefore takes the dark tokens of the interface pack, whose contrasts `pnpm check` holds.
 
+## Studio navigation measured on 2026-12-15
+
+In the signed-in Google Workspace Studio at 1920 × 889 CSS pixels, the product name stayed Studio across Discover, Flows, Skills and Approvals. The links began at x = 20, at y = 164, 212, 260 and 308. Each measured 218 × 44 expanded and 44 × 44 collapsed. Collapsing on Approvals and going Back to Skills kept the rail collapsed. Create offered Skill first and Flow second.
+
+The Flows column measured 800 px across at (688, 88). The heading used 32 px type with a 40 px line height and stayed Flows on Activity. The two tabs started at y = 144. Skills had its own Create button and templates. Approvals opened with Pending and All selected. Their headings started at (680.5, 92) and (680.5, 88) respectively.
+
 ## How it is built today
 
 | Part | Built as | From |
 | --- | --- | --- |
-| The page | The product bar of every app (64 px), a 256 px column with New flow, Discover, My flows, available Skills and Approvals, and Traces, the page on a white sheet with 16 px corners on the tonal surface | Drive's measured shell ([drive.md](drive.md)) |
+| The page | Studio keeps one product bar and a collapsible rail for Discover, Flows, Skills and Approvals. The Google and Slack packs each keep their original Flows mark for Studio. Flows and New flow use the Material Symbols conversion path. Each section has an address under `#/flows` | Studio navigation above |
 | New flow | A 56 px button with 16 px corners and the control elevation, as Drive's New | Drive's measured New button |
 | Discover | An expandable prompt with examples, a featured template carousel and category filters ([Words and AI](#words-and-ai)) | Studio's Discover; the shared product shell and controls |
-| My flows and Activity | A pair of library links above the active view, 72 px flow rows on tonal surfaces, state badges and switches | Studio's My agents and Activity lists |
-| The flowchart | In the desktop editor, a top-level action measures 600 × 64 px, with 12 px corners and a 40 px icon tile. Inside a branch, cards use up to 320 px each. Run history uses its own 320 px chart cards and 32 px icon tiles. The editor keeps its 24 px insertion points, parallel paths and framed loops | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
+| Flows and Activity | The library shows flow status, a status filter and the run history. Traces is an additional tab for the workspace's diagnostics | Studio's Flows and Activity tabs |
+| The flowchart | In the desktop editor, a top-level action measures 600 × 64 px, with 12 px corners and a 40 px icon tile. Inside a branch, cards use up to 320 px each. Run history uses its own 320 px chart cards and 32 px icon tiles. Round insertion buttons measure 24 × 24 px on the 2 px connector, including inside branches. The final Add a step button is a 40 px high pill | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
 | The step's panel | A 576 px sheet beside the desktop editor with 16 px corners and 48 px fields. On a narrow phone the sheet is below the canvas. The run details sheet uses the separate 380 px desktop layout | Studio's panel to configure the selected step |
 | The quick panel in Chat | A 24 px monochrome outline in a 40 px button immediately before the apps launcher. Its title is text only. A successful manual submission shows Activity beside Chat; a 320 px panel below the Chat header with an 8 px bottom inset, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
 
-When Skills is available, the create menu opens the new skill form or creates a flow. Otherwise it opens a blank flow directly.
+When Copilot and a model are available, Create offers a new skill or a flow. Otherwise it creates a blank flow directly. Skills shows the person's skills and six templates with a control to reveal more. Approvals opens the person's pending requests with a type filter, individual decisions and a New request action. Standalone Copilot and Approvals remain available.
 
-The desktop Workspace navigation rail measures 256px at 1440×747. Its New flow button is 56×56 at (12, 88), and the active page link is 216×44 on `#c2e7ff`. My flows shows a 500 22px/28px empty-state heading and an action to start a draft. Studio offers templates there. Activity is the second link in the My flows library. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
+At 1920 × 889 in local Chrome the three sections share an 800 px column starting at (688, 88). The expanded links match the Google positions and sizes above. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
 
 At 390×844 and 320×640 in touch Chromium, the Workspace navigation scrolls horizontally within its row. Selecting Activity, refreshing with a filter and clearing the filter stayed within the viewport. The Google references above cover the light desktop.
+
+In the Slack pack at 1024 × 768, Studio uses the frame's 228 px sidebar. Its links have 8 px insets and 36 px height. Create sits in the header and the flow editor keeps the four link labels visible. At 390 × 844 the links start immediately below the 40 px workspace bar, with no second title bar. The library, skills and approvals headings use 24 px text on a 32 px line. [The Studio navigation test](../../tests/flows-ai.spec.ts) checks both widths.
+
+The [zoom controls](../../tests/flows.spec.ts) use the shared icon buttons. In desktop Chrome at 1440 × 860, the targets measured 40 × 40 px in Google and 36 × 36 px in Slack. All three Material Symbols draw an 18 × 18 px mark in a 24 × 24 px SVG. The percentage has a fixed minimum width so changing it keeps the controls in place. The four corners fit the chart into the space below the toolbar. A narrow overview can go below the manual 30% zoom limit.
+
+Action names come from the shared workspace catalog in the picker, approval prompts and notifications. The picker searches the localized description, the English registry text and the published identifier. The step panel shows the localized description once, under Action details when the short hint differs. Technical details contains the identifier. The starter list uses the flow event catalog. [The registry test](../../scripts/capabilities.test.mjs) checks English and Simplified Chinese labels for every installed action, event and notification kind, and Chinese descriptions for actions offered in flows.
+
+The same test walks the input schema of every flow action, including nested objects, arrays, alternatives and dictionaries. It checks field names, choices and descriptions against the English source and the Simplified Chinese catalog. The panel and canvas use the same labels. Multi-select fields show checkboxes, and JSON fields offer a guide to their keys. Saved values, custom field names and keys inside JSON keep their original spelling.
 
 The Workspace editor opens its existing typed variable choices in a searchable popover. It groups outputs by starter, earlier step or loop variable. Search can match an output's display name or reference, and choosing it inserts the same document expression used by the editor and verifier.
 

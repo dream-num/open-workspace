@@ -4,7 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { useEffect, useState } from "react";
 import { chatApi } from "./api";
-import { readFileAsBase64 } from "./GroupAvatar";
+import { readFileAsBase64 } from "./ConversationCoverEditor";
 
 export function useOrganizationEmoji(enabled: boolean) {
   const [list, setList] = useState<ChatEmojiList | null>();

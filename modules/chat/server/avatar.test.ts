@@ -7,10 +7,12 @@ import {
   collageMaxForSize,
   collageRowPattern,
   type ChatMessage,
+  type CommonConversations,
   type ConversationView,
 } from "@open-workspace/chat-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
+import type { RecipientSearchResult } from "@open-workspace/core/recipient";
 import { createConversationAvatarStore, sanitizeConversationAvatar } from "./avatar.ts";
 import { groupManagerOf } from "./rules.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
@@ -144,6 +146,14 @@ test("the list reads visible profiles once and fills a collage past erased joine
   const changed = await list();
   assert.deepEqual(changed.avatarPeople?.map(person => person.id), ids.slice(47, 56));
   assert.deepEqual(reads, [50, 49]);
+
+  reads.length = 0;
+  const common = await call<CommonConversations>("chat.conversation.common", { user: "bob" }, as("grace"));
+  assert.deepEqual(common.items[0]?.avatarPeople?.map(person => person.id), ids.slice(47, 56));
+  assert.ok(reads.every(count => count <= 10));
+
+  const suggestions = await call<RecipientSearchResult>("chat.recipient.search", { kinds: ["conversation"] }, as("grace"));
+  assert.deepEqual(suggestions.results[0]?.avatarPeople, common.items[0]?.avatarPeople);
 });
 
 test("a departed direct peer still has a privacy-filtered label without an active role", async () => {
@@ -238,6 +248,14 @@ test("group & space avatars: stable 9-member order, cover set/clear, group manag
   // Organization owner Ada (not a space manager) -> allowed!
   const adminSet = await call<ConversationView>("chat.conversation.avatar.set", { conversation: room.id, content: coverBlue }, as("ada"));
   assert.ok(adminSet.avatarUrl);
+  const common = await call<CommonConversations>("chat.conversation.common", { user: "bob" }, as("ada"));
+  const covered = common.items.find(item => item.id === room.id)!;
+  assert.equal(covered.avatarUrl, adminSet.avatarUrl);
+  assert.equal(covered.avatarPeople, undefined);
+  const recipients = await call<RecipientSearchResult>("chat.recipient.search", { query: room.name }, as("ada"));
+  const suggestion = recipients.results.find(entry => entry.id === room.id);
+  assert.equal(suggestion?.picture, adminSet.avatarUrl);
+  assert.equal(suggestion?.avatarPeople, undefined);
   const roomKey = adminSet.avatarUrl!.split("/").pop()!;
 
   // Non-member Mei browsing discoverable spaces sees avatarUrl & avatarPeople and can read the cover.

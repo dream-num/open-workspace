@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
+import type { ChatMessage, CommonConversations, ConversationView } from "@open-workspace/chat-contracts";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceResolver, SearchTokenResolver } from "@open-workspace/server-core/authorization";
@@ -169,6 +169,36 @@ test("CHAT-157: restoring history does not make an expiring message cacheable", 
   const mixed = await setup.call<Page & { versions: string[] }>("chat.message.list",
     { conversation, deferCards: true, knownVersions: [] }, as("grace"));
   assert.equal(mixed.versions[mixed.messages.findIndex(row => row.id === sent.id)], "");
+});
+
+test("common conversations page only active shared groups and spaces, even at equal activity times", async () => {
+  const setup = chatFor(homeserver.url, {}, {
+    provider: repository => builtinChatProvider({ repository, blobs: memoryBlobStores().area("chat-voice") }),
+    now: () => 1_800_000_000_000,
+  });
+  const list = (user: string, after?: CommonConversations["next"]) =>
+    setup.call<CommonConversations>("chat.conversation.common", { user, ...(after ? { after } : {}) }, as("ada"));
+  await setup.call("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  await space(setup, ["bob"]);
+  await setup.call("chat.conversation.create", { kind: "space", name: "Private", people: ["grace"] }, as("bob"));
+  const removed = await space(setup, ["grace"]);
+  await setup.call("chat.member.remove", { conversation: removed.id, user: "grace" }, as("ada"));
+  assert.deepEqual(await list("grace"), { items: [] });
+  const group = await setup.call<ConversationView>("chat.conversation.create", { kind: "group", people: ["grace", "bob"] }, as("ada"));
+  const shared = (await list("grace")).items[0]!;
+  assert.equal(shared.name, "Grace Hopper, Bob Kahn");
+  assert.deepEqual(shared.avatarPeople?.map(person => person.id), group.avatarPeople?.map(person => person.id));
+  assert.ok(shared.avatarPeople?.every(person => !("email" in person)));
+  const ids = [group.id];
+  for (let i = 0; i < 10; i++) ids.push((await space(setup, ["grace"], { name: "Shared " + i })).id);
+  const first = await list("grace");
+  assert.equal(first.items.length, 10);
+  assert.ok(first.next);
+  const second = await list("grace", first.next);
+  assert.equal(second.next, undefined);
+  assert.deepEqual([...first.items, ...second.items].map(item => item.id), ids.sort());
+  assert.deepEqual(await list("ada"), { items: [] });
+  assert.deepEqual(await list("unknown"), { items: [] });
 });
 
 for (const backend of ["builtin", "matrix"]) {

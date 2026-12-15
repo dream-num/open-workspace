@@ -32,6 +32,15 @@
   min-height: min(74vh, 880px); min-width: 0; background: var(--ow-color-surface);
   border-radius: var(--ow-radius-24); padding: 24px clamp(16px, 3vw, 40px); box-sizing: border-box;
 }
+.ap-panel.ap-inbox { min-height: 0; padding: 0; background: transparent; }
+.ap-inbox .ap-panel-head h1 { font-size: 32px; line-height: 40px; font-weight: var(--ow-font-weight-medium); }
+.ap-inbox .ap-filters { justify-content: end; gap: 4px; padding: 0; background: transparent; }
+.ap-inbox .ap-filters label:first-child { order: 1; }
+.ap-inbox .ap-filters select { min-width: 120px; height: var(--ow-control-height-32); border: 0; padding-inline: 16px; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-size: var(--ow-font-size-14); }
+.ap-inbox .ap-empty > svg { margin-bottom: 32px; color: var(--ow-color-primary); }
+.ap-inbox .ap-empty h2 { font-size: 22px; line-height: 28px; color: var(--ow-color-on-surface); }
+.ap-inbox .ap-empty p { font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); }
+.ap-inbox .ap-empty { padding-block: clamp(48px, 16vh, 180px); }
 .ap-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .ap-panel-head h1 { margin: 0; font-size: 26px; line-height: 1.3; font-weight: var(--ow-font-weight-regular); font-family: var(--ow-font-family-display); }
 .ap-panel h2, .ap-modal h2 { margin: 0 0 14px; font-size: 18px; font-weight: var(--ow-font-weight-medium); font-family: var(--ow-font-family-display); }

@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { AttentionItemView } from "@open-workspace/core/attention";
-import { capabilityLabel } from "./capabilities";
+import { capabilityLabel, capabilityText } from "./capabilities";
 
 /*
  * Part K (K.4, K.5, K.8): Shared Attention Detail Panel store, snackbar with Undo,
@@ -170,13 +170,24 @@ export function findAttentionDetailRenderer(item: AttentionItemView): AttentionD
 export function attentionKindName(t: (id: string) => string, id: string, description?: string): string {
   const key = `workspace.attention.kindName.${id}`;
   const label = t(key);
-  return label === key ? description || id : label;
+  if (label !== key) return label;
+  return description && description !== id ? description : t("workspace.attention.notification");
 }
 
 /** Private agent messages use the general notice delivery policy, including on older servers. */
 export function attentionSource(t: (id: string) => string, item: AttentionItemView) {
   if (item.personalAgent && item.app === "copilot" && item.category === "message") return t("workspace.attention.privateAgent");
-  return attentionKindName(t, item.kind, t("workspace.attention.notification"));
+  return attentionKindName(t, item.kind);
+}
+
+/** Older records sometimes carry the kind or the proposed action in place of a sentence. */
+export function attentionText(t: (id: string) => string, item: Partial<Pick<AttentionItemView, "kind" | "facts">>, text: string) {
+  if (item.kind === text) return attentionKindName(t, text);
+  if (item.facts?.capability === text) return capabilityLabel(t, text);
+  const lines = item.facts?.summaryLines;
+  if (lines?.length && lines.join(" · ") === text) return lines.map(line => attentionDefaultText(t, line)).join(" · ");
+  if (text.startsWith("Action: ")) return attentionDefaultText(t, text);
+  return capabilityText(t, text);
 }
 
 /** These exact defaults are also present in older stored notifications. Preserve custom labels and summaries. */
@@ -184,10 +195,24 @@ const attentionDefaults: Record<string, string> = {
   "Action: drive.file.update": "updateFile",
   "Action: approvals.request.decide": "decideApproval",
   Approve: "approve", Decline: "decline", Confirm: "confirm", Discard: "discard", "Open request": "openRequest",
+  "Compare changes": "compareChanges",
+  "Open document": "openDocument",
+  "Open decision": "openDecision",
+  "Pending changes": "pendingChanges",
+  "Approve or decline this pending request.": "requestEffect",
+  "Can be undone in one step after confirmation.": "undoConfirmed",
+  "Use Undo if this confirmed change should be reverted.": "undoChange",
+  "This action cannot be undone.": "noUndo",
+  "Cannot be undone once approved.": "noUndoApproved",
+  "Cannot be undone once confirmed.": "noUndoConfirmed",
+  "Confirmed document changes can be undone in one step.": "undoDocument",
+  "Decided decisions can be reopened if conditions change.": "reopenDecision",
+  "Expired drafts cannot be restored; ask the agent to generate a fresh draft if needed.": "expiredDraft",
+  "Cannot be undone once confirmed": "noUndoConfirmed",
 };
 export function attentionDefaultText(t: (id: string) => string, text: string): string {
   const key = Object.hasOwn(attentionDefaults, text) ? attentionDefaults[text] : undefined;
   if (key) return t(`workspace.attention.defaultText.${key}`);
   const action = /^Action: ([\w-]+(?:\.[\w-]+)+)$/.exec(text);
-  return action ? capabilityLabel(t, action[1]) : text;
+  return action ? capabilityLabel(t, action[1]) : capabilityText(t, text);
 }

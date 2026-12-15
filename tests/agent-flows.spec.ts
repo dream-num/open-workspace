@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -97,6 +98,14 @@ test.describe("The Workspace Agent and flows", () => {
     const main = page.getByRole("main", { name: "Autonomous tasks" });
     const waiting = main.locator("li").filter({ hasText: "Run Send the signed contract to finance" }).first();
     await expect(waiting).toBeVisible();
+    try {
+      await setLanguage(request, "zh-CN");
+      await page.reload();
+      await expect(page.locator(".ag-proposal strong")).toHaveText("运行流程“Send the signed contract to finance”");
+    } finally {
+      await resetPreferences({ request });
+      await page.reload();
+    }
     expect((await capability<unknown[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body).toEqual([]);
     // Her yes starts the run as hers.
     await waiting.getByRole("button", { name: "Approve" }).click();

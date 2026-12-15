@@ -105,6 +105,12 @@ test("recipient search offers Me first, then the caller's people and conversatio
   const all = await search({});
   assert.deepEqual(all.results[0], { kind: "me", name: "Ada Lovelace" });
   assert.ok(all.results.some((entry) => entry.kind === "conversation" && entry.id === space.id && entry.conversationKind === "space" && entry.memberCount === 3));
+  for (const room of [space, group]) {
+    const tiles = all.results.find(entry => entry.id === room.id)?.avatarPeople;
+    assert.deepEqual(tiles?.map(person => person.id), room.avatarPeople?.map(person => person.id));
+    assert.equal(tiles?.length, 3);
+    assert.ok(tiles.every(person => !("email" in person)));
+  }
   assert.ok(all.results.some((entry) => entry.kind === "conversation" && entry.id === group.id && entry.name === "Grace Hopper, Mei Lin"));
   assert.ok(all.results.some((entry) => entry.kind === "member" && entry.id === "lee"), "a direct message is offered as its person");
   assert.equal(all.results.filter((entry) => entry.kind === "member" && entry.id === "lee").length, 1, "once");

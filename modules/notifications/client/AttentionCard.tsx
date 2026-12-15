@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
-import { attentionDefaultText, attentionSource, notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar, useAttentionCardHost } from "@open-workspace/client-core/attention";
+import { attentionDefaultText, attentionSource, attentionText, notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar, useAttentionCardHost } from "@open-workspace/client-core/attention";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -117,7 +117,12 @@ export default function AttentionCard() {
 
   const primaryAction: AttentionAction | undefined = item.actions.find((a) => a.primary) ?? item.actions[0];
   // Strictly omit primary action on card when mandatory detail review hasn't been opened yet (K.4 / N.4).
-  const canConfirmFromCard = Boolean(primaryAction) && (!item.requiresDetailReview || Boolean(item.openedAt));
+  const needsReview = item.requiresDetailReview && !item.openedAt;
+  const canConfirmFromCard = Boolean(primaryAction) && !needsReview;
+  const warnings = [
+    needsReview && t("notifications.attention.reviewRequired"),
+    item.decision && !item.canUndo && t("notifications.attention.cannotUndo"),
+  ].filter(Boolean).join(" ");
   const sessionUser = session?.principal?.user;
   const personalOwner: AgentOwnerBadge | undefined = item.personalAgent?.owner
     ?? (sessionUser ? { kind: "person", id: sessionUser.id, name: sessionUser.name, ...(sessionUser.picture ? { picture: sessionUser.picture } : {}) } : undefined);
@@ -199,13 +204,16 @@ export default function AttentionCard() {
   }
 
   const isP0 = item.level === "P0";
+  const title = attentionText(t, item, item.title);
+  const detail = item.body || item.levelReason;
+  const body = detail && attentionText(t, item, detail);
   const factsText = formatFacts(item, t);
 
   const content = <section
     className={`nt-at-card nt-at-card-${item.level.toLowerCase()}`}
     role={isP0 ? "alert" : "region"}
     aria-live={isP0 ? "assertive" : "polite"}
-    aria-label={item.title}
+    aria-label={title}
     data-testid="attention-card"
     data-inline={host ? "" : undefined}
     data-level={item.level}
@@ -247,11 +255,10 @@ export default function AttentionCard() {
       <IconButton icon={X} className="nt-at-card-close" label={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}/>
     </div>
 
-    <div className="nt-at-card-title">{item.title}</div>
-    {(item.body || item.levelReason) && <div className="nt-at-card-body">{item.body ?? item.levelReason}</div>}
-    {factsText && <div className="nt-at-card-facts">{factsText}</div>}
-    {item.decision && !item.canUndo && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {t("notifications.attention.cannotUndo")}</div>}
-    {item.requiresDetailReview && !item.openedAt && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {t("notifications.attention.reviewRequired")}</div>}
+    <div className="nt-at-card-title">{title}</div>
+    {body && body !== title && <div className="nt-at-card-body">{body}</div>}
+    {factsText && factsText !== title && factsText !== body && <div className="nt-at-card-facts">{factsText}</div>}
+    {primaryAction && warnings && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {warnings}</div>}
 
     <div className="nt-at-card-actions">
       <IconButton icon={BellOff} className="nt-at-card-mute" label={t("notifications.attention.stopSuggesting")}

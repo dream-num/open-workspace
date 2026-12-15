@@ -534,6 +534,15 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 
 /* Skills (WA6): the tab on Copilot's page, a skill's editor, the templates as Studio's cards (docs/ui/flows.md: 247 wide,
    radius 12px, a 14px/20px line in on-surface-variant), what @ offers above the composer, and the skills a run used. */
+.cp-skills-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.cp-skills-head h1 { margin: 0; font: var(--ow-font-weight-medium) 32px/40px var(--ow-font-family-display); }
+.cp-skills-head button.primary { color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); display: inline-flex; align-items: center; gap: 8px; height: 40px; padding-inline: 20px; border-radius: var(--ow-radius-pill); }
+.cp-skills-page .cp-intro { font: var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.cp-skills-page .cp-skill-cards { gap: 32px 16px; }
+.cp-skills-page .cp-skill-more { align-self: center; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; }
+.cp-skills-page .cp-skill-card { padding: 24px; min-height: 180px; border: 0; }
+.cp-skills-page .cp-skill-card strong { font: var(--ow-font-weight-medium) 22px/28px var(--ow-font-family-display); }
+.cp-skills-page .cp-skill-card .cp-link { margin-top: auto; }
 .cp-skills { display: flex; flex-direction: column; gap: 16px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-skills-new { display: flex; flex-wrap: wrap; gap: 8px; }
 .cp-skills-new button { display: inline-flex; align-items: center; gap: 6px; }

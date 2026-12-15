@@ -7,6 +7,8 @@ import {
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { Globe, Users, X } from "../ui/icons";
+import { useComponent } from "../ui/useComponent";
+import { conversationAvatar, type ConversationAvatarComponent } from "./actions";
 import { Avatar } from "./PeoplePicker";
 import { loadSkinPart } from "../interface";
 
@@ -102,9 +104,18 @@ export function useRecipientText() {
   };
 }
 
-function RecipientAvatar({ recipient, name }: { recipient: Recipient; name: string }) {
+function useConversationAvatar(entries: Recipient[]) {
+  return useComponent(entries.some(entry => entry.kind === "conversation") ? conversationAvatar() : undefined);
+}
+
+function RecipientAvatar({ recipient, name, size = 32, ConversationAvatar }: {
+  recipient: Recipient; name: string; size?: number; ConversationAvatar?: ConversationAvatarComponent | null;
+}) {
   const self = useSession()?.principal?.user;
   if (recipient.kind === "conversation") {
+    if (ConversationAvatar && recipient.id) return <ConversationAvatar size={size} conversation={{
+      id: recipient.id, name, kind: recipient.conversationKind, avatarUrl: recipient.picture, avatarPeople: recipient.avatarPeople,
+    }}/>;
     return recipient.conversationKind === "space"
       ? <span className="pp-avatar rp-space" aria-hidden="true">{[...(name.trim() || "?")][0].toLocaleUpperCase()}</span>
       : <span className="pp-avatar group" aria-hidden="true"><Users size={20}/></span>;
@@ -121,6 +132,7 @@ export function RecipientList({ id, label, results, active, loading, failed, mor
 }) {
   const t = useT();
   const text = useRecipientText();
+  const ConversationAvatar = useConversationAvatar(results);
   const rows: ReactNode[] = [];
   let index = 0;
   for (const section of recipientSections) {
@@ -135,7 +147,7 @@ export function RecipientList({ id, label, results, active, loading, failed, mor
       rows.push(<li key={recipientKey(entry)} id={`${id}-${at}`} role="option" aria-selected={at === active} aria-disabled={disabled || undefined}
         aria-describedby={`${id}-h-${section}`} className={`pp-option ${disabled ? "rp-disabled" : ""}`} title={disabled ? entry.unavailable!.reason : undefined}
         onMouseDown={(event) => { event.preventDefault(); if (!disabled) onPick(entry); }} onMouseMove={() => { if (at !== active) onActive(at); }}>
-        <RecipientAvatar recipient={entry} name={name}/>
+        <RecipientAvatar recipient={entry} name={name} ConversationAvatar={ConversationAvatar}/>
         <span className="pp-who"><span className="pp-name">{name}</span>{detail && <span className="pp-detail">{detail}</span>}</span>
       </li>);
     }
@@ -167,6 +179,7 @@ export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRem
   const [active, setActive] = useState(0);
   const found = useRecipientSearch(open ? query : undefined, { kinds, purpose, shared, from, message, exclude: [...exclude ?? [], ...chosen.map(recipientKey)] }, search);
   const results = ordered(found.results);
+  const ConversationAvatar = useConversationAvatar(chosen);
   useEffect(() => setActive(Math.max(0, results.findIndex((entry) => !entry.unavailable))), [found.results]);
   const pick = (recipient: Recipient) => { if (recipient.unavailable) return; onPick(recipient); setQuery(""); setOpen(false); };
   function keys(event: KeyboardEvent) {
@@ -195,7 +208,8 @@ export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRem
   return <div className="pp-field rp-field">
     <div className="rp-box">
       {chosen.map((recipient) => <span key={recipientKey(recipient)} className="rp-chip">
-        <RecipientAvatar recipient={recipient} name={text.name(recipient)}/>{text.name(recipient)}
+        <RecipientAvatar recipient={recipient} name={text.name(recipient)} size={24} ConversationAvatar={ConversationAvatar}/>
+        <span title={text.name(recipient)}>{text.name(recipient)}</span>
         {onRemove && <button type="button" aria-label={t("workspace.recipients.remove", { name: text.name(recipient) })} onClick={() => onRemove(recipient)}><X size={16}/></button>}
       </span>)}
       <input type="text" role="combobox" aria-label={label} placeholder={chosen.length ? undefined : placeholder} value={query} disabled={disabled} autoComplete="off" autoFocus={autoFocus}

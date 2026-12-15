@@ -85,7 +85,7 @@ test("FAT-02: Ada describes a flow and its flowchart appears: the mail starter, 
   // The editor opens on the proposal as a flowchart, named, and off.
   await expect(page).toHaveURL(/#\/flows\/f\/[0-9a-f-]+$/, { timeout: 30_000 });
   await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Invoices over 1,000");
-  await expect(chart(page).locator(".fl-starter")).toContainText("flowsfixture.mail.received");
+  await expect(chart(page).locator(".fl-starter")).toContainText("A mail arrived in the test mailbox");
   await expect(card(page, "/do/0/extract")).toContainText("Extract");
   await expect(card(page, "/do/0/extract")).toContainText("AI");
   await expect(card(page, "/do/1/addRow")).toContainText("Add table row");
@@ -119,11 +119,76 @@ test("where no model serves it, describing a flow is shown disabled with the rea
   }
 });
 
+test("Studio keeps the same rail across Flows, Skills, Approvals and browser history", async ({ page }) => {
+  await page.goto("/#/flows/mine");
+  const rail = page.getByRole("navigation", { name: "Studio", exact: true });
+  const link = (name: string) => rail.getByRole("link", { name, exact: true });
+  await expect(rail.getByRole("link")).toHaveText(["Discover", "Flows", "Skills", "Approvals"]);
+  await page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" }).click();
+  await expect(link("Flows")).toHaveAttribute("aria-current", "page");
+  await link("Skills").click();
+  await expect(page).toHaveURL(/#\/flows\/skills$/);
+  await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+  const templates = page.getByRole("region", { name: "Templates", exact: true });
+  await expect(templates.getByRole("listitem")).toHaveCount(6);
+  await templates.getByRole("button", { name: "View more" }).click();
+  await expect(templates.getByRole("listitem").nth(6)).toBeVisible();
+  await templates.getByRole("button", { name: "View less" }).click();
+  await expect(templates.getByRole("listitem")).toHaveCount(6);
+  await page.getByRole("main").getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("form", { name: "New skill" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/#\/flows\/skills$/);
+  await link("Approvals").click();
+  await expect(page).toHaveURL(/#\/flows\/approvals$/);
+  await expect(link("Approvals")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Approvals", level: 1 })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Status" })).toHaveValue("pending");
+  await expect(page.getByRole("navigation", { name: "Approvals navigation" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close navigation rail" }).click();
+  await expect(link("Approvals")).toHaveCSS("width", "44px");
+  await page.goBack();
+  await expect(link("Skills")).toHaveAttribute("aria-current", "page");
+  await expect(link("Skills")).toHaveCSS("width", "44px");
+  await page.goForward();
+  await expect(link("Approvals")).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Open navigation rail" }).click();
+  await expect(link("Approvals")).toHaveCSS("width", "218px");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Approvals", level: 1 })).toBeVisible();
+  await link("Discover").click();
+  await expect(page.getByRole("heading", { name: "Automate your work", level: 1 })).toBeVisible();
+});
+
+test("Slack keeps the Studio rail inside its sidebar and the editor keeps its labels", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto("/?pack=slack#/flows/skills");
+  const rail = page.getByRole("navigation", { name: "Studio", exact: true });
+  await expect(rail.getByRole("link", { name: "Skills" })).toHaveAttribute("aria-current", "page");
+  expect(await rail.evaluate(nav => nav.scrollWidth <= nav.clientWidth && nav.clientWidth <= nav.parentElement!.clientWidth)).toBe(true);
+  await page.locator(".fl-shell").getByRole("button", { name: "Create", exact: true }).first().click();
+  await page.getByRole("button", { name: "New flow", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Choose a step" })).toBeVisible();
+  await expect(rail.getByText("Flows", { exact: true })).toBeVisible();
+  await rail.getByRole("link", { name: "Approvals" }).click();
+  await expect(page.getByRole("heading", { name: "Approvals", level: 1 })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rail.getByRole("link", { name: "Skills" })).toBeVisible();
+  // Compact navigation moves Create out of the sidebar header and into the row of tabs.
+  await expect(rail.getByRole("button", { name: "Create", exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const banner = await page.getByTestId("slack-topbar").boundingBox();
+    const tabs = await rail.boundingBox();
+    return banner && tabs ? Math.abs(tabs.y - banner.y - banner.height) : Infinity;
+  }).toBeLessThan(12);
+});
+
 test("Create opens the new skill form or a blank flow from Discover", async ({ page }) => {
-  const rail = page.getByRole("navigation", { name: "Flows", exact: true });
+  const rail = page.getByRole("navigation", { name: "Studio", exact: true });
   await page.goto("/#/flows");
   await rail.getByRole("button", { name: "Create", exact: true }).click();
   await rail.getByRole("link", { name: "New skill" }).click();
+  await expect(page).toHaveURL(/#\/flows\/skills\/new$/);
+  await expect(rail.getByRole("link", { name: "Skills" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("form", { name: "New skill" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("form", { name: "New skill" })).toBeVisible();
@@ -152,7 +217,7 @@ test("a template becomes a flow that is off, opened as its flowchart", async ({ 
   await expect(page).toHaveURL(/#\/flows\/f\/[0-9a-f-]+$/);
   await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Summarize a text into a document");
   await expect(card(page, "/do/0/summarize")).toContainText("Summarize");
-  await expect(card(page, "/do/1/createDocument")).toContainText("Create document");
+  await expect(card(page, "/do/1/createDocument")).toContainText("Create an Office file");
   await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
   const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
   expect(flow.enabled).toBe(false);

@@ -56,7 +56,7 @@ const map = {
   // Chat (M1): its composer, messages and notifications.
   AtSign: "alternate_email", BellOff: "notifications_off", Code: "code", Paperclip: "attach_file", Reply: "reply", SmilePlus: "add_reaction",
   Smile: "mood", Upload: "upload", MessageCircleReply: "forum",
-  Workflow: ["flowchart", "account_tree"], GitBranch: "call_split", Repeat: "repeat", ZoomOut: "zoom_out", Fit: "fit_screen", GripVertical: "drag_indicator",
+  Workflow: ["flowchart", "account_tree"], ConversionPath: "conversion_path", GitBranch: "call_split", Repeat: "repeat", ZoomOut: "zoom_out", Fit: "fit_screen", GripVertical: "drag_indicator",
   ChevronLeft: "chevron_left", VideoCall: "video_call", Phone: "call", PhoneOff: "call_end", SwitchCamera: "cameraswitch",
   MicOff: "mic_off", VideoOff: "videocam_off", ScreenShare: "present_to_all", Hand: "back_hand",
   ClosedCaption: "closed_caption",
@@ -73,7 +73,7 @@ const map = {
 const solid = new Set([
   "AppWindow", "Archive", "Assistant", "Bell", "BellOff", "Bolt", "BookOpen", "Bookmark", "Building",
   "CalendarDays", "CircleAlert", "CircleCheck", "CircleCheckBig", "CircleHelp", "CirclePause", "ClipboardList",
-  "Clock3", "ClosedCaption", "Cloud", "CloudCheck", "CloudUpload", "Compass", "Contact", "Dataset", "Eye", "EyeOff", "FactCheck",
+  "Clock3", "ClosedCaption", "Cloud", "CloudCheck", "CloudUpload", "Compass", "Contact", "ConversionPath", "Dataset", "Eye", "EyeOff", "FactCheck",
   "File", "FileArchive", "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo",
   "Flag", "Folder", "FolderClosed", "FolderKanban", "FolderOpen", "Hand", "HardDrive", "Heart", "House", "Info", "KeyRound",
   "Layers", "LayoutGrid", "ListChecks", "Lock", "Mail", "MessageCircleReply", "MessageSquare", "MessageSquareText",

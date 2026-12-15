@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import {
   imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
-  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type CommonConversations, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadListInput, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -795,7 +795,9 @@ export function createChat(deps: ChatDeps) {
       previews.push({ conversation, member, members, shown, avatarPeople: [] as ChatPerson[], last, peerState, peerDeparted });
     }
     const { people, latest } = await previewViews(context, previews, profileIds, memberDisplays);
-    await fillCollages(workspace, previews, people);
+    // One of the visible profile slots is reserved for the reader.
+    const groups = previews.filter(({ conversation }) => conversation.kind === "group" || conversation.kind === "space");
+    await fillCollages(workspace, groups, people, MAX_PEOPLE - 1);
     const views: ConversationView[] = [];
     for (const { conversation, member, members, shown, avatarPeople, peerState, peerDeparted } of previews) {
       const counts = byConversation.get(conversation.id);
@@ -862,21 +864,20 @@ export function createChat(deps: ChatDeps) {
     return views;
   }
 
-  async function fillCollages(workspace: string, previews: { conversation: StoredConversation; members: string[]; avatarPeople: ChatPerson[] }[],
-    people: Map<string, ChatPerson>) {
-    // The visible profiles already cover the first joiners. Only erased accounts can
-    // force a longer scan. Batch that fallback across rooms, preserving join order.
-    let pending = previews.filter(({ conversation }) => conversation.kind === "group" || conversation.kind === "space");
-    const page = MAX_PEOPLE - 1; // One visible slot is reserved for the reader.
+  async function fillCollages(workspace: string, previews: { members: string[]; avatarPeople: ChatPerson[] }[],
+    people: Map<string, ChatPerson>, page = CHAT_COLLAGE_MAX_MEMBERS) {
+    // Reuse profiles already shown in the list or picker. Batch missing tiles across rooms,
+    // paging past erased accounts without changing the join order.
+    let pending = previews;
     for (let start = 0; pending.length; start += page) {
-      if (start) {
-        const missing = pending.flatMap(({ members }) => members.slice(start, start + page).filter(id => !people.has(id)));
+      const missing = pending.flatMap(({ members }) => members.slice(start, start + page).filter(id => !people.has(id)));
+      if (missing.length) {
         for (const [id, person] of await peopleOf(workspace, missing)) people.set(id, person);
       }
       pending = pending.filter(({ members, avatarPeople }) => {
         for (const id of members.slice(start, start + page)) {
           const person = people.get(id);
-          if (person && person.state !== "erased") avatarPeople.push(person);
+          if (person && person.state !== "erased" && person.state !== "departed") avatarPeople.push(person);
           if (avatarPeople.length === CHAT_COLLAGE_MAX_MEMBERS) return false;
         }
         return members.length > start + page;
@@ -1912,6 +1913,7 @@ export function createChat(deps: ChatDeps) {
     emoji: emojiService,
     repository,
     rolesOf,
+    fillCollages,
     people: peopleOf,
 
     async permitsDepartment(workspace: string, id: string, allowed: string[]) {
@@ -2027,6 +2029,52 @@ export function createChat(deps: ChatDeps) {
       const rows = await visibleMemberships(context);
       orderConversations(rows);
       return rows.map(row => row.conversation.id);
+    },
+
+    async commonConversations(context: ExecutionContext, user: string, after?: CommonConversations["next"]): Promise<CommonConversations> {
+      const role = await callerRole(context);
+      if (context.actor.id === user) return { items: [] };
+      const other = (await rolesOf(context.workspace, [user])).get(user);
+      if (!other) return { items: [] };
+      const limit = 10;
+      const rows = await repository.commonConversations(context.workspace, context.actor.id, user, role === "guest" || other === "guest", after, limit + 1);
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      const items: CommonConversations["items"] = page.map(({ id, name, avatarKey }) => ({
+        id, name, ...(avatarKey ? { avatarUrl: chatConversationAvatarUrl(id, avatarKey) } : {}),
+      }));
+      // Resolve only the tiles on this page. A cover needs no profiles unless the group has no title.
+      let pending = items.filter(item => !item.avatarUrl || !item.name);
+      const size = CHAT_COLLAGE_MAX_MEMBERS;
+      for (let offset = 0; pending.length; offset += size) {
+        const byRoom = await repository.avatarMemberIds(context.workspace, pending.map(item => item.id), offset, size);
+        const ids = [...new Set([...byRoom.values()].flat())];
+        if (pending.some(item => !item.name)) ids.push(user);
+        const roles = await rolesOf(context.workspace, ids);
+        const people = await peopleOf(context.workspace, [...roles.keys()], roles);
+        pending = pending.filter(item => {
+          const members = byRoom.get(item.id) ?? [];
+          const eligible = members.flatMap(id => {
+            const person = people.get(id);
+            return person && person.state !== "erased" && person.state !== "departed" ? [person] : [];
+          });
+          if (!item.name) {
+            const peer = eligible.find(person => person.id !== user && person.id !== context.actor.id);
+            item.name = [people.get(user)?.name, peer?.name].filter(Boolean).join(", ");
+          }
+          if (item.avatarUrl) return false;
+          const tiles = item.avatarPeople ??= [];
+          for (const { id, name, picture } of eligible) {
+            tiles.push({ id, name, ...(picture ? { picture } : {}) });
+            if (tiles.length === size) return false;
+          }
+          return members.length === size;
+        });
+      }
+      return {
+        items,
+        ...(rows.length > limit && last ? { next: { lastActivityAt: last.lastActivityAt, id: last.id } } : {}),
+      };
     },
 
     async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean; ids?: string[]; limit?: number } = {}) {

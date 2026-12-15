@@ -95,17 +95,17 @@ test("Decisions, Forms and Sites show their own product marks on their home page
   }
 });
 
-test("Chat opens a monochrome Flows panel and the launcher opens the colored product", async ({ page }) => {
-  const button = page.getByRole("button", { name: "Flows", exact: true });
+test("Chat opens a monochrome Studio panel and the launcher opens the colored product", async ({ page }) => {
+  const button = page.getByRole("button", { name: "Studio", exact: true });
   for (const route of ["/files", "/mail", "/flows"]) {
     await page.goto(`/#${route}`);
     await expect(page.getByRole("button", { name: "Apps", exact: true })).toBeVisible();
     await expect(button).toHaveCount(0);
   }
   await page.goto("/#/chat");
-  const panel = page.getByRole("complementary", { name: "Flows", exact: true });
+  const panel = page.getByRole("complementary", { name: "Studio", exact: true });
   await button.hover();
-  await expect(page.getByRole("tooltip")).toHaveText("Flows");
+  await expect(page.getByRole("tooltip")).toHaveText("Studio");
   for (const colorScheme of ["light", "dark"] as const) {
     await page.mouse.move(0, 0);
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
@@ -117,17 +117,17 @@ test("Chat opens a monochrome Flows panel and the launcher opens the colored pro
     await expect(page.getByRole("button", { name: "Apps", exact: true })).toHaveCSS("color", toolbarColor);
     await expect(button).toHaveCSS("color", toolbarColor);
     await button.click();
-    await expect(panel.getByRole("heading", { name: "Flows" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Studio" })).toBeVisible();
     await expect(page).toHaveURL(/#\/chat$/);
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);
   }
   await page.getByRole("button", { name: "Apps", exact: true }).click();
-  const app = page.locator(".apps-card").getByRole("link", { name: "Flows", exact: true });
+  const app = page.locator(".apps-card").getByRole("link", { name: "Studio", exact: true });
   await expect(app.locator("use")).toHaveAttribute("href", /#app-flows$/);
   const [flows] = await Promise.all([page.waitForEvent("popup"), app.click()]);
   await expect(flows.locator(".ph-logo use")).toHaveAttribute("href", /#app-flows$/);
-  await expect(flows.getByRole("button", { name: "Flows", exact: true })).toHaveCount(0);
+  await expect(flows.getByRole("button", { name: "Studio", exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(/#\/chat$/);
   await expect(button).toBeVisible();
   await flows.close();

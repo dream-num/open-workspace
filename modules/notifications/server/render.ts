@@ -67,8 +67,9 @@ export function createRenderer(): Renderer {
     people: (text) => Object.values(text?.params ?? {}).flatMap((param) => typeof param === "object" && "person" in param ? [param.person] : []),
     text(text, reader, names) {
       const found = source(text.id, reader.uiLocale);
-      // A message no catalog holds is shown by its id: a sentence is never pieced together (GLB-021).
-      if (!found) return text.id;
+      // A stored notice can outlive the module or version that supplied its message.
+      const unavailable = () => source("notifications.unavailable", reader.uiLocale)?.text ?? "Notification details are unavailable.";
+      if (!found) return unavailable();
       const someone = () => source("notifications.someone", reader.uiLocale)?.text ?? "Someone";
       const params: MessageParams = {};
       for (const [name, param] of Object.entries(text.params ?? {})) {
@@ -77,7 +78,7 @@ export function createRenderer(): Renderer {
       try {
         return formatMessage(found.language, found.text, params, formatters(reader).messages);
       } catch {
-        return text.id;
+        return unavailable();
       }
     },
   };

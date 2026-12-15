@@ -14,13 +14,26 @@ export function capabilityLabelKey(capability: string, input?: unknown) {
   return key;
 }
 
+/** Recognize only a complete registered action name. Leave filenames, URLs and free text alone. */
+export function capabilityText(t: (key: string) => string, text: string) {
+  if (!/^[\w-]+(?:\.[\w-]+)+$/.test(text)) return text;
+  const key = text.startsWith(capabilityLabelKey("")) ? text : capabilityLabelKey(text);
+  const label = t(key);
+  return label === key ? text : label;
+}
+
 /** Older runs and extensions may have a public description before they have a translated label. */
 export function capabilityLabel(t: (key: string) => string, id: string, options: { description?: string; input?: unknown; key?: string } = {}) {
   const { description, input, key = capabilityLabelKey(id, input) } = options;
   const label = t(key);
   if (label !== key) return label;
-  if (description && description !== id) return description;
-  return id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
+  const base = id.split(":")[0];
+  if (key !== capabilityLabelKey(base)) {
+    const fallback = capabilityText(t, base);
+    if (fallback !== base) return fallback;
+  }
+  if (description && description !== id && description !== base && description !== key) return description;
+  return base.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
 }
 
 /*

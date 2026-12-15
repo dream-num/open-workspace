@@ -40,6 +40,24 @@ function Members({ members, label, name }: { members: GroupCardMember[]; label: 
   </ul>;
 }
 
+// Only the scope of a system-managed group is translated. A user can give a regular group the same suffix.
+export function groupDisplayName(card: Pick<DirectoryCard, "name" | "groupKind" | "includeDescendants">, t: ReturnType<typeof useT>) {
+  if (card.groupKind !== "department" || card.includeDescendants === undefined) return card.name;
+  const suffix = card.includeDescendants ? " and below" : " (direct only)";
+  if (!card.name.endsWith(suffix)) return card.name;
+  const department = card.name.slice(0, -suffix.length);
+  return t(card.includeDescendants ? "workspace.people.departmentSubtree" : "workspace.people.departmentDirect", { department });
+}
+
+function groupDescription(card: DirectoryCard, t: ReturnType<typeof useT>) {
+  if (card.groupKind !== "department" || !card.description || card.includeDescendants === undefined) return card.description;
+  const path = card.includeDescendants
+    ? /^Automatic department group for (.+) and sub-departments\.$/.exec(card.description)?.[1]
+    : /^Automatic department group for direct members of (.+)\.$/.exec(card.description)?.[1];
+  if (!path) return card.description;
+  return t(card.includeDescendants ? "workspace.people.subtreeDescription" : "workspace.people.directDescription", { path });
+}
+
 /** The card's content, for a group's card already read. */
 export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member: GroupCardMember) => ReactNode }) {
   const t = useT();
@@ -49,12 +67,12 @@ export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member:
     <div className="pc-head">
       <Avatar entry={card} size={64}/>
       <div className="pc-names">
-        <strong className="pc-name">{card.name}</strong>
+        <strong className="pc-name">{groupDisplayName(card, t)}</strong>
         {card.email && <span className="pc-line">{card.email}</span>}
         <span className="pc-line">{t("workspace.people.members", { count: card.memberCount ?? 0 })}</span>
       </div>
     </div>
-    {card.description && <p className="pc-line gc-description">{card.description}</p>}
+    {card.description && <p className="pc-line gc-description">{groupDescription(card, t)}</p>}
     {card.membersVisible === false
       ? <p className="pc-line gc-hidden">{t("workspace.people.membersHidden")}</p>
       : card.members && (card.members.length

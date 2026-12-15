@@ -262,6 +262,17 @@ test("a revoked device gets nothing", async (context) => {
   assert.equal((await service.devices(as("grace")))[0].revokedBy, "membership");
 });
 
+test("a notification with a missing parameter never displays its message id", async (context) => {
+  const { service, settings, close } = await setUp();
+  context.after(close);
+  await service.notify(as("ada"), {
+    recipients: ["bob"], app: "calendar", category: "invitation", key: "calendar:old-invitation", actor: "ada", link: "/#/calendar",
+    title: { id: "calendar.invitation.title", params: { title: "Review" } },
+  });
+  const list = await service.list(as("bob", { localization: settings.get("bob")! }), {});
+  assert.equal(list.notifications[0].title, chinese["notifications.unavailable"]);
+});
+
 test("the notification is rendered in the recipient's language and zone", async (context) => {
   const { service, work, settings, close } = await setUp();
   context.after(close);

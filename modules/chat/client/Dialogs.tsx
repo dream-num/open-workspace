@@ -10,7 +10,7 @@ import type { FileAccessCheck } from "@open-workspace/core/file-sending";
 import { ChevronRight, Clock3, X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { chatApi, type FileCheck, type Member } from "./api";
-import { ConversationCoverEditor } from "./GroupAvatar";
+import { ConversationCoverEditor } from "./ConversationCoverEditor";
 import { Avatar, External } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
 import { chatExternalPolicy, findPeople, type ChatPickerEntry } from "./people";

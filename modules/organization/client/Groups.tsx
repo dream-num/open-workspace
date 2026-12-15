@@ -42,10 +42,10 @@ function GroupList() {
     <Failure text={groups.failure}/>
     {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
     {groups.answer && (groups.answer.length === 0 ? <p className="ad-message">{t("organization.groups.none")}</p>
-      : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.title")}>
+      : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.title")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.members")}</th><th>{t("organization.description")}</th></tr></thead>
         <tbody>{groups.answer.map((group) => <tr key={group.id}>
-          <td>
+          <td className="ad-record-title">
             <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
             {group.kind === "department" && <span className="og-dept-badge og-dept-group-badge">
               <Building size={12}/>{t("organization.groups.departmentBadge")}
@@ -57,7 +57,8 @@ function GroupList() {
               <Lock size={12}/>{t("organization.groups.itLockedBadge")}
             </span>}
           </td>
-          <td>{group.email ?? "—"}</td><td>{group.memberCount}</td>
+          <td data-label={t("organization.email")}>{group.email ?? "—"}</td>
+          <td data-label={t("organization.groups.members")}>{group.memberCount}</td>
           <td>
             {group.description ?? ""}
             {group.kind === "dynamic" && group.ruleExpression && (
@@ -169,25 +170,26 @@ function GroupPage({ id }: { id: string }) {
       </button>
     </div>
     {showExpanded && expanded.answer && (expanded.answer.members.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
-      : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.app.expandedMembers")}>
+      : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.app.expandedMembers")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.app.membershipSource")}</th></tr></thead>
         <tbody>{expanded.answer.members.map((m) => <tr key={m.userId}>
-          <td>{m.name}</td><td>{m.email ?? "—"}</td>
-          <td><div className="og-chip-list">
+          <td className="ad-record-title">{m.name}</td>
+          <td data-label={t("organization.email")}>{m.email ?? "—"}</td>
+          <td data-label={t("organization.groups.app.membershipSource")}><div className="og-chip-list">
             {m.direct && <span className="og-dept-badge primary">{t("organization.groups.app.direct")}</span>}
             {m.viaGroups.map((via) => <span key={via.id} className="og-dept-badge">{t("organization.groups.app.viaGroup", { name: via.name })}</span>)}
           </div></td>
         </tr>)}</tbody>
       </table></div>)}
     {!showExpanded && members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
-      : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.members")}>
+      : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.members")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
           {reader.administers && !isAutomaticGroup && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
         <tbody>{members.answer.map((member) => <tr key={`${member.kind}:${member.id}`}>
-          <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} entry={member}/>}</td>
-          <td>{member.email ?? "—"}</td>
-          <td>{t(`organization.groups.kind.${member.kind}`)}</td>
-          {reader.administers && !isAutomaticGroup && <td className="og-row-actions">
+          <td className="ad-record-title">{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} entry={member}/>}</td>
+          <td data-label={t("organization.email")}>{member.email ?? "—"}</td>
+          <td data-label={t("organization.groups.kind")}>{t(`organization.groups.kind.${member.kind}`)}</td>
+          {reader.administers && !isAutomaticGroup && <td className="og-row-actions ad-record-status">
             <button type="button" className="ad-button og-icon" aria-label={t("organization.groups.removeName", { name: member.name })} title={t("organization.groups.remove")}
               onClick={() => act(capability("organization.group.remove", { id, kind: member.kind, member: member.id }))}><UserMinus size={18}/></button>
           </td>}

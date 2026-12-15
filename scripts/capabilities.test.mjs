@@ -6,9 +6,67 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
-import { capabilityProblems, checkCapabilities, eventProblems } from "./capabilities.mjs";
+import { applyLocale, getLocale, registerMessages } from "../platform/client-core/src/i18n/index.ts";
+import { actionDescription, inputText } from "../modules/automation/client/labels.ts";
+import english from "../platform/client-core/src/i18n/messages.ts";
+import chinese from "../platform/client-core/src/i18n/zh-CN.ts";
+import flowsEnglish from "../modules/automation/client/messages.ts";
+import flowsChinese from "../modules/automation/client/messages.zh-CN.ts";
+import { capabilityProblems, checkCapabilities, eventProblems, loadCatalog } from "./capabilities.mjs";
 
 /* What programs and agents need of every capability and event (scripts/capabilities.mjs, AGF-011, AGT-01). */
+
+function checkInputs(schema, path, check, itemOf) {
+  for (const [name, field] of Object.entries(schema.properties ?? {})) {
+    const fieldPath = `${path}.${name}`;
+    check(fieldPath, "label", name);
+    checkInputs(field, fieldPath, check);
+  }
+  if (schema.description) check(itemOf ?? path, itemOf ? "itemHint" : "hint", schema.description);
+  for (const value of schema.enum ?? []) check(itemOf ?? path, `option.${value}`, String(value));
+  if (schema.const !== undefined) check(itemOf ?? path, `option.${schema.const}`, String(schema.const));
+  if (schema.items) checkInputs(schema.items, `${path}.item`, check, path);
+  if (typeof schema.additionalProperties === "object") checkInputs(schema.additionalProperties, `${path}.entry`, check);
+  for (const variant of schema.anyOf ?? schema.oneOf ?? []) checkInputs(variant, path, check, itemOf);
+}
+
+test("Studio, agent and notification labels cover the installed registry in both languages (GLB-021)", async t => {
+  const { capabilities, events, attentionKinds } = await loadCatalog();
+  const initial = getLocale();
+  t.after(() => applyLocale(initial));
+  registerMessages("flows", {
+    "en-US": () => import("../modules/automation/client/messages.ts"),
+    "zh-CN": () => import("../modules/automation/client/messages.zh-CN.ts"),
+  });
+  for (const [locale, workspace, flows] of [["en-US", english, flowsEnglish], ["zh-CN", chinese, flowsChinese]]) {
+    await applyLocale(locale);
+    const missing = [];
+    const token = /\b[a-z][\w-]*(?:\.[a-z][\w-]*){2,}\b/i;
+    const check = (catalog, key, id) => {
+      const label = catalog[key];
+      if (!label || label === key || label === id || token.test(label) || (locale === "zh-CN" && !/\p{Script=Han}/u.test(label))) missing.push(key);
+    };
+    for (const capability of capabilities) {
+      const { id, channels, description, input } = capability;
+      check(workspace, `workspace.capability.${id}`, id);
+      if (!channels.includes("automation") || id === "automation.approvals.step") continue;
+      checkInputs(input, id, (path, part, source) => {
+        const label = inputText(path, part, source);
+        if (locale === "en-US" ? label !== source : label === source || !/\p{Script=Han}/u.test(label)) missing.push(`${path}.${part}`);
+      });
+      if (locale === "en-US") assert.equal(actionDescription(capability), description, id);
+      else {
+        const key = `flows.actionDescription.${id}`;
+        check(flows, key, id);
+        assert.notEqual(flows[key], description, id);
+        assert.notEqual(flows[key], workspace[`workspace.capability.${id}`], id);
+      }
+    }
+    for (const { type } of events) check(flows, `flows.event.${type}`, type);
+    for (const { id } of attentionKinds) check(workspace, `workspace.attention.kindName.${id}`, id);
+    assert.deepEqual(missing, [], locale);
+  }
+});
 
 const script = fileURLToPath(new URL("./capabilities.mjs", import.meta.url));
 const describedEnough = "Adds a note to the caller's notebook and answers with the note's id, which notes.note.get takes.";

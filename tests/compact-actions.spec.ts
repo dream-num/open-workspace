@@ -121,7 +121,7 @@ test("Slack exposes app navigation and form controls in compact sheets", async (
   await page.getByRole("button", { name: "Sent by me" }).click();
   await expect(page.getByRole("heading", { name: "Sent by me" })).toBeVisible();
   await page.goto("/?pack=slack#/flows");
-  await page.getByRole("link", { name: "My flows" }).click();
+  await page.getByRole("link", { name: "Flows" }).click();
   await expect(page).toHaveURL(/#\/flows\/mine/);
   await page.getByRole("button", { name: "Workspace navigation" }).click();
   const drawer = page.getByTestId("slack-phone-drawer");

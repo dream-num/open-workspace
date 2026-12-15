@@ -84,7 +84,7 @@ test("AT-20: built-in Chat works out of the box, and disabling Chat shows not se
 test("CHAT-174: a group reader list, a direct check and organization control over personal sharing", async () => {
   test.setTimeout(120_000);
   const [hedy, ada, grace] = accounts;
-  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Receipts ${Date.now()}`, people: [ids.grace, ids.hedy] });
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Design review", people: [ids.grace, ids.hedy] });
   const direct = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
   const settings = grace.getByRole("dialog", { name: "Chat settings" });
   const toggle = settings.getByRole("switch", { name: "Read receipts" });
@@ -111,6 +111,9 @@ test("CHAT-174: a group reader list, a direct check and organization control ove
     const dialog = ada.getByRole("dialog", { name: "Read by", exact: true });
     const graceRow = dialog.getByRole("button", { name: "Grace Hopper", exact: true });
     await expect(graceRow.locator(".ch-avatar")).toBeVisible();
+    let commonRequests = 0;
+    const trackCommon = (request: Request) => { if (request.url() === api("capabilities/chat.conversation.common")) commonRequests++; };
+    ada.on("request", trackCommon);
     await graceRow.hover();
     const card = dialog.getByRole("dialog", { name: "Grace Hopper" });
     await expect(card).toBeVisible();
@@ -118,6 +121,20 @@ test("CHAT-174: a group reader list, a direct check and organization control ove
       const box = node.getBoundingClientRect();
       return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     })).toBe(true);
+    const viewChats = card.getByRole("button", { name: "View chats" });
+    await expect(viewChats).toBeVisible();
+    expect(commonRequests).toBe(0);
+    await viewChats.click();
+    const shared = card.getByRole("dialog", { name: "Shared chats" });
+    const link = shared.getByRole("link", { name: room.name, exact: true }).and(shared.locator(`a[href="#/chat/c/${room.id}"]`));
+    const avatar = link.getByTestId("conversation-avatar");
+    await expect(avatar).toHaveAttribute("data-mode", "collage");
+    await expect(avatar).toHaveAttribute("data-collage-count", "3");
+    await expect(avatar.locator(".ch-collage-row")).toHaveCount(2);
+    expect(commonRequests).toBe(1);
+    ada.off("request", trackCommon);
+    await shared.getByRole("button", { name: "Back" }).click();
+    await expect(shared).toBeHidden();
     await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
 
     await hedy.bringToFront();

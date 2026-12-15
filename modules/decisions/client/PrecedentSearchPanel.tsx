@@ -3,6 +3,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { BookOpen, Clock3, Search, ShieldCheck, TriangleAlert } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_SCOPES, type DecisionScope } from "@open-workspace/core/decisions";
 import {
   decisionBriefApi,
@@ -129,7 +130,7 @@ export function PrecedentSearchPanel({
         </label>
         <label>
           {t("decisions.detail.scope")}
-          <select
+          <SelectControl
             data-testid="precedent-search-scope"
             value={scopeFilter}
             onChange={(e) => setScopeFilter(e.target.value as "" | DecisionScope)}
@@ -138,7 +139,7 @@ export function PrecedentSearchPanel({
             {DECISION_SCOPES.map((sc) => (
               <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
             ))}
-          </select>
+          </SelectControl>
         </label>
         <label>
           {t("decisions.precedents.knownAtLabel")}

@@ -31,6 +31,7 @@ import {
 } from "@open-workspace/forms-contracts";
 import { formsApi, type FormGetResult } from "./api";
 import { SavedFileCover } from "@open-workspace/client-core/covers";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useFormList } from "./use-form-list";
 import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
 import { FormRunner } from "./FormRunner";
@@ -617,7 +618,7 @@ export function FormWorkspace({
 
             <div className="fm-field" style={{ flex: "none" }}>
               <label htmlFor="fm-theme-font">{t("forms.builder.fontStyle")}</label>
-              <select
+              <SelectControl
                 id="fm-theme-font"
                 className="fm-select"
                 value={effectiveTheme.fontStyle ?? "default"}
@@ -631,7 +632,7 @@ export function FormWorkspace({
                 <option value="default">{t("forms.builder.fontDefault")}</option>
                 <option value="formal">{t("forms.builder.fontFormal")}</option>
                 <option value="playful">{t("forms.builder.fontPlayful")}</option>
-              </select>
+              </SelectControl>
             </div>
 
             <div className="fm-field" style={{ flex: "none" }}>
@@ -730,7 +731,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <div className="fm-col" style={{ gap: 6 }}>
             <div className="fm-setting-row">
               <label className="fm-setting-label" htmlFor="fm-release-mode">{t("forms.settings.releaseMode")}</label>
-              <select
+              <SelectControl
                 id="fm-release-mode"
                 className="fm-select"
                 style={{ maxWidth: 280 }}
@@ -739,7 +740,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
               >
                 <option value="immediately">{t("forms.settings.releaseImmediately")}</option>
                 <option value="after_review">{t("forms.settings.releaseAfterReview")}</option>
-              </select>
+              </SelectControl>
             </div>
             <div className="fm-setting-row">
               <label className="fm-setting-label" htmlFor="fm-set-pts">{t("forms.settings.showPointValues")}</label>
@@ -769,7 +770,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.responsesHeading")}</h2>
         <div className="fm-setting-row">
           <label className="fm-setting-label" htmlFor="fm-identity-mode">{t("forms.settings.collectIdentity")}</label>
-          <select
+          <SelectControl
             id="fm-identity-mode"
             className="fm-select"
             style={{ maxWidth: 280 }}
@@ -779,7 +780,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
             <option value="verified">{t("forms.settings.identityVerified")}</option>
             <option value="respondent_input">{t("forms.settings.identityInput")}</option>
             <option value="do_not_collect">{t("forms.settings.identityNone")}</option>
-          </select>
+          </SelectControl>
         </div>
 
         <div className="fm-setting-row">

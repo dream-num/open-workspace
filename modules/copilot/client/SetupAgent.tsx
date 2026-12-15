@@ -4,6 +4,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useT } from "@open-workspace/client-core/i18n";
 import type { SetupStepProps } from "@open-workspace/client-core/setup";
 import { MessageSquare } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { setupCapabilities } from "@open-workspace/core/setup";
 import {
   agentPersonaIds,
@@ -90,14 +91,14 @@ function AgentIdentityEditor({
       onName={name => patch({ name })} onFace={face => patch({ face })}>
       <div className="cp-field">
         <label htmlFor={personaId}>{t("copilot.agent.persona")}</label>
-        <select
+        <SelectControl
           id={personaId}
           value={persona}
           disabled={disabled}
           onChange={(event) => patch({ persona: event.target.value as AgentPersona })}
         >
           {agentPersonaIds.map((id) => <option key={id} value={id}>{t(`copilot.persona.${id}`)}</option>)}
-        </select>
+        </SelectControl>
         <p className="cp-persona-hint">{t(`copilot.personaHint.${persona}`)}</p>
       </div>
     </AgentIdentityFields>

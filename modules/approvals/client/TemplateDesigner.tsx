@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Archive, Check, GitBranch, Layers, Plus, RefreshCw, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   APPROVAL_TIMEOUT_DEFAULT_SOURCE,
   approvalFormFieldsOf,
@@ -472,7 +473,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
               </label>
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.designer.scopeDepartment")}</span>
-                <select
+                <SelectControl
                   value={draft.scopeDepartmentId}
                   disabled={Boolean(draft.id)}
                   onChange={(e) => setDraft({ ...draft, scopeDepartmentId: e.target.value })}
@@ -483,7 +484,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                       {d.displayPath ?? d.name}
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
             </div>
             <label className="ap-field">
@@ -521,7 +522,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     />
                     <label className="ap-row" style={{ gap: 6 }}>
                       <GitBranch size={14} />
-                      <select
+                      <SelectControl
                         value={encodeBranch(sec.nextAction)}
                         onChange={(e) => updateSection(sec.id, { nextAction: decodeBranch(e.target.value) })}
                       >
@@ -532,7 +533,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                             {t("approvals.designer.branchGoTo", { section: o.title || o.id })}
                           </option>
                         ))}
-                      </select>
+                      </SelectControl>
                     </label>
                     <button type="button" aria-label={t("approvals.action.remove")} onClick={() => removeSection(sec.id)}>
                       <Trash2 size={14} />
@@ -544,7 +545,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
             <div className="ap-row">
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.designer.amountField")}</span>
-                <select
+                <SelectControl
                   value={draft.formSchema.amountFieldId ?? ""}
                   onChange={(e) =>
                     setDraft({
@@ -559,7 +560,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                       {f.label} ({f.id})
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
               <label className="ap-field" style={{ width: 140 }}>
                 <span>{t("approvals.delegation.currency")}</span>
@@ -603,18 +604,18 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     </label>
                     <label className="ap-field" style={{ flex: 1.1 }}>
                       <span>{t("approvals.designer.fieldType")}</span>
-                      <select value={field.type} onChange={(e) => changeFieldType(idx, field, e.target.value as ApprovalFieldType)}>
+                      <SelectControl value={field.type} onChange={(e) => changeFieldType(idx, field, e.target.value as ApprovalFieldType)}>
                         {typeSelectValues.map((ft) => (
                           <option key={ft} value={ft}>
                             {ft}
                           </option>
                         ))}
-                      </select>
+                      </SelectControl>
                     </label>
                     {(draft.formSchema.sections?.length ?? 0) > 1 && (
                       <label className="ap-field" style={{ flex: 1 }}>
                         <span>{t("approvals.designer.fieldSection")}</span>
-                        <select
+                        <SelectControl
                           value={field.sectionId ?? draft.formSchema.sections![0].id}
                           onChange={(e) => updateField(idx, { sectionId: e.target.value })}
                         >
@@ -623,7 +624,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                               {s.title || s.id}
                             </option>
                           ))}
-                        </select>
+                        </SelectControl>
                       </label>
                     )}
                     <label className="ap-check">
@@ -653,7 +654,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                             }}
                           />
                           {canOptionBranch && (draft.formSchema.sections?.length ?? 0) > 1 && (
-                            <select
+                            <SelectControl
                               style={{ flex: 1 }}
                               value={encodeBranch(opt.branch)}
                               onChange={(e) => {
@@ -670,7 +671,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                                   {t("approvals.designer.branchGoTo", { section: s.title || s.id })}
                                 </option>
                               ))}
-                            </select>
+                            </SelectControl>
                           )}
                           {normalizedOptions.length > 1 && (
                             <button
@@ -865,7 +866,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     </label>
                     <label className="ap-field" style={{ flex: 1 }}>
                       <span>{t("approvals.designer.stepMode")}</span>
-                      <select
+                      <SelectControl
                         value={node.mode}
                         onChange={(e) =>
                           setDraft((prev) => ({
@@ -878,11 +879,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                       >
                         <option value="any_one">{t("approvals.mode.any_one")}</option>
                         <option value="all">{t("approvals.mode.all")}</option>
-                      </select>
+                      </SelectControl>
                     </label>
                     <label className="ap-field" style={{ flex: 1.2 }}>
                       <span>{t("approvals.designer.targetKind")}</span>
-                      <select
+                      <SelectControl
                         value={node.target.kind}
                         onChange={(e) => {
                           const kind = e.target.value as ApprovalTargetSpec["kind"];
@@ -903,7 +904,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                         <option value="department_head">{t("approvals.target.department_head")}</option>
                         <option value="role">{t("approvals.target.role")}</option>
                         <option value="template_admins">{t("approvals.target.template_admins")}</option>
-                      </select>
+                      </SelectControl>
                     </label>
                     <button
                       type="button"
@@ -918,7 +919,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     <div className="ap-row">
                       <label className="ap-field" style={{ flex: 1 }}>
                         <span>{t("approvals.designer.stopRule")}</span>
-                        <select
+                        <SelectControl
                           value={node.target.stopRule.kind}
                           onChange={(e) => {
                             const kind = e.target.value;
@@ -938,7 +939,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                           <option value="until_title_or_role">{t("approvals.stopRule.until_title_or_role")}</option>
                           <option value="until_department_level">{t("approvals.stopRule.until_department_level")}</option>
                           <option value="until_approval_limit">{t("approvals.stopRule.until_approval_limit")}</option>
-                        </select>
+                        </SelectControl>
                       </label>
                       {node.target.stopRule.kind === "levels" && (
                         <label className="ap-field" style={{ width: 120 }}>
@@ -963,7 +964,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   {node.target.kind === "role" && (
                     <label className="ap-field">
                       <span>{t("approvals.designer.orgRole")}</span>
-                      <select
+                      <SelectControl
                         value={node.target.roleId}
                         onChange={(e) => updateTarget(idx, { kind: "role", roleId: e.target.value })}
                       >
@@ -976,7 +977,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                               : ""}
                           </option>
                         ))}
-                      </select>
+                      </SelectControl>
                     </label>
                   )}
                 </div>
@@ -1020,7 +1021,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                       </label>
                       <label className="ap-field" style={{ width: 100 }}>
                         <span>{t("approvals.designer.condOp")}</span>
-                        <select
+                        <SelectControl
                           value={node.branches[0].when.op}
                           onChange={(e) => {
                             const op = e.target.value as ApprovalConditionOp;
@@ -1045,7 +1046,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                           <option value="eq">=</option>
                           <option value="lt">&lt;</option>
                           <option value="lte">&lt;=</option>
-                        </select>
+                        </SelectControl>
                       </label>
                       <label className="ap-field" style={{ flex: 1 }}>
                         <span>{t("approvals.designer.condValue")}</span>
@@ -1085,7 +1086,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
             <div className="ap-row">
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.special.approverIsSubmitter")}</span>
-                <select
+                <SelectControl
                   value={draft.specialCases.approverIsSubmitter}
                   onChange={(e) =>
                     updateSpecialCases({ approverIsSubmitter: e.target.value as "skip" | "escalate_next_level" })
@@ -1093,11 +1094,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                 >
                   <option value="escalate_next_level">{t("approvals.special.escalateNext")}</option>
                   <option value="skip">{t("approvals.special.skip")}</option>
-                </select>
+                </SelectControl>
               </label>
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.special.duplicateApprover")}</span>
-                <select
+                <SelectControl
                   value={draft.specialCases.duplicateApprover}
                   onChange={(e) =>
                     updateSpecialCases({ duplicateApprover: e.target.value as "auto_pass" | "require_each" })
@@ -1105,11 +1106,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                 >
                   <option value="auto_pass">{t("approvals.special.autoPass")}</option>
                   <option value="require_each">{t("approvals.special.requireEach")}</option>
-                </select>
+                </SelectControl>
               </label>
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.special.noApproverFound")}</span>
-                <select
+                <SelectControl
                   value={draft.specialCases.noApproverFound}
                   onChange={(e) =>
                     updateSpecialCases({
@@ -1120,7 +1121,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   <option value="escalate_department_tree">{t("approvals.special.escalateDeptTree")}</option>
                   <option value="route_to_template_admins">{t("approvals.special.routeTemplateAdmins")}</option>
                   <option value="stop_with_reason">{t("approvals.special.stopWithReason")}</option>
-                </select>
+                </SelectControl>
               </label>
             </div>
 

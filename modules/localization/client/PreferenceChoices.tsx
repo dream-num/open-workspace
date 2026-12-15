@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { localeNames, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { interfaceLanguages } from "@open-workspace/core/localization";
 
 export function LanguageChooser({ options, value, onChoose, onClose }: {
@@ -35,14 +36,14 @@ export function FormatRegion({ value, disabled, onChange }: { value: string; dis
   const names = new Intl.DisplayNames(locale, { type: "language" });
   const manual = custom || !interfaceLanguages.some(language => language.tag === value);
   return <>
-    <select id="formatLocale" value={manual ? "" : value} disabled={disabled} onChange={event => {
+    <SelectControl id="formatLocale" value={manual ? "" : value} disabled={disabled} onChange={event => {
       const tag = event.target.value;
       setCustom(!tag);
       if (tag) onChange(tag);
     }}>
       {interfaceLanguages.map(({ tag }) => <option key={tag} value={tag}>{names.of(tag)}</option>)}
       <option value="">{t("localization.otherFormatRegion")}</option>
-    </select>
+    </SelectControl>
     {manual && <input className="lr-custom-region" aria-label={t("localization.customFormatRegion")} placeholder={t("localization.customFormatRegion")} maxLength={64} required value={value} disabled={disabled} onChange={event => onChange(event.target.value)}/>}
   </>;
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { refreshSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { accountProfileSettings, avatarStyles, type AvatarStyle } from "@open-workspace/core/accounts";
 import { directoryVisibilities, type Department, type DirectoryVisibility } from "@open-workspace/core/departments";
 import {
@@ -449,15 +450,15 @@ export default function DirectorySettings() {
           </label>
           <label className="og-field">
             {t("organization.dirAdmin.attributes.type")}
-            <select className="ad-input" value={attrType} onChange={(event) => setAttrType(event.target.value as DirectoryAttributeType)}>
+            <SelectControl className="ad-input" value={attrType} onChange={(event) => setAttrType(event.target.value as DirectoryAttributeType)}>
               {directoryAttributeTypes.map((type) => <option key={type} value={type}>{t(`organization.dirAdmin.attrType.${type}`)}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="og-field">
             {t("organization.dirAdmin.attributes.visibility")}
-            <select className="ad-input" value={attrVisibility} onChange={(event) => setAttrVisibility(event.target.value as DirectoryAttributeVisibility)}>
+            <SelectControl className="ad-input" value={attrVisibility} onChange={(event) => setAttrVisibility(event.target.value as DirectoryAttributeVisibility)}>
               {directoryAttributeVisibilities.map((vis) => <option key={vis} value={vis}>{t(`organization.dirAdmin.attrVis.${vis}`)}</option>)}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <label className="og-check">

@@ -6,6 +6,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import {
   ArrowUp, Bell, ChartColumn, Check, CircleHelp, Clock3, Eye, EyeOff, LayoutGrid, ListChecks, Plus, Send, Smile,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { CallSnapshot } from "@open-workspace/core/call";
 import type { CallLiveMessage } from "@open-workspace/core/call-agent";
 import {
@@ -547,11 +548,11 @@ function QaTab({ call, host }: { call: string; host: boolean }) {
     <div className="ma-qa-bar">
       <label className="ma-sort">
         <span>{t("meet.interaction.qaSort")}</span>
-        <select value={sort} onChange={(e) => setSort(e.target.value as QuestionSort)} aria-label={t("meet.interaction.qaSort")}>
+        <SelectControl value={sort} onChange={(e) => setSort(e.target.value as QuestionSort)} aria-label={t("meet.interaction.qaSort")}>
           <option value="popular">{t("meet.interaction.qaSortPopular")}</option>
           <option value="oldest">{t("meet.interaction.qaSortOldest")}</option>
           <option value="newest">{t("meet.interaction.qaSortNewest")}</option>
-        </select>
+        </SelectControl>
       </label>
     </div>
     <form className="ma-form" onSubmit={submit} data-testid="qa-form">

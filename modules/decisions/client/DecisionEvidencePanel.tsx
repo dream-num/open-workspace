@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { passageAnchorHref, type PinnedAnchor } from "@open-workspace/core/anchors";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
@@ -605,7 +606,7 @@ export function DecisionEvidencePanel({
           <div className="dc-row">
             <label className="dc-field" style={{ flex: "1 1 160px" }}>
               {t("decisions.evidence.kindLabel")}
-              <select
+              <SelectControl
                 data-testid="evidence-add-kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as EvidenceKind)}
@@ -613,12 +614,12 @@ export function DecisionEvidencePanel({
                 {EVIDENCE_KINDS.map((k) => (
                   <option key={k} value={k}>{t(`decisions.evidence.kind.${k}`)}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             {kind === "position" && (
               <label className="dc-field" style={{ flex: "1 1 180px" }}>
                 {t("decisions.evidence.stanceLabel")}
-                <select
+                <SelectControl
                   data-testid="evidence-add-stance"
                   value={stance}
                   onChange={(e) => setStance(e.target.value as StanceKind)}
@@ -626,12 +627,12 @@ export function DecisionEvidencePanel({
                   {STANCE_KINDS.map((s) => (
                     <option key={s} value={s}>{t(`decisions.evidence.stance.${s}`)}</option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
             )}
             <label className="dc-field" style={{ flex: "1 1 160px" }}>
               {t("decisions.detail.scope")}
-              <select
+              <SelectControl
                 data-testid="evidence-add-scope"
                 value={scope}
                 onChange={(e) => setScope(e.target.value as DecisionScope)}
@@ -639,14 +640,14 @@ export function DecisionEvidencePanel({
                 {DECISION_SCOPES.map((sc) => (
                   <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
           </div>
 
           {decision.options.length > 0 && (
             <label className="dc-field">
               {t("decisions.evidence.targetOptionLabel")}
-              <select
+              <SelectControl
                 data-testid="evidence-add-option"
                 value={optionChoice}
                 onChange={(e) => setOptionChoice(e.target.value)}
@@ -659,7 +660,7 @@ export function DecisionEvidencePanel({
                     </option>
                   )),
                 )}
-              </select>
+              </SelectControl>
             </label>
           )}
 
@@ -697,7 +698,7 @@ export function DecisionEvidencePanel({
           {governanceEnabled && allLinkableItems.length > 0 && (
             <label className="dc-field">
               {t("decisions.evidence.derivedFromLabel")}
-              <select
+              <SelectControl
                 data-testid="evidence-add-derived-from"
                 value={derivedFromId}
                 onChange={(e) => setDerivedFromId(e.target.value)}
@@ -708,7 +709,7 @@ export function DecisionEvidencePanel({
                     {t(`decisions.evidence.kind.${it.kind}`)} · {it.quote?.exact?.slice(0, 60) || it.summary?.slice(0, 60) || it.id}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
           )}
 

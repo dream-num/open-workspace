@@ -5,6 +5,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   RETENTION_MAX_DAYS, retentionActions, retentionApps, retentionCapabilities, retentionCheckApps,
   type LegalHold, type RetentionAction, type RetentionApp, type RetentionCheckApp,
@@ -278,9 +279,9 @@ export default function Retention() {
         <div className="ret-check-grid">
           <label className="ad-field">
             {t("admin.retention.col.app")}
-            <select className="ad-input" value={checkApp} onChange={(event) => setCheckApp(event.target.value as RetentionCheckApp)}>
+            <SelectControl className="ad-input" value={checkApp} onChange={(event) => setCheckApp(event.target.value as RetentionCheckApp)}>
               {retentionCheckApps.map((app) => <option key={app} value={app}>{t(`admin.retention.app.${app}`)}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="ad-field">
             {t("admin.retention.checkResourceId")}
@@ -403,15 +404,15 @@ function RuleDialog({ initial, workspace, onClose, onSaved }: { initial?: Retent
       </label>
       <label className="ad-field">
         {t("admin.retention.col.app")}
-        <select className="ad-input" value={app} disabled={busy} onChange={(event) => setApp(event.target.value as RetentionApp)}>
+        <SelectControl className="ad-input" value={app} disabled={busy} onChange={(event) => setApp(event.target.value as RetentionApp)}>
           {retentionApps.map((entry) => <option key={entry} value={entry}>{t(`admin.retention.app.${entry}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field">
         {t("admin.retention.col.action")}
-        <select className="ad-input" value={action} disabled={busy} onChange={(event) => setAction(event.target.value as RetentionAction)}>
+        <SelectControl className="ad-input" value={action} disabled={busy} onChange={(event) => setAction(event.target.value as RetentionAction)}>
           {retentionActions.map((entry) => <option key={entry} value={entry}>{t(`admin.retention.action.${entry}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field">
         {t("admin.retention.col.days")}
@@ -484,9 +485,9 @@ function HoldDialog({ workspace, onClose, onCreated }: { workspace?: string; onC
       </label>
       <label className="ad-field">
         {t("admin.retention.col.app")}
-        <select className="ad-input" value={app} disabled={busy} onChange={(event) => setApp(event.target.value as RetentionApp)}>
+        <SelectControl className="ad-input" value={app} disabled={busy} onChange={(event) => setApp(event.target.value as RetentionApp)}>
           {retentionApps.map((entry) => <option key={entry} value={entry}>{t(`admin.retention.app.${entry}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field">
         {t("admin.retention.targetUsers")}

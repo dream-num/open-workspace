@@ -2,6 +2,7 @@ import type { ConversationView } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, ListChecks, Lock, Plus, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { POLL_OPTION_MAX, POLL_OPTION_MIN, SURVEY_QUESTION_MAX, type ChatSurveyView } from "@open-workspace/core/space-async";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
@@ -101,11 +102,11 @@ export function CreateSurveyDialog({ conversation, thread, onClose, onCreated }:
             <input aria-label={t("chat.survey.questionPrompt", { number: idx + 1 })} value={question.prompt} maxLength={500} disabled={busy}
               placeholder={t("chat.survey.questionPlaceholder")}
               onChange={(event) => updateQuestion(idx, { prompt: event.target.value })}/>
-            <select aria-label={t("chat.survey.questionKind", { number: idx + 1 })} value={question.kind} disabled={busy}
+            <SelectControl aria-label={t("chat.survey.questionKind", { number: idx + 1 })} value={question.kind} disabled={busy}
               onChange={(event) => updateQuestion(idx, { kind: event.target.value as "choice" | "text" })}>
               <option value="choice">{t("chat.survey.kind.choice")}</option>
               <option value="text">{t("chat.survey.kind.text")}</option>
-            </select>
+            </SelectControl>
           </div>
           {question.kind === "choice" && <div className="ch-survey-q-options">
             {question.options.map((opt, optIdx) => <div key={optIdx} className="ch-async-option-row">

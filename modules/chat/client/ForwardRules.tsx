@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Recipient } from "@open-workspace/core/recipient";
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialogs";
@@ -177,10 +178,10 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
             {t(incomingOnly || pairedTarget ? "chat.rules.receiveOnly" : "chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
         {pairedTarget && selection?.person.target?.can.post && incoming && <label className="ch-label"><input type="checkbox" disabled={busy} checked={sendBoth} onChange={event => setSendBoth(event.currentTarget.checked)}/>{t("chat.rules.sendPaired", { target: selection.person.name })}</label>}
         {selection && !incomingOnly && <section aria-label={t("chat.rules.preview")}>
-          <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
+          <label className="ch-label">{t("chat.rules.exampleMessage")}<SelectControl value={message} onChange={event => selectMessage(event.target.value)}>
             <option value="">{t("chat.rules.writeExample")}</option>
             {examples.map(entry => <option key={entry.id} value={entry.id}>{entry.text || entry.files.map(file => file.name).join(", ")}</option>)}
-          </select></label>
+          </SelectControl></label>
           {!message && <label className="ch-label">{t("chat.rules.sample")}<textarea value={example} maxLength={4096} onChange={event => setExample(event.target.value)}/></label>}
           {shown && <><h3>{shown.name}</h3>
             {shown.refusal ? <p role="alert">{t(`chat.forward.refusal.${shown.refusal}`)}</p> : <p className="ch-forward-text" dir="auto">{shown.text}</p>}

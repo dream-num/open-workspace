@@ -5,6 +5,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   COMPANY_HOME, homeLogoTypes, SITE_KIND, type CompanyHomeSettings, type HomeSubject, type SiteNavigationItem,
 } from "@open-workspace/sites-contracts";
@@ -186,9 +187,9 @@ function NavigationRow({ settings, onSaved }: { settings: CompanyHomeSettings; o
         {items.map((item, index) => <li key={index}>
           <input className="ad-input" aria-label={t("sites.admin.itemLabel", { number: index + 1 })} placeholder={t("sites.admin.label")} value={item.label} maxLength={80} required disabled={busy}
             onChange={(event) => change(index, { label: event.target.value })}/>
-          <select className="ad-input" aria-label={t("sites.admin.itemKind", { number: index + 1 })} value={item.kind} disabled={busy} onChange={(event) => change(index, { kind: event.target.value as Draft["kind"] })}>
+          <SelectControl className="ad-input" aria-label={t("sites.admin.itemKind", { number: index + 1 })} value={item.kind} disabled={busy} onChange={(event) => change(index, { kind: event.target.value as Draft["kind"] })}>
             {kinds.map((kind) => <option key={kind} value={kind}>{t(`sites.admin.kind.${kind}`)}</option>)}
-          </select>
+          </SelectControl>
           <input className="ad-input" aria-label={t("sites.admin.itemTarget", { number: index + 1 })} placeholder={t(`sites.admin.placeholder.${item.kind}`)} value={item.value} required disabled={busy}
             onChange={(event) => change(index, { value: event.target.value })}/>
           <button type="button" className="ad-button" disabled={busy || index === 0} aria-label={t("sites.admin.moveUp", { number: index + 1 })} onClick={() => move(index, -1)}><ArrowUp size={18}/></button>
@@ -237,15 +238,15 @@ function PeopleRow({ list, settings, members, groups, onSaved }: {
       ? callCapability<CompanyHomeSettings>("sites.home.audience.set", { subjects: chosen }) : callCapability<CompanyHomeSettings>("sites.home.publishers.set", { subjects: chosen })); }}>
       {list === "audience" && <label className="ad-switch"><input type="checkbox" checked={everyone} disabled={busy}
         onChange={(event) => event.target.checked ? add({ kind: "members" }) : setChosen((entries) => entries.filter((entry) => entry.kind !== "members"))}/>{t("sites.admin.everyoneHint")}</label>}
-      <select className="ad-input" aria-label={t("sites.admin.addGroup")} value="" disabled={busy} onChange={(event) => { if (event.target.value) add({ kind: "group", id: event.target.value }); }}>
+      <SelectControl className="ad-input" aria-label={t("sites.admin.addGroup")} value="" disabled={busy} onChange={(event) => { if (event.target.value) add({ kind: "group", id: event.target.value }); }}>
         <option value="">{t("sites.admin.addGroup")}</option>
         {groups.filter((group) => !has({ kind: "group", id: group.id })).map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-      </select>
-      <select className="ad-input" aria-label={t("sites.admin.addPerson")} value="" disabled={busy} onChange={(event) => { if (event.target.value) add({ kind: "user", id: event.target.value }); }}>
+      </SelectControl>
+      <SelectControl className="ad-input" aria-label={t("sites.admin.addPerson")} value="" disabled={busy} onChange={(event) => { if (event.target.value) add({ kind: "user", id: event.target.value }); }}>
         <option value="">{t("sites.admin.addPerson")}</option>
         {members.filter((member) => member.state === "active" && !has({ kind: "user", id: member.userId })).map((member) =>
           <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)}
-      </select>
+      </SelectControl>
       <ul className="ss-admin-list">
         {chosen.filter((subject) => subject.kind !== "members").map((subject) => <li key={keyOf(subject)}>
           <span><strong>{nameOf(subject)}</strong><small>{t(subject.kind === "group" ? "sites.admin.aGroup" : "sites.admin.aPerson")}</small></span>

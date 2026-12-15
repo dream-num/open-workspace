@@ -20,6 +20,7 @@ import {
   Type,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   isSafeHttpUrl,
   type FormBranchTarget,
@@ -603,7 +604,7 @@ export function FormBuilder({
                       <label style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)", display: "inline-flex", alignItems: "center", gap: 4 }} htmlFor={`fm-sec-next-${sec.id}`}>
                         <GitBranch size={14} /> {t("forms.builder.afterSection")}
                       </label>
-                      <select
+                      <SelectControl
                         id={`fm-sec-next-${sec.id}`}
                         className="fm-select"
                         style={{ maxWidth: 260 }}
@@ -616,7 +617,7 @@ export function FormBuilder({
                         {orderedSections.filter((o) => o.id !== sec.id).map((o) => (
                           <option key={o.id} value={`goto:${o.id}`}>{t("forms.builder.actionGoTo", { section: o.title })}</option>
                         ))}
-                      </select>
+                      </SelectControl>
                     </div>
                   )}
                 </div>
@@ -726,7 +727,7 @@ export function FormBuilder({
                         disabled={!canEdit}
                         onChange={(e) => updateQuestion(q.id, { title: e.target.value })}
                       />
-                      <select
+                      <SelectControl
                         className="fm-select"
                         style={{ width: 196, flexShrink: 0 }}
                         aria-label={t("forms.builder.questionTypeLabel")}
@@ -737,7 +738,7 @@ export function FormBuilder({
                         {QUESTION_TYPES.map((qt) => (
                           <option key={qt} value={qt}>{typeLabel(qt)}</option>
                         ))}
-                      </select>
+                      </SelectControl>
                     </div>
 
                     {(isActive || q.description) && (
@@ -786,7 +787,7 @@ export function FormBuilder({
                               }}
                             />
                             {canBranch && orderedSections.length > 1 && (
-                              <select
+                              <SelectControl
                                 className="fm-select fm-branch-select"
                                 aria-label={t("forms.builder.optionBranchLabel")}
                                 disabled={!canEdit}
@@ -802,7 +803,7 @@ export function FormBuilder({
                                 {orderedSections.filter((o) => o.id !== sec.id).map((o) => (
                                   <option key={o.id} value={`goto:${o.id}`}>{t("forms.builder.actionGoTo", { section: o.title })}</option>
                                 ))}
-                              </select>
+                              </SelectControl>
                             )}
                             {canEdit && (q.options?.length ?? 0) > 1 && (
                               <button
@@ -1026,7 +1027,7 @@ export function FormBuilder({
                         <div className="fm-row">
                           <div className="fm-field" style={{ maxWidth: 120 }}>
                             <label>{t("forms.builder.ratingMax")}</label>
-                            <select
+                            <SelectControl
                               className="fm-select"
                               disabled={!canEdit}
                               value={q.ratingMax ?? 5}
@@ -1035,11 +1036,11 @@ export function FormBuilder({
                               {[3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                                 <option key={n} value={n}>{n}</option>
                               ))}
-                            </select>
+                            </SelectControl>
                           </div>
                           <div className="fm-field" style={{ maxWidth: 160 }}>
                             <label>{t("forms.builder.ratingIcon")}</label>
-                            <select
+                            <SelectControl
                               className="fm-select"
                               disabled={!canEdit}
                               value={q.ratingIcon ?? "star"}
@@ -1048,7 +1049,7 @@ export function FormBuilder({
                               <option value="star">{t("forms.builder.ratingIconStar")}</option>
                               <option value="thumb">{t("forms.builder.ratingIconThumb")}</option>
                               <option value="heart">{t("forms.builder.ratingIconHeart")}</option>
-                            </select>
+                            </SelectControl>
                           </div>
                         </div>
                         <div
@@ -1158,7 +1159,7 @@ export function FormBuilder({
                               </div>
                               <div className="fm-field" style={{ maxWidth: 140 }}>
                                 <label>{t("forms.builder.valFormat")}</label>
-                                <select
+                                <SelectControl
                                   className="fm-select"
                                   value={q.validation?.format ?? ""}
                                   onChange={(e) =>
@@ -1173,7 +1174,7 @@ export function FormBuilder({
                                   <option value="">{t("forms.builder.valFormatNone")}</option>
                                   <option value="email">{t("forms.qtype.email")}</option>
                                   <option value="url">{t("forms.builder.valFormatUrl")}</option>
-                                </select>
+                                </SelectControl>
                               </div>
                               <div className="fm-field" style={{ minWidth: 160 }}>
                                 <label>{t("forms.builder.valPattern")}</label>

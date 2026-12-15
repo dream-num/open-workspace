@@ -8,6 +8,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Building, ChevronDown, ChevronUp, CirclePause, Play, StopCircle, Users } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type AgentOwnerBadge, type FaceState } from "@open-workspace/core/agent-face";
@@ -400,10 +401,10 @@ function SeriesMemorySection({ meeting, canManage }: { meeting: string; canManag
     <h4>{t("meet.seriesMemory.title")}</h4>
     <p className="mh-hint">{t("meet.seriesMemory.intro")}</p>
     {entries.length ? <ul className="mh-memory-list">{entries.map((entry) => editing?.id === entry.id ? <li key={entry.id} className="mh-memory-edit">
-      <select aria-label={t("meet.seriesMemory.categoryLabel")} value={editing.category} disabled={busy}
+      <SelectControl aria-label={t("meet.seriesMemory.categoryLabel")} value={editing.category} disabled={busy}
         onChange={(event) => setEditing({ ...editing, category: event.target.value as PlaceMemoryCategory })}>
         {seriesMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`meet.seriesMemory.category.${cat}`)}</option>)}
-      </select>
+      </SelectControl>
       <input aria-label={t("meet.seriesMemory.editText")} value={editing.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
         onChange={(event) => setEditing({ ...editing, text: event.target.value })}/>
       <div className="mh-actions">
@@ -419,10 +420,10 @@ function SeriesMemorySection({ meeting, canManage }: { meeting: string; canManag
       </span>}
     </li>)}</ul> : <p className="mh-hint">{t("meet.seriesMemory.empty")}</p>}
     {canManage && <div className="mh-memory-add">
-      <select aria-label={t("meet.seriesMemory.categoryLabel")} value={category} disabled={busy}
+      <SelectControl aria-label={t("meet.seriesMemory.categoryLabel")} value={category} disabled={busy}
         onChange={(event) => setCategory(event.target.value as PlaceMemoryCategory)}>
         {seriesMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`meet.seriesMemory.category.${cat}`)}</option>)}
-      </select>
+      </SelectControl>
       <input aria-label={t("meet.seriesMemory.add")} value={draft} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
         placeholder={t("meet.seriesMemory.placeholder")} onChange={(event) => setDraft(event.target.value)}/>
       <button type="button" className="mh-memory-btn" disabled={busy || !draft.trim()}
@@ -496,11 +497,11 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
         {!notAppointer && <>
           {availableSkills.length > 0 && <label className="mh-field">
             <span>{t("meet.hosting.skillChoose")}</span>
-            <select aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
+            <SelectControl aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
               onChange={(event) => { setChosenSkill(event.target.value); setSkillSaved(false); }}>
               <option value="">{t("meet.hosting.skillDefault")}</option>
               {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("meet.hosting.skillDefaultTag")})` : ""}</option>)}
-            </select>
+            </SelectControl>
           </label>}
           <label className="mh-field">
             <span>{t("meet.hosting.instructionsLabel")}</span>
@@ -552,12 +553,12 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
           const disabledReason = forbiddenByOrg ? t("meet.hosting.perm.forbiddenByOrg") : notAppointer;
           return <label key={cap} className="mh-perm-row" title={disabledReason}>
             <span>{t(labelKey)}</span>
-            <select aria-label={t(labelKey)} value={value} disabled={busy || !!disabledReason}
+            <SelectControl aria-label={t(labelKey)} value={value} disabled={busy || !!disabledReason}
               onChange={(event) => void act(() => callCapability("meet.agent.update", { call, revision: agent.delegation!.revision, lists: moveCapability(agent.delegation!, cap, event.target.value as ListedRuling) }))}>
               <option value="free" disabled={askOnlyByOrg || forbiddenByOrg}>{t("meet.hosting.perm.free")}</option>
               <option value="ask" disabled={forbiddenByOrg}>{t("meet.hosting.perm.ask")}</option>
               <option value="never">{t("meet.hosting.perm.never")}</option>
-            </select>
+            </SelectControl>
           </label>;
         })}
         <label className="mh-toggle" title={notAppointer}>
@@ -587,11 +588,11 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
       <p>{t("meet.hosting.explain")}</p>
       {!why && availableSkills.length > 0 && <label className="mh-field">
         <span>{t("meet.hosting.skillChoose")}</span>
-        <select aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
+        <SelectControl aria-label={t("meet.hosting.skillChoose")} value={chosenSkill} disabled={busy}
           onChange={(event) => setChosenSkill(event.target.value)}>
           <option value="">{t("meet.hosting.skillDefault")}</option>
           {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("meet.hosting.skillDefaultTag")})` : ""}</option>)}
-        </select>
+        </SelectControl>
       </label>}
       <button type="button" className="mh-appoint" disabled={busy || !!why} title={why}
         onClick={() => void act(() => callCapability("meet.agent.appoint", { call, ...(chosenSkill ? { skill: chosenSkill } : {}) }))}>{t("meet.hosting.appoint")}</button>

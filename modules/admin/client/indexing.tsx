@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { fileRef } from "@open-workspace/core/files";
 import type { IndexingModule, IndexingState, IndexingTarget } from "@open-workspace/core/knowledge";
 
@@ -114,9 +115,9 @@ export default function Indexing({ workspace }: { workspace: string }) {
     <h2>{t("admin.indexing.title")}</h2>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
     <div className="ad-card ad-indexing-panel">
-      {modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><select className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
+      {modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><SelectControl className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
         {modules.map(item => <option key={item.module} value={item.module}>{name(item.module)}</option>)}
-      </select></label>}
+      </SelectControl></label>}
       {source && <ScopeSwitch key={source} workspace={workspace} source={source} onChanged={() => setGeneration(value => value + 1)} name={t("admin.indexing.whole", { source: name(source) })}/>}
       {source === "drive" && <Places key="drive-places" load={driveFolders} field="admin.indexing.folder" find="admin.indexing.find" none="admin.indexing.noPlaces"
         choose={row => setFolder({ name: row.name, place: fileRef(workspace, row.id) })}/>}

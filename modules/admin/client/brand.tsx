@@ -7,6 +7,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./brand.css";
 
 /*
@@ -241,18 +242,18 @@ export default function BrandPage(_props: AdminPageProps) {
     <section className="ad-setting" aria-labelledby="brand-font">
       <div className="ad-setting-head"><h3 id="brand-font">{t("admin.brand.font")}</h3><p>{t("admin.brand.fontHint")}</p></div>
       <div className="ad-setting-body">
-        <select className="ad-input" aria-labelledby="brand-font" value={draft.font} disabled={busy} onChange={(event) => edit({ font: event.target.value })}>
+        <SelectControl className="ad-input" aria-labelledby="brand-font" value={draft.font} disabled={busy} onChange={(event) => edit({ font: event.target.value })}>
           {fonts.map((font) => <option key={font} value={font}>{t(`admin.brand.font.${font}`)}</option>)}
-        </select>
+        </SelectControl>
         {source("font")}
       </div>
     </section>
     <section className="ad-setting" aria-labelledby="brand-shape">
       <div className="ad-setting-head"><h3 id="brand-shape">{t("admin.brand.shape")}</h3><p>{t("admin.brand.shapeHint")}</p></div>
       <div className="ad-setting-body">
-        <select className="ad-input" aria-labelledby="brand-shape" value={draft.shape} disabled={busy} onChange={(event) => edit({ shape: event.target.value })}>
+        <SelectControl className="ad-input" aria-labelledby="brand-shape" value={draft.shape} disabled={busy} onChange={(event) => edit({ shape: event.target.value })}>
           {shapes.map((shape) => <option key={shape} value={shape}>{t(`admin.brand.shape.${shape}`)}</option>)}
-        </select>
+        </SelectControl>
         {source("shape")}
       </div>
     </section>

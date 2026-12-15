@@ -19,6 +19,7 @@ import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -507,12 +508,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     if (kind !== "speaker" && found.some(device => !device.deviceId)) return <AccessButton devices={devices} kind={kind}/>;
     return <label className="mefx-device">
       {t(`meet.green.${kind}`)}
-      <select value={own.chosen[kind] ?? found[0]?.deviceId ?? ""} disabled={!found.length || (kind !== "speaker" && own.busy.includes(kind))}
+      <SelectControl value={own.chosen[kind] ?? found[0]?.deviceId ?? ""} disabled={!found.length || (kind !== "speaker" && own.busy.includes(kind))}
         onChange={event => void local.choose(kind, event.target.value)}>
         {found.length ? found.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>
           {device.label || t("meet.devices.unnamed", { number: index + 1 })}
         </option>) : <option value="">{t(kind === "speaker" ? "meet.green.systemSpeaker" : "meet.devices.none")}</option>}
-      </select>
+      </SelectControl>
     </label>;
   }
   const toggleButton = (source: "microphone" | "camera") => {
@@ -1190,9 +1191,9 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
     ? <button type="button" className="mg-access" disabled={requesting} onClick={() => void allowDevice("audio")}>
       <Mic size={18}/>{t("meet.devices.allowAudio")}
     </button>
-    : <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={event => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
+    : <label><Mic size={18}/><SelectControl aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={event => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
       {options(devices.microphones)}
-    </select></label>;
+    </SelectControl></label>;
   const speakerReason = !canChooseSpeaker() ? t("meet.green.speakerWhy")
     : unlockAudio && !devices.speakers.length ? t("meet.devices.unlock") : undefined;
   const lostSpeaker = speaker && !devices.speakers.some(device => device.deviceId === speaker);
@@ -1201,18 +1202,18 @@ function GreenRoom({ backgrounds, meeting, phone, onJoin, onRefresh, noise, medi
       {t("meet.green.systemSpeaker")}
     </button>
   </p>;
-  const speakerChoice = <select aria-label={t("meet.green.speaker")} value={speaker ?? ""}
+  const speakerChoice = <SelectControl aria-label={t("meet.green.speaker")} value={speaker ?? ""}
     onChange={event => setSpeaker(event.target.value || undefined)} disabled={!canChooseSpeaker() || !devices.speakers.length} title={speakerReason}>
     {lostSpeaker && <option disabled value={speaker}>{t("meet.devices.none")}</option>}
     {!canChooseSpeaker() || !devices.speakers.length ? <option value="">{t("meet.green.systemSpeaker")}</option> : options(devices.speakers)}
-  </select>;
+  </SelectControl>;
   const cameraChoice = unlockVideo
     ? <button type="button" className="mg-access" disabled={requesting} onClick={() => void allowDevice("video")}>
       <Video size={18}/>{t("meet.devices.allowVideo")}
     </button>
-    : <label><Video size={18}/><select aria-label={t("meet.green.camera")} value={camera ?? ""} onChange={event => setCamera(event.target.value || undefined)} disabled={!devices.cameras.length}>
+    : <label><Video size={18}/><SelectControl aria-label={t("meet.green.camera")} value={camera ?? ""} onChange={event => setCamera(event.target.value || undefined)} disabled={!devices.cameras.length}>
       {options(devices.cameras)}
-    </select></label>;
+    </SelectControl></label>;
   return <PageSurface mode="file" app={appById("meet")} title={meeting?.title ?? t("meet.home.product")} chrome={{ bar: false }}>
   <div className="mg-page">
     <header className="mg-bar">
@@ -1631,7 +1632,7 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
       <>
         <label className="mhc-select">
           <span>{t("meet.host.accessPolicy")}</span>
-          <select
+          <SelectControl
             data-testid="host-access-select"
             aria-label={t("meet.host.accessPolicy")}
             value={access}
@@ -1644,7 +1645,7 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
             <option value="open">{t("meet.host.access.open")}</option>
             <option value="trusted">{t("meet.host.access.trusted")}</option>
             <option value="restricted">{t("meet.host.access.restricted")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="mhc-row"><span>{t("meet.host.allowGuests")}</span>
           <input type="checkbox" role="switch" data-testid="host-allow-guests" checked={guestsAllowed}
@@ -1672,14 +1673,14 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
             aria-label={t("meet.host.autoCapture.notes")}/></label>
         <label className="mhc-select">
           <span>{t("meet.recording.qualityLabel")}</span>
-          <select
+          <SelectControl
             data-testid="autocapture-quality"
             aria-label={t("meet.recording.qualityLabel")}
             value={autoCapture.quality ?? "standard"}
             onChange={(event) => changeAutoCapture({ quality: event.target.value as RecordingQuality })}
           >
             {recordingQualities.map((option) => <option key={option} value={option}>{t(`meet.recording.quality.${option}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
       </section>
     )}

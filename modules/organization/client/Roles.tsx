@@ -3,6 +3,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { Lock, Pencil, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   adminPrivilegeIds,
   adminRoleCapabilities,
@@ -466,46 +467,46 @@ function AssignAdminRoleDialog({ roles, members, groups, departments, onClose, o
     }).then(onSaved)}>
     <label className="og-field">
       {t("organization.role")}
-      <select value={roleId} onChange={(e) => {
+      <SelectControl value={roleId} onChange={(e) => {
         const nextId = e.target.value;
         setRoleId(nextId);
         const nextRole = roles.find((r) => r.id === nextId);
         if (nextRole && !nextRole.departmentScopable) setScopeKind("organization");
       }} required>
         {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.groups.kind")}
-      <select value={principalKind} onChange={(e) => { setPrincipalKind(e.target.value as "user" | "group"); setPrincipalId(""); }}>
+      <SelectControl value={principalKind} onChange={(e) => { setPrincipalKind(e.target.value as "user" | "group"); setPrincipalId(""); }}>
         <option value="user">{t("organization.groups.kind.user")}</option>
         <option value="group">{t("organization.groups.kind.group")}</option>
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.adminscopes.principal")}
-      <select value={principalId} onChange={(e) => setPrincipalId(e.target.value)} required>
+      <SelectControl value={principalId} onChange={(e) => setPrincipalId(e.target.value)} required>
         <option value="">{t("organization.adminscopes.choosePrincipal")}</option>
         {principalKind === "user"
           ? members.map((member) => <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)
           : groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.adminroles.scope")}
-      <select value={effectiveScopeKind} disabled={!chosenRole?.departmentScopable} onChange={(e) => setScopeKind(e.target.value as AdminRoleScopeKind)}>
+      <SelectControl value={effectiveScopeKind} disabled={!chosenRole?.departmentScopable} onChange={(e) => setScopeKind(e.target.value as AdminRoleScopeKind)}>
         <option value="organization">{t("organization.adminroles.entireOrg")}</option>
         {chosenRole?.departmentScopable && <option value="department">{t("organization.adminroles.specificDepartment")}</option>}
-      </select>
+      </SelectControl>
     </label>
     {!chosenRole?.departmentScopable && <p className="og-hint">{t("organization.adminroles.orgOnlyHint")}</p>}
     {effectiveScopeKind === "department" && <>
       <label className="og-field">
         {t("organization.adminscopes.department")}
-        <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required>
+        <SelectControl value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required>
           <option value="">{t("organization.adminscopes.chooseDepartment")}</option>
           {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="og-check">
         <input type="checkbox" checked={includeDescendants} onChange={(e) => setIncludeDescendants(e.target.checked)}/>
@@ -548,19 +549,19 @@ function AssignScopeDialog({ members, groups, departments, onClose, onSaved }: {
     }).then(onSaved)}>
     <label className="og-field">
       {t("organization.groups.kind")}
-      <select value={principalKind} onChange={(event) => { setPrincipalKind(event.target.value as "user" | "group"); setPrincipalId(""); }}>
+      <SelectControl value={principalKind} onChange={(event) => { setPrincipalKind(event.target.value as "user" | "group"); setPrincipalId(""); }}>
         <option value="user">{t("organization.groups.kind.user")}</option>
         <option value="group">{t("organization.groups.kind.group")}</option>
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.adminscopes.principal")}
-      <select value={principalId} onChange={(event) => setPrincipalId(event.target.value)} required>
+      <SelectControl value={principalId} onChange={(event) => setPrincipalId(event.target.value)} required>
         <option value="">{t("organization.adminscopes.choosePrincipal")}</option>
         {principalKind === "user"
           ? members.map((member) => <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)
           : groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.role")}
@@ -568,10 +569,10 @@ function AssignScopeDialog({ members, groups, departments, onClose, onSaved }: {
     </label>
     <label className="og-field">
       {t("organization.adminscopes.department")}
-      <select value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} required>
+      <SelectControl value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} required>
         <option value="">{t("organization.adminscopes.chooseDepartment")}</option>
         {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-check">
       <input type="checkbox" checked={includeDescendants} onChange={(event) => setIncludeDescendants(event.target.checked)}/>

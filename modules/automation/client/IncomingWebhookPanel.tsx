@@ -21,6 +21,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, Copy, KeyRound, RefreshCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useAutomationAdminPrivileges, useLoaded } from "./api";
 
 const DEFAULT_SCHEMA_TEXT = JSON.stringify({ type: "object", properties: {} }, null, 2);
@@ -311,11 +312,11 @@ export function IncomingWebhookPanel({
 
     <div className="fl-field">
       <label htmlFor={`${id}-hmac-mode`}>{t("flows.webhook.hmacMode")}</label>
-      <select id={`${id}-hmac-mode`} value={hmacMode} disabled={!editable || busy}
+      <SelectControl id={`${id}-hmac-mode`} value={hmacMode} disabled={!editable || busy}
         onChange={(event) => setHmacMode(event.target.value as IncomingWebhookHmacMode)}>
         <option value="standard_webhooks">{t("flows.webhook.hmacMode.standard")}</option>
         <option value="provider_hmac">{t("flows.webhook.hmacMode.provider")}</option>
-      </select>
+      </SelectControl>
       <p className="fl-field-hint">
         {hmacMode === "standard_webhooks" ? t("flows.webhook.hmacHint.standard") : t("flows.webhook.hmacHint.provider")}
       </p>
@@ -335,11 +336,11 @@ export function IncomingWebhookPanel({
         </div>
         <div className="fl-field">
           <label htmlFor={`${id}-encoding`}>{t("flows.webhook.encoding")}</label>
-          <select id={`${id}-encoding`} value={encoding} disabled={!editable || busy}
+          <SelectControl id={`${id}-encoding`} value={encoding} disabled={!editable || busy}
             onChange={(event) => setEncoding(event.target.value as IncomingWebhookEncoding)}>
             <option value="hex">{t("flows.webhook.encoding.hex")}</option>
             <option value="base64">{t("flows.webhook.encoding.base64")}</option>
-          </select>
+          </SelectControl>
         </div>
       </div>
       <div className="fl-wh-two-col">
@@ -350,11 +351,11 @@ export function IncomingWebhookPanel({
         </div>
         <div className="fl-field">
           <label htmlFor={`${id}-ts-format`}>{t("flows.webhook.timestampFormat")}</label>
-          <select id={`${id}-ts-format`} value={timestampPayloadFormat} disabled={!editable || busy || !timestampHeader.trim()}
+          <SelectControl id={`${id}-ts-format`} value={timestampPayloadFormat} disabled={!editable || busy || !timestampHeader.trim()}
             onChange={(event) => setTimestampPayloadFormat(event.target.value as ProviderTimestampFormat)}>
             <option value="raw">{t("flows.webhook.timestampFormat.raw")}</option>
             <option value="timestamp.raw">{t("flows.webhook.timestampFormat.timestampRaw")}</option>
-          </select>
+          </SelectControl>
         </div>
       </div>
       <div className="fl-field">
@@ -395,7 +396,7 @@ export function IncomingWebhookPanel({
 
     <div className="fl-field">
       <label htmlFor={`${id}-run-as`}>{t("flows.webhook.runAs")}</label>
-      <select id={`${id}-run-as`} value={runAsKind} disabled={!editable || busy || !administrator}
+      <SelectControl id={`${id}-run-as`} value={runAsKind} disabled={!editable || busy || !administrator}
         onChange={(event) => {
           const next = event.target.value as IncomingWebhookRunAsKind;
           setRunAsKind(next);
@@ -403,17 +404,17 @@ export function IncomingWebhookPanel({
         }}>
         <option value="owner">{t("flows.webhook.runAs.owner")}</option>
         {administrator && <option value="service_account">{t("flows.webhook.runAs.serviceAccount")}</option>}
-      </select>
+      </SelectControl>
       <p className="fl-field-hint">{t("flows.webhook.runAsHint")}</p>
     </div>
 
     {runAsKind === "service_account" && <div className="fl-field">
       <label htmlFor={`${id}-service-account`}>{t("flows.webhook.serviceAccount")} *</label>
-      <select id={`${id}-service-account`} value={runAsId} disabled={!editable || busy || !administrator}
+      <SelectControl id={`${id}-service-account`} value={runAsId} disabled={!editable || busy || !administrator}
         onChange={(event) => setRunAsId(event.target.value)}>
         <option value="">{t("flows.orgApprovals.chooseAccount")}</option>
         {(accounts.value ?? []).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-      </select>
+      </SelectControl>
       {accounts.value && accounts.value.length === 0 && <p className="fl-field-hint">{t("flows.orgApprovals.noAccounts")}</p>}
     </div>}
 

@@ -3,6 +3,7 @@ import { refreshSession, useSession } from "@open-workspace/client-core/account"
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { getLocale, pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Typed, type SetupStepProps } from "@open-workspace/client-core/setup";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
 import { administers } from "@open-workspace/core/organization";
 import { setupCapabilities } from "@open-workspace/core/setup";
@@ -188,13 +189,13 @@ export function Connection({ done, later, alive }: SetupStepProps) {
     {error && <p className="setup-error" role="alert">{error}</p>}
     {!connected ? <form className="setup-step-form" noValidate onSubmit={(event) => { event.preventDefault(); void connect(); }}>
       <label className="setup-field"><span>{t("models.setup.provider")}</span>
-        <select value={preset} onChange={(event) => {
+        <SelectControl value={preset} onChange={(event) => {
           setPreset(event.target.value);
           setSecret("");
           setAddress("");
         }}>
           {presets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       {chosen && <p className="setup-note">{chosen.description}</p>}
       {chosen && !chosen.address && <label className="sign-in-field"><span>{t("models.setup.address")}</span>
@@ -213,24 +214,24 @@ export function Connection({ done, later, alive }: SetupStepProps) {
       <h2>{t("models.setup.mainTitle")}</h2>
       <p className="setup-note">{t("models.setup.mainLead", { connection: connected.connection.name })}</p>
       <label className="setup-field"><span>{t("models.setup.main")}</span>
-        <select value={main} onChange={(event) => setMain(event.target.value)}>
+        <SelectControl value={main} onChange={(event) => setMain(event.target.value)}>
           {models.map((entry) => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <p className="setup-note">{t("models.setup.mainHint")}</p>
       {showEffort && <>
         <label className="setup-field"><span>{t("models.setup.reasoningEffort")}</span>
-          <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value as ReasoningEffortLevel)}>
+          <SelectControl value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value as ReasoningEffortLevel)}>
             {REASONING_EFFORT_LEVELS.map((level) => <option key={level} value={level}>{t(`models.reasoningEffort.${level}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <p className="setup-note">{t("models.setup.reasoningEffortHint")}</p>
       </>}
       <label className="setup-field"><span>{t("models.setup.fast")}</span>
-        <select value={fast} onChange={(event) => setFast(event.target.value)}>
+        <SelectControl value={fast} onChange={(event) => setFast(event.target.value)}>
           <option value="">{t("models.setup.none")}</option>
           {models.map((entry) => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <p className="setup-note">{t("models.setup.fastHint")}</p>
       {extraRoles.map(role => {
@@ -239,10 +240,10 @@ export function Connection({ done, later, alive }: SetupStepProps) {
         if (!candidates.length) return null;
         return <label key={role} className="setup-field">
           <span>{t(`models.roles.${role}`)}</span>
-          <select value={extra[role] ?? ""} onChange={event => setExtra({ ...extra, [role]: event.target.value })}>
+          <SelectControl value={extra[role] ?? ""} onChange={event => setExtra({ ...extra, [role]: event.target.value })}>
             <option value="">{t(role === "translation" ? "models.setup.translationDefault" : "models.setup.none")}</option>
             {candidates.map(entry => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
-          </select>
+          </SelectControl>
           <small>{t(`models.roles.${role}.about`)}</small>
         </label>;
       })}
@@ -440,7 +441,7 @@ export function Speech({ done, later }: SetupStepProps) {
       ) : (
         <>
           <label className="setup-field"><span>{t("models.setup.tts.model")}</span>
-            <select value={ttsChoice} onChange={(event) => {
+            <SelectControl value={ttsChoice} onChange={(event) => {
               setTtsChoice(event.target.value);
               setTtsSaved(undefined);
               setTtsError("");
@@ -448,7 +449,7 @@ export function Speech({ done, later }: SetupStepProps) {
               <option value="">{t("models.setup.tts.noneOption")}</option>
               {ttsModels.map((entry) => <option key={key(entry)} value={key(entry)}>{`${entry.name} · ${entry.connectionName}`}</option>)}
               <option value={CONNECT_TTS_SENTINEL}>{t("models.setup.tts.connectOption")}</option>
-            </select>
+            </SelectControl>
           </label>
           {ttsSaved && <p className="setup-note" role="status">{t("models.setup.tts.savedDetail", { model: ttsSaved })}</p>}
           {!ttsModels.length && ttsChoice !== CONNECT_TTS_SENTINEL && (
@@ -464,7 +465,7 @@ export function Speech({ done, later }: SetupStepProps) {
           {ttsChoice === CONNECT_TTS_SENTINEL && (
             <form className="setup-step-form md-tts-form" noValidate onSubmit={(event) => { event.preventDefault(); void connectDedicatedTts(); }}>
               <label className="setup-field"><span>{t("models.setup.tts.provider")}</span>
-                <select value={ttsPreset} onChange={(event) => {
+                <SelectControl value={ttsPreset} onChange={(event) => {
                   const nextId = event.target.value;
                   const nextPreset = ttsPresets.find((entry) => entry.id === nextId);
                   setTtsPreset(nextId);
@@ -475,7 +476,7 @@ export function Speech({ done, later }: SetupStepProps) {
                   setTtsError("");
                 }}>
                   {ttsPresets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-                </select>
+                </SelectControl>
               </label>
               {selectedTtsPreset && <p className="setup-note">{selectedTtsPreset.description}</p>}
               {selectedTtsPreset && !selectedTtsPreset.address && <label className="sign-in-field"><span>{t("models.setup.tts.address")}</span>
@@ -487,7 +488,7 @@ export function Speech({ done, later }: SetupStepProps) {
               </label>}
               {selectedTtsPreset && <>
                 <label className="setup-field"><span>{t("models.setup.tts.modelChoice")}</span>
-                  <select value={ttsModelChoice} onChange={(event) => {
+                  <SelectControl value={ttsModelChoice} onChange={(event) => {
                     const next = event.target.value;
                     setTtsModelChoice(next);
                     if (next !== CUSTOM_MODEL_SENTINEL) setTtsCustomModelId("");
@@ -501,7 +502,7 @@ export function Speech({ done, later }: SetupStepProps) {
                       </option>
                     ))}
                     <option value={CUSTOM_MODEL_SENTINEL}>{t("models.setup.speech.modelCustomOption")}</option>
-                  </select>
+                  </SelectControl>
                 </label>
                 <p className="setup-note">{t("models.setup.tts.modelChoiceHint")}</p>
                 {ttsModelChoice === CUSTOM_MODEL_SENTINEL && <label className="sign-in-field"><span>{t("models.setup.tts.customModelId")}</span>
@@ -555,7 +556,7 @@ export function Speech({ done, later }: SetupStepProps) {
         {!hasExisting && <p className="setup-note">{t("models.setup.speech.none")}</p>}
         {hasExisting && <button type="button" className="setup-text" onClick={() => { setDedicated(false); setError(""); }}>{t("models.setup.speech.useExisting")}</button>}
         <label className="setup-field"><span>{t("models.setup.speech.provider")}</span>
-          <select value={preset} onChange={(event) => {
+          <SelectControl value={preset} onChange={(event) => {
             const nextId = event.target.value;
             const nextPreset = speechPresets.find((entry) => entry.id === nextId);
             setPreset(nextId);
@@ -566,7 +567,7 @@ export function Speech({ done, later }: SetupStepProps) {
             setError("");
           }}>
             {speechPresets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-          </select>
+          </SelectControl>
         </label>
         {selectedPreset && <p className="setup-note">{selectedPreset.description}</p>}
         {selectedPreset && !selectedPreset.address && <label className="sign-in-field"><span>{t("models.setup.address")}</span>
@@ -578,7 +579,7 @@ export function Speech({ done, later }: SetupStepProps) {
         </label>}
         {selectedPreset && <>
           <label className="setup-field"><span>{t("models.setup.speech.modelChoice")}</span>
-            <select value={modelChoice} onChange={(event) => {
+            <SelectControl value={modelChoice} onChange={(event) => {
               const next = event.target.value;
               setModelChoice(next);
               if (next !== CUSTOM_MODEL_SENTINEL) setCustomModelId("");
@@ -592,7 +593,7 @@ export function Speech({ done, later }: SetupStepProps) {
                 </option>
               ))}
               <option value={CUSTOM_MODEL_SENTINEL}>{t("models.setup.speech.modelCustomOption")}</option>
-            </select>
+            </SelectControl>
           </label>
           <p className="setup-note">{t("models.setup.speech.modelChoiceHint")}</p>
           {modelChoice === CUSTOM_MODEL_SENTINEL && <label className="sign-in-field"><span>{t("models.setup.speech.customModelId")}</span>
@@ -624,9 +625,9 @@ export function Speech({ done, later }: SetupStepProps) {
     </> : <>
       {hasExisting && models && <>
         <label className="setup-field"><span>{t("models.setup.speech.model")}</span>
-          <select value={chosen} onChange={(event) => setChosen(event.target.value)}>
+          <SelectControl value={chosen} onChange={(event) => setChosen(event.target.value)}>
             {models.map((entry) => <option key={key(entry)} value={key(entry)}>{`${entry.name} · ${entry.connectionName}`}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <button type="button" className="setup-text" onClick={() => { setDedicated(true); setError(""); }}>{t("models.setup.speech.connectDedicated")}</button>
       </>}
@@ -919,14 +920,14 @@ export function Features({ done, later }: SetupStepProps) {
         return <div key={setting.key} className="md-boundary-item">
           <label className="setup-field">
             <span>{t(`models.setup.boundaries.${kind}.label`)}</span>
-            <select
+            <SelectControl
               value={draft}
               disabled={busy || !setting.own || lockedByHigher}
               onChange={(event) => void changeBoundaryDraft(setting, event.target.value)}
             >
               <option value="">{t("models.setup.boundaries.inherit")}</option>
               {options.map((option) => <option key={option} value={option}>{valueLabel(option)}</option>)}
-            </select>
+            </SelectControl>
           </label>
           {preview
             ? <p className="setup-note" role="status">{t("models.setup.boundaries.previewEffect", { value: valueLabel(preview.value) })}</p>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ChevronDown, Search, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays, createTimeService, dateOf, isPlainDate } from "@open-workspace/intl/time";
 import { calendarApi, type CalendarView, type Member, type Occurrence } from "./api";
@@ -49,8 +50,8 @@ export function CalendarSearchForm({ query, calendars, people, submit, close }: 
     {words && <button type="button" className="cal-round small" aria-label={t("workspace.clearSearch")} onClick={() => { setWords(""); input.current?.focus(); }}><X size={18}/></button>}
     <button type="button" className="cal-round" aria-label={t("calendar.find.options")} aria-expanded={options} onClick={() => setOptions(!options)}><ChevronDown size={18}/></button>
     <div className="cal-find-options" hidden={!options}>
-      <label>{t("calendar.find.calendar")}<select name="calendar" defaultValue={params.get("calendar") ?? ""}><option value="">{t("calendar.find.active")}</option>{calendars.filter(c => c.access !== "freeBusy").map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label>{t("calendar.find.who")}<select name="person" defaultValue={params.get("person") ?? ""}><option value="">{t("calendar.find.anyone")}</option>{people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select></label>
+      <label>{t("calendar.find.calendar")}<SelectControl name="calendar" defaultValue={params.get("calendar") ?? ""}><option value="">{t("calendar.find.active")}</option>{calendars.filter(c => c.access !== "freeBusy").map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SelectControl></label>
+      <label>{t("calendar.find.who")}<SelectControl name="person" defaultValue={params.get("person") ?? ""}><option value="">{t("calendar.find.anyone")}</option>{people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</SelectControl></label>
       <label>{t("calendar.find.where")}<input name="location" maxLength={500} defaultValue={params.get("location") ?? ""}/></label>
       <label>{t("calendar.find.without")}<input name="without" maxLength={500} defaultValue={params.get("without") ?? ""}/></label>
       <label>{t("calendar.find.from")}<input name="from" type="date" defaultValue={params.get("from") ?? ""}/></label>

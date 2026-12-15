@@ -4,6 +4,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Lock } from "@open-workspace/client-core/ui/icons";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   adminReportCapabilities,
   type ActivityRoleFilter, type AppAdoptionReport, type MemberActivityReport,
@@ -149,22 +150,22 @@ export default function OrganizationReports() {
     <div className="rp-toolbar">
       <label className="ad-field">
         {t("admin.reports.period")}
-        <select className="ad-input" aria-label={t("admin.reports.period")} value={days} onChange={(event) => setDays(Number(event.target.value))}>
+        <SelectControl className="ad-input" aria-label={t("admin.reports.period")} value={days} onChange={(event) => setDays(Number(event.target.value))}>
           <option value={7}>{t("admin.reports.days7")}</option>
           <option value={14}>{t("admin.reports.days14")}</option>
           <option value={30}>{t("admin.reports.days30")}</option>
           <option value={90}>{t("admin.reports.days90")}</option>
-        </select>
+        </SelectControl>
       </label>
 
       {tab === "activity" && <>
         <label className="ad-field">
           {t("admin.reports.roleFilter")}
-          <select className="ad-input" aria-label={t("admin.reports.roleFilter")} value={role} onChange={(event) => setRole(event.target.value as ActivityRoleFilter)}>
+          <SelectControl className="ad-input" aria-label={t("admin.reports.roleFilter")} value={role} onChange={(event) => setRole(event.target.value as ActivityRoleFilter)}>
             <option value="all">{t("admin.reports.role.all")}</option>
             <option value="admins">{t("admin.reports.role.admins")}</option>
             <option value="members">{t("admin.reports.role.members")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field">
           {t("admin.reports.actorFilter")}

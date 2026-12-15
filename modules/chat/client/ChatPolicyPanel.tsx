@@ -1,4 +1,4 @@
-import { Select } from "@open-workspace/client-core/ui/Select";
+import { Select, SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   DEFAULT_HISTORY_OFF_EXPIRY_HOURS, defaultEphemeralPolicy,
@@ -205,18 +205,18 @@ export function ChatPolicyPanel() {
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.historyDefault")}</span>
-          <select value={historyDefault} onChange={(event) => setHistoryDefault(event.target.value as HistoryDefault)}>
+          <SelectControl value={historyDefault} onChange={(event) => setHistoryDefault(event.target.value as HistoryDefault)}>
             <option value="on">{t("chat.policy.historyOn")}</option>
             <option value="off">{t("chat.policy.historyOff")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.historyToggleAllowedBy")}</span>
-          <select value={historyToggleAllowedBy} onChange={(event) => setHistoryToggleAllowedBy(event.target.value as HistoryToggleRole)}>
+          <SelectControl value={historyToggleAllowedBy} onChange={(event) => setHistoryToggleAllowedBy(event.target.value as HistoryToggleRole)}>
             <option value="participants">{t("chat.policy.historyToggleParticipants")}</option>
             <option value="managers">{t("chat.policy.historyToggleManagers")}</option>
             <option value="admins">{t("chat.policy.historyToggleAdmins")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.historyOffExpiryHours")}</span>
@@ -228,35 +228,35 @@ export function ChatPolicyPanel() {
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.externalMessaging")}</span>
-          <select value={externalMessaging} onChange={(event) => setExternalMessaging(event.target.value as ExternalPolicy)}>
+          <SelectControl value={externalMessaging} onChange={(event) => setExternalMessaging(event.target.value as ExternalPolicy)}>
             <option value="anyone">{t("chat.policy.externalAnyone")}</option>
             <option value="trusted_domains">{t("chat.policy.externalTrusted")}</option>
             <option value="off">{t("chat.policy.externalOff")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.externalSpaces")}</span>
-          <select value={externalSpaces} onChange={(event) => setExternalSpaces(event.target.value as ExternalPolicy)}>
+          <SelectControl value={externalSpaces} onChange={(event) => setExternalSpaces(event.target.value as ExternalPolicy)}>
             <option value="anyone">{t("chat.policy.externalAnyone")}</option>
             <option value="trusted_domains">{t("chat.policy.externalTrusted")}</option>
             <option value="off">{t("chat.policy.externalOff")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.fileSharing")}</span>
-          <select value={fileSharing} onChange={(event) => setFileSharing(event.target.value as FileSharingPolicy)}>
+          <SelectControl value={fileSharing} onChange={(event) => setFileSharing(event.target.value as FileSharingPolicy)}>
             <option value="all">{t("chat.policy.fileSharingAll")}</option>
             <option value="internal_only">{t("chat.policy.fileSharingInternalOnly")}</option>
             <option value="off">{t("chat.policy.fileSharingOff")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.thirdPartyApps")}</span>
-          <select value={thirdPartyApps} onChange={(event) => setThirdPartyApps(event.target.value as ThirdPartyAppsPolicy)}>
+          <SelectControl value={thirdPartyApps} onChange={(event) => setThirdPartyApps(event.target.value as ThirdPartyAppsPolicy)}>
             <option value="allowed">{t("chat.policy.appsAllowed")}</option>
             <option value="trusted_only">{t("chat.policy.appsTrustedOnly")}</option>
             <option value="off">{t("chat.policy.appsOff")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.thirdPartyAppsAllowlist")}</span>
@@ -316,7 +316,7 @@ export function ChatPolicyPanel() {
                 value={recallWindowAmount}
                 onChange={(event) => setRecallWindowAmount(Number(event.target.value))}
               />
-              <select
+              <SelectControl
                 aria-label={t("chat.policy.takeBack.windowUnit")}
                 value={recallWindowUnit}
                 onChange={(event) => changeRecallUnit(event.target.value as RecallWindowUnit)}
@@ -324,7 +324,7 @@ export function ChatPolicyPanel() {
                 <option value="minutes">{t("chat.policy.takeBack.unitMinutes")}</option>
                 <option value="hours">{t("chat.policy.takeBack.unitHours")}</option>
                 <option value="days">{t("chat.policy.takeBack.unitDays")}</option>
-              </select>
+              </SelectControl>
             </div>
             <small className="ch-policy-note">{t("chat.policy.takeBack.windowHint")}</small>
           </div>

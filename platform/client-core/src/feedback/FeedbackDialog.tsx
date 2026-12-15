@@ -1,3 +1,4 @@
+import { SelectControl } from "../ui/Select";
 import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import {
   labelsForFeedbackCategory,
@@ -252,7 +253,7 @@ export default function FeedbackDialog({
               <div className="ow-fb-row">
                 <div className="ow-fb-field">
                   <label htmlFor={categoryId}>{t("workspace.productFeedback.category")}</label>
-                  <select
+                  <SelectControl
                     id={categoryId}
                     className="ow-fb-select"
                     value={category}
@@ -264,7 +265,7 @@ export default function FeedbackDialog({
                         {t(`workspace.productFeedback.category.${cat}`)}
                       </option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </div>
                 <div className="ow-fb-field">
                   <label htmlFor={summaryId}>{t("workspace.productFeedback.summary")}</label>

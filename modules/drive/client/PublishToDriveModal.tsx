@@ -15,6 +15,7 @@ import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { CircleCheck, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 export interface PublishToDriveModalProps {
   file: WorkspaceFile;
@@ -177,7 +178,7 @@ export default function PublishToDriveModal({ file, onClose, onSubmitted }: Publ
       <form className="dr-approval-form" onSubmit={(event) => void handleSubmit(event)}>
         <label className="dr-labels-field">
           <span>{t("drive.publish.targetDrive")}</span>
-          <select
+          <SelectControl
             aria-label={t("drive.publish.targetDrive")}
             value={targetDriveId}
             disabled={busy}
@@ -187,7 +188,7 @@ export default function PublishToDriveModal({ file, onClose, onSubmitted }: Publ
             {drives.map((drive) => (
               <option key={drive.id} value={drive.id}>{drive.name}</option>
             ))}
-          </select>
+          </SelectControl>
         </label>
 
         {publishPolicy && (
@@ -208,7 +209,7 @@ export default function PublishToDriveModal({ file, onClose, onSubmitted }: Publ
 
         <label className="dr-labels-field">
           <span>{t("drive.publish.label")}</span>
-          <select
+          <SelectControl
             aria-label={t("drive.publish.label")}
             value={labelId}
             disabled={busy}
@@ -218,7 +219,7 @@ export default function PublishToDriveModal({ file, onClose, onSubmitted }: Publ
             {labels.map((labelDef) => (
               <option key={labelDef.id} value={labelDef.id}>{labelDef.name}</option>
             ))}
-          </select>
+          </SelectControl>
         </label>
 
         <label className="dr-labels-field">

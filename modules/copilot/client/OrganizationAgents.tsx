@@ -5,6 +5,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { agentPersonaIds, firstFace, type AgentPersona } from "@open-workspace/core/agent-face";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { FaceControls } from "./FaceControls";
 
 interface Space { id: string; name: string }
@@ -30,10 +31,10 @@ export function OrganizationAgents() {
     {editing ? <Editor key={editing.id} account={editing} close={(updated) => {
       setEditing(undefined); setSaved(updated); setReload(value => value + 1);
     }}/> : <label className="cp-field cp-org-agent-picker">{t("copilot.organizationAgents.account")}
-      <select value="" onChange={event => { setEditing(accounts.find(account => account.id === event.target.value)); setSaved(false); }}>
+      <SelectControl value="" onChange={event => { setEditing(accounts.find(account => account.id === event.target.value)); setSaved(false); }}>
         <option value="">{t("copilot.organizationAgents.select")}</option>
         {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-      </select>
+      </SelectControl>
     </label>}
   </section>;
 }
@@ -69,15 +70,15 @@ function Editor({ account, close }: { account: ServiceAccount; close(updated: bo
   return <form className="cp-organization-profile" onSubmit={save} aria-label={t("copilot.organizationAgents.title")}>
     <AgentAvatar agentId={account.id} agentName={name || account.name} face={face} size={64} still={account.state === "disabled"} owner={{ kind: "organization" }}/>
     <label className="cp-field">{t("copilot.agent.name")}<input value={name} maxLength={100} required disabled={busy} onChange={event => setName(event.target.value)}/></label>
-    <label className="cp-field">{t("copilot.agent.persona")}<select value={persona} disabled={busy} onChange={event => setPersona(event.target.value as AgentPersona)}>
+    <label className="cp-field">{t("copilot.agent.persona")}<SelectControl value={persona} disabled={busy} onChange={event => setPersona(event.target.value as AgentPersona)}>
       {agentPersonaIds.map(value => <option key={value} value={value}>{t(`copilot.persona.${value}`)}</option>)}
-    </select></label>
+    </SelectControl></label>
     <FaceControls face={face} first={first} onChange={setFace} disabled={busy}/>
-    <label className="cp-field">{t("copilot.organizationAgents.home")}<select value={home} disabled={busy} onChange={event => setHome(event.target.value)}>
+    <label className="cp-field">{t("copilot.organizationAgents.home")}<SelectControl value={home} disabled={busy} onChange={event => setHome(event.target.value)}>
       <option value="">{t("copilot.organizationAgents.noHome")}</option>
       {home && !spaces.some(space => space.id === home) && <option value={home}>{t("copilot.organizationAgents.unavailable")}</option>}
       {spaces.map(space => <option key={space.id} value={space.id}>{space.name}</option>)}
-    </select></label>
+    </SelectControl></label>
     <p>{t("copilot.organizationAgents.homeHint")}</p>
     {spaceError && <p className="ad-error" role="alert">{spaceError}</p>}
     {error && <p className="ad-error" role="alert">{error}</p>}

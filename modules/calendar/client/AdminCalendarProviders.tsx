@@ -2,6 +2,7 @@ import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { CalendarDays, Check, Globe, Plus, ShieldCheck, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   calendarApi,
   type CalendarProviderAbilities,
@@ -136,11 +137,11 @@ export default function AdminCalendarProviders() {
           <div className="cal-admin-row">
             <label>
               <span>{t("calendar.coex.admin.providerKind")}</span>
-              <select value={kind} onChange={(e) => setKind(e.target.value as ExternalCalendarProviderKind)}>
+              <SelectControl value={kind} onChange={(e) => setKind(e.target.value as ExternalCalendarProviderKind)}>
                 <option value="microsoft">{t("calendar.coex.provider.microsoft")}</option>
                 <option value="google">{t("calendar.coex.provider.google")}</option>
                 <option value="caldav">{t("calendar.coex.provider.caldav")}</option>
-              </select>
+              </SelectControl>
             </label>
             <label>
               <span>{t("calendar.coex.admin.displayName")}</span>

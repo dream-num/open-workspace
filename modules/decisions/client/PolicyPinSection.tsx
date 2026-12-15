@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, Plus, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_SCOPES, type DecisionScope } from "@open-workspace/core/decisions";
 import { policiesApi, type DecisionPolicyPinView, type PolicyView } from "./policy-api";
 
@@ -164,7 +165,7 @@ export function PolicyPinSection({ decisionId, canEdit, locale, onChanged }: Pol
         <form className="dc-policy-pin-form" onSubmit={(e) => void handleSubmit(e)} data-testid="policy-pin-form">
           <label className="dc-field">
             <span>{t("decisions.policyPin.selectPolicy")}</span>
-            <select
+            <SelectControl
               data-testid="policy-pin-select"
               value={selectedPolicyId}
               onChange={(e) => setSelectedPolicyId(e.target.value)}
@@ -178,7 +179,7 @@ export function PolicyPinSection({ decisionId, canEdit, locale, onChanged }: Pol
                   </option>
                 ))
               )}
-            </select>
+            </SelectControl>
           </label>
 
           <label className="dc-policy-checkbox">
@@ -195,7 +196,7 @@ export function PolicyPinSection({ decisionId, canEdit, locale, onChanged }: Pol
             <>
               <label className="dc-field">
                 <span>{t("decisions.policyPin.exceptionScope")}</span>
-                <select
+                <SelectControl
                   data-testid="policy-pin-exception-scope"
                   value={exceptionScope}
                   onChange={(e) => setExceptionScope(e.target.value as DecisionScope)}
@@ -207,7 +208,7 @@ export function PolicyPinSection({ decisionId, canEdit, locale, onChanged }: Pol
                         : t(`decisions.scope.${sc}`)}
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
               <label className="dc-field">
                 <span>{t("decisions.policyPin.exceptionReason")}</span>

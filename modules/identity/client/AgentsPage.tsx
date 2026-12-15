@@ -18,6 +18,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { embedded, UserText } from "@open-workspace/client-core/text";
 import { Check, CirclePause, ExternalLink, History, KeyRound, Lock, Play, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
 import { Appointments } from "./Appointments";
 import "./connect.css";
@@ -480,10 +481,10 @@ export default function AgentsPage({ app, route }: AppPageProps) {
         {tab === "activity" && <section className="ca-card" aria-labelledby="ma-activity">
           <header><History size={24}/><div><h2 id="ma-activity">{t("identity.agents.tab.activity")}</h2><p>{t("identity.agents.activityIn", { organization: current?.name ?? "" })}</p></div>
             <label className="ma-filter">{t("identity.agents.activity.agent")}
-              <select value={agent} onChange={(event) => { location.hash = `#/agents/activity${event.target.value ? `/${encodeURIComponent(event.target.value)}` : ""}`; }}>
+              <SelectControl value={agent} onChange={(event) => { location.hash = `#/agents/activity${event.target.value ? `/${encodeURIComponent(event.target.value)}` : ""}`; }}>
                 <option value="">{t("identity.agents.activity.all")}</option>
                 {here.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-              </select>
+              </SelectControl>
             </label>
           </header>
           <ActivityList read={read} undo empty={t("identity.agents.activity.none")} label={t("identity.agents.tab.activity")}/>

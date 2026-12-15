@@ -13,6 +13,7 @@ import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { KeyRound, MailPlus, PenLine, RefreshCw, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { peopleCapabilities } from "@open-workspace/core/people";
@@ -396,10 +397,10 @@ export default function Users() {
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
           <td data-label={t("organization.email")}>{member.email ?? "—"}</td>
           <td data-label={t("organization.role")}>{reader.administers && !locked
-            ? <select className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
+            ? <SelectControl className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
               onChange={(event) => change(member, { role: event.target.value as WorkspaceRole })}>
               {offered.map((role) => <option key={role} value={role}>{roleName(role)}</option>)}
-            </select>
+            </SelectControl>
             : roleName(member.role)}</td>
           <td data-label={t("organization.departments.manager")}>
             {manager
@@ -592,14 +593,14 @@ function AssignManagerDialog({ member, members, onClose, onDone }: { member: Mem
     }).then(onDone)}>
     <label className="og-field">
       {t("organization.departments.manager")}
-      <select value={managerId} onChange={(event) => setManagerId(event.target.value)} autoFocus>
+      <SelectControl value={managerId} onChange={(event) => setManagerId(event.target.value)} autoFocus>
         <option value="">{t("organization.departments.noManager")}</option>
         {candidates.map((candidate) => (
           <option key={candidate.userId} value={candidate.userId}>
             {candidate.name}{candidate.email ? ` (${candidate.email})` : ""}
           </option>
         ))}
-      </select>
+      </SelectControl>
     </label>
   </FormDialog>;
 }
@@ -652,18 +653,18 @@ function Invite({
     <label className="og-field">{t("organization.email")}
       <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus required/></label>
     <label className="og-field">{t("organization.role")}
-      <select value={role} onChange={(event) => {
+      <SelectControl value={role} onChange={(event) => {
         const nextRole = event.target.value as WorkspaceRole;
         setRole(nextRole);
         if (nextRole === "guest") setPrimaryDepartmentId("");
       }}>
         {roles.map((each) => <option key={each} value={each}>{roleName(each)}</option>)}
-      </select></label>
+      </SelectControl></label>
     {needsDepartment && <label className="og-field">{t("organization.departments.primaryDepartment")}
-      <select value={primaryDepartmentId} onChange={(event) => setPrimaryDepartmentId(event.target.value)} required>
+      <SelectControl value={primaryDepartmentId} onChange={(event) => setPrimaryDepartmentId(event.target.value)} required>
         <option value="" disabled>{t("organization.users.chooseDepartment")}</option>
         {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? `/${dept.name}`}</option>)}
-      </select></label>}
+      </SelectControl></label>}
     {own && <label className="og-check">
       <input type="checkbox" checked={link} onChange={(event) => setLink(event.target.checked)}/>
       <span>{t("organization.users.inviteByLink")}</span>
@@ -728,10 +729,10 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
       <label className="og-check"><input type="checkbox" checked={transfer} onChange={(event) => setTransfer(event.target.checked)}/>
         {t("organization.users.transferDrive")}</label>
       {transfer && <label className="og-field">{t("organization.users.transferTo")}
-        <select aria-label={t("organization.users.transferTo")} value={successor} onChange={(event) => setSuccessor(event.target.value)} required>
+        <SelectControl aria-label={t("organization.users.transferTo")} value={successor} onChange={(event) => setSuccessor(event.target.value)} required>
           <option value="" disabled>{t("organization.users.transferChoose")}</option>
           {others.map((candidate) => <option key={candidate.userId} value={candidate.userId}>{candidate.name}{candidate.email ? ` (${candidate.email})` : ""}</option>)}
-        </select></label>}
+        </SelectControl></label>}
       <p className="og-hint">{t("organization.users.transferLead")}</p>
       {handed && <p role="status">{t("organization.users.transferred", { files: handed.files, drives: handed.drives })}
         {handed.more > 0 && ` ${t("organization.users.transferredMore", { count: handed.more })}`}</p>}
@@ -791,11 +792,11 @@ function DirectoryProfileDialog({ member, attributes, onClose, onDone }: {
       <label key={attr.key} className="og-field">
         {attr.label}
         {attr.valueType === "boolean"
-          ? <select value={custom[attr.key] ?? ""} onChange={(event) => setCustom((prev) => ({ ...prev, [attr.key]: event.target.value }))}>
+          ? <SelectControl value={custom[attr.key] ?? ""} onChange={(event) => setCustom((prev) => ({ ...prev, [attr.key]: event.target.value }))}>
             <option value="">—</option>
             <option value="true">{t("organization.dirAdmin.yes")}</option>
             <option value="false">{t("organization.dirAdmin.no")}</option>
-          </select>
+          </SelectControl>
           : <input
             type={attr.valueType === "number" ? "number" : attr.valueType === "date" ? "date" : "text"}
             value={custom[attr.key] ?? ""}

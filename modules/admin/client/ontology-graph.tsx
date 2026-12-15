@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { OntologyGraphEdge, OntologyGraphNode, OntologyGraphView } from "@open-workspace/core/knowledge";
 
 /*
@@ -237,7 +238,7 @@ export default function OntologyGraph({
     <div className="ad-onto-toolbar">
       <label className="ad-onto-filter">
         <span>{t("admin.ontology.graph.filterSource")}</span>
-        <select className="ad-input" aria-label={t("admin.ontology.graph.filterSource")} value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
+        <SelectControl className="ad-input" aria-label={t("admin.ontology.graph.filterSource")} value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
           <option value="">{t("admin.ontology.graph.allSources")}</option>
           {(graph?.sources ?? []).map((src) => (
             <option key={src.id} value={src.id}>
@@ -246,12 +247,12 @@ export default function OntologyGraph({
                 : pickLocalized(src.display?.name ?? src.label, src.display?.translations, locale, `admin.module.${src.id}`)}
             </option>
           ))}
-        </select>
+        </SelectControl>
       </label>
 
       <label className="ad-onto-filter">
         <span>{t("admin.ontology.graph.filterVersion")}</span>
-        <select
+        <SelectControl
           className="ad-input"
           aria-label={t("admin.ontology.graph.filterVersion")}
           value={versionFilter ?? ""}
@@ -261,7 +262,7 @@ export default function OntologyGraph({
           {(graph?.availableVersions ?? []).map((v) => (
             <option key={v} value={v}>{t("admin.ontology.graph.publishedVersion", { version: v })}</option>
           ))}
-        </select>
+        </SelectControl>
       </label>
 
       <div className="ad-onto-zoom" role="group" aria-label={t("admin.ontology.graph.zoomControls")}>

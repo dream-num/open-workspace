@@ -4,6 +4,7 @@ import { capability, useFeedbackCapabilityReady } from "@open-workspace/client-c
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
   AiReleaseRecord, ConfigDiffEntry, ReleaseReplayRecord, ReleaseRolloutMode, ReleaseRolloutRecord, TrainedAssetSummary,
 } from "@open-workspace/core/process-ops";
@@ -354,10 +355,10 @@ export default function ReleasesTab({ canManageLearning = true }: { canManageLea
           </label>
           <label className="md-field">
             <span>{t("models.releases.roleOverride")}</span>
-            <select value={relChatModelKey} onChange={(e) => setRelChatModelKey(e.target.value)}>
+            <SelectControl value={relChatModelKey} onChange={(e) => setRelChatModelKey(e.target.value)}>
               <option value="">{t("models.releases.keepCurrent")}</option>
               {models.map((m) => <option key={`${m.connection}/${m.model}`} value={`${m.connection}/${m.model}`}>{m.connectionName} / {m.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <div className="md-fields">
@@ -436,17 +437,17 @@ export default function ReleasesTab({ canManageLearning = true }: { canManageLea
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.releases.baseline")}</span>
-            <select value={diffBaseId} onChange={(e) => setDiffBaseId(e.target.value)}>
+            <SelectControl value={diffBaseId} onChange={(e) => setDiffBaseId(e.target.value)}>
               <option value="">—</option>
               {releases.map((r) => <option key={r.id} value={r.id}>v{r.versionNumber} · {r.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.releases.candidate")}</span>
-            <select value={diffCandId} onChange={(e) => setDiffCandId(e.target.value)}>
+            <SelectControl value={diffCandId} onChange={(e) => setDiffCandId(e.target.value)}>
               <option value="">—</option>
               {releases.map((r) => <option key={r.id} value={r.id}>v{r.versionNumber} · {r.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <div className="ad-actions">
@@ -469,27 +470,27 @@ export default function ReleasesTab({ canManageLearning = true }: { canManageLea
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.releases.selectRelease")}</span>
-            <select value={rolloutReleaseId} onChange={(e) => setRolloutReleaseId(e.target.value)}>
+            <SelectControl value={rolloutReleaseId} onChange={(e) => setRolloutReleaseId(e.target.value)}>
               <option value="">—</option>
               {releases.filter((r) => r.status === "replay_passed" || r.status === "rolling_out").map((r) => (
                 <option key={r.id} value={r.id}>v{r.versionNumber} · {r.name}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.releases.mode")}</span>
-            <select value={rolloutMode} onChange={(e) => setRolloutMode(e.target.value as ReleaseRolloutMode)}>
+            <SelectControl value={rolloutMode} onChange={(e) => setRolloutMode(e.target.value as ReleaseRolloutMode)}>
               <option value="department">{t("models.releases.modeDept")}</option>
               <option value="ab">{t("models.releases.modeAb")}</option>
-            </select>
+            </SelectControl>
           </label>
           {rolloutMode === "department" && (
             <label className="md-field">
               <span>{t("models.learning.department")}</span>
-              <select value={rolloutDeptId} onChange={(e) => setRolloutDeptId(e.target.value)}>
+              <SelectControl value={rolloutDeptId} onChange={(e) => setRolloutDeptId(e.target.value)}>
                 <option value="">{t("models.learning.selectDepartment")}</option>
                 {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-              </select>
+              </SelectControl>
             </label>
           )}
         </div>

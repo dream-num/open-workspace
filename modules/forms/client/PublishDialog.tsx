@@ -3,6 +3,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { composing } from "@open-workspace/client-core/text";
 import { Check, Copy, Info, Link, Lock, UserPlus, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   evaluateSignInRequirement,
   type EffectiveFormsPolicy,
@@ -179,7 +180,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
         <div className="fm-dialog-body">
           <div className="fm-field">
             <label htmlFor="fm-audience-kind">{t("forms.publish.audienceLabel")}</label>
-            <select
+            <SelectControl
               id="fm-audience-kind"
               className="fm-select"
               value={kind}
@@ -193,7 +194,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
               <option value="public" disabled={publicDisabledByPolicy}>
                 {t("forms.audience.public")}
               </option>
-            </select>
+            </SelectControl>
           </div>
 
           {publicDisabledByPolicy && (
@@ -219,7 +220,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
               {kind === "departments" && departments.length > 0 && (
                 <div className="fm-field">
                   <label htmlFor="fm-audience-dept-picker">{t("forms.publish.pickDepartments")}</label>
-                  <select
+                  <SelectControl
                     id="fm-audience-dept-picker"
                     className="fm-select"
                     value=""
@@ -234,7 +235,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
                       .map((d) => (
                         <option key={d.id} value={d.id}>{d.name}</option>
                       ))}
-                  </select>
+                  </SelectControl>
                 </div>
               )}
               {selectedTokens.length > 0 && (

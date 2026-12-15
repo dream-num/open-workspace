@@ -2,6 +2,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { DecisionState } from "@open-workspace/core/decisions";
 import {
   completeDecisionReview,
@@ -244,7 +245,7 @@ export function DecisionReviewPanel({
             >
               <label className="dc-field">
                 {t("decisions.review.verdictLabel")}
-                <select
+                <SelectControl
                   data-testid="review-verdict-select"
                   value={verdict}
                   onChange={(e) => setVerdict(e.target.value as DecisionReviewVerdict)}
@@ -252,7 +253,7 @@ export function DecisionReviewPanel({
                   <option value="kept">{t("decisions.review.verdict.kept")}</option>
                   <option value="adjusted">{t("decisions.review.verdict.adjusted")}</option>
                   <option value="reversed">{t("decisions.review.verdict.reversed")}</option>
-                </select>
+                </SelectControl>
               </label>
               <label className="dc-field">
                 {t("decisions.review.lessonsLabel")}

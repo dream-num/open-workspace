@@ -4,6 +4,7 @@ import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/c
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ClosedCaption, Globe, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { CallLiveMessage, Caption, SpokenInterpretation } from "@open-workspace/core/call-agent";
@@ -378,7 +379,7 @@ export function CaptionTranslationControl({ captions, open, onOpenChange }: {
       {why && <p className="mc-translation-hint">{why}</p>}
       <div className="mc-translation-field">
         <label htmlFor="mc-translation-select">{t("meet.translation.targetLanguage")}</label>
-        <select
+        <SelectControl
           id="mc-translation-select"
           data-testid="caption-translation-language"
           aria-label={t("meet.translation.targetLanguage")}
@@ -393,7 +394,7 @@ export function CaptionTranslationControl({ captions, open, onOpenChange }: {
           {LIVE_TRANSLATION_LANGUAGES.map((entry) => (
             <option key={entry.tag} value={entry.tag}>{entry.label}</option>
           ))}
-        </select>
+        </SelectControl>
         {translatorReason && <p className="mc-translation-why" role="status" data-testid="caption-translation-why">{translatorReason}</p>}
       </div>
       <div className="mc-translation-field">

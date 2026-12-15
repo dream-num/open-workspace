@@ -2,6 +2,7 @@ import { forwardCopySettings, forwardDestinationKey, forwardPolicySettings, setF
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { chatTargetCapabilities, type AdministeredTarget } from "@open-workspace/core/chat-platform-targets";
 import type { ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
 import { targetName } from "@open-workspace/core/recipient";
@@ -88,9 +89,9 @@ export function ForwardPolicy({ conversations, onBind, onConflict }: {
     {error && <p className="ad-error" role="alert">{error}</p>}
     {scope && guests && destinations && data && <fieldset disabled={busy}>
       <legend>{t("chat.rules.outsidePolicy")}</legend>
-      <label>{t("chat.rules.eligibleSources")}<select value={String(scope.effective.value)} disabled={Boolean(scope.effective.locked)} onChange={event => void save(scope, event.target.value)}>
+      <label>{t("chat.rules.eligibleSources")}<SelectControl value={String(scope.effective.value)} disabled={Boolean(scope.effective.locked)} onChange={event => void save(scope, event.target.value)}>
         {["all", "groups", "none"].map(value => <option key={value} value={value}>{t(`chat.rules.scope.${value}`)}</option>)}
-      </select></label>
+      </SelectControl></label>
       {groups && groupSetting && scope.effective.value === "groups" && <fieldset disabled={Boolean(groupSetting.effective.locked)}>
         <legend>{t("chat.rules.departments")}</legend>
         {groups.map(group => <label key={group.id} className="ch-check"><input type="checkbox" checked={departments.includes(group.id)}
@@ -98,21 +99,21 @@ export function ForwardPolicy({ conversations, onBind, onConflict }: {
         <button type="button" className="text-button" onClick={() => void save(groupSetting, departments)}>{t("chat.rules.saveDepartments")}</button>
       </fieldset>}
       {groups && bound && <fieldset><legend>{t("chat.rules.departmentBinding")}</legend>
-        <label className="ch-label">{t("chat.rules.bindingSource")}<select value={bound.id} onChange={event => setBindingSource(event.target.value)}>
+        <label className="ch-label">{t("chat.rules.bindingSource")}<SelectControl value={bound.id} onChange={event => setBindingSource(event.target.value)}>
           {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-        </select></label>
-        <label className="ch-label">{t("chat.rules.department")}<select value={bound.department ?? ""} onChange={event => void bind(bound, event.target.value || null)}>
+        </SelectControl></label>
+        <label className="ch-label">{t("chat.rules.department")}<SelectControl value={bound.department ?? ""} onChange={event => void bind(bound, event.target.value || null)}>
           <option value="">{t("chat.rules.unbound")}</option>
           {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-        </select></label>
+        </SelectControl></label>
       </fieldset>}
       <label className="ch-check"><input type="checkbox" checked={guests.effective.value === true} disabled={Boolean(guests.effective.locked)}
         onChange={event => void save(guests, event.target.checked)}/>{t("chat.rules.withGuests")}</label>
       <fieldset disabled={Boolean(destinations.effective.locked)}><legend>{t("chat.rules.perSource")}</legend>
         <label className="ch-check"><input type="checkbox" checked={routes.includes("*")} onChange={event => setRoutes(event.target.checked ? ["*"] : [])}/>{t("chat.rules.allTargets")}</label>
-        {!routes.includes("*") && <><label>{t("chat.rules.source")}<select value={selectedSource ?? ""} onChange={event => setSource(event.target.value)}>
+        {!routes.includes("*") && <><label>{t("chat.rules.source")}<SelectControl value={selectedSource ?? ""} onChange={event => setSource(event.target.value)}>
           {conversations.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-        </select></label>{selectedSource && data.targets.map(target => {
+        </SelectControl></label>{selectedSource && data.targets.map(target => {
           const key = forwardDestinationKey(selectedSource, target.id);
           return <label className="ch-check" key={target.id}><input type="checkbox" checked={routes.includes(key)} onChange={event => setRoutes(event.target.checked ? [...routes, key] : routes.filter(route => route !== key))}/>{targetName(target.display)}</label>;
         })}</>}

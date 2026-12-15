@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   postureCategories, postureSeverities, securityPostureCapability,
   type PostureCategory, type PostureSeverity, type SecurityPostureCheck, type SecurityPostureReport,
@@ -108,17 +109,17 @@ export default function SecurityPosture() {
       <div className="sp-toolbar">
         <label className="ad-field">
           <span>{t("admin.posture.filterCategory")}</span>
-          <select className="ad-input" value={category} onChange={(event) => setCategory(event.target.value as "" | PostureCategory)}>
+          <SelectControl className="ad-input" value={category} onChange={(event) => setCategory(event.target.value as "" | PostureCategory)}>
             <option value="">{t("admin.posture.all")}</option>
             {postureCategories.map((entry) => <option key={entry} value={entry}>{t(`admin.posture.category.${entry}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field">
           <span>{t("admin.posture.filterSeverity")}</span>
-          <select className="ad-input" value={severity} onChange={(event) => setSeverity(event.target.value as "" | PostureSeverity)}>
+          <SelectControl className="ad-input" value={severity} onChange={(event) => setSeverity(event.target.value as "" | PostureSeverity)}>
             <option value="">{t("admin.posture.all")}</option>
             {postureSeverities.map((entry) => <option key={entry} value={entry}>{t(`admin.posture.severity.${entry}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
       </div>
 

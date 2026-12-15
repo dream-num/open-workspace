@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
   DeliverabilityDnsRecord,
   DeliverabilityReport,
@@ -143,7 +144,7 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void runCheck(); }}>
       {domainOptions.length > 0 && <label className="ad-field">
         {t("mail.admin.deliverability.domainSelect")}
-        <select
+        <SelectControl
           className="ad-input"
           value={domainOptions.includes(domain.trim().toLowerCase()) ? domain.trim().toLowerCase() : ""}
           onChange={(event) => {
@@ -155,7 +156,7 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
         >
           <option value="">{t("mail.admin.deliverability.customDomain")}</option>
           {domainOptions.map((item) => <option key={item} value={item}>{item}</option>)}
-        </select>
+        </SelectControl>
       </label>}
       <label className="ad-field">
         {t("mail.admin.deliverability.domain")}

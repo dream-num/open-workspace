@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { download } from "@open-workspace/client-core/shell";
 import { Download, Import, Lock } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { profileStyles, type ProfileInEffect, type ProfileItem } from "@open-workspace/copilot-contracts";
 
 /*
@@ -66,10 +67,10 @@ export function Profile() {
     {field("name", (props) => <input {...props} value={draft.name ?? ""} maxLength={60} onChange={(event) => setDraft({ ...draft, name: event.target.value })}/>)}
     {field("language", (props) => <input {...props} value={draft.language ?? ""} maxLength={35} placeholder={t("copilot.profile.languagePlaceholder")}
       onChange={(event) => setDraft({ ...draft, language: event.target.value })}/>)}
-    {field("style", (props) => <select {...props} value={draft.style ?? ""} onChange={(event) => setDraft({ ...draft, style: event.target.value })}>
+    {field("style", (props) => <SelectControl {...props} value={draft.style ?? ""} onChange={(event) => setDraft({ ...draft, style: event.target.value })}>
       <option value="">{t("copilot.profile.style.inherit")}</option>
       {profileStyles.map((style) => <option key={style} value={style}>{t(`copilot.profile.style.${style}`)}</option>)}
-    </select>)}
+    </SelectControl>)}
     {field("instructions", (props) => <textarea {...props} rows={8} value={draft.instructions ?? ""} placeholder={t("copilot.profile.instructionsPlaceholder")}
       onChange={(event) => setDraft({ ...draft, instructions: event.target.value })}/>)}
     {outcome && <div className="cp-outcome" role="status"><p>{t("copilot.profile.saved")}</p>{outcome.lines.map((line) => <p key={line} className="cp-skipped">{line}</p>)}</div>}

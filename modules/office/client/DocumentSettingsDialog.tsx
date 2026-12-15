@@ -5,6 +5,7 @@ import type { EditorDialogProps } from "@open-workspace/client-core/editor/sessi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { localeNames, useT } from "@open-workspace/client-core/i18n";
 import { can } from "@open-workspace/client-core/model";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./settings.css";
 
 /*
@@ -80,9 +81,9 @@ export function DocumentSettingsDialog({ file, onClose }: EditorDialogProps) {
         <div className="office-settings-field">
           <label htmlFor={`${id}-zone`}>{t("office.settings.timeZone")}</label>
           {/* Kept from the start and shown, but not changed while Univer does not apply it (decision 0009). */}
-          <select id={`${id}-zone`} value={settings.calculationTimeZone} disabled aria-describedby={`${id}-zone-help`} onChange={() => undefined}>
+          <SelectControl id={`${id}-zone`} value={settings.calculationTimeZone} disabled aria-describedby={`${id}-zone-help`} onChange={() => undefined}>
             <option value={settings.calculationTimeZone}>{settings.calculationTimeZone}</option>
-          </select>
+          </SelectControl>
           {zone && <span className="office-settings-limit" id={`${id}-zone-help`}>{t("office.settings.limitTimeZone")}</span>}
         </div>
       </>}

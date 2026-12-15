@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { capability } from "./availability";
 import { docRevisionNow, type OpenDoc } from "./DocDraft";
 
@@ -80,11 +81,11 @@ export function DocCondense({ doc, onClose }: { doc: OpenDoc; onClose(): void })
   return <section className="cp-plan" aria-label={t("copilot.docCondense.title")}>
     <h2 className="cp-plan-title">{t("copilot.docCondense.title")}</h2>
     <label className="cp-plan-field"><span>{t("copilot.docCondense.style")}</span>
-      <select value={style} disabled={Boolean(busy)} onChange={(event) => setStyle(event.target.value as CondenseStyle)}>
+      <SelectControl value={style} disabled={Boolean(busy)} onChange={(event) => setStyle(event.target.value as CondenseStyle)}>
         <option value="concise">{t("copilot.docCondense.style.concise")}</option>
         <option value="bullets">{t("copilot.docCondense.style.bullets")}</option>
         <option value="executive">{t("copilot.docCondense.style.executive")}</option>
-      </select>
+      </SelectControl>
     </label>
     <label className="cp-plan-field"><span>{t("copilot.docCondense.instructions")}</span>
       <input type="text" value={instructions} maxLength={1000} disabled={Boolean(busy)} placeholder={t("copilot.docCondense.instructionsExample")} onChange={(event) => setInstructions(event.target.value)}/>

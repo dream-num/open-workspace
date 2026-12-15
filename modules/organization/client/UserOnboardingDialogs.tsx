@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Check, Copy, Download } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   accountCapabilities,
   type ActivationEmailDelivery,
@@ -385,7 +386,7 @@ export function MemberActivationDialog({
 
           <label className="og-field" htmlFor={`${id}-expiry`}>
             {t("organization.activation.expiryLabel")}
-            <select
+            <SelectControl
               id={`${id}-expiry`}
               value={expiresInHours}
               disabled={busy}
@@ -394,7 +395,7 @@ export function MemberActivationDialog({
               {EXPIRY_HOUR_OPTIONS.map((option) => (
                 <option key={option.hours} value={option.hours}>{t(option.labelKey)}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
 
           <div className="og-check-group">
@@ -589,7 +590,7 @@ export function BatchActivationDialog({
 
           <label className="og-field" htmlFor={`${id}-expiry`}>
             {t("organization.activation.expiryLabel")}
-            <select
+            <SelectControl
               id={`${id}-expiry`}
               value={expiresInHours}
               disabled={busy}
@@ -598,7 +599,7 @@ export function BatchActivationDialog({
               {EXPIRY_HOUR_OPTIONS.map((option) => (
                 <option key={option.hours} value={option.hours}>{t(option.labelKey)}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
 
           <div className="og-check-group">

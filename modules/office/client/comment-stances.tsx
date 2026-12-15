@@ -13,6 +13,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { EllipsisVertical } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
@@ -296,7 +297,7 @@ export function OfficeCommentStanceOverlay({
                 <>
                   <label>
                     <span>{t("office.comment.proposeDecision")}</span>
-                    <select
+                    <SelectControl
                       value={decisionId}
                       disabled={busy}
                       onChange={(e) => {
@@ -310,18 +311,18 @@ export function OfficeCommentStanceOverlay({
                           {d.question}
                         </option>
                       ))}
-                    </select>
+                    </SelectControl>
                   </label>
                   {selectedDecision && (
                     <label>
                       <span>{t("office.comment.proposeOption")}</span>
-                      <select value={optionId} disabled={busy} onChange={(e) => setOptionId(e.target.value)}>
+                      <SelectControl value={optionId} disabled={busy} onChange={(e) => setOptionId(e.target.value)}>
                         {selectedDecision.options.map((opt) => (
                           <option key={opt.id} value={opt.id}>
                             {t("office.comment.proposeOptionVersion", { title: opt.title, version: opt.currentVersion })}
                           </option>
                         ))}
-                      </select>
+                      </SelectControl>
                     </label>
                   )}
                 </>

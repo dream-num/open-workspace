@@ -4,6 +4,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   BYTES_PER_GB, BYTES_PER_KB, BYTES_PER_MB, BYTES_PER_TB, adminStorageCapabilities, formatStorageBytes,
   type StorageDriveUsage, type StorageLimitsView, type StoragePoolOverview, type StorageUserUsage,
@@ -299,39 +300,39 @@ export default function Storage() {
               <label htmlFor="stg-per-seat">{t("admin.storage.perSeatLabel")}</label>
               <div className="stg-amount">
                 <input id="stg-per-seat" className="ad-input" type="number" min={0} step="any" value={perSeatValue} onChange={(e) => { setPerSeatValue(e.target.value); setPerSeatDirty(true); }} disabled={busy}/>
-                <select aria-label={t("admin.storage.perSeatUnit")} className="ad-input" value={perSeatUnit} onChange={(e) => { setPerSeatUnit(e.target.value as SizeUnit); setPerSeatDirty(true); }} disabled={busy}>
+                <SelectControl aria-label={t("admin.storage.perSeatUnit")} className="ad-input" value={perSeatUnit} onChange={(e) => { setPerSeatUnit(e.target.value as SizeUnit); setPerSeatDirty(true); }} disabled={busy}>
                   <option value="B">B</option>
                   <option value="KB">KB</option>
                   <option value="MB">MB</option>
                   <option value="GB">GB</option>
                   <option value="TB">TB</option>
-                </select>
+                </SelectControl>
               </div>
             </div>
             <div className="ad-field">
               <label htmlFor="stg-extra-pool">{t("admin.storage.extraPoolLabel")}</label>
               <div className="stg-amount">
                 <input id="stg-extra-pool" className="ad-input" type="number" min={0} step="any" value={extraPoolValue} onChange={(e) => { setExtraPoolValue(e.target.value); setExtraPoolDirty(true); }} disabled={busy}/>
-                <select aria-label={t("admin.storage.extraPoolUnit")} className="ad-input" value={extraPoolUnit} onChange={(e) => { setExtraPoolUnit(e.target.value as SizeUnit); setExtraPoolDirty(true); }} disabled={busy}>
+                <SelectControl aria-label={t("admin.storage.extraPoolUnit")} className="ad-input" value={extraPoolUnit} onChange={(e) => { setExtraPoolUnit(e.target.value as SizeUnit); setExtraPoolDirty(true); }} disabled={busy}>
                   <option value="B">B</option>
                   <option value="KB">KB</option>
                   <option value="MB">MB</option>
                   <option value="GB">GB</option>
                   <option value="TB">TB</option>
-                </select>
+                </SelectControl>
               </div>
             </div>
             <div className="ad-field">
               <label htmlFor="stg-default-user">{t("admin.storage.defaultUserLabel")}</label>
               <div className="stg-amount">
                 <input id="stg-default-user" className="ad-input" type="number" min={0} step="any" placeholder={t("admin.storage.unlimited")} value={defaultUserValue} onChange={(e) => { setDefaultUserValue(e.target.value); setDefaultUserDirty(true); }} disabled={busy}/>
-                <select aria-label={t("admin.storage.defaultUserUnit")} className="ad-input" value={defaultUserUnit} onChange={(e) => { setDefaultUserUnit(e.target.value as SizeUnit); setDefaultUserDirty(true); }} disabled={busy}>
+                <SelectControl aria-label={t("admin.storage.defaultUserUnit")} className="ad-input" value={defaultUserUnit} onChange={(e) => { setDefaultUserUnit(e.target.value as SizeUnit); setDefaultUserDirty(true); }} disabled={busy}>
                   <option value="B">B</option>
                   <option value="KB">KB</option>
                   <option value="MB">MB</option>
                   <option value="GB">GB</option>
                   <option value="TB">TB</option>
-                </select>
+                </SelectControl>
               </div>
             </div>
             <div className="ad-field">
@@ -509,13 +510,13 @@ export default function Storage() {
                 onChange={(e) => setOverrideValue(e.target.value)}
                 disabled={busy}
               />
-              <select aria-label={t("admin.storage.overrideUnit")} className="ad-input" value={overrideUnit} onChange={(e) => setOverrideUnit(e.target.value as SizeUnit)} disabled={busy}>
+              <SelectControl aria-label={t("admin.storage.overrideUnit")} className="ad-input" value={overrideUnit} onChange={(e) => setOverrideUnit(e.target.value as SizeUnit)} disabled={busy}>
                 <option value="B">B</option>
                 <option value="KB">KB</option>
                 <option value="MB">MB</option>
                 <option value="GB">GB</option>
                 <option value="TB">TB</option>
-              </select>
+              </SelectControl>
             </div>
             <p className="stg-muted">{t("admin.storage.overrideBlankHint")}</p>
           </div>

@@ -13,6 +13,7 @@ import { errorText, Modal, Popover } from "@open-workspace/client-core/shell";
 import {
   ChevronDown, Menu, RotateCcw, Star, Building, ChevronLeft, CloudUpload, Contact as ContactIcon, Copy, Download, Merge, Pencil, Plus, Smartphone, Tag, Trash2, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
   TrashedContact, Contact, ContactBirthday, ContactChanges, ContactExportFormat, ContactLabel, ContactMatch, DuplicatePair, OtherContact, SharedExternalContact,
 } from "@open-workspace/contacts-contracts";
@@ -617,10 +618,10 @@ export default function Contacts({ app, route }: AppPageProps) {
             {directoryData.directoryRestricted && <p className="ct-banner">{t("contacts.directory.restricted")}</p>}
             <div className="ct-filters">
               <label>{t("contacts.directory.department")}
-                <select aria-label={t("contacts.directory.department")} value={dirDepartmentId} onChange={e => setDirDepartmentId(e.target.value)}>
+                <SelectControl aria-label={t("contacts.directory.department")} value={dirDepartmentId} onChange={e => setDirDepartmentId(e.target.value)}>
                   <option value="">{t("contacts.directory.allDepartments")}</option>
                   {directoryData.departments.map(dept => <option key={dept.id} value={dept.id}>{dept.displayPath}</option>)}
-                </select>
+                </SelectControl>
               </label>
               {dirDepartmentId && (
                 <label className="ct-inline-check">
@@ -633,10 +634,10 @@ export default function Contacts({ app, route }: AppPageProps) {
                 </label>
               )}
               <label>{t("contacts.directory.group")}
-                <select aria-label={t("contacts.directory.group")} value={dirGroupId} onChange={e => setDirGroupId(e.target.value)}>
+                <SelectControl aria-label={t("contacts.directory.group")} value={dirGroupId} onChange={e => setDirGroupId(e.target.value)}>
                   <option value="">{t("contacts.directory.allGroups")}</option>
                   {directoryData.groups.map(group => <option key={group.id} value={group.id}>{group.name} ({group.memberCount})</option>)}
-                </select>
+                </SelectControl>
               </label>
             </div>
             {directoryData.entries.length ? <div className="ct-table ct-dir-table">
@@ -721,19 +722,19 @@ export default function Contacts({ app, route }: AppPageProps) {
       <h2 id="ct-export-title">{t("contacts.exportTitle")}</h2>
       <div className="ct-fields">
         <label>{t("contacts.exportScope")}
-          <select value={exportScope} onChange={e => setExportScope(e.target.value as "all" | "label" | "external" | "selected")}>
+          <SelectControl value={exportScope} onChange={e => setExportScope(e.target.value as "all" | "label" | "external" | "selected")}>
             {chosen.length > 0 && <option value="selected">{t("contacts.selection", { count: chosen.length })}</option>}
             <option value="all">{t("contacts.exportScopeAll")}</option>
             {activeLabelId && <option value="label">{t("contacts.exportScopeLabel")}: {activeLabel?.name}</option>}
             <option value="external">{t("contacts.exportScopeExternal")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label>{t("contacts.exportFormat")}
-          <select value={exportFormat} onChange={e => setExportFormat(e.target.value as ContactExportFormat)}>
+          <SelectControl value={exportFormat} onChange={e => setExportFormat(e.target.value as ContactExportFormat)}>
             <option value="google_csv">{t("contacts.exportFormatGoogleCsv")}</option>
             <option value="outlook_csv">{t("contacts.exportFormatOutlookCsv")}</option>
             <option value="vcard">{t("contacts.exportFormatVcard")}</option>
-          </select>
+          </SelectControl>
         </label>
       </div>
       {error && <p role="alert">{error}</p>}
@@ -779,8 +780,8 @@ export default function Contacts({ app, route }: AppPageProps) {
 
     {(modal === "assign" || modal === "combine" || modal === "combineAll" || modal === "purge") && <Modal className="ct-modal" labelledBy="ct-bulk" onClose={close}>
       <h2 id="ct-bulk">{t(modal === "assign" ? "contacts.assign" : modal === "purge" ? "contacts.purge" : "contacts.merge")}</h2>
-      {modal === "assign" ? <><label>{t("contacts.labels.heading")}<select value={assignLabel} onChange={e => { setAssignLabel(e.target.value); setRemoveLabel(false); }}>
-        {labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}<option value="">{t("contacts.labels.create")}</option></select></label>
+      {modal === "assign" ? <><label>{t("contacts.labels.heading")}<SelectControl value={assignLabel} onChange={e => { setAssignLabel(e.target.value); setRemoveLabel(false); }}>
+        {labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}<option value="">{t("contacts.labels.create")}</option></SelectControl></label>
           {!assignLabel && <label>{t("contacts.labels.name")}<input maxLength={100} value={newLabelName} onChange={e => setNewLabelName(e.target.value)}/></label>}
           <label><span><input type="checkbox" disabled={!assignLabel} checked={removeLabel} onChange={e => setRemoveLabel(e.target.checked)}/> {t("contacts.removeFromLabel")}</span></label></>
         : <p>{modal === "purge" ? t("contacts.purgeConfirm", {count: chosen.length}) : modal === "combine" ? chosen.map(row => row.name.full).join(" · ") : t("contacts.mergeAll") + " (" + duplicatePairs.length + ")"}</p>}

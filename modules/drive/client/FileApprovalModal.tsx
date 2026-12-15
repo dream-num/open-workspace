@@ -10,6 +10,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { ArrowDown, ArrowUp, Plus, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 interface OrgMember { userId: string; name: string; email?: string; role: string; state: string }
 interface OrgGroup { id: string; name: string; kind?: string }
@@ -185,28 +186,28 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
       <fieldset className="dr-approval-fieldset">
         <legend>{t("drive.approvals.addApprovers")}</legend>
         <div className="dr-approval-picker">
-          <select aria-label={t("drive.approvals.approverType")} value={targetKind} onChange={(e) => { setTargetKind(e.target.value as FileApprovalTargetKind); setError(""); }}>
+          <SelectControl aria-label={t("drive.approvals.approverType")} value={targetKind} onChange={(e) => { setTargetKind(e.target.value as FileApprovalTargetKind); setError(""); }}>
             <option value="user">{t("drive.approvals.target.user")}</option>
             <option value="group">{t("drive.approvals.target.group")}</option>
             <option value="manager">{t("drive.approvals.target.manager")}</option>
             <option value="department_head">{t("drive.approvals.target.departmentHead")}</option>
             <option value="external" disabled={!allowExternal}>{t("drive.approvals.target.external")}</option>
-          </select>
+          </SelectControl>
 
-          {targetKind === "user" && <select aria-label={t("drive.approvals.selectPerson")} value={selectedUserId} onChange={(e) => setSelectedUserId(e.target.value)}>
+          {targetKind === "user" && <SelectControl aria-label={t("drive.approvals.selectPerson")} value={selectedUserId} onChange={(e) => setSelectedUserId(e.target.value)}>
             <option value="">{t("drive.approvals.selectPersonPlaceholder")}</option>
             {selectableMembers.map((m) => <option key={m.userId} value={m.userId}>{m.name}{m.email ? ` (${m.email})` : ""}</option>)}
-          </select>}
+          </SelectControl>}
 
-          {targetKind === "group" && <select aria-label={t("drive.approvals.selectGroup")} value={selectedGroupId} onChange={(e) => setSelectedGroupId(e.target.value)}>
+          {targetKind === "group" && <SelectControl aria-label={t("drive.approvals.selectGroup")} value={selectedGroupId} onChange={(e) => setSelectedGroupId(e.target.value)}>
             <option value="">{t("drive.approvals.selectGroupPlaceholder")}</option>
             {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select>}
+          </SelectControl>}
 
-          {targetKind === "department_head" && <select aria-label={t("drive.approvals.selectDepartment")} value={selectedDeptId} onChange={(e) => setSelectedDeptId(e.target.value)}>
+          {targetKind === "department_head" && <SelectControl aria-label={t("drive.approvals.selectDepartment")} value={selectedDeptId} onChange={(e) => setSelectedDeptId(e.target.value)}>
             <option value="">{t("drive.approvals.deptHeadOwn")}</option>
             {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-          </select>}
+          </SelectControl>}
 
           {targetKind === "external" && <>
             <input type="email" aria-label={t("drive.approvals.externalEmail")} placeholder={t("drive.approvals.externalEmailPlaceholder")}
@@ -251,10 +252,10 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
       <div className="dr-approval-row-grid">
         <label className="dr-labels-field">
           <span>{t("drive.approvals.order")}</span>
-          <select aria-label={t("drive.approvals.order")} value={mode} onChange={(e) => setMode(e.target.value as FileApprovalMode)}>
+          <SelectControl aria-label={t("drive.approvals.order")} value={mode} onChange={(e) => setMode(e.target.value as FileApprovalMode)}>
             <option value="parallel">{t("drive.approvals.mode.parallel")}</option>
             <option value="sequential">{t("drive.approvals.mode.sequential")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="dr-labels-field">
           <span>{t("drive.approvals.dueDate")}</span>

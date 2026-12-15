@@ -7,6 +7,7 @@ import { CapabilityRefusal, callCapability as capability } from "@open-workspace
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { isFeatureReady as ready, missingSelection, setupIssues, type SetupFeature } from "./setup-selection";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
@@ -486,26 +487,26 @@ function EditRoleDialog({ role, models, connections, enabledConnections, label, 
       <h2 id="md-dialog-title">{t("models.roles.editTitle", { role: roleName })}</h2>
       <p>{t("models.roles.editLead")}</p>
       <label className="md-field">{t("models.roles.selectModel")}
-        <select value={modelKey} onChange={(event) => {
+        <SelectControl value={modelKey} onChange={(event) => {
           const next = event.target.value;
           setModelKey(next);
           if (next && next === fallbackKey) setFallbackKey("");
         }}>
           <option value="">{t("models.roles.unset")}</option>
           {options.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="md-field">{t("models.roles.selectFallback")}
-        <select value={fallbackKey} onChange={(event) => setFallbackKey(event.target.value)}>
+        <SelectControl value={fallbackKey} onChange={(event) => setFallbackKey(event.target.value)}>
           <option value="">{t("models.roles.noFallback")}</option>
           {fallbackOptions.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       {showEffort && <label className="md-field">{t("models.roles.selectReasoningEffort")}
-        <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
+        <SelectControl value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
           <option value="">{t("models.reasoningEffort.default")}</option>
           {REASONING_EFFORT_LEVELS.map((level) => <option key={level} value={level}>{t(`models.reasoningEffort.${level}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>}
       <div className="md-impact" role="region" aria-label={t("models.roles.impactTitle")}>
         <h3>{t("models.roles.impactTitle")}</h3>
@@ -601,9 +602,9 @@ function NetworkRoute({ preset, route, value, own, address }: {
       {profiles.length > 0 && choice(named ? route : profiles[0], t("models.network.named"), !proxyAllowed)}
     </fieldset>
     {named && <label className="md-field">{t("models.network.profileName")}
-      <select value={route} disabled={!proxyAllowed} onChange={event => value(event.target.value)}>
+      <SelectControl value={route} disabled={!proxyAllowed} onChange={event => value(event.target.value)}>
         {profiles.map(name => <option key={name} value={name}>{name}</option>)}
-      </select>
+      </SelectControl>
     </label>}
     <p className="md-hint" role="status">{valid || !proxyAllowed ? hint : t("models.network.missing")}</p>
   </>;
@@ -713,7 +714,7 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
     }).then(onDone)}>
     <p>{t("models.connections.addLead")}</p>
     <label className="md-field">{t("models.connections.kind")}
-      <select value={preset} onChange={(event) => {
+      <SelectControl value={preset} onChange={(event) => {
         setPreset(event.target.value);
         setRoute("default");
         setAddress("");
@@ -721,7 +722,7 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
         setRegion("");
         setModelsText("");
         setOwn(presets.find((entry) => entry.id === event.target.value)?.private ?? false);
-      }}>{presets.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}</select></label>
+      }}>{presets.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}</SelectControl></label>
     {chosen && <p className="md-hint">{chosen.description}</p>}
     <label className="md-field">{t("models.name")}<input value={name} placeholder={chosen?.name} onChange={(event) => setName(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.address")}
@@ -969,11 +970,11 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
                     <div className="md-override-controls">
                       {draft ? <div className="md-override-form">
                         <label className="md-field">{t("models.uses.modelOf", { use: use.label })}
-                          <select className="ad-input md-select" aria-label={t("models.uses.modelOf", { use: use.label })}
+                          <SelectControl className="ad-input md-select" aria-label={t("models.uses.modelOf", { use: use.label })}
                             value={draft.model} onChange={(event) => setOverriding((current) => ({ ...current, [use.id]: { ...draft, model: event.target.value } }))}>
                             <option value="">{t("models.features.choose")}</option>
                             {options.map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
-                          </select>
+                          </SelectControl>
                         </label>
                         <label className="md-field">{t("models.features.overrideReason")}
                           <input className="ad-input" value={draft.reason} placeholder={t("models.features.overrideReasonPlaceholder")}
@@ -1080,12 +1081,12 @@ function TurnOn({ feature, usable, label, onClose, onDone }: {
       const isOverride = Boolean(chosen[use.id] && chosen[use.id] !== FOLLOW_ROLE);
       return <div key={use.id}>
         <label className="md-field">{t("models.uses.modelOf", { use: use.label })}
-          <select value={chosen[use.id]} onChange={(event) => setChosen((current) => ({ ...current, [use.id]: event.target.value }))}>
+          <SelectControl value={chosen[use.id]} onChange={(event) => setChosen((current) => ({ ...current, [use.id]: event.target.value }))}>
             {use.proposalFollowsRole && use.proposal
               ? <option value={FOLLOW_ROLE}>{t("models.features.followOption", { role: roleName, model: label(use.proposal) })}</option>
               : <option value="">{t("models.features.choose")}</option>}
             {usable(use.kind, use.needs).map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
-          </select>
+          </SelectControl>
           {use.proposal && <span className="md-sub">{t("models.features.proposalWhy")}</span>}
         </label>
         {isOverride && <label className="md-field">{t("models.features.overrideReason")}
@@ -1239,11 +1240,11 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           const options = usableModels(models.answer, entry.role, [], enabledConnections);
           return <label key={entry.role} className="md-field">
             {roleName}
-            <select aria-label={roleName} value={roleDraft[entry.role] ?? ""}
+            <SelectControl aria-label={roleName} value={roleDraft[entry.role] ?? ""}
               onChange={(event) => setRoleDraft((current) => ({ ...current, [entry.role]: event.target.value }))}>
               <option value="">{t("models.roles.unset")}</option>
               {options.map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
-            </select>
+            </SelectControl>
           </label>;
         })}
       </div>}
@@ -1337,11 +1338,11 @@ function Fallbacks({ use, options, label, onChange }: { use: Pick<Use, "label" |
     {use.fallbacks.length > 0 && <ol>{use.fallbacks.map((ref) => <li key={keyOf(ref)}>{label(ref)}
       <button type="button" className="md-unlink" aria-label={t("models.uses.removeFallback", { model: label(ref) })} title={t("models.remove")}
         onClick={() => onChange(use.fallbacks.filter((each) => !same(each, ref)))}><X size={14}/></button></li>)}</ol>}
-    {left.length > 0 && <select className="ad-input md-select" aria-label={t("models.uses.addFallback", { use: use.label })} value=""
+    {left.length > 0 && <SelectControl className="ad-input md-select" aria-label={t("models.uses.addFallback", { use: use.label })} value=""
       onChange={(event) => { const ref = refOf(event.target.value); if (ref) onChange([...use.fallbacks, ref]); }}>
       <option value="">{t("models.uses.add")}</option>
       {left.map((model) => <option key={keyOf(model)} value={keyOf(model)}>{label(model)}</option>)}
-    </select>}
+    </SelectControl>}
   </div>;
 }
 
@@ -1379,14 +1380,14 @@ function UsageTab() {
   const cost = (micros: number | undefined) => micros === undefined ? "—" : displayMoney(micros / 1e6, "USD", { maximumFractionDigits: 6 });
   return <section>
     <div className="ad-filters">
-      <select className="ad-input" aria-label={t("models.usage.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+      <SelectControl className="ad-input" aria-label={t("models.usage.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
         <option value="">{t("models.usage.every")}</option>
         {["done", "failed", "rate_limited", "timeout", "waited", "cancelled"].map((each) => <option key={each} value={each}>{t(`models.outcome.${each}`)}</option>)}
-      </select>
-      <select className="ad-input" aria-label={t("models.usage.meter")} value={meter} onChange={(event) => setMeter(event.target.value)}>
+      </SelectControl>
+      <SelectControl className="ad-input" aria-label={t("models.usage.meter")} value={meter} onChange={(event) => setMeter(event.target.value)}>
         <option value="">{t("models.usage.everyMeter")}</option>
         {meters.map((each) => <option key={each} value={each}>{t(`models.meter.${each}`)}</option>)}
-      </select>
+      </SelectControl>
       <button type="button" className="ad-button" onClick={() => void load()}>{t("models.usage.refresh")}</button>
     </div>
     <p className="md-hint">{t("models.usage.lead")}</p>
@@ -1558,10 +1559,10 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
             onChange={(event) => setBudget((current) => ({ ...current, [name]: event.target.value }))}/><Lock name={name}/></label>)}
           <label className="md-field">{t("models.policies.warn")}<input type="number" min={1} max={100} disabled={!canEdit || busy} value={budget[policy.warn] ?? ""}
             onChange={(event) => setBudget((current) => ({ ...current, [policy.warn]: event.target.value }))}/></label>
-          <label className="md-field">{t("models.policies.interactive")}<select disabled={!canEdit || busy} value={budget[policy.interactive] ?? "warn"}
+          <label className="md-field">{t("models.policies.interactive")}<SelectControl disabled={!canEdit || busy} value={budget[policy.interactive] ?? "warn"}
             onChange={(event) => setBudget((current) => ({ ...current, [policy.interactive]: event.target.value }))}>
             <option value="warn">{t("models.policies.interactive.warn")}</option><option value="refuse">{t("models.policies.interactive.refuse")}</option>
-          </select></label>
+          </SelectControl></label>
           {setting(policy.traceRetention) && (
             <label className="md-field">{t("models.policies.traceRetentionDays")}<input type="number" min={1} max={365} step={1}
               disabled={!canEdit || busy || Boolean(locked(policy.traceRetention))} value={traceRetentionDays}

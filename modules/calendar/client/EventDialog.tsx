@@ -15,6 +15,7 @@ import { composing } from "@open-workspace/client-core/text";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Monitor, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import { addDays, createTimeService, dateOf, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
@@ -82,7 +83,7 @@ export function ReminderField({ value, change }: { value: number | null; change(
   const t = useT();
   const [custom, setCustom] = useState(value !== null && !leads.includes(value));
   return <div className="cal-fields">
-    <label>{t("calendar.myReminder")} <select value={custom ? "custom" : value ?? "off"} onChange={event => {
+    <label>{t("calendar.myReminder")} <SelectControl value={custom ? "custom" : value ?? "off"} onChange={event => {
       const choice = event.target.value;
       setCustom(choice === "custom");
       change(choice === "off" ? null : choice === "custom" ? value ?? 15 : Number(choice));
@@ -90,7 +91,7 @@ export function ReminderField({ value, change }: { value: number | null; change(
       <option value="off">{t("calendar.reminder.off")}</option>
       {leads.map(minutes => <option key={minutes} value={minutes}>{t("calendar.reminder.lead", { minutes })}</option>)}
       <option value="custom">{t("calendar.reminder.custom")}</option>
-    </select></label>
+    </SelectControl></label>
     {custom && <label>{t("calendar.reminder.minutes")} <input type="number" min={0} max={10080} required defaultValue={value ?? 15}
       onChange={event => { if (event.target.validity.valid) change(event.target.valueAsNumber); }}/></label>}
   </div>;
@@ -408,9 +409,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
             </div>
           </div>
           {!allDay && <div className="cal-row"><Globe size={20} aria-hidden/>
-            <select aria-label={t("calendar.timeZone")} value={timeZone} onChange={(change) => setTimeZone(change.target.value)}>
+            <SelectControl aria-label={t("calendar.timeZone")} value={timeZone} onChange={(change) => setTimeZone(change.target.value)}>
               {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((entry) => <option key={entry} value={entry}>{entry}</option>)}
-            </select>
+            </SelectControl>
           </div>}
           {choices && <div className="cal-dst" role="group" aria-label={t("calendar.dstChoice")}>
             <p>{problem}</p>
@@ -419,11 +420,11 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
             </label>)}
           </div>}
           <div className="cal-row"><Repeat size={20} aria-hidden/><div className="cal-fields">
-            <select aria-label={t("calendar.repeat")} value={known ? known.id : "custom"}
+            <SelectControl aria-label={t("calendar.repeat")} value={known ? known.id : "custom"}
               onChange={(change) => { setRule(repeats.find((entry) => entry.id === change.target.value)?.rule ?? null); setIntervalText("1"); }}>
               {repeats.map((entry) => <option key={entry.id} value={entry.id}>{t(`calendar.repeat.${entry.id}`, { day: new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${startDate}T12:00:00Z`)) })}</option>)}
               {!known && <option value="custom">{rule}</option>}
-            </select>
+            </SelectControl>
             {repeating && <label className="cal-check">{t("calendar.repeatInterval")}
               <input type="number" min={1} max={100000} required value={interval} onChange={change => {
                 setIntervalText(change.target.value);
@@ -463,20 +464,20 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           </div>
           <div className="cal-row"><CalendarDays size={20} aria-hidden/>
             <div className="cal-fields">
-              <select aria-label={t("calendar.calendar")} value={calendar} onChange={(change) => setCalendar(change.target.value)} disabled={Boolean(event && occurrence?.recurring)}>
+              <SelectControl aria-label={t("calendar.calendar")} value={calendar} onChange={(change) => setCalendar(change.target.value)} disabled={Boolean(event && occurrence?.recurring)}>
                 {writable.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-              </select>
-              <select aria-label={t("calendar.showAs")} value={busy === undefined ? "auto" : busy ? "busy" : "free"} onChange={(change) => setBusy(change.target.value === "auto" ? undefined : change.target.value === "busy")}>
+              </SelectControl>
+              <SelectControl aria-label={t("calendar.showAs")} value={busy === undefined ? "auto" : busy ? "busy" : "free"} onChange={(change) => setBusy(change.target.value === "auto" ? undefined : change.target.value === "busy")}>
                 {!event && <option value="auto">{allDay ? t("calendar.free") : t("calendar.busy")}</option>}
                 <option value="busy">{t("calendar.busy")}</option>
                 <option value="free">{t("calendar.free")}</option>
-              </select>
+              </SelectControl>
             </div>
           </div>
           <div className="cal-row"><Lock size={20} aria-hidden/>
-            <select aria-label={t("calendar.visibility")} value={visibility} onChange={(change) => setVisibility(change.target.value as Visibility)}>
+            <SelectControl aria-label={t("calendar.visibility")} value={visibility} onChange={(change) => setVisibility(change.target.value as Visibility)}>
               {(["default", "public", "private"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.visibility.${entry}`)}</option>)}
-            </select>
+            </SelectControl>
           </div>
           {!event && writableExternalAccounts.length > 0 && (
             <div className="cal-row"><Globe size={20} aria-hidden/>
@@ -535,7 +536,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           {availableResources.length > 0 && <div className="cal-row"><Monitor size={20} aria-hidden/>
             <div className="cal-fields cal-guests">
               <div className="cal-resource-picker">
-                <select aria-label={t("calendar.resource.picker")} value={resourceChoice}
+                <SelectControl aria-label={t("calendar.resource.picker")} value={resourceChoice}
                   onChange={(e) => {
                     const chosen = e.target.value;
                     if (chosen && !selectedResources.includes(chosen)) setSelectedResources([...selectedResources, chosen]);
@@ -547,7 +548,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
                       {r.name}{r.capacity ? ` (${r.capacity})` : ""}{r.buildingName ? ` · ${r.buildingName}` : ""}{r.available === false ? ` · ${t("calendar.resource.busyTag")}` : ` · ${t("calendar.resource.freeTag")}`}
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </div>
               {selectedResources.length > 0 && <ul aria-label={t("calendar.resource.selectedList")}>
                 {selectedResources.map((rid) => {

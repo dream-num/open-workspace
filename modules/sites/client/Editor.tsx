@@ -24,6 +24,7 @@ import { getProject, readFile, readPart, updateDraft, type Project } from "./api
 import { DriveMediaDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
 import { Button } from "@open-workspace/client-core/ui/Button";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 
@@ -328,9 +329,9 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
       <section className="ss-canvas" aria-label={t("sites.page")}>
         <div className="ss-canvas-bar">
           <label className="ss-page-pick">{t("sites.pageLabel")}
-            <select value={page} onChange={(event) => openPage(event.target.value)}>
+            <SelectControl value={page} onChange={(event) => openPage(event.target.value)}>
               {pages.map((path) => <option key={path} value={path}>{pageTitle(path)}</option>)}
-            </select>
+            </SelectControl>
           </label>
           {access?.canEdit && <>
             <Button variant="tonal" icon={Plus} onClick={() => setDialog("page")}>{t("sites.newPage")}</Button>

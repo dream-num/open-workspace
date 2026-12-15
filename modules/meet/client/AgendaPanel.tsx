@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, Hand, Play } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { computeTimekeeping, type MeetingAgendaView } from "@open-workspace/core/call-agenda";
 
 /*
@@ -358,10 +359,10 @@ export function AgendaPanel({
         {host && agenda.items.length > 0 && (
           <form className="ma-decide-form" onSubmit={recordOutcome}>
             <div className="ma-decide-row">
-              <select value={decideKind} onChange={(event) => setDecideKind(event.target.value as "decision" | "action")} aria-label={t("meet.agenda.outcomeKind")}>
+              <SelectControl value={decideKind} onChange={(event) => setDecideKind(event.target.value as "decision" | "action")} aria-label={t("meet.agenda.outcomeKind")}>
                 <option value="decision">{t("meet.agenda.kind.decision")}</option>
                 <option value="action">{t("meet.agenda.kind.action")}</option>
-              </select>
+              </SelectControl>
               {decideKind === "action" && (
                 <input type="date" value={decideDate} onChange={(event) => setDecideDate(event.target.value)} aria-label={t("meet.agenda.dueDateLabel")}/>
               )}

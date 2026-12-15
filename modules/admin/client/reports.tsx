@@ -6,6 +6,7 @@ import { ChevronDown } from "@open-workspace/client-core/ui/icons";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   auditFamilies,
   mailDeliveryStatuses,
@@ -409,62 +410,62 @@ export function Audit({ route }: { route?: string } = {}) {
         <label className="ad-field">{t("admin.audit.mail.sender")}<input className="ad-input" aria-label={t("admin.audit.mail.sender")} placeholder={t("admin.audit.mail.senderHint")} value={sender} onChange={(event) => setSender(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.mail.recipient")}<input className="ad-input" aria-label={t("admin.audit.mail.recipient")} placeholder={t("admin.audit.mail.recipientHint")} value={recipient} onChange={(event) => setRecipient(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.mail.messageId")}<input className="ad-input" aria-label={t("admin.audit.mail.messageId")} placeholder={t("admin.audit.mail.messageIdHint")} value={messageId} onChange={(event) => setMessageId(event.target.value)}/></label>
-        <label className="ad-field">{t("admin.audit.mail.deliveryStatus")}<select className="ad-input" aria-label={t("admin.audit.mail.deliveryStatus")} value={deliveryStatus} onChange={(event) => setDeliveryStatus(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.mail.deliveryStatus")}<SelectControl className="ad-input" aria-label={t("admin.audit.mail.deliveryStatus")} value={deliveryStatus} onChange={(event) => setDeliveryStatus(event.target.value)}>
           <option value="">{t("admin.audit.anyStatus")}</option>
           {DELIVERY_STATUS_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
-        </select></label>
+        </SelectControl></label>
       </>}
       {family === "groups" && (
-        <label className="ad-field">{t("admin.audit.changeKind")}<select className="ad-input" aria-label={t("admin.audit.changeKind")} value={changeKind} onChange={(event) => setChangeKind(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.changeKind")}<SelectControl className="ad-input" aria-label={t("admin.audit.changeKind")} value={changeKind} onChange={(event) => setChangeKind(event.target.value)}>
           <option value="">{t("admin.audit.anyChangeKind")}</option>
           {GROUP_CHANGE_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
-        </select></label>
+        </SelectControl></label>
       )}
       {family === "search" && (
-        <label className="ad-field">{t("admin.audit.searchScope")}<select className="ad-input" aria-label={t("admin.audit.searchScope")} value={searchScope} onChange={(event) => setSearchScope(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.searchScope")}<SelectControl className="ad-input" aria-label={t("admin.audit.searchScope")} value={searchScope} onChange={(event) => setSearchScope(event.target.value)}>
           <option value="">{t("admin.audit.anyScope")}</option>
           {SEARCH_SCOPE_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
-        </select></label>
+        </SelectControl></label>
       )}
       {family === "profile" && (
-        <label className="ad-field">{t("admin.audit.changeKind")}<select className="ad-input" aria-label={t("admin.audit.changeKind")} value={changeKind} onChange={(event) => setChangeKind(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.changeKind")}<SelectControl className="ad-input" aria-label={t("admin.audit.changeKind")} value={changeKind} onChange={(event) => setChangeKind(event.target.value)}>
           <option value="">{t("admin.audit.anyChangeKind")}</option>
           {PROFILE_CHANGE_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
-        </select></label>
+        </SelectControl></label>
       )}
       {family === "rules" && (
         <label className="ad-field">{t("admin.audit.ruleId")}<input className="ad-input" aria-label={t("admin.audit.ruleId")} placeholder={t("admin.audit.ruleIdHint")} value={ruleId} onChange={(event) => setRuleId(event.target.value)}/></label>
       )}
       {family === "takeout" && <>
-        <label className="ad-field">{t("admin.audit.takeoutStage")}<select className="ad-input" aria-label={t("admin.audit.takeoutStage")} value={exportStage} onChange={(event) => setExportStage(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.takeoutStage")}<SelectControl className="ad-input" aria-label={t("admin.audit.takeoutStage")} value={exportStage} onChange={(event) => setExportStage(event.target.value)}>
           <option value="">{t("admin.audit.anyStage")}</option>
           {TAKEOUT_STAGE_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
-        </select></label>
-        <label className="ad-field">{t("admin.audit.takeoutScope")}<select className="ad-input" aria-label={t("admin.audit.takeoutScope")} value={exportScope} onChange={(event) => setExportScope(event.target.value)}>
+        </SelectControl></label>
+        <label className="ad-field">{t("admin.audit.takeoutScope")}<SelectControl className="ad-input" aria-label={t("admin.audit.takeoutScope")} value={exportScope} onChange={(event) => setExportScope(event.target.value)}>
           <option value="">{t("admin.audit.anyScope")}</option>
           {TAKEOUT_SCOPE_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
-        </select></label>
+        </SelectControl></label>
       </>}
       {advanced && <div className="ad-audit-advanced">
-        <label className="ad-field">{t("admin.audit.actedBy")}<select className="ad-input" aria-label={t("admin.audit.actedBy")} value={actedBy} onChange={(event) => setActedBy(parseActedBy(event.target.value))}>
+        <label className="ad-field">{t("admin.audit.actedBy")}<SelectControl className="ad-input" aria-label={t("admin.audit.actedBy")} value={actedBy} onChange={(event) => setActedBy(parseActedBy(event.target.value))}>
           <option value="">{t("admin.audit.actedBy.all")}</option>
           <option value="person">{t("admin.audit.actedBy.person")}</option>
           <option value="agent">{t("admin.audit.actedBy.agent")}</option>
-        </select></label>
+        </SelectControl></label>
         <label className="ad-field">{t("admin.audit.person")}<input className="ad-input" aria-label={t("admin.audit.person")} placeholder={t("admin.audit.personHint")} value={person} onChange={(event) => setPerson(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.file")}<input className="ad-input" aria-label={t("admin.audit.file")} placeholder={t("admin.audit.fileHint")} value={file} onChange={(event) => setFile(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.task")}<input className="ad-input" aria-label={t("admin.audit.task")} placeholder={t("admin.audit.taskHint")} value={task} onChange={(event) => setTask(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.operation")}<input className="ad-input" aria-label={t("admin.audit.operation")} placeholder={t("admin.audit.operationHint")} value={operation} onChange={(event) => setOperation(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.grant")}<input className="ad-input" aria-label={t("admin.audit.grant")} placeholder={t("admin.audit.grantHint")} value={grant} onChange={(event) => setGrant(event.target.value)}/></label>
-        <label className="ad-field">{t("admin.audit.kind")}<select className="ad-input" aria-label={t("admin.audit.kind")} value={kind} onChange={(event) => setKind(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.kind")}<SelectControl className="ad-input" aria-label={t("admin.audit.kind")} value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="">{t("admin.audit.anyKind")}</option>
           {KINDS.map(([prefix, label]) => <option key={prefix} value={prefix}>{t(label)}</option>)}
-        </select></label>
+        </SelectControl></label>
         <label className="ad-field">{t("admin.audit.capability")}<input className="ad-input" aria-label={t("admin.audit.capability")} placeholder={t("admin.audit.capabilityHint")} value={search} onChange={(event) => setSearch(event.target.value)}/></label>
-        <label className="ad-field">{t("admin.audit.outcome")}<select className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+        <label className="ad-field">{t("admin.audit.outcome")}<SelectControl className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
           <option value="">{t("admin.audit.anyOutcome")}</option>
           {["done", "forbidden", "invalid_input", "not_found", "conflict", "unavailable", "internal"].map((code) => <option key={code} value={code}>{t(`admin.outcome.${code}`)}</option>)}
-        </select></label>
+        </SelectControl></label>
         <button type="button" className="ad-text-button" disabled={!advancedCount} onClick={clearAdvanced}>{t("admin.audit.clearAdvanced")}</button>
       </div>}
     </form>

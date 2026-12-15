@@ -13,6 +13,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Star, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { FlowMarks } from "./FlowMarks";
 import { isTimed, scheduleLine } from "./Chart";
@@ -417,14 +418,14 @@ export function Activity({ compact, onlyFlow }: { compact?: boolean; onlyFlow?: 
     {!compact && <h1>{t("flows.activity.title")}</h1>}
     {!onlyFlow && <Decisions compact={compact} onAnswered={() => void runs.reload()}/>}
     <div className="fl-filters">
-      {!onlyFlow && <select aria-label={t("flows.activity.flow")} value={flow} onChange={(event) => setFlow(event.target.value)}>
+      {!onlyFlow && <SelectControl aria-label={t("flows.activity.flow")} value={flow} onChange={(event) => setFlow(event.target.value)}>
         <option value="">{t("flows.activity.allFlows")}</option>
         {(flows.value ?? []).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-      </select>}
-      <select aria-label={t("flows.activity.state")} value={state} onChange={(event) => setState(event.target.value)}>
+      </SelectControl>}
+      <SelectControl aria-label={t("flows.activity.state")} value={state} onChange={(event) => setState(event.target.value)}>
         <option value="">{t("flows.activity.allStates")}</option>
         {STATES.map((each) => <option key={each} value={each}>{t(`flows.state.${each}`)}</option>)}
-      </select>
+      </SelectControl>
       <button type="button" className="fl-text-button" disabled={refreshing} onClick={refresh}>{t("flows.activity.refresh")}</button>
     </div>
     {runs.error ? <p className="fl-error" role="alert">{errorText(runs.error)}</p> : !runs.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>

@@ -13,6 +13,7 @@ import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
 import { Suspense, useEffect, useId, useState, type ReactNode } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ConfirmDialog, Dialog } from "./Dialogs";
 import { DigestSection } from "./Digest";
 import { StandupSection } from "./SpaceStandup";
@@ -195,12 +196,12 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       const lockedNever = entry.most === "never";
       return <li key={entry.capability} className="ch-act-rule-row">
         <span><strong>{actLabel(entry.capability)}</strong>{lockedNever && <small>{t(agent?.agent.kind === "space" && entry.capability === "chat.agent.decision" ? "chat.spaceAgent.noPersonalDrive" : "chat.spaceAgent.actNeverLocked")}</small>}</span>
-        <select aria-label={actLabel(entry.capability)} value={current} disabled={!manages || busy || lockedNever}
+        <SelectControl aria-label={actLabel(entry.capability)} value={current} disabled={!manages || busy || lockedNever}
           onChange={(event) => setActChanges({ ...actChanges, [entry.capability]: event.target.value as SpaceAgentActRule["ruling"] })}>
           {entry.most === "free" && <option value="free">{t("chat.spaceAgent.ruling.free")}</option>}
           {(entry.most === "free" || entry.most === "ask") && <option value="ask">{t("chat.spaceAgent.ruling.ask")}</option>}
           <option value="never">{t("chat.spaceAgent.ruling.never")}</option>
-        </select>
+        </SelectControl>
       </li>;
     })}</ul>
   </section>;
@@ -211,11 +212,11 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     {contacts.map((entry, index) => <div key={index} className="ch-agent-contact">
       <input aria-label={t("chat.spaceAgent.topic")} placeholder={t("chat.spaceAgent.topic")} value={entry.topic} maxLength={100} disabled={!manages || busy}
         onChange={(event) => setContacts(contacts.map((each, at) => at === index ? { ...each, topic: event.target.value } : each))}/>
-      <select aria-label={t("chat.spaceAgent.person")} value={entry.person} disabled={!manages || busy}
+      <SelectControl aria-label={t("chat.spaceAgent.person")} value={entry.person} disabled={!manages || busy}
         onChange={(event) => setContacts(contacts.map((each, at) => at === index ? { ...each, person: event.target.value } : each))}>
         <option value="">{t("chat.spaceAgent.person")}</option>
         {members.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-      </select>
+      </SelectControl>
       {manages && <button type="button" className="ch-icon-button" disabled={busy} aria-label={t("chat.spaceAgent.removeContact", { topic: entry.topic })}
         onClick={() => setContacts(contacts.filter((_each, at) => at !== index))}><X size={16}/></button>}
     </div>)}
@@ -246,10 +247,10 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const memoryList = <section className="ch-agent-memory" aria-label={t("chat.spaceMemory.title")}>
     <p className="ch-note">{t("chat.spaceMemory.intro")}</p>
     {memories.length ? <ul>{memories.map((entry) => editingMemory?.id === entry.id ? <li key={entry.id} className="ch-agent-memory-edit">
-      <select aria-label={t("chat.spaceMemory.categoryLabel")} value={editingMemory.category} disabled={busy}
+      <SelectControl aria-label={t("chat.spaceMemory.categoryLabel")} value={editingMemory.category} disabled={busy}
         onChange={(event) => setEditingMemory({ ...editingMemory, category: event.target.value as PlaceMemoryCategory })}>
         {spaceMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`chat.spaceMemory.category.${cat}`)}</option>)}
-      </select>
+      </SelectControl>
       <input aria-label={t("chat.spaceMemory.editText")} value={editingMemory.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
         onChange={(event) => setEditingMemory({ ...editingMemory, text: event.target.value })}/>
       <div className="dialog-actions">
@@ -265,10 +266,10 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         onClick={() => void act(() => chatApi.forgetSpaceMemory(conversation.id, entry.id))}>{t("chat.spaceMemory.forget")}</button>}
     </li>)}</ul> : <p className="ch-note">{t("chat.spaceMemory.empty")}</p>}
     {manages && <div className="ch-agent-memory-add">
-      <select aria-label={t("chat.spaceMemory.categoryLabel")} value={memoryCategory} disabled={busy}
+      <SelectControl aria-label={t("chat.spaceMemory.categoryLabel")} value={memoryCategory} disabled={busy}
         onChange={(event) => setMemoryCategory(event.target.value as PlaceMemoryCategory)}>
         {spaceMemoryCategories.map((cat) => <option key={cat} value={cat}>{t(`chat.spaceMemory.category.${cat}`)}</option>)}
-      </select>
+      </SelectControl>
       <input aria-label={t("chat.spaceMemory.add")} value={memoryDraft} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
         placeholder={t("chat.spaceMemory.placeholder")} onChange={(event) => setMemoryDraft(event.target.value)}/>
       <button type="button" className="text-button" disabled={busy || !memoryDraft.trim()}
@@ -313,10 +314,10 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       <strong>{agent.skill.name}</strong> · {agent.skill.source === "organization" ? t("chat.spaceAgent.skillOrg") : t("chat.spaceAgent.skillShipped")}
     </p>}
     {manages && availableSkills.length > 0 && <label className="ch-label">{t("chat.spaceAgent.skillChoose")}
-      <select aria-label={t("chat.spaceAgent.skillChoose")} value={skillId} disabled={busy} onChange={(event) => setSkillId(event.target.value)}>
+      <SelectControl aria-label={t("chat.spaceAgent.skillChoose")} value={skillId} disabled={busy} onChange={(event) => setSkillId(event.target.value)}>
         <option value="">{t("chat.spaceAgent.skillDefault")}</option>
         {availableSkills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.isDefault ? ` (${t("chat.spaceAgent.skillDefaultTag")})` : ""}</option>)}
-      </select>
+      </SelectControl>
     </label>}
     {(manages || instructions) && <label className="ch-label">{t("chat.spaceAgent.instructions")}
       <textarea rows={2} maxLength={ROLE_INSTRUCTIONS_LIMIT} value={instructions} disabled={!manages || busy}

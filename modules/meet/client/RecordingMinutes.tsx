@@ -17,6 +17,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Download, Pencil, Play } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
@@ -361,7 +362,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                     <>
                       <label>
                         {t("meet.minutes.proposeDecision")}
-                        <select
+                        <SelectControl
                           value={selectedDecisionId}
                           disabled={pending}
                           onChange={(e) => {
@@ -375,12 +376,12 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                               {d.question}
                             </option>
                           ))}
-                        </select>
+                        </SelectControl>
                       </label>
                       {dec && (
                         <label>
                           {t("meet.minutes.proposeOption")}
-                          <select
+                          <SelectControl
                             value={selectedOptionId}
                             disabled={pending}
                             onChange={(e) => setSelectedOptionId(e.target.value)}
@@ -390,7 +391,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                                 {t("meet.minutes.proposeOptionVersion", { title: o.title, version: o.currentVersion })}
                               </option>
                             ))}
-                          </select>
+                          </SelectControl>
                         </label>
                       )}
                     </>

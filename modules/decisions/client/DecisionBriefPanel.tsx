@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_SCOPES, type DecisionRecord, type DecisionScope } from "@open-workspace/core/decisions";
 import {
   decisionBriefApi,
@@ -176,7 +177,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
           </div>
           <div className="dc-row">
             {briefs.length > 1 && (
-              <select
+              <SelectControl
                 aria-label={t("decisions.brief.versionSelect")}
                 value={activeBrief?.id ?? ""}
                 onChange={(e) => setSelectedBriefId(e.target.value)}
@@ -189,7 +190,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                     })}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             )}
             {activeBrief && (
               <button
@@ -591,11 +592,11 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
             <div className="dc-row">
               <label className="dc-field" style={{ flex: 1 }}>
                 {t("decisions.detail.scope")}
-                <select value={condScope} onChange={(e) => setCondScope(e.target.value as DecisionScope)}>
+                <SelectControl value={condScope} onChange={(e) => setCondScope(e.target.value as DecisionScope)}>
                   {DECISION_SCOPES.map((sc) => (
                     <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
               <label className="dc-field" style={{ flex: 1 }}>
                 {t("decisions.conditions.policyIdLabel")}

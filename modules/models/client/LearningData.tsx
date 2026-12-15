@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   LEARNING_DATASET_KINDS, LEARNING_EXPORT_FORMATS, LEARNING_EXPORT_TARGETS,
   type LearningCapturePolicy, type LearningDatasetDefinition, type LearningDatasetKind,
@@ -437,18 +438,18 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.learning.scope")}</span>
-            <select value={policyScopeType} onChange={(e) => setPolicyScopeType(e.target.value as "organization" | "department")}>
+            <SelectControl value={policyScopeType} onChange={(e) => setPolicyScopeType(e.target.value as "organization" | "department")}>
               <option value="organization">{t("models.learning.scopeOrg")}</option>
               <option value="department">{t("models.learning.scopeDept")}</option>
-            </select>
+            </SelectControl>
           </label>
           {policyScopeType === "department" && (
             <label className="md-field">
               <span>{t("models.learning.department")}</span>
-              <select value={policyDeptId} onChange={(e) => setPolicyDeptId(e.target.value)}>
+              <SelectControl value={policyDeptId} onChange={(e) => setPolicyDeptId(e.target.value)}>
                 <option value="">{t("models.learning.selectDepartment")}</option>
                 {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-              </select>
+              </SelectControl>
             </label>
           )}
           <label className="md-field">
@@ -708,24 +709,24 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.learning.releaseCol")}</span>
-            <select value={exportReleaseId} onChange={(e) => setExportReleaseId(e.target.value)}>
+            <SelectControl value={exportReleaseId} onChange={(e) => setExportReleaseId(e.target.value)}>
               <option value="">{t("models.learning.selectRelease")}</option>
               {releases.filter((r) => r.status === "approved" || r.status === "exported").map((r) => (
                 <option key={r.id} value={r.id}>{r.definitionSnapshot.name} v{r.releaseNumber}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.learning.exportFormat")}</span>
-            <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value as LearningExportFormat)}>
+            <SelectControl value={exportFormat} onChange={(e) => setExportFormat(e.target.value as LearningExportFormat)}>
               {LEARNING_EXPORT_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.learning.exportTarget")}</span>
-            <select value={exportTarget} onChange={(e) => setExportTarget(e.target.value as LearningExportTarget)}>
+            <SelectControl value={exportTarget} onChange={(e) => setExportTarget(e.target.value as LearningExportTarget)}>
               {LEARNING_EXPORT_TARGETS.map((tgt) => <option key={tgt} value={tgt}>{tgt}</option>)}
-            </select>
+            </SelectControl>
           </label>
           {exportTarget === "huggingface" && (
             <>
@@ -770,10 +771,10 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
           {exportTarget === "provider_api" && (
             <label className="md-field">
               <span>{t("models.learning.exportConnection")}</span>
-              <select value={exportConnectionId} onChange={(e) => setExportConnectionId(e.target.value)}>
+              <SelectControl value={exportConnectionId} onChange={(e) => setExportConnectionId(e.target.value)}>
                 <option value="">{t("models.learning.selectConnection")}</option>
                 {connections.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.preset})</option>)}
-              </select>
+              </SelectControl>
             </label>
           )}
         </div>
@@ -805,24 +806,24 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
           </label>
           <label className="md-field">
             <span>{t("models.learning.releaseCol")}</span>
-            <select value={evalReleaseId} onChange={(e) => setEvalReleaseId(e.target.value)}>
+            <SelectControl value={evalReleaseId} onChange={(e) => setEvalReleaseId(e.target.value)}>
               <option value="">{t("models.learning.selectRelease")}</option>
               {releases.map((r) => <option key={r.id} value={r.id}>{r.definitionSnapshot.name} v{r.releaseNumber}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.learning.useId")}</span>
-            <select value={evalUseId} onChange={(e) => setEvalUseId(e.target.value)}>
+            <SelectControl value={evalUseId} onChange={(e) => setEvalUseId(e.target.value)}>
               <option value="">{t("models.learning.selectUse")}</option>
               {uses.map((u) => <option key={u.id} value={u.id}>{u.label} ({u.id})</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.learning.candidateModel")}</span>
-            <select value={evalCandidateKey} onChange={(e) => setEvalCandidateKey(e.target.value)}>
+            <SelectControl value={evalCandidateKey} onChange={(e) => setEvalCandidateKey(e.target.value)}>
               <option value="">{t("models.learning.selectModel")}</option>
               {models.map((m) => <option key={`${m.connection}/${m.model}`} value={`${m.connection}/${m.model}`}>{m.connectionName} / {m.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <div className="ad-actions">
@@ -852,10 +853,10 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.learning.department")}</span>
-            <select value={rolloutDeptId} onChange={(e) => setRolloutDeptId(e.target.value)}>
+            <SelectControl value={rolloutDeptId} onChange={(e) => setRolloutDeptId(e.target.value)}>
               <option value="">{t("models.learning.allDepartments")}</option>
               {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.learning.rolloutPercentage")}</span>

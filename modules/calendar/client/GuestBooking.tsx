@@ -5,6 +5,7 @@ import { deviceTimeZone } from "@open-workspace/client-core/localization";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Clock3, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { API } from "@open-workspace/core/api";
 import { addDays, createTimeService } from "@open-workspace/intl/time";
 import type { AppointmentSlot, BookingChallengePayload, GuestBookingInput, GuestBookingReceipt, ManagedBooking, PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
@@ -156,11 +157,11 @@ function Available({ id }: { id: string }) {
     <section className="cb-calendar">
       <div className="cb-toolbar"><h2>{t("calendar.booking.select")}</h2>
         <label className="cb-zone">{zoneText}
-          <select aria-label={t("calendar.timeZone")} value={zone} onChange={e => {
+          <SelectControl aria-label={t("calendar.timeZone")} value={zone} onChange={e => {
             const next = e.target.value;
             navigate(date === time.today(zone) ? time.today(next) : date);
             setZone(next);
-          }}>{zones.map(value => <option key={value}>{value}</option>)}</select>
+          }}>{zones.map(value => <option key={value}>{value}</option>)}</SelectControl>
         </label>
       </div>
       {!slot && notice && <p role="alert">{notice}</p>}

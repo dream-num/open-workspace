@@ -3,6 +3,7 @@ import type { EmojiPickerProps } from "@open-workspace/client-core/emoji";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Search, Star, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
 import { EmojiUpload, useOrganizationEmoji } from "./OrganizationEmoji";
@@ -153,9 +154,9 @@ export function EmojiPicker({ trigger, onPick, onClose, beside, unicodeOnly = fa
     <div className="ch-emoji-head">
       <label><Search size={18}/><input type="search" ref={search} aria-label={t("chat.emoji.search")} placeholder={t("chat.emoji.search")}
         value={query} onChange={(event) => setQuery(event.target.value)}/></label>
-      {(pack === "unicode" || needle) && <select aria-label={t("chat.emoji.tone")} title={t("chat.emoji.tone")} value={tone} onChange={(event) => setTone(event.target.value)}>
+      {(pack === "unicode" || needle) && <SelectControl aria-label={t("chat.emoji.tone")} title={t("chat.emoji.tone")} value={tone} onChange={(event) => setTone(event.target.value)}>
         {(catalog?.tones ?? [""]).map((modifier) => <option key={modifier} value={modifier}>{`👋${modifier}`}</option>)}
-      </select>}
+      </SelectControl>}
       <button type="button" aria-label={t("chat.close")} onClick={() => { onClose(); trigger.current?.focus(); }}><X size={18}/></button>
     </div>
     {!unicodeOnly && <div className="ch-emoji-packs" role="group" aria-label={t("chat.emoji.categories")}>

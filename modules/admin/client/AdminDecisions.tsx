@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_CAPABILITIES, type OutcomeStepDefinition } from "@open-workspace/core/decisions";
 import "./decisions-admin.css";
 
@@ -371,7 +372,7 @@ export default function AdminDecisions() {
             </label>
             <label className="da-field">
               {t("admin.decisions.field.executionTargetKind")}
-              <select
+              <SelectControl
                 value={editing.executionTargetKind}
                 onChange={(e) =>
                   setEditing({
@@ -384,7 +385,7 @@ export default function AdminDecisions() {
                 <option value="approval_template">{t("admin.decisions.execKind.approval_template")}</option>
                 <option value="flow">{t("admin.decisions.execKind.flow")}</option>
                 <option value="task_list">{t("admin.decisions.execKind.task_list")}</option>
-              </select>
+              </SelectControl>
             </label>
             <label className="da-field">
               {t("admin.decisions.field.executionTargetId")}
@@ -554,10 +555,10 @@ export default function AdminDecisions() {
         <form className="da-form-grid" onSubmit={(e) => void handlePlaceHold(e)}>
           <label className="da-field">
             {t("admin.decisions.hold.targetKind")}
-            <select value={holdTargetKind} onChange={(e) => setHoldTargetKind(e.target.value as "project" | "decision")}>
+            <SelectControl value={holdTargetKind} onChange={(e) => setHoldTargetKind(e.target.value as "project" | "decision")}>
               <option value="project">{t("admin.decisions.hold.kindProject")}</option>
               <option value="decision">{t("admin.decisions.hold.kindDecision")}</option>
-            </select>
+            </SelectControl>
           </label>
           <label className="da-field">
             {t("admin.decisions.hold.targetId")}

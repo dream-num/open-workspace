@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { AttendanceReport } from "@open-workspace/core/call-attendance";
 import type { CallView } from "@open-workspace/core/call";
 
@@ -62,8 +63,8 @@ export function AttendanceReports({ meeting }: { meeting: string }) {
     <button type="button" className="mh-pill mh-report" onClick={() => setOpen(true)}>{t("meet.attendance.reports")}</button>
     {open && <Dialog className="mh-report-dialog" title={t("meet.attendance.reports")} onClose={() => setOpen(false)}>
       {error && <p role="alert">{error}</p>}
-      {calls && (calls.length ? <label>{t("meet.attendance.occurrence")} <select value={selected} onChange={event => setSelected(event.target.value)}>
-        {calls.map(c => <option key={c.id} value={c.id}>{timestamp(c.startedAt ?? c.createdAt)}</option>)}</select></label> : <p>{t("meet.attendance.noCalls")}</p>)}
+      {calls && (calls.length ? <label>{t("meet.attendance.occurrence")} <SelectControl value={selected} onChange={event => setSelected(event.target.value)}>
+        {calls.map(c => <option key={c.id} value={c.id}>{timestamp(c.startedAt ?? c.createdAt)}</option>)}</SelectControl></label> : <p>{t("meet.attendance.noCalls")}</p>)}
       {selected && <Report key={selected} call={selected} meeting={meeting} timestamp={timestamp}/>}
       <button type="button" className="text-button" onClick={() => setOpen(false)}>{t("meet.close")}</button>
     </Dialog>}

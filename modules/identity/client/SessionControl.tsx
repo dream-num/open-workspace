@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { appSessionChoices, appSessionScopes, sessionCapabilities as ops, sessionSettingKeys as keys, webSessionChoices, type MemberSession } from "@open-workspace/core/session-control";
 import "./apps.css";
 
@@ -100,10 +101,10 @@ export default function SessionControl() {
     const setting = settings?.[key];
     const value = typeof setting?.effective.value === "number" ? setting.effective.value : undefined;
     const offered = value === undefined || choices.includes(value) ? choices : [...choices, value].sort((left, right) => left - right);
-    return <select id={`${id}-${key}`} className="ad-input" aria-label={label} disabled={!setting || Boolean(lockedAbove(key))} value={value ?? ""}
+    return <SelectControl id={`${id}-${key}`} className="ad-input" aria-label={label} disabled={!setting || Boolean(lockedAbove(key))} value={value ?? ""}
       onChange={(event) => void change(key, Number(event.target.value))}>
       {offered.map((hours) => <option key={hours} value={hours}>{lengthText(hours, t)}</option>)}
-    </select>;
+    </SelectControl>;
   };
   const exempt = settings?.[keys.trustedExempt];
   const scope = settings?.[keys.appScope];
@@ -136,10 +137,10 @@ export default function SessionControl() {
       <p className="ad-lead">{t("identity.sessions.apps.lead")}</p>
       <div className="id-form">
         <label htmlFor={`${id}-${keys.appScope}`}>{t("identity.sessions.apps.scope")}</label>
-        <select id={`${id}-${keys.appScope}`} className="ad-input" disabled={!scope || Boolean(lockedAbove(keys.appScope))}
+        <SelectControl id={`${id}-${keys.appScope}`} className="ad-input" disabled={!scope || Boolean(lockedAbove(keys.appScope))}
           value={typeof scope?.effective.value === "string" ? scope.effective.value : "administration"} onChange={(event) => void change(keys.appScope, event.target.value)}>
           {appSessionScopes.map((option) => <option key={option} value={option}>{t(`identity.sessions.apps.scope.${option}`)}</option>)}
-        </select>
+        </SelectControl>
         {locked(keys.appScope)}
         <p className="id-note">{t("identity.sessions.apps.scopeNote")}</p>
         <label htmlFor={`${id}-${keys.apps}`}>{t("identity.sessions.apps.label")}</label>
@@ -158,10 +159,10 @@ export default function SessionControl() {
       <p className="ad-lead">{t("identity.sessions.members.lead")}</p>
       <div className="id-form">
         <label htmlFor={`${id}-member`}>{t("identity.sessions.members.member")}</label>
-        <select id={`${id}-member`} className="ad-input" value={member} disabled={!members} onChange={(event) => { setEnded(""); setMember(event.target.value); }}>
+        <SelectControl id={`${id}-member`} className="ad-input" value={member} disabled={!members} onChange={(event) => { setEnded(""); setMember(event.target.value); }}>
           <option value="">{t("identity.sessions.members.choose")}</option>
           {members?.map((entry) => <option key={entry.userId} value={entry.userId}>{entry.email ? `${entry.name} (${entry.email})` : entry.name}</option>)}
-        </select>
+        </SelectControl>
       </div>
       {listFailure && <p className="ad-error" role="alert">{t(listFailure)}</p>}
       {ended && !listFailure && <p className="ad-message" role="status">{ended}</p>}

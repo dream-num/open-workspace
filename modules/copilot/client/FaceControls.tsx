@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { RefreshCw, RotateCcw, SlidersHorizontal } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { AGENT_COLOR, agentColors, agentEyes, agentPalette, agentShapes, randomFace, type AgentFace } from "@open-workspace/copilot-contracts";
 
 /** Curated 7-swatch primary row shown directly on the identity card (never wraps on desktop). */
@@ -36,9 +37,9 @@ export function FaceControls({ face, first, onChange, disabled, showShuffle = tr
     return <fieldset className="cp-field cp-face-controls" disabled={disabled}>
       <legend>{t("copilot.agent.face")}</legend>
       <label htmlFor={shapeId}>{t("copilot.agent.shape")}</label>
-      <select id={shapeId} value={face.shape} onChange={(event) => onChange({ ...face, shape: event.target.value as AgentFace["shape"] })}>
+      <SelectControl id={shapeId} value={face.shape} onChange={(event) => onChange({ ...face, shape: event.target.value as AgentFace["shape"] })}>
         {agentShapes.map((shape) => <option key={shape} value={shape}>{t(`copilot.shape.${shape}`)}</option>)}
-      </select>
+      </SelectControl>
       <div className="cp-swatches" role="radiogroup" aria-label={t("copilot.agent.color")}>
         {agentColors.map(({ value: color, name }) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={face.color.toLowerCase() === color.toLowerCase()}
           aria-label={t(`copilot.color.${name}`)} title={t(`copilot.color.${name}`)} onClick={() => onChange({ ...face, color })}/>)}
@@ -89,14 +90,14 @@ export function FaceControls({ face, first, onChange, disabled, showShuffle = tr
       <div className="cp-face-more-body">
         <div className="cp-field">
           <label htmlFor={shapeId}>{t("copilot.agent.shape")}</label>
-          <select
+          <SelectControl
             id={shapeId}
             value={face.shape}
             disabled={disabled}
             onChange={(event) => onChange({ ...face, shape: event.target.value as AgentFace["shape"] })}
           >
             {agentShapes.map((shape) => <option key={shape} value={shape}>{t(`copilot.shape.${shape}`)}</option>)}
-          </select>
+          </SelectControl>
         </div>
 
         <div className="cp-face-subrow">

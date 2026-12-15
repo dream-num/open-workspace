@@ -3,6 +3,7 @@ import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackContro
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { capability } from "./availability";
 import { docRevisionNow, type OpenDoc } from "./DocDraft";
 import { revisionNow, type OpenDeck } from "./PresentationPlan";
@@ -170,11 +171,11 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
       />
     </label>
     <label className="cp-plan-field"><span>{t("copilot.illustration.shape")}</span>
-      <select value={shape} disabled={Boolean(busy)} onChange={(event) => setShape(event.target.value as ImageShape)}>
+      <SelectControl value={shape} disabled={Boolean(busy)} onChange={(event) => setShape(event.target.value as ImageShape)}>
         <option value="landscape">{t("copilot.illustration.shape.landscape")}</option>
         <option value="square">{t("copilot.illustration.shape.square")}</option>
         <option value="portrait">{t("copilot.illustration.shape.portrait")}</option>
-      </select>
+      </SelectControl>
     </label>
     <label className="cp-plan-check">
       <input type="checkbox" checked={useContext} disabled={Boolean(busy)} onChange={(event) => setUseContext(event.target.checked)}/>

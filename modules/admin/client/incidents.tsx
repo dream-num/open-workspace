@@ -9,6 +9,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary } from "@open-workspace/client-core/surface";
 import { TriangleAlert } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, adminRoleCapabilities, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import {
   aiopsCapabilities, incidentSeverities, incidentStates,
@@ -391,17 +392,17 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
     <div className="al-toolbar">
       <label className="ad-field">
         {t("admin.aiops.state")}
-        <select className="ad-input" aria-label={t("admin.aiops.state")} value={stateFilter} onChange={(event) => setStateFilter(event.target.value as "" | IncidentState)}>
+        <SelectControl className="ad-input" aria-label={t("admin.aiops.state")} value={stateFilter} onChange={(event) => setStateFilter(event.target.value as "" | IncidentState)}>
           <option value="">{t("admin.aiops.anyState")}</option>
           {incidentStates.map((state) => <option key={state} value={state}>{t(`admin.aiops.state.${state}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field">
         {t("admin.aiops.severity")}
-        <select className="ad-input" aria-label={t("admin.aiops.severity")} value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value as "" | IncidentSeverity)}>
+        <SelectControl className="ad-input" aria-label={t("admin.aiops.severity")} value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value as "" | IncidentSeverity)}>
           <option value="">{t("admin.aiops.anySeverity")}</option>
           {incidentSeverities.map((severity) => <option key={severity} value={severity}>{severity.toUpperCase()}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <div className="al-toolbar-end">
         <button type="button" className="ad-button" disabled={busy || loading} onClick={() => void load()}>{t("admin.alerts.refresh")}</button>

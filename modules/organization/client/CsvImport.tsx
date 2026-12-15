@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type ChangeEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Download, Upload } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   type ActivationEmailDelivery,
   type IssuedActivationCode,
@@ -267,7 +268,7 @@ export default function CsvImport() {
         <div className="og-activation-controls">
           <label className="og-field og-expiry-field" htmlFor={`${id}-expiry`}>
             {t("organization.activation.expiryLabel")}
-            <select
+            <SelectControl
               id={`${id}-expiry`}
               value={expiresInHours}
               disabled={activationBusy}
@@ -276,7 +277,7 @@ export default function CsvImport() {
               {EXPIRY_HOUR_OPTIONS.map((option) => (
                 <option key={option.hours} value={option.hours}>{t(option.labelKey)}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
         </div>
 

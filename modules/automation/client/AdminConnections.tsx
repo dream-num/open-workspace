@@ -5,6 +5,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, KeyRound, Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
 import { ConnectionHealthPanel } from "./ConnectionHealthPanel";
 import "./flows.css";
@@ -250,9 +251,9 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
     <label className="fl-conn-field">{t("flows.connections.description")}<input value={description} maxLength={500} onChange={(event) => setDescription(event.target.value)}/></label>
 
     <label className="fl-conn-field">{t("flows.connections.proof")}
-      <select value={proof} onChange={(event) => setProof(event.target.value as Proof)}>
+      <SelectControl value={proof} onChange={(event) => setProof(event.target.value as Proof)}>
         {(["key", "signed", "oauth"] as const).map((kind) => <option key={kind} value={kind}>{t(`flows.connections.proofKind.${kind}`)}</option>)}
-      </select></label>
+      </SelectControl></label>
     <p className="fl-conn-hint">{t(`flows.connections.proofHint.${proof}`)}</p>
     {proof === "key" && <label className="fl-conn-field">{t("flows.connections.header")}<input value={header} placeholder={t("flows.connections.headerDefault")} onChange={(event) => setHeader(event.target.value)}/></label>}
     {proof === "oauth" && <>

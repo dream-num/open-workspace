@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { passwordPolicyKeys, passwordReport, type PasswordPolicy, type PasswordReportRow } from "@open-workspace/core/accounts";
 import "./apps.css";
 
@@ -111,20 +112,20 @@ export default function Passwords() {
         <div className="id-field-pair">
           <div>
             <label htmlFor={`${id}-history`}>{t("identity.passwords.history")}</label>
-            <select id={`${id}-history`} className="ad-input" value={typeof history === "number" ? history : 24}
+            <SelectControl id={`${id}-history`} className="ad-input" value={typeof history === "number" ? history : 24}
               disabled={!settings || settings?.[passwordKeys.reuse]?.effective.value === true || Boolean(lockedAbove(passwordKeys.history))}
               onChange={(event) => void change(passwordKeys.history, Number(event.target.value))}>
               {[...new Set([...historyChoices, typeof history === "number" ? history : 24])].sort((a, b) => a - b).map((count) =>
                 <option key={count} value={count}>{t("identity.passwords.historyCount", { count })}</option>)}
-            </select>
+            </SelectControl>
           </div>
           <div>
             <label htmlFor={`${id}-expiry`}>{t("identity.passwords.expiry")}</label>
-            <select id={`${id}-expiry`} className="ad-input" disabled={!settings || Boolean(lockedAbove(passwordKeys.expiryDays))} value={typeof expiry === "number" ? expiry : 0}
+            <SelectControl id={`${id}-expiry`} className="ad-input" disabled={!settings || Boolean(lockedAbove(passwordKeys.expiryDays))} value={typeof expiry === "number" ? expiry : 0}
               onChange={(event) => void change(passwordKeys.expiryDays, Number(event.target.value))}>
               {[...new Set([...expiryChoices, typeof expiry === "number" ? expiry : 0])].sort((a, b) => a - b).map((days) =>
                 <option key={days} value={days}>{days === 0 ? t("identity.passwords.never") : t("identity.sessions.days", { count: days })}</option>)}
-            </select>
+            </SelectControl>
           </div>
         </div>
         <label className="id-check">

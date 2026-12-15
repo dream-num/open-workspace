@@ -9,6 +9,7 @@ import { sha256Of } from "@open-workspace/client-core/sha256";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { filesChanged, listFiles } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
 
 type ReviewedReport = { file: string; digest: string };
@@ -28,8 +29,8 @@ export function ReportDeliveryPage({ report }: { report: ReviewedReport }) {
   return <main className="fl-main"><h1>{t("flows.report.propose")}</h1>
     {flows.error ? <p role="alert">{errorText(flows.error)}</p> : !flows.value ? <p role="status">{t("flows.loading")}</p>
       : !choices.length ? <p>{t("flows.report.noFlow")}</p> : choices.length > 1 && <label className="fl-conn-field">{t("flows.report.deliveryFlow")}
-        <select value={chosen} onChange={event => setChosen(event.target.value)}><option value="">{t("flows.report.chooseFlow")}</option>
-          {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name} · {choice.service!.name}</option>)}</select></label>}
+        <SelectControl value={chosen} onChange={event => setChosen(event.target.value)}><option value="">{t("flows.report.chooseFlow")}</option>
+          {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name} · {choice.service!.name}</option>)}</SelectControl></label>}
     {flow?.service && <ShareReport key={flow.id} flow={flow} service={flow.service} accepted={report} onClose={() => { location.hash = "/flows/mine"; }}/>}
   </main>;
 }
@@ -96,9 +97,9 @@ export function ShareReport({ flow, service, accepted, onClose }: { flow: FlowVi
       <h2 id="fl-share-report">{link ? t("flows.report.deliveryOf", { name: documents.find(file => file.id === id)?.name ?? service.name }) : title}</h2></header>
     {link ? <><p role="status">{t("flows.report.shared", { name: service.name })}</p>
       <form id="fl-propose-report" onSubmit={event => { event.preventDefault(); void propose(); }}>
-        <label className="fl-conn-field">{t("flows.report.from")}<select aria-label={t("flows.report.from")} value={sender} required disabled={busy} onChange={event => setSender(event.target.value)}>
+        <label className="fl-conn-field">{t("flows.report.from")}<SelectControl aria-label={t("flows.report.from")} value={sender} required disabled={busy} onChange={event => setSender(event.target.value)}>
           {senders.length !== 1 && <option value="">{t("flows.report.chooseSender")}</option>}
-          {senders.map(address => <option key={address}>{address}</option>)}</select></label>
+          {senders.map(address => <option key={address}>{address}</option>)}</SelectControl></label>
         {!senders.length && <p>{t("flows.report.noSender")}</p>}
         <label className="fl-conn-field">{t("flows.report.to")}<input type="email" required value={recipient} disabled={busy} onChange={event => setRecipient(event.target.value)}/></label>
         <label className="fl-conn-field">{t("flows.report.subject")}<input required value={subject} disabled={busy} onChange={event => setSubject(event.target.value)}/></label>
@@ -107,10 +108,10 @@ export function ShareReport({ flow, service, accepted, onClose }: { flow: FlowVi
       <details><summary>{t("flows.report.versionLink")}</summary>
         <input aria-label={t("flows.report.versionLink")} value={link} readOnly onFocus={event => event.currentTarget.select()}/></details></> : <>
       <label className="fl-conn-field">{t("flows.report.document")}
-        <select value={id} disabled={busy || !!accepted} onChange={event => setId(event.target.value)}>
+        <SelectControl value={id} disabled={busy || !!accepted} onChange={event => setId(event.target.value)}>
           <option value="">{t("flows.report.choose")}</option>
           {documents.map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       {selected && <section><h3>{t("flows.report.reviewText")}</h3>
         <div className="fl-report-preview"><UserText>{selected.text}</UserText></div></section>}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { mcpProviders, SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import sprite from "./provider-marks.svg?no-inline";
 
 const marks = new Map(mcpProviders.map(provider => [provider.id, artworkIcon(sprite, "mcp-" + provider.id)]));
@@ -31,13 +32,13 @@ export function McpProvider({ value, address, onSelect }: { value: string; addre
   const selected = mcpProviders.find(item => item.name === value && item.address === address.trim());
   return <label className="fl-conn-field">{t("flows.connectors.provider")}
     {selected && <ProviderMark id={selected.id} size={24}/>}
-    <select value={value} onChange={event => {
+    <SelectControl value={value} onChange={event => {
       const provider = mcpProviders.find(item => item.name === event.target.value);
       onSelect(provider?.name ?? "", provider?.address ?? "");
     }}>
       <option value="">{t("flows.connectors.customServer")}</option>
       {mcpProviders.map(provider => <option key={provider.name}>{provider.name}</option>)}
-    </select>
+    </SelectControl>
   </label>;
 }
 

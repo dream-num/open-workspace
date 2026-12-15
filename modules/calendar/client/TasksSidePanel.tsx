@@ -7,6 +7,7 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import { errorText } from "@open-workspace/client-core/shell";
 import { describeSurface, watchSurface, type SurfaceDescription } from "@open-workspace/client-core/surface";
 import { Check, ExternalLink, Link, ListChecks, Plus, Star, StarFilled, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { addDays, createTimeService } from "@open-workspace/intl/time";
 import { extractSelectionAnchor } from "./tasks-layout";
@@ -183,10 +184,10 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
         <ListChecks size={20}/>
         <div>
           <h2>{t("calendar.tasks.title")}</h2>
-          {lists.length > 0 && <select className="cal-tp-list-select" aria-label={t("calendar.tasks.list")} value={listId} onChange={(event) => setListId(event.target.value)}>
+          {lists.length > 0 && <SelectControl className="cal-tp-list-select" aria-label={t("calendar.tasks.list")} value={listId} onChange={(event) => setListId(event.target.value)}>
             <option value="">{t("calendar.tasks.allLists")}</option>
             {lists.map((entry) => <option key={entry.id} value={entry.id}>{listLabel(entry)}</option>)}
-          </select>}
+          </SelectControl>}
         </div>
       </div>
       <div className="cal-tp-head-actions">

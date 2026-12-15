@@ -1,3 +1,4 @@
+import { SelectControl } from "../ui/Select";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   fileSendingOperations, type FileAccessCheck, type FileAccessEntry, type FileRecipient, type SendingRole,
@@ -134,9 +135,9 @@ export function FileAccessDialog({ check: given, targets, share, title, texts = 
       {(targets ?? [{ id: "people", label: t("workspace.fileAccess.shareWithThem") }]).map((each) =>
         <label key={each.id} className="fp-radio"><input type="radio" name={`${titleId}-to`} checked={target === each.id} onChange={() => setTarget(each.id)}/><span>{each.label}</span></label>)}
       <label className="fp-radio"><input type="radio" name={`${titleId}-to`} checked={target === "none"} onChange={() => setTarget("none")}/><span>{texts.dontShare ?? t("workspace.fileAccess.dontShare")}</span></label>
-      {sharing && <label className="fp-role">{texts.role ?? t("workspace.fileAccess.role")}<select value={role} onChange={(event) => setRole(event.target.value as SendingRole)}>
+      {sharing && <label className="fp-role">{texts.role ?? t("workspace.fileAccess.role")}<SelectControl value={role} onChange={(event) => setRole(event.target.value as SendingRole)}>
         {roles.map((each) => <option key={each} value={each}>{texts.roles?.[each] ?? t(`workspace.fileAccess.role.${each}`)}</option>)}
-      </select></label>}
+      </SelectControl></label>}
       {note}
     </fieldset> : lacking.every((entry) => !entry.canShare) && <p className="fp-note">{texts.cannotShareAny ?? t("workspace.fileAccess.cannotShareAny")}</p>)}
     {error && <p className="fp-error" role="alert">{error}</p>}

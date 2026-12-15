@@ -9,6 +9,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import {
   Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, UserPlus, X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { ApprovalFormField, ApprovalRequestDetail } from "@open-workspace/core/approvals";
 import { hasExplicitAiDisclosureText } from "@open-workspace/core/ai-disclosure";
 import { approvalsApi, type ApprovalSummaryResult } from "./api";
@@ -442,10 +443,10 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                   <div className="ap-row">
                     <label className="ap-field" style={{ flex: 1 }}>
                       <span>{t("approvals.detail.addPosition")}</span>
-                      <select value={addApproverPos} onChange={(e) => setAddApproverPos(e.target.value as "current_step" | "after_current")}>
+                      <SelectControl value={addApproverPos} onChange={(e) => setAddApproverPos(e.target.value as "current_step" | "after_current")}>
                         <option value="after_current">{t("approvals.detail.positionAfter")}</option>
                         <option value="current_step">{t("approvals.detail.positionCurrent")}</option>
-                      </select>
+                      </SelectControl>
                     </label>
                     <label className="ap-field" style={{ flex: 1 }}>
                       <span>{t("approvals.detail.stepLabel")}</span>

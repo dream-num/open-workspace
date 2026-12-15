@@ -5,6 +5,7 @@ import { AVATAR_ACCEPT, cropAndEncodeAvatar } from "@open-workspace/client-core/
 import { ChevronLeft, Plus, Star } from "@open-workspace/client-core/ui/icons";
 import { ContactAvatar } from "./ContactList";
 import { Modal } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Contact, ContactChanges, ContactLabel, PhoneNumber, PostalAddress } from "@open-workspace/contacts-contracts";
 
 interface Props {
@@ -112,7 +113,7 @@ export function ContactEditor({ contact, labels = [], busy, error, onClose, onSa
           onChange={e => setEmails(rows => rows.map((v, i) => i === index ? e.target.value : v))}/></label>)}
         <button className="ct-text" type="button" disabled={emails.length >= 32} onClick={() => setEmails([...emails, ""])}>{t("contacts.addEmail")}</button>
         {phones.map((phone, index) => <div className="ct-phone-fields" key={index}>
-          <label>{t("contacts.callingCode")}<select value="" onChange={e => {
+          <label>{t("contacts.callingCode")}<SelectControl value="" onChange={e => {
             const prefix = callingCodes[e.target.value];
             if (!prefix) return;
             setPhones(rows => rows.map((row, i) => {
@@ -122,7 +123,7 @@ export function ContactEditor({ contact, labels = [], busy, error, onClose, onSa
               return { ...row, value: "+" + prefix + " " + national };
             }));
           }}><option value="">{t("contacts.chooseRegion")}</option>
-            {regions.map(region => <option key={region.id} value={region.id}>{region.name} (+{region.code})</option>)}</select></label>
+            {regions.map(region => <option key={region.id} value={region.id}>{region.name} (+{region.code})</option>)}</SelectControl></label>
           <label>{t("contacts.phone")}<input type="tel" maxLength={256} value={phone.value}
             onChange={e => setPhones(rows => rows.map((v, i) => i === index ? { ...v, value: e.target.value } : v))}/></label></div>)}
         <button className="ct-text" type="button" disabled={phones.length >= 32} onClick={() => setPhones([...phones, { value: "" }])}>{t("contacts.addPhone")}</button>

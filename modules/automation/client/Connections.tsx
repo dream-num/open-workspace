@@ -12,6 +12,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Link, Plus } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./flows.css";
 import "./connectors.css";
 
@@ -252,9 +253,9 @@ function AddServer({ provider, onClose, onDone }: { provider?: Provider; onClose
     {!provider && <>
       {nameField}
       <label className="fl-conn-field">{t("flows.connectors.address")}<input type="url" value={address} onChange={event => setAddress(event.target.value)}/></label>
-      <label className="fl-conn-field">{t("flows.connectors.signIn")}<select value={kind} onChange={event => changeKind(event.target.value as ConnectorSignInKind)}>
+      <label className="fl-conn-field">{t("flows.connectors.signIn")}<SelectControl value={kind} onChange={event => changeKind(event.target.value as ConnectorSignInKind)}>
         {connectorSignIns.map(signIn => <option key={signIn} value={signIn}>{t(`flows.connectors.signInKind.${signIn}`)}</option>)}
-      </select></label>
+      </SelectControl></label>
     </>}
     {automatic && <p>{t("flows.connectors.loginHint", { name: preset })}</p>}
     {kind === "oauth" && !automatic && <>
@@ -419,10 +420,10 @@ function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void;
     <p>{t("flows.datasync.personal.addLead")}</p>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
-      <select value={kind} onChange={(e) => setKind(e.target.value as "http" | "postgres")}>
+      <SelectControl value={kind} onChange={(e) => setKind(e.target.value as "http" | "postgres")}>
         <option value="http">{t("flows.datasync.kind.http")}</option>
         <option value="postgres">{t("flows.datasync.kind.postgres")}</option>
-      </select>
+      </SelectControl>
     </label>
     {kind === "http" && <>
       <label className="fl-conn-field">{t("flows.datasync.baseUrl")}<input type="url" value={address} placeholder={t("flows.datasync.placeholder.baseUrl")} onChange={(e) => setAddress(e.target.value)}/></label>

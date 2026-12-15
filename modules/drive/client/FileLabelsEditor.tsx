@@ -5,6 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 export function FileLabelsEditor({
   file, canEdit, definitions, onChanged,
@@ -132,18 +133,18 @@ export function FileLabelsEditor({
     {activeDefs.length > 0 && (canEdit ? <form className="dr-labels-form" onSubmit={saveLabel}>
       <label className="dr-labels-field">
         <span>{t("drive.labels.chooseLabel")}</span>
-        <select value={selectedLabelId} onChange={(e) => selectLabel(e.target.value)} aria-label={t("drive.labels.chooseLabel")}>
+        <SelectControl value={selectedLabelId} onChange={(e) => selectLabel(e.target.value)} aria-label={t("drive.labels.chooseLabel")}>
           <option value="">{t("drive.labels.selectPlaceholder")}</option>
           {activeDefs.map((def) => <option key={def.id} value={def.id}>{def.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       {chosenDef && chosenDef.fields.map((field) => <label className="dr-labels-field" key={field.id}>
         <span>{field.name}{field.required ? " *" : ""}</span>
-        {field.type === "selection" ? <select required={field.required} value={String(draftValues[field.id] ?? "")}
+        {field.type === "selection" ? <SelectControl required={field.required} value={String(draftValues[field.id] ?? "")}
           aria-label={field.name} onChange={(e) => setDraftValues({ ...draftValues, [field.id]: e.target.value })}>
           <option value="">{t("drive.labels.selectPlaceholder")}</option>
           {(field.options ?? []).map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
-        </select> : field.type === "boolean" ? <input type="checkbox" checked={Boolean(draftValues[field.id])}
+        </SelectControl> : field.type === "boolean" ? <input type="checkbox" checked={Boolean(draftValues[field.id])}
           aria-label={field.name} onChange={(e) => setDraftValues({ ...draftValues, [field.id]: e.target.checked })}/>
           : field.type === "date" ? <input type="date" required={field.required} value={String(draftValues[field.id] ?? "")}
             aria-label={field.name} onChange={(e) => setDraftValues({ ...draftValues, [field.id]: e.target.value })}/>

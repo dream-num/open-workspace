@@ -27,6 +27,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
 import { ChatSendAction } from "./ChatSendAction";
 import { IncomingWebhookPanel } from "./IncomingWebhookPanel";
@@ -131,18 +132,18 @@ function Field({ name, schema, value, onChange, variables, required, problem }: 
   const chip = isExpression(value) ? (() => { try { return pathOf(parse(expressionBody(value))); } catch { return undefined; } })() : undefined;
   let control: ReactNode;
   if (Array.isArray(schema.enum) && !chip) {
-    control = <select id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : schema.enum && (schema.enum as unknown[]).find((option) => String(option) === event.target.value))}>
+    control = <SelectControl id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : schema.enum && (schema.enum as unknown[]).find((option) => String(option) === event.target.value))}>
       <option value="">{t("flows.panel.choose")}</option>
       {(schema.enum as unknown[]).map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}
-    </select>;
+    </SelectControl>;
   } else if ((types.includes("number") || types.includes("integer")) && !types.includes("string")) {
     control = chip ? <Chip reference={chip} onRemove={() => onChange(undefined)}/>
       : <input id={id} type="number" value={typeof value === "number" ? value : ""} onChange={(event) => onChange(event.target.value === "" ? undefined : Number(event.target.value))}/>;
   } else if (types.includes("boolean") && !types.includes("string")) {
     control = chip ? <Chip reference={chip} onRemove={() => onChange(undefined)}/>
-      : <select id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")}>
+      : <SelectControl id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")}>
         <option value="">{t("flows.panel.choose")}</option><option value="true">{t("flows.panel.yes")}</option><option value="false">{t("flows.panel.no")}</option>
-      </select>;
+      </SelectControl>;
   } else if (types.includes("object") && !chip) {
     control = <ObjectField name={name} schema={schema} value={(value ?? {}) as Record<string, unknown>} onChange={onChange} variables={variables}/>;
   } else if (types.includes("array") && !chip && ((schema.items as Schema | undefined)?.type === "string" || !schema.items)) {
@@ -186,22 +187,22 @@ function ConnectionChoice({ input, onChange, problem }: { input: Record<string, 
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
       <label htmlFor={`${id}-connection`}>{t("flows.panel.connection")} *</label>
       <p className="fl-field-hint">{t("flows.panel.connectionHint")}</p>
-      <select id={`${id}-connection`} value={chosen} onChange={(event) => { const { operation: _operation, ...rest } = input; onChange({ ...rest, connection: event.target.value }); }}>
+      <SelectControl id={`${id}-connection`} value={chosen} onChange={(event) => { const { operation: _operation, ...rest } = input; onChange({ ...rest, connection: event.target.value }); }}>
         <option value="">{t("flows.panel.choose")}</option>
         {chosen && !connection && <option value={chosen}>{chosen}</option>}
         {(usable.value ?? []).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-      </select>
+      </SelectControl>
       {usable.value && !usable.value.length && <p className="fl-field-hint">{t("flows.panel.noConnections")}</p>}
       {connection?.needsApproval && <p className="fl-field-hint">{t("flows.panel.connectionApproval")}</p>}
       {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
     </div>
     <div className="fl-field">
       <label htmlFor={`${id}-operation`}>{t("flows.panel.operation")} *</label>
-      <select id={`${id}-operation`} value={operation} disabled={!chosen} onChange={(event) => onChange({ ...input, operation: event.target.value })}>
+      <SelectControl id={`${id}-operation`} value={operation} disabled={!chosen} onChange={(event) => onChange({ ...input, operation: event.target.value })}>
         <option value="">{t("flows.panel.choose")}</option>
         {operation && !connection?.operations.some((entry) => entry.name === operation) && <option value={operation}>{operation}</option>}
         {(connection?.operations ?? []).map((entry) => <option key={entry.name} value={entry.name}>{entry.description ? `${entry.name}: ${entry.description}` : entry.name}</option>)}
-      </select>
+      </SelectControl>
     </div>
   </>;
 }
@@ -255,7 +256,7 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
   return <>
     <div className="fl-field">
       <label htmlFor={id}>{t("flows.connectors.accountChoice")} *</label>
-      <select id={id} value={selected?.connection ?? ""} onChange={event => {
+      <SelectControl id={id} value={selected?.connection ?? ""} onChange={event => {
         const item = accounts.get(event.target.value);
         if (!item) return;
         const next: Record<string, unknown> = { connector: item.connector };
@@ -268,21 +269,21 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
       }}>
         <option value="" disabled>{input.connector ? t("flows.connectors.unavailable") : t("flows.panel.choose")}</option>
         {[...labels].map(([key, name]) => <option key={key} value={key}>{repeated.has(name) ? name + " · " + key : name}</option>)}
-      </select>
+      </SelectControl>
       {catalog.error ? <p role="alert">{errorText(catalog.error)}</p> : !catalog.value ? <p role="status">{t("flows.loading")}</p>
         : !accounts.size && <p className="fl-field-hint">{t("flows.connectors.noMatching")} <a href="#/connections">{t("flows.connectors.title")}</a></p>}
       {problem && <p className="fl-field-problem">{problem.message} {problem.fix}</p>}
     </div>
     <div className="fl-field">
       <label htmlFor={id + "-operation"}>{t("flows.panel.operation")} *</label>
-      <select id={id + "-operation"} disabled={!selected} value={String(input.operation ?? "")} onChange={event => {
+      <SelectControl id={id + "-operation"} disabled={!selected} value={String(input.operation ?? "")} onChange={event => {
         const { arguments: _arguments, ...rest } = input;
         onChange({ ...rest, operation: event.target.value });
       }}>
         <option value="" disabled>{t("flows.panel.choose")}</option>
         {input.operation && !action ? <option disabled value={String(input.operation)}>{String(input.operation)}</option> : null}
         {choices.map(item => <option key={item.operation} value={item.operation}>{item.title ?? item.operation}</option>)}
-      </select>
+      </SelectControl>
       {action?.description && <p className="fl-field-hint">{action.description}</p>}
     </div>
     {toggle}
@@ -398,9 +399,9 @@ function ConditionEditor({ when, variables, onChange, label }: { when: string; v
 
 function OperatorChoice({ value, onChange }: { value: Operator; onChange(value: Operator): void }) {
   const t = useT();
-  return <select aria-label={t("flows.panel.operator")} value={value} onChange={(event) => onChange(event.target.value as Operator)}>
+  return <SelectControl aria-label={t("flows.panel.operator")} value={value} onChange={(event) => onChange(event.target.value as Operator)}>
     {OPERATORS.map((operator) => <option key={operator} value={operator}>{t(`flows.operator.${operator === "==" ? "is" : operator === "!=" ? "isNot" : operator === ">" ? "more" : operator === ">=" ? "atLeast" : operator === "<" ? "less" : operator === "<=" ? "atMost" : operator}`)}</option>)}
-  </select>;
+  </SelectControl>;
 }
 
 function FilterFields({ filter, variables, onChange, editable }: { filter: ListFilter; variables: Variable[]; onChange(value: ListFilter): void; editable: boolean }) {
@@ -460,14 +461,14 @@ function SheetRangeFields({ definition, onChange }: Pick<PanelProps, "definition
   return <div className="fl-object">
     <SpreadsheetChoice value={watch.file} onOpen={(file) => change({ file, sheet: "" })}/>
     {Boolean(ranges.error) && <p className="fl-field-problem">{t("flows.table.unreadable")}</p>}
-    <label className="fl-field">{t("flows.range.worksheet")}<select value={watch.sheet} disabled={!ranges.value} onChange={(e) => change({ file: watch.file, sheet: e.target.value })}>
+    <label className="fl-field">{t("flows.range.worksheet")}<SelectControl value={watch.sheet} disabled={!ranges.value} onChange={(e) => change({ file: watch.file, sheet: e.target.value })}>
       <option value="">{t("flows.panel.choose")}</option>
       {ranges.value?.sheets.map((sheet) => <option value={sheet.id} key={sheet.id}>{sheet.name}</option>)}
-    </select></label>
-    <label className="fl-field">{t("flows.range.watch")}<select disabled={!watch.sheet} value={watch.name ?? ""} onChange={(e) => change({ ...watch, name: e.target.value })}>
+    </SelectControl></label>
+    <label className="fl-field">{t("flows.range.watch")}<SelectControl disabled={!watch.sheet} value={watch.name ?? ""} onChange={(e) => change({ ...watch, name: e.target.value })}>
       <option value="">{t("flows.range.fixed")}</option>
       {ranges.value?.names.filter((name) => name.sheet === watch.sheet).map((name) => <option value={name.id} key={name.id}>{name.name} · {name.range}</option>)}
-    </select></label>
+    </SelectControl></label>
     {!watch.name && <label className="fl-field">{t("flows.range.address")}<input disabled={!watch.sheet} value={watch.address ?? ""} onChange={(e) => change({ ...watch, address: e.target.value })}/></label>}
   </div>;
 }
@@ -490,14 +491,14 @@ function TableChoice({ value, onChange, problem }: { value: TableValue; onChange
     <SpreadsheetChoice value={value.file} onOpen={(file) => onChange({ file: file || undefined })}/>
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
       <label htmlFor={`${id}-table`}>{t("flows.table.table")} *</label>
-      <select id={`${id}-table`} value={chosen} disabled={!value.file || !ranges.value} onChange={(event) => {
+      <SelectControl id={`${id}-table`} value={chosen} disabled={!value.file || !ranges.value} onChange={(event) => {
         const found = choices.find((choice) => choice.key === event.target.value);
         onChange(found ? { file: value.file, ...found.next } : { file: value.file });
       }}>
         <option value="">{t("flows.panel.choose")}</option>
         {chosen && !choices.some((choice) => choice.key === chosen) && <option value={chosen}>{value.table ?? value.name}</option>}
         {choices.map((choice) => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
-      </select>
+      </SelectControl>
       {Boolean(ranges.error) && <p className="fl-field-problem" role="note">{t("flows.table.unreadable")}</p>}
       {ranges.value && !choices.length && <p className="fl-field-hint">{t("flows.table.none")}</p>}
       {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
@@ -563,13 +564,13 @@ function DataNodeStepForm({
   return <div className="fl-ds-step-form">
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
       <label htmlFor={`${id}-node`}>{t("flows.datasync.step.node")} *</label>
-      <select id={`${id}-node`} value={selectedId} onChange={(e) => pickNode(e.target.value)}>
+      <SelectControl id={`${id}-node`} value={selectedId} onChange={(e) => pickNode(e.target.value)}>
         <option value="">{t("flows.panel.choose")}</option>
         {selectedId && !chosen && <option value={selectedId}>{selectedId}</option>}
         {eligible.map((node) => <option key={node.id} value={node.id}>
           {node.name} (v{node.currentVersion})
         </option>)}
-      </select>
+      </SelectControl>
       {eligible.length === 0 && nodes.value && <p className="fl-field-hint">{t("flows.datasync.step.noNodes")}</p>}
       {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
     </div>
@@ -600,11 +601,11 @@ function DataNodeStepForm({
 
     {isSync && <div className="fl-field">
       <label htmlFor={`${id}-target`}>{t("flows.datasync.step.targetFile")} *</label>
-      <select id={`${id}-target`} value={typeof input.targetFileId === "string" ? input.targetFileId : ""}
+      <SelectControl id={`${id}-target`} value={typeof input.targetFileId === "string" ? input.targetFileId : ""}
         onChange={(e) => onChange({ ...input, targetFileId: e.target.value || undefined })}>
         <option value="">{t("flows.panel.choose")}</option>
         {(files.value ?? []).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.kind})</option>)}
-      </select>
+      </SelectControl>
     </div>}
   </div>;
 }
@@ -673,7 +674,7 @@ function MoveTo({ definition, pointer, onPlace }: { definition: FlowDocument; po
     }
   }
   visit(readFlow(definition), "/do", t("flows.chart.steps"));
-  return <select aria-label={t("flows.panel.moveTo")} value="" disabled={!groups.length} onChange={(event) => {
+  return <SelectControl aria-label={t("flows.panel.moveTo")} value="" disabled={!groups.length} onChange={(event) => {
     const choice = groups.flatMap((group) => group.choices).find(({ slot }) => `${slot.sequence}#${slot.index}` === event.target.value);
     if (choice) onPlace(choice.slot);
   }}>
@@ -681,7 +682,7 @@ function MoveTo({ definition, pointer, onPlace }: { definition: FlowDocument; po
     {groups.map(({ label, choices }) => <optgroup key={choices[0].slot.sequence} label={label}>
       {choices.map(({ slot, name }) => <option key={slot.index} value={`${slot.sequence}#${slot.index}`}>{name}</option>)}
     </optgroup>)}
-  </select>;
+  </SelectControl>;
 }
 
 export function StepPanel(props: PanelProps) {
@@ -826,11 +827,11 @@ export function StepPanel(props: PanelProps) {
       <div className="fl-panel-head"><h2>{t("flows.step.listen")}</h2>{actions}</div>
       <p className="fl-panel-lead">{t("flows.panel.listenLead")}</p>
       <div className="fl-field"><label htmlFor={`${node.pointer}-event`}>{t("flows.panel.listenEvent")}</label>
-        <select id={`${node.pointer}-event`} disabled={!editable} value={String(filter.type ?? "")}
+        <SelectControl id={`${node.pointer}-event`} disabled={!editable} value={String(filter.type ?? "")}
           onChange={(event) => replace({ ...node.task, listen: { to: { one: { with: { type: event.target.value } } } } } as FlowTask)}>
           <option value="" disabled>{t("flows.panel.listenChoose")}</option>
           {starters.map((starter) => <option key={starter.type} value={starter.type}>{starter.description.split(". ")[0]} ({starter.type})</option>)}
-        </select>
+        </SelectControl>
       </div>
       <DurationField label={t("flows.panel.listenTimeout")} value={timeout ?? "P1D"} disabled={!editable} onChange={(after) => replace({ ...node.task, timeout: { after } } as FlowTask)}/>
       <p className="fl-field-hint">{t("flows.panel.listenTimeoutHint")}</p>
@@ -860,9 +861,9 @@ function DurationField({ label, value, disabled, onChange }: { label: string; va
   return <div className="fl-field"><label htmlFor={id}>{label}</label>
     <div className="fl-pair">
       <input id={id} type="number" min={1} disabled={disabled} value={amount} onChange={(event) => { const count = Math.max(1, Math.round(Number(event.target.value) || 1)); write(count, unit); }}/>
-      <select aria-label={t("flows.panel.unit")} disabled={disabled} value={unit} onChange={(event) => write(amount, event.target.value as keyof typeof UNITS)}>
+      <SelectControl aria-label={t("flows.panel.unit")} disabled={disabled} value={unit} onChange={(event) => write(amount, event.target.value as keyof typeof UNITS)}>
         {(Object.keys(UNITS) as (keyof typeof UNITS)[]).map((each) => <option key={each} value={each}>{t(`flows.panel.unit.${each}`)}</option>)}
-      </select>
+      </SelectControl>
     </div>
     <p className="fl-field-hint">{durationText(value, t)}</p>
   </div>;
@@ -899,12 +900,12 @@ function AgentStarter({ definition, starters, onChange }: { definition: FlowDocu
     <fieldset className="fl-object">
       <legend>{t("flows.agentStarter.watches")}</legend>
       {filters.map((filter, index) => <div key={index} className="fl-pair">
-        <select aria-label={t("flows.agentStarter.event")} value={String(filter.type ?? "")} onChange={(event) => setFilters(filters.map((each, at) => at === index ? { type: event.target.value } : each))}>
+        <SelectControl aria-label={t("flows.agentStarter.event")} value={String(filter.type ?? "")} onChange={(event) => setFilters(filters.map((each, at) => at === index ? { type: event.target.value } : each))}>
           <option value="">{t("flows.agentStarter.chooseEvent")}</option>
           {modules.map((module) => <optgroup key={module} label={module}>
             {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type}</option>)}
           </optgroup>)}
-        </select>
+        </SelectControl>
         <input aria-label={t("flows.agentStarter.subject")} placeholder={t("flows.agentStarter.subjectPlaceholder")} value={typeof filter.subject === "string" ? filter.subject : ""}
           onChange={(event) => setFilters(filters.map((each, at) => {
             if (at !== index) return each;
@@ -953,13 +954,13 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   }
   return <>
     <div className="fl-field"><label htmlFor={id + "-room"}>{t("flows.chat.conversation")}</label>
-      <select id={id + "-room"} value={conversation} onChange={e => change(e.target.value, "", e.target.value ? settings.contains ?? "" : "", "")}>
+      <SelectControl id={id + "-room"} value={conversation} onChange={e => change(e.target.value, "", e.target.value ? settings.contains ?? "" : "", "")}>
         <option value="">{t("flows.chat.anyRoom")}</option>
         {conversation && !rooms.value?.some(r => r.id === conversation) && <option value={conversation}>{conversation}</option>}
         {rooms.value?.filter(r => !r.encrypted).map(r => <option key={r.id} value={r.id}>{r.name || r.people.filter(p => p.id !== me).map(p => p.name).join(", ") || t("flows.chat.self")}</option>)}
-      </select></div>
+      </SelectControl></div>
     <div className="fl-field"><label htmlFor={id + "-sender"}>{t("flows.chat.sender")}</label>
-      <select id={id + "-sender"} disabled={!conversation} value={sender} onChange={e => {
+      <SelectControl id={id + "-sender"} disabled={!conversation} value={sender} onChange={e => {
         const chosen = e.target.value;
         change(conversation, chosen, settings.contains ?? "", channels.some(channel => channel.id === chosen) ? "" : settings.mention ?? "");
       }}>
@@ -969,17 +970,17 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
         {channels.length > 0 && <optgroup label={t("flows.chat.pairedChannels")}>{channels.map(channel =>
           <option key={channel.id} value={channel.id}>{channel.name}</option>)}</optgroup>}
         {selected?.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select></div>
+      </SelectControl></div>
     <div className="fl-field"><label htmlFor={id + "-words"}>{t("flows.chat.contains")}</label>
       <input id={id + "-words"} disabled={!conversation} value={settings.contains ?? ""}
         onChange={e => change(conversation, sender, e.target.value, settings.mention ?? "")}/></div>
     <div className="fl-field"><label htmlFor={id + "-mention"}>{t("flows.chat.mention")}</label>
-      <select id={id + "-mention"} disabled={!conversation || Boolean(source?.channelPair && !settings.mention)}
+      <SelectControl id={id + "-mention"} disabled={!conversation || Boolean(source?.channelPair && !settings.mention)}
         aria-describedby={source?.channelPair ? id + "-mention-help" : undefined} value={settings.mention ?? ""} onChange={e => change(conversation, sender, settings.contains ?? "", e.target.value)}>
         <option value="">{t("flows.panel.any")}</option>
         {settings.mention && !mentionable.some(app => app.id === settings.mention) && <option value={settings.mention}>{settings.mention}</option>}
         {mentionable.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
-      </select>
+      </SelectControl>
       {source?.channelPair && <p className="fl-field-hint" id={id + "-mention-help"}>{t("flows.chat.pairedMentionHint")}</p>}
     </div>
   </>;
@@ -997,10 +998,10 @@ function ReactionStarterFields({ definition, onChange }: Pick<PanelProps, "defin
   }
   return <div className="fl-object">
     <label className="fl-field">{t("flows.reaction.emoji")}<input value={data.emoji ?? ""} onChange={e => change("emoji", e.target.value)}/></label>
-    <label className="fl-field">{t("flows.reaction.conversation")}<select value={data.conversation ?? ""} onChange={e => change("conversation", e.target.value)}>
+    <label className="fl-field">{t("flows.reaction.conversation")}<SelectControl value={data.conversation ?? ""} onChange={e => change("conversation", e.target.value)}>
       <option value="">{t("flows.reaction.allRooms")}</option>
       {rooms.value?.filter(room => !room.encrypted).map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-    </select></label>
+    </SelectControl></label>
   </div>;
 }
 
@@ -1009,11 +1010,11 @@ function FolderStarterField({ definition, onChange }: Pick<PanelProps, "definiti
   const folders = useLoaded(api.folders, []);
   const filter = definition.schedule!.on!.one!.with;
   const value = filter.subject ?? (filter.data as { folder?: string } | undefined)?.folder;
-  return <label className="fl-field">{t("flows.folder.container")}<select value={typeof value === "string" ? value : ""}
+  return <label className="fl-field">{t("flows.folder.container")}<SelectControl value={typeof value === "string" ? value : ""}
     onChange={event => onChange({ ...definition, schedule: { on: { one: { with: { type: filter.type, subject: event.target.value } } } } })}>
     <option value="">{t("flows.panel.choose")}</option>
     {folders.value?.filter(file => isContainer(file.kind)).map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-  </select></label>;
+  </SelectControl></label>;
 }
 
 function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
@@ -1024,23 +1025,23 @@ function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "defini
   const subject = storedSubject === undefined ? undefined : String(storedSubject);
   const change = (fields: Partial<CalendarOffset>) => onChange(withCalendarOffset(definition, { ...value, ...fields }, subject));
   return <div className="fl-object">
-    <label className="fl-field">{t("flows.offset.calendar")}<select value={value.calendar} onChange={(event) => change({ calendar: event.target.value })}>
+    <label className="fl-field">{t("flows.offset.calendar")}<SelectControl value={value.calendar} onChange={(event) => change({ calendar: event.target.value })}>
       <option value="">{t("flows.panel.choose")}</option>
       {calendars.value?.filter(calendar => calendar.access !== "freeBusy").map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
-    </select></label>
+    </SelectControl></label>
     {Boolean(calendars.error) && <p className="fl-field-problem" role="note">{errorText(calendars.error)}</p>}
-    <label className="fl-field">{t("flows.offset.scope")}<select value={subject === undefined ? "all" : "one"}
+    <label className="fl-field">{t("flows.offset.scope")}<SelectControl value={subject === undefined ? "all" : "one"}
       onChange={(event) => onChange(withCalendarOffset(definition, value, event.target.value === "all" ? undefined : ""))}>
       <option value="all">{t("flows.offset.all")}</option><option value="one">{t("flows.offset.one")}</option>
-    </select></label>
+    </SelectControl></label>
     {subject !== undefined && <label className="fl-field">{t("flows.offset.event")}<input value={subject}
       onChange={(event) => onChange(withCalendarOffset(definition, value, event.target.value.trim()))}/></label>}
-    <label className="fl-field">{t("flows.offset.anchor")}<select value={value.anchor} onChange={(event) => change({ anchor: event.target.value as CalendarOffset["anchor"] })}>
+    <label className="fl-field">{t("flows.offset.anchor")}<SelectControl value={value.anchor} onChange={(event) => change({ anchor: event.target.value as CalendarOffset["anchor"] })}>
       <option value="start">{t("flows.offset.start")}</option><option value="end">{t("flows.offset.end")}</option>
-    </select></label>
-    <label className="fl-field">{t("flows.offset.direction")}<select value={value.minutes <= 0 ? "before" : "after"} onChange={(event) => change({ minutes: (event.target.value === "before" ? -1 : 1) * (Math.abs(value.minutes) || 1) })}>
+    </SelectControl></label>
+    <label className="fl-field">{t("flows.offset.direction")}<SelectControl value={value.minutes <= 0 ? "before" : "after"} onChange={(event) => change({ minutes: (event.target.value === "before" ? -1 : 1) * (Math.abs(value.minutes) || 1) })}>
       <option value="before">{t("flows.offset.before")}</option><option value="after">{t("flows.offset.after")}</option>
-    </select></label>
+    </SelectControl></label>
     <label className="fl-field">{t("flows.offset.minutes")}<input type="number" min={0} step={1} value={Math.abs(value.minutes)} onChange={(event) => {
       const minutes = Number(event.target.value);
       if (Number.isSafeInteger(minutes) && minutes >= 0) change({ minutes: (value.minutes > 0 ? 1 : -1) * minutes });
@@ -1056,10 +1057,10 @@ function MentionStarterFields({ definition, onChange }: Pick<PanelProps, "defini
     metadata: { ...definition.document.metadata, ownMention: { target, ...(contains && { contains }) } } } });
   return <>
     <div className="fl-field"><label htmlFor={id}>{t("flows.chat.linkedConversation")}</label>
-      <select id={id} value={selected?.target ?? ""} onChange={e => change(e.target.value, "")}>
+      <SelectControl id={id} value={selected?.target ?? ""} onChange={e => change(e.target.value, "")}>
         <option value="">{t("flows.chat.chooseLinked")}</option>
         {sources.value?.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
-      </select>
+      </SelectControl>
       <p className="fl-field-hint">{t("flows.chat.ownMentionsOnly")}</p>
     </div>
     <div className="fl-field"><label htmlFor={id + "-words"}>{t("flows.chat.contains")}</label>
@@ -1191,9 +1192,9 @@ function ScheduleStarterFields({ definition, activeSchedule, editable, onChange 
   return <div className="fl-object fl-schedule-form">
     <div className="fl-field">
       <label htmlFor={`${id}-mode`}>{t("flows.schedule.recurrence")}</label>
-      <select id={`${id}-mode`} value={mode} onChange={(event) => changeMode(event.target.value as ScheduleMode)}>
+      <SelectControl id={`${id}-mode`} value={mode} onChange={(event) => changeMode(event.target.value as ScheduleMode)}>
         {SCHEDULE_MODES.map((entry) => <option key={entry} value={entry}>{t(`flows.schedule.mode.${entry}`)}</option>)}
-      </select>
+      </SelectControl>
     </div>
     {mode !== "custom" && isCron && <div className="fl-pair">
       <div className="fl-field">
@@ -1204,15 +1205,15 @@ function ScheduleStarterFields({ definition, activeSchedule, editable, onChange 
       </div>
       {mode === "weekly" && <div className="fl-field">
         <label htmlFor={`${id}-weekday`}>{t("flows.schedule.weekday")}</label>
-        <select id={`${id}-weekday`} value={parsed.weekday} onChange={(event) => write({ cron: buildCron("weekly", parsed.time, event.target.value, parsed.monthDay) }, settings)}>
+        <SelectControl id={`${id}-weekday`} value={parsed.weekday} onChange={(event) => write({ cron: buildCron("weekly", parsed.time, event.target.value, parsed.monthDay) }, settings)}>
           {WEEKDAYS.map((day) => <option key={day} value={day}>{t(`flows.schedule.day.${day}`)}</option>)}
-        </select>
+        </SelectControl>
       </div>}
       {mode === "monthly" && <div className="fl-field">
         <label htmlFor={`${id}-monthday`}>{t("flows.schedule.dayOfMonth")}</label>
-        <select id={`${id}-monthday`} value={parsed.monthDay} onChange={(event) => write({ cron: buildCron("monthly", parsed.time, parsed.weekday, event.target.value) }, settings)}>
+        <SelectControl id={`${id}-monthday`} value={parsed.monthDay} onChange={(event) => write({ cron: buildCron("monthly", parsed.time, parsed.weekday, event.target.value) }, settings)}>
           {DAYS_OF_MONTH.map((day) => <option key={day} value={day}>{day}</option>)}
-        </select>
+        </SelectControl>
       </div>}
     </div>}
     {isCron && <div className="fl-field">
@@ -1229,31 +1230,31 @@ function ScheduleStarterFields({ definition, activeSchedule, editable, onChange 
       onChange={(after) => write({ after }, settings)}/>}
     <div className="fl-field">
       <label htmlFor={`${id}-zone`}>{t("flows.schedule.timeZone")}</label>
-      <select id={`${id}-zone`} value={timeZone} onChange={(event) => write(definition.schedule, { ...settings, timeZone: event.target.value || undefined })}>
+      <SelectControl id={`${id}-zone`} value={timeZone} onChange={(event) => write(definition.schedule, { ...settings, timeZone: event.target.value || undefined })}>
         <option value="">{t("flows.starter.scheduleOwnZone")}</option>
         {zones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
-      </select>
+      </SelectControl>
     </div>
     <div className="fl-field">
       <label htmlFor={`${id}-dst-skipped`}>{t("flows.schedule.dstSkipped")}</label>
-      <select id={`${id}-dst-skipped`} value={dst.skipped} onChange={(event) => write(definition.schedule, { ...settings, dst: { ...dst, skipped: event.target.value as DstPolicy["skipped"] } })}>
+      <SelectControl id={`${id}-dst-skipped`} value={dst.skipped} onChange={(event) => write(definition.schedule, { ...settings, dst: { ...dst, skipped: event.target.value as DstPolicy["skipped"] } })}>
         <option value="skip">{t("flows.schedule.dstSkipped.skip")}</option>
         <option value="shiftForward">{t("flows.schedule.dstSkipped.shiftForward")}</option>
-      </select>
+      </SelectControl>
     </div>
     <div className="fl-field">
       <label htmlFor={`${id}-dst-repeated`}>{t("flows.schedule.dstRepeated")}</label>
-      <select id={`${id}-dst-repeated`} value={dst.repeated} onChange={(event) => write(definition.schedule, { ...settings, dst: { ...dst, repeated: event.target.value as DstPolicy["repeated"] } })}>
+      <SelectControl id={`${id}-dst-repeated`} value={dst.repeated} onChange={(event) => write(definition.schedule, { ...settings, dst: { ...dst, repeated: event.target.value as DstPolicy["repeated"] } })}>
         <option value="earlier">{t("flows.schedule.dstRepeated.earlier")}</option>
         <option value="later">{t("flows.schedule.dstRepeated.later")}</option>
-      </select>
+      </SelectControl>
     </div>
     <div className="fl-field">
       <label htmlFor={`${id}-expired`}>{t("flows.schedule.expired")}</label>
-      <select id={`${id}-expired`} value={expired} onChange={(event) => write(definition.schedule, { ...settings, expired: event.target.value as "cancel" | "keep" })}>
+      <SelectControl id={`${id}-expired`} value={expired} onChange={(event) => write(definition.schedule, { ...settings, expired: event.target.value as "cancel" | "keep" })}>
         <option value="cancel">{t("flows.schedule.expired.cancel")}</option>
         <option value="keep">{t("flows.schedule.expired.keep")}</option>
-      </select>
+      </SelectControl>
     </div>
     {activeSchedule?.next && <p className="fl-schedule-next" role="status">
       {t("flows.schedule.nextActive", { local: activeSchedule.next.occurrence, zone: activeSchedule.timeZone })}
@@ -1295,7 +1296,7 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
       <legend className="sr-only">{t("flows.chart.starter")}</legend>
       <div className="fl-field">
         <label htmlFor="fl-starter">{t("flows.panel.starterKind")}</label>
-        <select id="fl-starter" value={type ?? ""} onChange={(event) => {
+        <SelectControl id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
           const { [AGENT_STARTER_KEY]: _agent, [INCOMING_WEBHOOK_STARTER_KEY]: _webhook, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, [FLOW_SCHEDULE_METADATA]: _scheduleMeta, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
@@ -1322,7 +1323,7 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
           {modules.map((module) => <optgroup key={module} label={module}>
             {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type === chatMessageCreated ? t("flows.chat.receives") : entry.type === ownMentionReceived ? t("flows.chat.ownMention") : entry.type}</option>)}
           </optgroup>)}
-        </select>
+        </SelectControl>
         {starter && <p className="fl-field-hint">{starter.description}</p>}
         {timed && <p className="fl-field-hint">{scheduleLine(definition, t)}</p>}
         {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
@@ -1362,9 +1363,9 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
         <p className="fl-field-hint">{t("flows.panel.valuesLead")}</p>
         {fields.map(([name, schema], index) => <div key={index} className="fl-pair">
           <input aria-label={t("flows.panel.valueName")} value={name} onChange={(event) => setInput(fields.map(([key, value], at) => [at === index ? event.target.value : key, value]), required.map((each) => each === name ? event.target.value : each))}/>
-          <select aria-label={t("flows.panel.valueType")} value={typesOf(schema)[0] ?? "string"} onChange={(event) => setInput(fields.map(([key, value], at) => [key, at === index ? { ...value, type: event.target.value } : value]), required)}>
+          <SelectControl aria-label={t("flows.panel.valueType")} value={typesOf(schema)[0] ?? "string"} onChange={(event) => setInput(fields.map(([key, value], at) => [key, at === index ? { ...value, type: event.target.value } : value]), required)}>
             {FIELD_TYPES.map((kind) => <option key={kind} value={kind}>{t(`flows.type.${kind}`)}</option>)}
-          </select>
+          </SelectControl>
           <label className="fl-check"><input type="checkbox" checked={required.includes(name)} onChange={(event) => setInput(fields, event.target.checked ? [...required, name] : required.filter((each) => each !== name))}/>{t("flows.panel.required")}</label>
           <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name })} onClick={() => setInput(fields.filter((_each, at) => at !== index), required)}><X size={16}/></button>
         </div>)}

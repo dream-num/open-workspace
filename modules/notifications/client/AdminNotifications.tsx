@@ -3,6 +3,7 @@ import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   ATTENTION_CARDS_SETTING,
   attentionLevels,
@@ -299,7 +300,7 @@ export default function AdminNotifications() {
               <td title={kind.id}>{name}</td>
               <td>{kind.defaultLevel}</td>
               <td>
-                <select
+                <SelectControl
                   className="ad-input nt-admin-override-select"
                   aria-label={t("notifications.admin.overrideLevelFor", { kind: name })}
                   value={draft.level}
@@ -307,7 +308,7 @@ export default function AdminNotifications() {
                 >
                   <option value="">{t("notifications.admin.useDefault")}</option>
                   {attentionLevels.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
-                </select>
+                </SelectControl>
               </td>
               <td>
                 <input

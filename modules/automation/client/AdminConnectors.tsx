@@ -15,6 +15,7 @@ import { ConnectorPage } from "./ConnectorPage";
 import { catalogHref, ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, Plus, TriangleAlert } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
 import "./flows.css";
 import "./connectors.css";
@@ -494,11 +495,11 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
   return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t(authorize ? "flows.connectors.addAndSignIn" : "flows.connectors.add")}
     disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !automatic && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
     {!connector && <>
-      <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={event => { if (provider) selectProvider("", ""); setProtocol(event.target.value as typeof protocol); }}>
+      <label className="fl-conn-field">{t("flows.connectors.kind")}<SelectControl value={protocol} onChange={event => { if (provider) selectProvider("", ""); setProtocol(event.target.value as typeof protocol); }}>
         <option value="mcp">{t("flows.connectors.mcp")}</option>
         <option value="http">{t("flows.connectors.http")}</option>
         <option value="agent">{t("flows.connectors.agent")}</option>
-      </select></label>
+      </SelectControl></label>
       {canAuthorize && <McpProvider value={provider} address={address} onSelect={selectProvider}/>}
       {!authorize && <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : protocol === "http" ? "flows.connectors.httpLead" : "flows.connectors.addConnectorLead")}</p>}
     </>}
@@ -506,14 +507,14 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/></label>
     <label className="fl-conn-field">{t(protocol === "mcp" ? "flows.connectors.address" : "flows.connections.address")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.signIn")}
-      <select value={authorize ? "organization" : kind} onChange={event => {
+      <SelectControl value={authorize ? "organization" : kind} onChange={event => {
         const shared = event.target.value === "organization";
         setTeam(shared);
         setKind(shared ? "oauth" : event.target.value as typeof kind);
       }}>
         {canAuthorize && <option value="organization">{t("flows.connectors.teamOAuth")}</option>}
         {(["oauth", "key", "none"] as const).map((each) => <option key={each} value={each}>{connector && each !== "none" ? t(`flows.connections.proofKind.${each}`) : t(`flows.connectors.signInKind.${each}`)}</option>)}
-      </select></label>
+      </SelectControl></label>
     {kind === "key" && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connectors.keyHeader")}<input value={keyHeader} placeholder={t("flows.connectors.keyHeaderPlaceholder")} onChange={(event) => setKeyHeader(event.target.value)}/></label>
       {!connector && <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>}
@@ -563,11 +564,11 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
       <label className="fl-conn-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)}/>{t("flows.connections.private")}</label>
       <label className="fl-conn-field">{t("flows.connections.region")}<input value={region} maxLength={80} onChange={(event) => setRegion(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.outboundWorkspaceContent")}
-        <select value={outboundWorkspaceContent} onChange={(event) => setOutboundWorkspaceContent(event.target.value as OutboundWorkspaceContentMode)}>
+        <SelectControl value={outboundWorkspaceContent} onChange={(event) => setOutboundWorkspaceContent(event.target.value as OutboundWorkspaceContentMode)}>
           <option value="none">{t("flows.connectors.outboundWorkspaceContent.none")}</option>
           <option value="titles">{t("flows.connectors.outboundWorkspaceContent.titles")}</option>
           <option value="excerpts">{t("flows.connectors.outboundWorkspaceContent.excerpts")}</option>
-        </select>
+        </SelectControl>
       </label>
       <label className="fl-conn-field">{t("flows.connectors.monthlyCallLimit")}
         <input type="number" min={1} max={10000000} placeholder={t("flows.connectors.noCap")} value={monthlyCallLimitText} onChange={(event) => setMonthlyCallLimitText(event.target.value)}/>

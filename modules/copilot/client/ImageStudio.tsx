@@ -3,6 +3,7 @@ import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackContro
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { capability, useOffered } from "./availability";
 
 type Shape = "square" | "landscape" | "portrait";
@@ -95,11 +96,11 @@ export function ImageStudio() {
         </label>
         <label className="cp-plan-field">
           <span>{t("copilot.bp29.images.shape")}</span>
-          <select value={shape} disabled={Boolean(busy) || offered !== true} onChange={(e) => setShape(e.target.value as Shape)}>
+          <SelectControl value={shape} disabled={Boolean(busy) || offered !== true} onChange={(e) => setShape(e.target.value as Shape)}>
             <option value="square">{t("copilot.illustration.shape.square")}</option>
             <option value="landscape">{t("copilot.illustration.shape.landscape")}</option>
             <option value="portrait">{t("copilot.illustration.shape.portrait")}</option>
-          </select>
+          </SelectControl>
         </label>
       </div>
       <div className="cp-plan-actions">

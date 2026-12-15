@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   MAIL_IMPORT_MAX_MAILBOXES, MAIL_IMPORT_PRESET_SERVERS, parseMailboxMappingCsv,
   type MailImportJobView, type MailImportProviderPreset, type MailOverview, type MailSecurity,
@@ -180,11 +181,11 @@ export function MailImportWizard({ overview }: { overview: MailOverview }) {
         </label>
         <label className="ad-field">
           {t("mail.import.imapProvider")}
-          <select className="ad-input" value={provider} onChange={(event) => onProviderChange(event.target.value as MailImportProviderPreset)}>
+          <SelectControl className="ad-input" value={provider} onChange={(event) => onProviderChange(event.target.value as MailImportProviderPreset)}>
             <option value="imap">{t("mail.import.customImap")}</option>
             <option value="gmail">{t("mail.add.gmail")}</option>
             <option value="microsoft">{t("mail.add.microsoft")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field">
           {t("mail.import.host")}
@@ -192,7 +193,7 @@ export function MailImportWizard({ overview }: { overview: MailOverview }) {
         </label>
         <label className="ad-field">
           {t("mail.import.transport")}
-          <select className="ad-input" disabled={provider !== "imap"} value={security} onChange={(event) => {
+          <SelectControl className="ad-input" disabled={provider !== "imap"} value={security} onChange={(event) => {
             const next = event.target.value as MailSecurity;
             setSecurity(next);
             setPort(next === "tls" ? "993" : "143");
@@ -200,7 +201,7 @@ export function MailImportWizard({ overview }: { overview: MailOverview }) {
             <option value="tls">TLS</option>
             <option value="starttls">STARTTLS</option>
             <option value="none">{t("mail.import.loopback")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field">
           {t("mail.import.port")}

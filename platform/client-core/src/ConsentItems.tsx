@@ -1,3 +1,4 @@
+import { SelectControl } from "./ui/Select";
 import { Fragment, useId } from "react";
 import type { GrantDuration, TrustDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
@@ -72,9 +73,9 @@ export function ConsentItems({ items, selected, onChange, busy }: {
               <p>{t(confirm ? "workspace.grantConfirm" : "workspace.grantNoConfirm")}</p>
             </details>
             {selected[index] && <label className="consent-duration">{t("workspace.grantDuration")}
-              <select value={selected[index]} disabled={busy} onChange={event => choose(index, event.target.value as GrantDuration)}>
+              <SelectControl value={selected[index]} disabled={busy} onChange={event => choose(index, event.target.value as GrantDuration)}>
                 {choices.map(value => <option key={value} value={value}>{durationLabel(value)}</option>)}
-              </select>
+              </SelectControl>
             </label>}
           </div>
           <Checkbox id={`${listId}-${index}`} checked={Boolean(selected[index])} disabled={busy}
@@ -111,9 +112,9 @@ export function ConsentEverything({ app, organization, choices, initial, selecte
         <label htmlFor={id}>{translateParts("workspace.grantEverything", { app: <strong key="app"><UserText>{app}</UserText></strong>, organization: embedded(organization) })}</label>
         <p className="consent-wide" id={`${id}-warning`}>{t("workspace.grantEverythingWarning", { app: embedded(app) })}</p>
         {selected && <label className="consent-duration">{t("workspace.grantDuration")}
-          <select value={selected} disabled={busy} onChange={event => onChange(event.target.value as GrantDuration)}>
+          <SelectControl value={selected} disabled={busy} onChange={event => onChange(event.target.value as GrantDuration)}>
             {choices.map(value => <option key={value} value={value}>{durationText(t, value)}</option>)}
-          </select>
+          </SelectControl>
         </label>}
       </div>
       <Checkbox id={id} aria-describedby={`${id}-warning`} checked={Boolean(selected)} disabled={busy}
@@ -144,9 +145,9 @@ export function ConsentTrust({ app, choices, initial, selected, onChange, busy }
         <label htmlFor={id}>{t("workspace.trustTerminal")}</label>
         <p className="consent-wide" id={`${id}-help`}>{t("workspace.trustTerminalHelp", { app: embedded(app) })}</p>
         {selected && <label className="consent-duration">{t("workspace.trustFor")}
-          <select value={selected} disabled={busy} onChange={event => onChange(event.target.value as TrustDuration)}>
+          <SelectControl value={selected} disabled={busy} onChange={event => onChange(event.target.value as TrustDuration)}>
             {choices.map(value => <option key={value} value={value}>{t(`workspace.trust.${value}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>}
       </div>
       <Checkbox id={id} aria-describedby={`${id}-help`} checked={Boolean(selected)} disabled={busy}

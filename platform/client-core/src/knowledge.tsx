@@ -1,4 +1,5 @@
 import { AgentEntryMark } from "./AgentEntryMark";
+import { SelectControl } from "./ui/Select";
 import { displayDate } from "./model";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { passageAnchorHref } from "@open-workspace/core/anchors";
@@ -259,14 +260,14 @@ function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(
       </div>
 
       <div className="ws-options">
-        {scope && <label>{t("workspace.search.scope")}<select value={local ? "place" : "workspace"} onChange={e => { invalidate(); setType(""); setLocal(e.target.value === "place"); }}>
-          <option value="place">{scope.label}</option><option value="workspace">{t("workspace.search.workspace")}</option></select></label>}
+        {scope && <label>{t("workspace.search.scope")}<SelectControl value={local ? "place" : "workspace"} onChange={e => { invalidate(); setType(""); setLocal(e.target.value === "place"); }}>
+          <option value="place">{scope.label}</option><option value="workspace">{t("workspace.search.workspace")}</option></SelectControl></label>}
         <details open={datePreset === "custom"}><summary>{t("workspace.search.filters")}</summary><div className="ws-filters">
-          <label>{t("workspace.search.source")}<select value={type} onChange={e => { invalidate(); setType(e.target.value); }}>
+          <label>{t("workspace.search.source")}<SelectControl value={type} onChange={e => { invalidate(); setType(e.target.value); }}>
             <option value="">{t("workspace.search.allSources")}</option>{visibleSources.map(source =>
-              <option key={source.type} value={source.type}>{sourceModuleLabel(source.module, t)}</option>)}</select></label>
-          <label>{t("workspace.search.field")}<select value={field} onChange={e => { invalidate(); setField(e.target.value as PassageField | ""); }}>
-            <option value="">{t("workspace.search.all")}</option>{passageFields.map(f => <option key={f} value={f}>{t(fieldLabels[f])}</option>)}</select></label>
+              <option key={source.type} value={source.type}>{sourceModuleLabel(source.module, t)}</option>)}</SelectControl></label>
+          <label>{t("workspace.search.field")}<SelectControl value={field} onChange={e => { invalidate(); setField(e.target.value as PassageField | ""); }}>
+            <option value="">{t("workspace.search.all")}</option>{passageFields.map(f => <option key={f} value={f}>{t(fieldLabels[f])}</option>)}</SelectControl></label>
           <label>{t("workspace.search.from")}<input type="date" value={from} max={to} onChange={e => { invalidate(); setDatePreset("custom"); setFrom(e.target.value); }}/></label>
           <label>{t("workspace.search.to")}<input type="date" value={to} min={from} onChange={e => { invalidate(); setDatePreset("custom"); setTo(e.target.value); }}/></label>
         </div></details>

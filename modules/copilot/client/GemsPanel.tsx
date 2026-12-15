@@ -3,6 +3,7 @@ import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackContro
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { CopilotGemView } from "@open-workspace/core/outside-connections";
 import { capability, useOffered } from "./availability";
 
@@ -151,10 +152,10 @@ export function GemsPanel() {
       </label>
       <label className="cp-plan-field">
         <span>{t("copilot.bp29.gems.scope")}</span>
-        <select value={scope} onChange={(e) => setScope(e.target.value as "personal" | "organization")}>
+        <SelectControl value={scope} onChange={(e) => setScope(e.target.value as "personal" | "organization")}>
           <option value="personal">{t("copilot.bp29.scope.personal")}</option>
           <option value="organization">{t("copilot.bp29.scope.organization")}</option>
-        </select>
+        </SelectControl>
       </label>
       <label className="cp-plan-field">
         <span>{t("copilot.bp29.gems.sourceFiles")}</span>

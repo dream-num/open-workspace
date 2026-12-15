@@ -5,6 +5,7 @@ import { appName, panelLabel, startPageApps } from "@open-workspace/client-core/
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 /*
  * Admin › Account › Start page (HP1; HOME-001 to HOME-004):
@@ -213,7 +214,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
           <form onSubmit={(event) => void saveOrg(event)}>
             <label htmlFor="ad-startpage-org-select" className="ad-value">{t("admin.startPage.title")}</label>
             <div className="ad-actions">
-              <select
+              <SelectControl
                 id="ad-startpage-org-select"
                 className="ad-input"
                 value={orgTarget}
@@ -226,7 +227,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
                 {orgTarget && !optionLabels.has(orgTarget) && (
                   <option value={orgTarget}>{orgTarget}</option>
                 )}
-              </select>
+              </SelectControl>
               <button type="submit" className="ad-button primary" disabled={busy}>
                 {t("admin.save")}
               </button>
@@ -279,7 +280,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
                     <td>{index + 1}</td>
                     <td>{entry.groupName}</td>
                     <td>
-                      <select
+                      <SelectControl
                         className="ad-input"
                         aria-label={t("admin.startPage.groupTargetLabel", { group: entry.groupName })}
                         value={entry.target}
@@ -292,7 +293,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
                         {!optionLabels.has(entry.target) && (
                           <option value={entry.target}>{entry.target}</option>
                         )}
-                      </select>
+                      </SelectControl>
                     </td>
                     <td>
                       <div className="ad-actions">
@@ -330,7 +331,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
 
           {availableGroups.length > 0 && (
             <form className="ad-actions" onSubmit={(event) => void addGroupOverride(event)}>
-              <select
+              <SelectControl
                 className="ad-input"
                 aria-label={t("admin.startPage.selectGroup")}
                 value={newGroupId}
@@ -340,8 +341,8 @@ export default function StartPageAdmin(_props: AdminPageProps) {
                 {availableGroups.map((group) => (
                   <option key={group.id} value={group.id}>{group.name}</option>
                 ))}
-              </select>
-              <select
+              </SelectControl>
+              <SelectControl
                 className="ad-input"
                 aria-label={t("admin.startPage.selectTarget")}
                 value={newGroupTarget}
@@ -351,7 +352,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
                 {options.map((option) => (
                   <option key={option.id} value={option.id}>{option.label}</option>
                 ))}
-              </select>
+              </SelectControl>
               <button type="submit" className="ad-button" disabled={busy || !newGroupId}>
                 {t("admin.startPage.addGroupOverride")}
               </button>

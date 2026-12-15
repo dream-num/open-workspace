@@ -5,6 +5,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { CircleAlert, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   approvalFormFieldsOf,
   normalizeFieldOptions,
@@ -135,13 +136,13 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
           <div className="ap-form">
             <label className="ap-field">
               <span>{t("approvals.new.template")}</span>
-              <select value={templateId} onChange={(e) => setTemplateId(e.target.value)} disabled={busy}>
+              <SelectControl value={templateId} onChange={(e) => setTemplateId(e.target.value)} disabled={busy}>
                 {published.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
 
             {template?.description && <p className="ap-muted">{template.description}</p>}

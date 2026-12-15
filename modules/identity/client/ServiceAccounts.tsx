@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
 import "./connect.css";
@@ -150,10 +151,10 @@ function Details({ account, members, onClose, onDone }: { account?: ServiceAccou
       <label htmlFor={`${id}-purpose`}>{t("identity.sa.purpose")}</label>
       <textarea id={`${id}-purpose`} value={draft.purpose} maxLength={500} rows={2} required onChange={(event) => set({ purpose: event.target.value })}/>
       <label htmlFor={`${id}-responsible`}>{t("identity.sa.responsible")}</label>
-      <select id={`${id}-responsible`} value={draft.responsible} required onChange={(event) => set({ responsible: event.target.value })}>
+      <SelectControl id={`${id}-responsible`} value={draft.responsible} required onChange={(event) => set({ responsible: event.target.value })}>
         <option value="">{t("identity.sa.chooseResponsible")}</option>
         {choices.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
-      </select>
+      </SelectControl>
       <fieldset>
         <legend>{t("identity.sa.may")}</legend>
         {serviceScopes.map((scope) => <label key={scope} className="id-check">
@@ -220,11 +221,11 @@ function Rotate({ account, onClose, onDone, when }: { account: ServiceAccount; o
       {account.credentials.some((credential) => credential.expiresAt !== undefined) && <p className="id-note">
         {t("identity.sa.rotateAlready", { date: when(Math.max(...account.credentials.map((credential) => credential.expiresAt ?? 0))) })}</p>}
       <label htmlFor={`${id}-overlap`}>{t("identity.sa.overlap")}</label>
-      <select id={`${id}-overlap`} value={overlap} onChange={(event) => setOverlap(event.target.value)}>
+      <SelectControl id={`${id}-overlap`} value={overlap} onChange={(event) => setOverlap(event.target.value)}>
         <option value="longest">{t("identity.sa.overlapLongest")}</option>
         <option value="3600">{t("identity.sa.overlapHour")}</option>
         <option value="0">{t("identity.sa.overlapNone")}</option>
-      </select>
+      </SelectControl>
       <CredentialChoice id={id} kind={kind} publicKey={publicKey} invalid={kind === "key" && publicKey.trim() !== "" && key === undefined} onChange={(next, text) => { setKind(next); setPublicKey(text); }}/>
       {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
       <div className="ad-actions">

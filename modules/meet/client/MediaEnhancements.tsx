@@ -1,4 +1,5 @@
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { appearanceTouchUpLevels, type AppearanceTouchUp } from "@open-workspace/core/call-management";
 import type { MediaPreferencesState } from "./call/enhancement";
 
@@ -66,7 +67,7 @@ export function VideoEnhancementControls({
       <div className="meet-enhance-select">
         <label>
           <span>{t("meet.enhance.appearance")}</span>
-          <select
+          <SelectControl
             data-testid="appearance-touchup-select"
             aria-label={t("meet.enhance.appearance")}
             value={prefs.appearanceTouchUp}
@@ -78,7 +79,7 @@ export function VideoEnhancementControls({
                 {t(`meet.enhance.appearance.${level}`)}
               </option>
             ))}
-          </select>
+          </SelectControl>
         </label>
       </div>
     </div>

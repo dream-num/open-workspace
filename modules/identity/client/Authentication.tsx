@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { memberPasskeys, secondStepReset, signInRequirementKeys } from "@open-workspace/core/accounts";
 import "./apps.css";
 
@@ -136,7 +137,7 @@ export default function Authentication() {
     const value = groupId ? (own === "required" ? "required" : "inherit") : valueOf(place, key) === "required" ? "required" : "optional";
     return <>
       <label htmlFor={`${id}-${groupId ?? "org"}-${key}`}>{label}</label>
-      <select id={`${id}-${groupId ?? "org"}-${key}`} className="ad-input" disabled={!place || Boolean(place[key]?.effective.locked)} value={value}
+      <SelectControl id={`${id}-${groupId ?? "org"}-${key}`} className="ad-input" disabled={!place || Boolean(place[key]?.effective.locked)} value={value}
         onChange={(event) => {
           const chosenValue = event.target.value === "inherit" ? undefined : event.target.value;
           if (!groupId && key === authenticationKeys.securityKey && chosenValue === "required") void requireKeys();
@@ -145,7 +146,7 @@ export default function Authentication() {
         {groupId && <option value="inherit">{t("identity.auth.asOrganization")}</option>}
         {!groupId && <option value="optional">{t("identity.auth.off")}</option>}
         <option value="required">{t("identity.auth.required")}</option>
-      </select>
+      </SelectControl>
       {locked(place, key)}
     </>;
   };
@@ -167,11 +168,11 @@ export default function Authentication() {
           onChange={(event) => void change(authenticationKeys.from, event.target.value || undefined)}/>
         <p className="id-note">{t("identity.auth.fromNote")}</p>
         <label htmlFor={`${id}-days`}>{t("identity.auth.enrollment")}</label>
-        <select id={`${id}-days`} className="ad-input" disabled={!settings} value={typeof days === "number" ? days : 0}
+        <SelectControl id={`${id}-days`} className="ad-input" disabled={!settings} value={typeof days === "number" ? days : 0}
           onChange={(event) => void change(authenticationKeys.enrollmentDays, Number(event.target.value))}>
           {[...new Set([...enrollmentChoices, typeof days === "number" ? days : 0])].sort((a, b) => a - b).map((count) =>
             <option key={count} value={count}>{count === 0 ? t("identity.auth.none") : t("identity.sessions.days", { count })}</option>)}
-        </select>
+        </SelectControl>
         <p className="id-note">{t("identity.auth.enrollmentNote")}</p>
         {locked(settings, authenticationKeys.enrollmentDays)}
       </div>
@@ -186,10 +187,10 @@ export default function Authentication() {
       <p className="ad-lead">{t("identity.auth.groupsLead")}</p>
       <div className="id-form">
         <label htmlFor={`${id}-group`}>{t("identity.auth.group")}</label>
-        <select id={`${id}-group`} className="ad-input" value={group} onChange={(event) => { setSaved(""); setGroup(event.target.value); }}>
+        <SelectControl id={`${id}-group`} className="ad-input" value={group} onChange={(event) => { setSaved(""); setGroup(event.target.value); }}>
           <option value="">{t("identity.auth.chooseGroup")}</option>
           {groups.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select>
+        </SelectControl>
         {!groups.length && <p className="id-note">{t("identity.auth.noGroups")}</p>}
         {chosenGroup && groupSettings && <>
           {requirement(authenticationKeys.secondStep, t("identity.auth.groupTwoStep", { group: chosenGroup.name }), groupSettings, group)}
@@ -208,10 +209,10 @@ export default function Authentication() {
       <p className="ad-lead">{t("identity.auth.helpLead")}</p>
       <div className="id-form">
         <label htmlFor={`${id}-member`}>{t("identity.sessions.members.member")}</label>
-        <select id={`${id}-member`} className="ad-input" value={member} onChange={(event) => { setSaved(""); setMember(event.target.value); }}>
+        <SelectControl id={`${id}-member`} className="ad-input" value={member} onChange={(event) => { setSaved(""); setMember(event.target.value); }}>
           <option value="">{t("identity.sessions.members.choose")}</option>
           {members.map((entry) => <option key={entry.userId} value={entry.userId}>{entry.email ? `${entry.name} (${entry.email})` : entry.name}</option>)}
-        </select>
+        </SelectControl>
       </div>
       <div className="ad-actions">
         <button type="button" className="ad-button" disabled={!member || busy} aria-describedby={member ? undefined : `${id}-pick`} onClick={() => setConfirming(true)}>{t("identity.auth.reset")}</button>

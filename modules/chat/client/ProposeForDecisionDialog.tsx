@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
 import { Dialog } from "./Dialogs";
@@ -126,7 +127,7 @@ export function ProposeForDecisionDialog({
           <>
             <label className="ch-field">
               <span>{t("chat.proposeForDecision.decision")}</span>
-              <select
+              <SelectControl
                 value={decisionId}
                 disabled={busy}
                 data-testid="chat-propose-decision-select"
@@ -137,12 +138,12 @@ export function ProposeForDecisionDialog({
                     {d.question}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             {selectedDecision && (
               <label className="ch-field">
                 <span>{t("chat.proposeForDecision.option")}</span>
-                <select
+                <SelectControl
                   value={optionId}
                   disabled={busy}
                   data-testid="chat-propose-option-select"
@@ -156,7 +157,7 @@ export function ProposeForDecisionDialog({
                       })}
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
             )}
           </>

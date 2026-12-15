@@ -3,6 +3,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, Video } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { SpaceMeetingView } from "@open-workspace/core/space-meeting";
 import { useEffect, useState } from "react";
 import { chatApi } from "./api";
@@ -76,9 +77,9 @@ export function ArrangeMeetingDialog({ conversation, thread, me, onClose, onProp
       </label>
       <label className="ch-label">
         {t("chat.meeting.duration")}
-        <select value={durationMinutes} disabled={busy} onChange={(event) => setDurationMinutes(Number(event.target.value))}>
+        <SelectControl value={durationMinutes} disabled={busy} onChange={(event) => setDurationMinutes(Number(event.target.value))}>
           {durations.map((minutes) => <option key={minutes} value={minutes}>{t("chat.meeting.durationOption", { minutes })}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <fieldset className="ch-meeting-people">
         <legend>{t("chat.meeting.invitees")}</legend>
@@ -183,10 +184,10 @@ export function MeetingProposalCard({ proposal: initial, conversation, me, peopl
     {open && isAsker && <div className="ch-meeting-confirm-options">
       <label className="ch-meeting-share-pick">
         <span>{t("chat.meeting.minutesAccess")}</span>
-        <select value={minutesShare} disabled={busy} onChange={(event) => setMinutesShare(event.target.value as SharedRole)}>
+        <SelectControl value={minutesShare} disabled={busy} onChange={(event) => setMinutesShare(event.target.value as SharedRole)}>
           <option value="viewer">{t("chat.shared.viewer")}</option>
           <option value="editor">{t("chat.shared.editor")}</option>
-        </select>
+        </SelectControl>
       </label>
     </div>}
     {!open && chosenSlot && <footer className="ch-meeting-poll-foot">

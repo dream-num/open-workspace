@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { MailBlockedAction, MailBlockedSender } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
 import "./vacation.css";
@@ -68,10 +69,10 @@ export default function BlockedSendersDialog({ mailbox, onClose, onChanged }: { 
         <label>{t("mail.blocked.senderLabel")}
           <input value={entry} placeholder={t("mail.blocked.placeholder")} disabled={busy} onChange={event => setEntry(event.target.value)}/></label>
         <label>{t("mail.blocked.actionLabel")}
-          <select value={action} disabled={busy} onChange={event => setAction(event.target.value as MailBlockedAction)}>
+          <SelectControl value={action} disabled={busy} onChange={event => setAction(event.target.value as MailBlockedAction)}>
             <option value="spam">{t("mail.blocked.action.spam")}</option>
             <option value="trash">{t("mail.blocked.action.trash")}</option>
-          </select></label>
+          </SelectControl></label>
         <div><button type="submit" className="ml-filled" disabled={busy || !entry.trim()}>{t("mail.blocked.blockButton")}</button></div>
       </form>
       {notice && <p role="status">{notice}</p>}

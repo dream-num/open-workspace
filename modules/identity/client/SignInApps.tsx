@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { signInServiceRoutes, ssoAppCapabilities as ops, ssoClaims, type SsoApp, type SsoAppIssue, type SsoClaim } from "@open-workspace/core/sign-in-service";
 import { ssoAppTemplates } from "@open-workspace/core/sso";
 import "./apps.css";
@@ -153,10 +154,10 @@ function Details({ app, onClose, onDone }: { app?: SsoApp; onClose(): void; onDo
     <form className="id-form" onSubmit={(event) => void save(event)}>
       {!app && <>
         <label htmlFor={`${id}-template`}>{t("identity.sso.template")}</label>
-        <select id={`${id}-template`} value={templateId} onChange={(event) => applyTemplate(event.target.value)}>
+        <SelectControl id={`${id}-template`} value={templateId} onChange={(event) => applyTemplate(event.target.value)}>
           <option value="">{t("identity.sso.templateCustom")}</option>
           {ssoAppTemplates.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-        </select>
+        </SelectControl>
       </>}
       <label htmlFor={`${id}-name`}>{t("identity.sso.name")}</label>
       <input id={`${id}-name`} value={draft.name} maxLength={100} autoFocus required onChange={(event) => set({ name: event.target.value })}/>

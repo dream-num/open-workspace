@@ -6,6 +6,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
   ApprovalAgentDelegationView,
   ApprovalDelegateView,
@@ -224,13 +225,13 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
             <div className="ap-designer-section">
               <label className="ap-field">
                 <span>{t("approvals.new.template")}</span>
-                <select value={agentTemplateId} onChange={(e) => setAgentTemplateId(e.target.value)} disabled={busy}>
+                <SelectControl value={agentTemplateId} onChange={(e) => setAgentTemplateId(e.target.value)} disabled={busy}>
                   {published.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
               <div className="ap-row">
                 <label className="ap-check">

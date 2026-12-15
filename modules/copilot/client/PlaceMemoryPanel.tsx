@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   PLACE_MEMORY_TEXT_MAX,
   type PlaceMemoryCategory, type PlaceMemoryEntry, type PlaceMemoryKind,
@@ -109,16 +110,16 @@ export function PlaceMemoryPanel() {
         : <>
           <div className="cp-field">
             <label htmlFor="cp-place-memory-select">{t(`copilot.placeMemory.select.${kind}`)}</label>
-            <select id="cp-place-memory-select" value={placeId} onChange={(event) => { setPlaceId(event.target.value); setEditing(undefined); }}>
+            <SelectControl id="cp-place-memory-select" value={placeId} onChange={(event) => { setPlaceId(event.target.value); setEditing(undefined); }}>
               {places.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-            </select>
+            </SelectControl>
           </div>
           {!entries.length ? <p className="cp-in-effect">{t("copilot.placeMemory.empty")}</p> : <ul>
             {entries.map((entry) => editing?.id === entry.id ? <li key={entry.id} className="cp-place-memory-edit">
-              <select aria-label={t("copilot.placeMemory.categoryLabel")} value={editing.category} disabled={busy}
+              <SelectControl aria-label={t("copilot.placeMemory.categoryLabel")} value={editing.category} disabled={busy}
                 onChange={(event) => setEditing({ ...editing, category: event.target.value as PlaceMemoryCategory })}>
                 {categoriesByKind[kind].map((cat) => <option key={cat} value={cat}>{t(`copilot.placeMemory.category.${cat}`)}</option>)}
-              </select>
+              </SelectControl>
               <input aria-label={t("copilot.placeMemory.editText")} value={editing.text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
                 onChange={(event) => setEditing({ ...editing, text: event.target.value })}/>
               <div className="cp-place-memory-actions">
@@ -137,10 +138,10 @@ export function PlaceMemoryPanel() {
             </li>)}
           </ul>}
           {canManage && <form className="cp-place-memory-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
-            <select aria-label={t("copilot.placeMemory.categoryLabel")} value={category} disabled={busy}
+            <SelectControl aria-label={t("copilot.placeMemory.categoryLabel")} value={category} disabled={busy}
               onChange={(event) => setCategory(event.target.value as PlaceMemoryCategory)}>
               {categoriesByKind[kind].map((cat) => <option key={cat} value={cat}>{t(`copilot.placeMemory.category.${cat}`)}</option>)}
-            </select>
+            </SelectControl>
             <input id="cp-place-memory-input" aria-label={t("copilot.placeMemory.add")} value={text} maxLength={PLACE_MEMORY_TEXT_MAX} disabled={busy}
               placeholder={t(`copilot.placeMemory.placeholder.${kind}`)} onChange={(event) => setText(event.target.value)}/>
             <button type="submit" className="secondary" disabled={busy || !text.trim()}>{t("copilot.placeMemory.add")}</button>

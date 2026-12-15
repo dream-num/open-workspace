@@ -6,6 +6,7 @@ import { Info } from "@open-workspace/client-core/ui/icons";
 import { capabilityCatalog, callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import ServiceAccounts from "./ServiceAccounts";
 import "./apps.css";
 
@@ -188,11 +189,11 @@ function AppClients() {
             {t("identity.apps.editRules")}
           </button>
         </td>
-        <td><select aria-label={t("identity.apps.accessOf", { app: client.name })} value={client.policy ?? "none"} onChange={(event) => void choose(client, event.target.value)}>
+        <td><SelectControl aria-label={t("identity.apps.accessOf", { app: client.name })} value={client.policy ?? "none"} onChange={(event) => void choose(client, event.target.value)}>
           <option value="none">{t("identity.apps.unrestricted")}</option>
           <option value="trusted">{t("identity.apps.trusted")}</option>
           <option value="blocked">{t("identity.apps.blocked")}</option>
-        </select></td>
+        </SelectControl></td>
       </tr>)}</tbody>
     </table>}
     </section>
@@ -215,10 +216,10 @@ function AppClients() {
         </label>
         <label>
           {t("identity.apps.audienceLabel")}
-          <select value={audienceMode} onChange={(event) => setAudienceMode(event.target.value as "everyone" | "restricted")}>
+          <SelectControl value={audienceMode} onChange={(event) => setAudienceMode(event.target.value as "everyone" | "restricted")}>
             <option value="everyone">{t("identity.apps.audienceEveryone")}</option>
             <option value="restricted">{t("identity.apps.audienceRestricted")}</option>
-          </select>
+          </SelectControl>
         </label>
         {audienceMode === "restricted" && <>
           <label>

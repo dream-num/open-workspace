@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { workspaceRoles, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, useDate, useReader, useRefusal, useRoleName } from "./shared";
 
@@ -84,9 +85,9 @@ function RehireDialog({ member, roles, onClose, onDone }: {
     <p>{t("organization.former.restoreLead")}</p>
     <label className="og-field">
       {t("organization.role")}
-      <select value={role} onChange={(event) => setRole(event.target.value as WorkspaceRole)}>
+      <SelectControl value={role} onChange={(event) => setRole(event.target.value as WorkspaceRole)}>
         {roles.map((each) => <option key={each} value={each}>{roleName(each)}</option>)}
-      </select>
+      </SelectControl>
     </label>
   </FormDialog>;
 }

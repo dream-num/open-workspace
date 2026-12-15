@@ -8,6 +8,7 @@ import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import {
   Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, GitBranch, MessageSquare, PenLine, Plus, RefreshCw, ShieldCheck, Upload, Users as UsersIcon,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   departmentCapabilities, isDescendantPath,
   type AdminScope, type CsvDepartmentImportResult, type DelegatableAdminPrivilege, type Department, type DepartmentMember,
@@ -695,12 +696,12 @@ function CreateDepartmentDialog({ parent, activeDepartments, onClose, onCreated 
     </label>
     <label className="og-field">
       {t("organization.departments.parent")}
-      <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+      <SelectControl value={parentId} onChange={(event) => setParentId(event.target.value)}>
         <option value="">{t("organization.departments.topLevel")}</option>
         {activeDepartments.map((entry) => <option key={entry.id} value={entry.id}>
           {entry.displayPath ?? `/${entry.name}`}
         </option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.departments.code")}
@@ -773,12 +774,12 @@ function MoveDepartmentDialog({ department, activeDepartments, onClose, onMoved 
     <p>{t("organization.departments.moveLead")}</p>
     <label className="og-field">
       {t("organization.departments.destinationParent")}
-      <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+      <SelectControl value={parentId} onChange={(event) => setParentId(event.target.value)}>
         <option value="">{t("organization.departments.topLevel")}</option>
         {destinations.map((entry) => <option key={entry.id} value={entry.id}>
           {entry.displayPath ?? `/${entry.name}`}
         </option>)}
-      </select>
+      </SelectControl>
     </label>
   </FormDialog>;
 }
@@ -870,21 +871,21 @@ function MemberDepartmentsDialog({ members, activeDepartments, initialMember, de
     <p>{t("organization.departments.memberDepartmentsLead")}</p>
     {!initialMember && <label className="og-field">
       {t("organization.departments.member")}
-      <select value={userId} onChange={(event) => handleMemberChange(event.target.value)}>
+      <SelectControl value={userId} onChange={(event) => handleMemberChange(event.target.value)}>
         {activeMembers.map((member) => <option key={member.userId} value={member.userId}>
           {member.name}{member.email ? ` (${member.email})` : ""}
         </option>)}
-      </select>
+      </SelectControl>
     </label>}
     {chosenMember && <>
       <label className="og-field">
         {t("organization.departments.primaryDepartment")}
-        <select value={primaryId} onChange={(event) => handlePrimaryChange(event.target.value)}>
+        <SelectControl value={primaryId} onChange={(event) => handlePrimaryChange(event.target.value)}>
           <option value="">{t("organization.departments.unassigned")}</option>
           {activeDepartments.map((entry) => <option key={entry.id} value={entry.id}>
             {entry.displayPath ?? `/${entry.name}`}
           </option>)}
-        </select>
+        </SelectControl>
       </label>
       <fieldset className="og-dept-fieldset">
         <legend>{t("organization.departments.secondaryDepartments")}</legend>
@@ -935,12 +936,12 @@ function MemberProfileDialog({ member, members, onClose, onSaved }: {
     </label>
     <label className="og-field">
       {t("organization.departments.manager")}
-      <select value={managerId} onChange={(event) => setManagerId(event.target.value)}>
+      <SelectControl value={managerId} onChange={(event) => setManagerId(event.target.value)}>
         <option value="">{t("organization.departments.noManager")}</option>
         {candidates.map((candidate) => <option key={candidate.userId} value={candidate.userId}>
           {candidate.name}{candidate.email ? ` (${candidate.email})` : ""}
         </option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.departments.employeeId")}

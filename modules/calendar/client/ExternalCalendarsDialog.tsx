@@ -6,6 +6,7 @@ import type { TimeZoneId } from "@open-workspace/core/localization";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Globe, Plus, RefreshCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   calendarApi,
   type CalendarExternalAccountView,
@@ -258,13 +259,13 @@ export function ExternalCalendarsDialog({ onClose, onChanged, reconnect, result,
                   )}
                   {account.providerKind === "google" && (account.canWrite || account.meetingCalendarId) && <label className="cal-field">
                     <span>{t("calendar.coex.googleCalendar")}</span>
-                    <select disabled={Boolean(account.meetingCalendarId)} value={account.meetingCalendarId ?? selected[account.id] ?? ""}
+                    <SelectControl disabled={Boolean(account.meetingCalendarId)} value={account.meetingCalendarId ?? selected[account.id] ?? ""}
                       onChange={e => setSelected({ ...selected, [account.id]: e.target.value })}>
                       {account.meetingCalendarId
                         ? <option value={account.meetingCalendarId}>{account.meetingCalendarName}</option>
                         : <option value="">{t("calendar.coex.chooseCalendar")}</option>}
                       {(choices[account.id] ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                    </select>
+                    </SelectControl>
                   </label>}
                   {account.providerKind === "google" && <label className="cal-coex-check">
                     <input type="checkbox" role="switch" checked={Boolean(account.meetingSyncEnabled)}
@@ -316,13 +317,13 @@ export function ExternalCalendarsDialog({ onClose, onChanged, reconnect, result,
           <form className="cal-admin-form" onSubmit={(e) => { if (selectedConn?.googleOAuth) { e.preventDefault(); void authorize(connectionId, userWriteEnabled && selectedConn.orgWriteAllowed); } else void connect(e); }}>
             <label>
               <span>{t("calendar.coex.providerSelect")}</span>
-              <select value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
+              <SelectControl value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
                 {connections.map((conn) => (
                   <option key={conn.id} value={conn.id}>
                     {conn.displayName} ({t(`calendar.coex.provider.${conn.kind}`)})
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             {selectedConn?.googleOAuth ? <p className="cal-muted">{t("calendar.coex.oauth.hint")}</p> : <>
             <label>

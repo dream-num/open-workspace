@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { UserText } from "@open-workspace/client-core/text";
 import { Clock3, ExternalLink, Play, Plus, StopCircle, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { ScheduledActionList, ScheduledActionView } from "@open-workspace/copilot-contracts";
 import type { DstPolicy } from "@open-workspace/core/localization";
 
@@ -215,9 +216,9 @@ export function ScheduledActions() {
       <div className="ag-scheduled-grid">
         <div className="ag-scheduled-field">
           <label htmlFor={`${id}-preset`}>{t("copilot.scheduled.recurrence")}</label>
-          <select id={`${id}-preset`} value={preset} onChange={(event) => changePreset(event.target.value as Preset)}>
+          <SelectControl id={`${id}-preset`} value={preset} onChange={(event) => changePreset(event.target.value as Preset)}>
             {PRESETS.map((entry) => <option key={entry} value={entry}>{t(`copilot.scheduled.preset.${entry}`)}</option>)}
-          </select>
+          </SelectControl>
         </div>
         {preset !== "custom" && <div className="ag-scheduled-field">
           <label htmlFor={`${id}-time`}>{t("copilot.scheduled.time")}</label>
@@ -225,15 +226,15 @@ export function ScheduledActions() {
         </div>}
         {preset === "weekly" && <div className="ag-scheduled-field">
           <label htmlFor={`${id}-weekday`}>{t("copilot.scheduled.weekday")}</label>
-          <select id={`${id}-weekday`} value={weekday} onChange={(event) => changeWeekday(event.target.value)}>
+          <SelectControl id={`${id}-weekday`} value={weekday} onChange={(event) => changeWeekday(event.target.value)}>
             {WEEKDAYS.map((day) => <option key={day} value={day}>{t(`copilot.scheduled.day.${day}`)}</option>)}
-          </select>
+          </SelectControl>
         </div>}
         {preset === "monthly" && <div className="ag-scheduled-field">
           <label htmlFor={`${id}-monthday`}>{t("copilot.scheduled.dayOfMonth")}</label>
-          <select id={`${id}-monthday`} value={monthDay} onChange={(event) => changeMonthDay(event.target.value)}>
+          <SelectControl id={`${id}-monthday`} value={monthDay} onChange={(event) => changeMonthDay(event.target.value)}>
             {MONTH_DAYS.map((day) => <option key={day} value={day}>{day}</option>)}
-          </select>
+          </SelectControl>
         </div>}
         <div className="ag-scheduled-field">
           <label htmlFor={`${id}-cron`}>{t("copilot.scheduled.cron")}</label>
@@ -241,30 +242,30 @@ export function ScheduledActions() {
         </div>
         <div className="ag-scheduled-field">
           <label htmlFor={`${id}-zone`}>{t("copilot.scheduled.timeZone")}</label>
-          <select id={`${id}-zone`} value={timeZone} onChange={(event) => setTimeZone(event.target.value)}>
+          <SelectControl id={`${id}-zone`} value={timeZone} onChange={(event) => setTimeZone(event.target.value)}>
             {zones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
-          </select>
+          </SelectControl>
         </div>
         <div className="ag-scheduled-field">
           <label htmlFor={`${id}-dst-skipped`}>{t("copilot.scheduled.dstSkipped")}</label>
-          <select id={`${id}-dst-skipped`} value={dstSkipped} onChange={(event) => setDstSkipped(event.target.value as DstPolicy["skipped"])}>
+          <SelectControl id={`${id}-dst-skipped`} value={dstSkipped} onChange={(event) => setDstSkipped(event.target.value as DstPolicy["skipped"])}>
             <option value="skip">{t("copilot.scheduled.dstSkipped.skip")}</option>
             <option value="shiftForward">{t("copilot.scheduled.dstSkipped.shiftForward")}</option>
-          </select>
+          </SelectControl>
         </div>
         <div className="ag-scheduled-field">
           <label htmlFor={`${id}-dst-repeated`}>{t("copilot.scheduled.dstRepeated")}</label>
-          <select id={`${id}-dst-repeated`} value={dstRepeated} onChange={(event) => setDstRepeated(event.target.value as DstPolicy["repeated"])}>
+          <SelectControl id={`${id}-dst-repeated`} value={dstRepeated} onChange={(event) => setDstRepeated(event.target.value as DstPolicy["repeated"])}>
             <option value="earlier">{t("copilot.scheduled.dstRepeated.earlier")}</option>
             <option value="later">{t("copilot.scheduled.dstRepeated.later")}</option>
-          </select>
+          </SelectControl>
         </div>
         <div className="ag-scheduled-field">
           <label htmlFor={`${id}-expired`}>{t("copilot.scheduled.expired")}</label>
-          <select id={`${id}-expired`} value={expired} onChange={(event) => setExpired(event.target.value as "cancel" | "keep")}>
+          <SelectControl id={`${id}-expired`} value={expired} onChange={(event) => setExpired(event.target.value as "cancel" | "keep")}>
             <option value="cancel">{t("copilot.scheduled.expired.cancel")}</option>
             <option value="keep">{t("copilot.scheduled.expired.keep")}</option>
-          </select>
+          </SelectControl>
         </div>
       </div>
       <fieldset className="ag-scheduled-tools">

@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { MeetingMinutesPostView } from "@open-workspace/core/call-after-meeting";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { MEET_EVENTS, type MeetingView } from "./common";
@@ -87,7 +88,7 @@ export function AfterMeetingControls({
       <h3 id="mam-heading" className={call ? undefined : "sr-only"}>{t("meet.afterMeeting.title")}</h3>
       <label className="mam-field">
         <span>{t("meet.afterMeeting.conversation")}</span>
-        <select
+        <SelectControl
           aria-label={t("meet.afterMeeting.conversation")}
           data-testid="after-meeting-conversation"
           value={linkedId}
@@ -104,7 +105,7 @@ export function AfterMeetingControls({
               {item.name || item.id}
             </option>
           ))}
-        </select>
+        </SelectControl>
       </label>
 
       <label className="mh-toggle">
@@ -129,7 +130,7 @@ export function AfterMeetingControls({
 
       <label className="mam-field">
         <span>{t("meet.afterMeeting.shareAccess")}</span>
-        <select
+        <SelectControl
           aria-label={t("meet.afterMeeting.shareAccess")}
           data-testid="after-meeting-share-select"
           value={share}
@@ -144,7 +145,7 @@ export function AfterMeetingControls({
         >
           <option value="viewer">{t("meet.afterMeeting.shareViewer")}</option>
           <option value="editor">{t("meet.afterMeeting.shareEditor")}</option>
-        </select>
+        </SelectControl>
       </label>
 
       {call && <MinutesPosts meeting={meeting} call={call}/>}

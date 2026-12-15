@@ -6,6 +6,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import {
   aiContentKinds,
@@ -363,7 +364,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                     <tr key={kind}>
                       <td><strong>{t(`models.disclosure.kind.${kind}`)}</strong></td>
                       <td>
-                        <select
+                        <SelectControl
                           aria-label={t("models.disclosure.styleFor", { kind: t(`models.disclosure.kind.${kind}`) })}
                           data-testid={`ai-disclosure-style-${kind}`}
                           value={cfg.style}
@@ -373,10 +374,10 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                           {allowed.map((st) => (
                             <option key={st} value={st}>{t(`models.disclosure.style.${st}`)}</option>
                           ))}
-                        </select>
+                        </SelectControl>
                       </td>
                       <td>
-                        <select
+                        <SelectControl
                           aria-label={t("models.disclosure.placementFor", { kind: t(`models.disclosure.kind.${kind}`) })}
                           data-testid={`ai-disclosure-placement-${kind}`}
                           value={cfg.placement ?? "inline"}
@@ -386,7 +387,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                           {aiExplicitPlacements.map((pl) => (
                             <option key={pl} value={pl}>{t(`models.disclosure.placement.${pl}`)}</option>
                           ))}
-                        </select>
+                        </SelectControl>
                       </td>
                       <td>
                         <input
@@ -484,7 +485,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
             aria-label={t("models.disclosure.filterModelUse")}
             onChange={(e) => setFilterModelUse(e.target.value)}
           />
-          <select
+          <SelectControl
             aria-label={t("models.disclosure.filterContentKind")}
             value={filterKind}
             onChange={(e) => setFilterKind(e.target.value as "" | AiContentKind)}
@@ -493,7 +494,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
             {aiContentKinds.map((kind) => (
               <option key={kind} value={kind}>{t(`models.disclosure.kind.${kind}`)}</option>
             ))}
-          </select>
+          </SelectControl>
           <button type="submit" className="ad-button">{t("models.disclosure.filterApply")}</button>
         </form>
 

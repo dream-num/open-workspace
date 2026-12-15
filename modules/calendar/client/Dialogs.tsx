@@ -9,6 +9,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Check, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { MeetingAttachment } from "./MeetingAttachment";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import type { OccurrenceTimeConflict } from "@open-workspace/calendar-contracts/coexistence";
@@ -444,20 +445,20 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
   return <Modal className="cal-sharing" labelledBy={heading} onClose={onClose}>
     <h2 id={heading}>{t("calendar.sharingOf", { name: calendar.name })}</h2>
     <label className="cal-setting">{t("calendar.organizationAccess")}
-      <select value={current.organization} onChange={(change) => void act(async () => setCurrent(await calendarApi.updateCalendar({
+      <SelectControl value={current.organization} onChange={(change) => void act(async () => setCurrent(await calendarApi.updateCalendar({
         calendar: calendar.id, expectedVersion: current.version, organization: change.target.value as CalendarView["organization"],
       })))}>
         {(["none", "freeBusy", "read"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.organization.${entry}`)}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <h3>{t("calendar.sharedWith")}</h3>
     <ul className="cal-shared" aria-label={t("calendar.sharedWith")}>
       {list?.entries.map((entry) => <li key={`${entry.subject.kind}:${entry.subject.id}`}>
         <span>{labelOf(entry)}</span>
-        <select aria-label={t("calendar.levelFor", { name: labelOf(entry) })} value={entry.level}
+        <SelectControl aria-label={t("calendar.levelFor", { name: labelOf(entry) })} value={entry.level}
           onChange={(change) => void act(async () => setList(await calendarApi.share(calendar.id, entry.subject, change.target.value as AccessLevel)))}>
           {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}
-        </select>
+        </SelectControl>
         <button type="button" className="cal-round small" aria-label={t("calendar.stopSharing", { name: labelOf(entry) })}
           onClick={() => void act(async () => setList(await calendarApi.unshare(calendar.id, entry.subject)))}><X size={16}/></button>
       </li>)}
@@ -469,9 +470,9 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
         {groupsList.map((g) => <option key={`g:${g.id}`} value={g.name}>{g.email ?? t("calendar.team.groupTag")}</option>)}
         {audiencesList.map((a) => <option key={`a:${a.id}`} value={a.name}>{a.description}</option>)}
       </datalist>
-      <select aria-label={t("calendar.permission")} value={level} onChange={(change) => setLevel(change.target.value as AccessLevel)}>
+      <SelectControl aria-label={t("calendar.permission")} value={level} onChange={(change) => setLevel(change.target.value as AccessLevel)}>
         {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}
-      </select>
+      </SelectControl>
       <button type="submit" className="cal-filled">{t("calendar.share")}</button>
     </form>
     {problem && <p className="cal-problem" role="alert">{problem}</p>}
@@ -509,20 +510,20 @@ export function NewCalendarDialog({ onClose, onMade }: { onClose: () => void; on
         </label>
         <label className="cal-field">
           <span>{t("calendar.team.calendarKind")}</span>
-          <select aria-label={t("calendar.team.calendarKind")} value={kind} onChange={(e) => {
+          <SelectControl aria-label={t("calendar.team.calendarKind")} value={kind} onChange={(e) => {
             const next = e.target.value as CalendarKind;
             setKind(next);
             if (next === "team") setOrgAccess("read");
           }}>
             <option value="personal">{t("calendar.team.kind.personal")}</option>
             <option value="team">{t("calendar.team.kind.team")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="cal-field">
           <span>{t("calendar.organizationAccess")}</span>
-          <select aria-label={t("calendar.organizationAccess")} value={orgAccess} onChange={(e) => setOrgAccess(e.target.value as CalendarView["organization"])}>
+          <SelectControl aria-label={t("calendar.organizationAccess")} value={orgAccess} onChange={(e) => setOrgAccess(e.target.value as CalendarView["organization"])}>
             {(["none", "freeBusy", "read"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.organization.${entry}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <label className="cal-field">
           <span>{t("calendar.addDescription")}</span>

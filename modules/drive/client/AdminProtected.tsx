@@ -5,6 +5,7 @@ import type { BrowserView, ProtectedPlace } from "@open-workspace/core/protectio
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./admin-files.css";
 import "./team-drive.css";
 
@@ -65,16 +66,16 @@ export default function AdminProtected() {
         if (chosen) void attempt(() => callCapability("authorization.protection.set", { resource: { type: FILE_RESOURCE_TYPE, id: chosen }, ...setting }));
       }}>
         <label className="ad-field">{t("drive.protected.place")}
-          <select className="ad-input" aria-label={t("drive.protected.place")} value={chosen} onChange={(event) => setChosen(event.target.value)}>
+          <SelectControl className="ad-input" aria-label={t("drive.protected.place")} value={chosen} onChange={(event) => setChosen(event.target.value)}>
             <option value="">{t("drive.protected.choose")}</option>
             {files.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field td-protect-approvers">{t("drive.protected.approvers")}
-          <select className="ad-input" aria-label={t("drive.protected.approvers")} value={setting.approvers} onChange={(event) => setSetting({ ...setting, approvers: event.target.value })}>
+          <SelectControl className="ad-input" aria-label={t("drive.protected.approvers")} value={setting.approvers} onChange={(event) => setSetting({ ...setting, approvers: event.target.value })}>
             <option value="managers">{t("drive.protected.approvers.managers")}</option>
             <option value="administrators">{t("drive.protected.approvers.administrators")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field td-protect-num">{t("drive.protected.reverifyHours")}
           <input className="ad-input" aria-label={t("drive.protected.reverifyHours")} type="number" min={1} max={24} value={setting.reverifyHours}

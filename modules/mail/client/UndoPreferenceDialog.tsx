@@ -3,6 +3,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { mailUndoSeconds, type MailUndoPreference, type MailUndoSeconds } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
 import "./vacation.css";
@@ -47,11 +48,11 @@ export default function UndoPreferenceDialog({ workspace, member, onClose }: { w
         <p id="ml-undo-pref-help">{t("mail.undo.help")}</p>
         {!saved && !error && <p role="status">{t("mail.web.loading")}</p>}
         {saved && <div className="ml-vacation-fields"><label>{t("mail.undo.period")}
-          <select value={seconds ?? ""} disabled={saving || stale || !!saved.lockedReason} aria-describedby="ml-undo-pref-help"
+          <SelectControl value={seconds ?? ""} disabled={saving || stale || !!saved.lockedReason} aria-describedby="ml-undo-pref-help"
             onChange={event => setSeconds(mailUndoSeconds.find(value => String(value) === event.target.value) ?? null)}>
             <option value="">{t("mail.undo.inherit", { seconds: saved.organizationSeconds })}</option>
             {mailUndoSeconds.map(value => <option key={value} value={value}>{t("mail.undo.seconds", { seconds: value })}</option>)}
-          </select></label></div>}
+          </SelectControl></label></div>}
         {saved?.lockedReason && <p>{t("mail.undo.locked", { reason: saved.lockedReason })}</p>}
         {error && <p role="alert">{error}</p>}
       </div>

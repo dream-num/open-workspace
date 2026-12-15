@@ -2,6 +2,7 @@ import { useState } from "react";
 import { importImapProviders, mailImportOAuthStart, mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 /** Entered directly by the person. Mailbox credentials never travel through an action request, the agent or a saved draft. */
 export function PrivateImportLogin({ item, personal, onReady }: { personal?: boolean; item: MailImportView; onReady(item: MailImportView): void }) {
@@ -32,9 +33,9 @@ export function PrivateImportLogin({ item, personal, onReady }: { personal?: boo
     } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
   }}>
     <label className="ad-field">{t("mail.import.login")}<input required name="login" autoComplete="off" defaultValue={item.source}/></label>
-    {!provider && <label className="ad-field">{t("mail.import.authentication")}<select name="authentication">
+    {!provider && <label className="ad-field">{t("mail.import.authentication")}<SelectControl name="authentication">
       <option value="password">{t("mail.import.password")}</option><option value="oauth">{t("mail.import.oauth")}</option>
-    </select></label>}
+    </SelectControl></label>}
     <label className="ad-field">{t(provider ? "mail.import.oauth" : "mail.import.credential")}<input required type="password" name="credential" autoComplete="new-password"/></label>
     <button className="ad-button" disabled={busy}>{t("mail.import.test")}</button>
   </form>;

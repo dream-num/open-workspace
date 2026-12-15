@@ -11,6 +11,7 @@ import {
   RotateCw,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
   GRADED_OUTCOME_STATES,
@@ -426,7 +427,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
           <div className="dc-row">
             <label className="dc-field" style={{ flex: "1 1 200px" }}>
               {t("decisions.outcome.stepSelect")}
-              <select
+              <SelectControl
                 data-testid="outcome-record-step-select"
                 value={recordStepKey}
                 onChange={(e) => setRecordStepKey(e.target.value)}
@@ -435,11 +436,11 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
                   <option key={st.stepKey} value={st.stepKey}>{stepLabel(st)}</option>
                 ))}
                 <option value="__custom__">{t("decisions.outcome.customStepOption")}</option>
-              </select>
+              </SelectControl>
             </label>
             <label className="dc-field" style={{ flex: "1 1 200px" }}>
               {t("decisions.outcome.gradedLabel")}
-              <select
+              <SelectControl
                 data-testid="outcome-record-graded-select"
                 value={recordGraded}
                 onChange={(e) => setRecordGraded(e.target.value as GradedOutcomeState)}
@@ -447,7 +448,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
                 {GRADED_OUTCOME_STATES.map((g) => (
                   <option key={g} value={g}>{t(`decisions.outcome.graded.${g}`)}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
           </div>
           {recordStepKey === "__custom__" && (

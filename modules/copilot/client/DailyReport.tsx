@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { dailyReportFrequencies, dailyReportSources, type DailyReportFrequency, type DailyReportSource, type DailyReportView } from "@open-workspace/copilot-contracts";
 
 export function DailyReport() {
@@ -44,8 +45,8 @@ export function DailyReport() {
       <RecipientPicker label={t("copilot.daily.recipient")} placeholder={t("copilot.daily.recipient")} kinds={["member"]}
         onPick={person => { if (person.id && !person.external) setRecipient({ id: person.id, name: person.name }); }}/>
       {recipient && <p>{recipient.name}</p>}
-      <label>{t("copilot.daily.source")} <select value={source} onChange={event => setSource(event.target.value as DailyReportSource)}>{dailyReportSources.map(value => <option key={value} value={value}>{sourceName(value)}</option>)}</select></label>
-      <label>{t("copilot.daily.frequency")} <select value={frequency} onChange={event => setFrequency(event.target.value as DailyReportFrequency)}>{dailyReportFrequencies.map(value => <option key={value} value={value}>{frequencyName(value)}</option>)}</select></label>
+      <label>{t("copilot.daily.source")} <SelectControl value={source} onChange={event => setSource(event.target.value as DailyReportSource)}>{dailyReportSources.map(value => <option key={value} value={value}>{sourceName(value)}</option>)}</SelectControl></label>
+      <label>{t("copilot.daily.frequency")} <SelectControl value={frequency} onChange={event => setFrequency(event.target.value as DailyReportFrequency)}>{dailyReportFrequencies.map(value => <option key={value} value={value}>{frequencyName(value)}</option>)}</SelectControl></label>
       <label>{t("copilot.daily.time")} <input type="time" value={time} onChange={event => setTime(event.target.value)} required/></label>
       <label>{t("copilot.daily.zone")} <input value={zone} onChange={event => setZone(event.target.value)} required/></label>
       <label>{t("copilot.daily.through")} <input type="date" value={through} onChange={event => setThrough(event.target.value)} required/></label>

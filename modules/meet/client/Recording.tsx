@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { recordingNotesCommand, recordingQualities, type CallRecordingStatus, type RecordingQuality, type RecordingView } from "@open-workspace/core/call-artifacts";
 
 import { RecordingPlayback } from "./RecordingPlayback";
@@ -96,7 +97,7 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
       {asking === "start" && <label className="mr-source"><input type="checkbox" checked={includeVideo} onChange={event => setIncludeVideo(event.target.checked)}/>{t("meet.recording.includeVideo")}</label>}
       {asking === "start" && <label className="mr-quality">
         <span>{t("meet.recording.qualityLabel")}</span>
-        <select
+        <SelectControl
           data-testid="recording-quality-select"
           aria-label={t("meet.recording.qualityLabel")}
           value={quality}
@@ -107,7 +108,7 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
           }}
         >
           {recordingQualities.map(option => <option key={option} value={option}>{t(`meet.recording.quality.${option}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>}
       <div className="mr-buttons">
         <button type="button" onClick={() => setAsking(undefined)}>{t("meet.recording.cancel")}</button>

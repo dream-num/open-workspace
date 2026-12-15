@@ -7,6 +7,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { frameData, frameInfo, openFrame, type Frame } from "./api";
 
 /*
@@ -293,9 +294,9 @@ export function SiteFrame({ target, title, className, onOpened, onPick, reload =
     )}
     {language && language.supported.length > 1 && <div className="ss-frame-language">
       <label htmlFor={`${frameName}-language`}>{t("sites.frameLanguage")}</label>
-      <select id={`${frameName}-language`} value={language.tag} onChange={(event) => setChosen(event.target.value)}>
+      <SelectControl id={`${frameName}-language`} value={language.tag} onChange={(event) => setChosen(event.target.value)}>
         {language.supported.map(({ tag, direction }) => <option key={tag} value={tag} lang={tag} dir={direction}>{languageName(tag)}</option>)}
-      </select>
+      </SelectControl>
     </div>}
     {ownNavigation && navigation.length > 0 && <nav className="ss-site-navigation" aria-label={t("sites.settingsNavigation")}>
       {navigation.map(({ label, target }, index) => {

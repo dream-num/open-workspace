@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Lock } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   agentPersonaIds, AGENT_NAME_MAX, AGENT_NOTE_MAX,
   type AgentFace, type AgentNote, type AgentPersona, type AgentRule,
@@ -89,9 +90,9 @@ export function AgentSettings() {
       </div>
       <div className="cp-field">
         <label htmlFor="cp-agent-persona">{t("copilot.agent.persona")}</label>
-        <select id="cp-agent-persona" value={draft.persona} onChange={(event) => setDraft({ ...draft, persona: event.target.value as AgentPersona })}>
+        <SelectControl id="cp-agent-persona" value={draft.persona} onChange={(event) => setDraft({ ...draft, persona: event.target.value as AgentPersona })}>
           {agentPersonaIds.map((persona) => <option key={persona} value={persona}>{t(`copilot.persona.${persona}`)}</option>)}
-        </select>
+        </SelectControl>
       </div>
       <FaceControls face={draft.face} first={agent.firstFace} onChange={face => setDraft({ ...draft, face })}/>
       {status && <p className="cp-outcome" role="status">{status}</p>}
@@ -103,11 +104,11 @@ export function AgentSettings() {
       <p className="cp-intro">{t("copilot.rules.intro")}</p>
       {!rules ? <p role="status">{t("copilot.loading")}</p> : rules.map((rule) => <div key={rule.key} className="cp-rule" role="group" aria-label={t(`copilot.rule.${ruleName(rule.key)}`)} data-rule={rule.key}>
         <label htmlFor={`cp-rule-${rule.key}`}>{t(`copilot.rule.${ruleName(rule.key)}`)}</label>
-        <select id={`cp-rule-${rule.key}`} value={rule.own === undefined ? "" : String(rule.own)} disabled={Boolean(rule.locked)} onChange={(event) => void choose(rule, event.target.value)}>
+        <SelectControl id={`cp-rule-${rule.key}`} value={rule.own === undefined ? "" : String(rule.own)} disabled={Boolean(rule.locked)} onChange={(event) => void choose(rule, event.target.value)}>
           <option value="">{t("copilot.rules.useAbove", { value: valueName(rule.value) })}</option>
           {rule.choices.map((choice) => <option key={String(choice.value)} value={String(choice.value)} disabled={!choice.available} title={choice.reason}>
             {choice.available ? valueName(choice.value) : t("copilot.rules.notOffered", { value: valueName(choice.value), reason: choice.reason ?? "" })}</option>)}
-        </select>
+        </SelectControl>
         <p className="cp-in-effect">
           {t("copilot.rules.inEffect", { value: valueName(rule.value), level: level(rule) })}
           {rule.locked && <span className="cp-source"><Lock size={14}/>{t("copilot.rules.locked", { reason: rule.locked.reason })}</span>}

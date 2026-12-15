@@ -35,6 +35,7 @@ import {
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { passageAnchorHref } from "@open-workspace/core/anchors";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -746,11 +747,11 @@ function DecisionsPage({ app, route }: AppPageProps) {
                       {namedProjects.length > 0 && (
                         <label className="dc-field dc-project-select">
                           {t("decisions.dashboard.project")}
-                          <select value={projectId} onChange={(event) => { location.hash = sectionHref("all", event.target.value); }}>
+                          <SelectControl value={projectId} onChange={(event) => { location.hash = sectionHref("all", event.target.value); }}>
                             <option value="">{t("decisions.dashboard.allProjects")}</option>
                             {namedProjects.flatMap((project) => project.projectId ? [project.projectId] : []).sort((a, b) => a.localeCompare(b, locale)).map((id) =>
                               <option key={id} value={id}>{id}</option>)}
-                          </select>
+                          </SelectControl>
                         </label>
                       )}
                       <button
@@ -851,7 +852,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
                 {listSection && (
                   <label>
                     {t("decisions.filter.state")}
-                    <select
+                    <SelectControl
                       aria-label={t("decisions.filter.state")}
                       value={stateFilter}
                       onChange={(e) => setStateFilter(e.target.value as "" | DecisionState)}
@@ -860,12 +861,12 @@ function DecisionsPage({ app, route }: AppPageProps) {
                       {DECISION_STATES.map((st) => (
                         <option key={st} value={st}>{t(`decisions.state.${st}`)}</option>
                       ))}
-                    </select>
+                    </SelectControl>
                   </label>
                 )}
                 <label>
                   {t("decisions.filter.source")}
-                  <select
+                  <SelectControl
                     aria-label={t("decisions.filter.source")}
                     value={sourceFilter}
                     onChange={(e) => setSourceFilter(e.target.value as "" | DecisionSourcePath)}
@@ -874,7 +875,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
                     {DECISION_SOURCE_PATHS.map((sp) => (
                       <option key={sp} value={sp}>{t(`decisions.source.${sp}`)}</option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
                 <label>
                   {t("decisions.filter.type")}
@@ -1097,22 +1098,22 @@ function NewDecisionDialog({
               </label>
               <label className="dc-field" style={{ flex: "1 1 160px" }}>
                 {t("decisions.new.scope")}
-                <select value={scope} onChange={(e) => setScope(e.target.value as DecisionScope)}>
+                <SelectControl value={scope} onChange={(e) => setScope(e.target.value as DecisionScope)}>
                   {DECISION_SCOPES.map((sc) => (
                     <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
               <label className="dc-field" style={{ flex: "1 1 160px" }}>
                 {t("decisions.new.reversibility")}
-                <select
+                <SelectControl
                   value={reversibility}
                   onChange={(e) => setReversibility(e.target.value as DecisionReversibility)}
                 >
                   {DECISION_REVERSIBILITIES.map((rv) => (
                     <option key={rv} value={rv}>{t(`decisions.reversibility.${rv}`)}</option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
             </div>
             <label className="dc-field">
@@ -2036,13 +2037,13 @@ function DecisionDetailView({
               >
                 <label className="dc-field">
                   {t("decisions.detail.recommendOption")}
-                  <select value={recOptionId} onChange={(e) => setRecOptionId(e.target.value)}>
+                  <SelectControl value={recOptionId} onChange={(e) => setRecOptionId(e.target.value)}>
                     {decision.options.map((opt) => (
                       <option key={opt.id} value={opt.id}>
                         {opt.title} ({t("decisions.detail.chosenVersion", { version: opt.currentVersion })})
                       </option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
                 <label className="dc-field">
                   {t("decisions.detail.recommendConfidence")}
@@ -2142,11 +2143,11 @@ function DecisionDetailView({
               >
                 <label className="dc-field">
                   {t("decisions.detail.materialKind")}
-                  <select value={matKind} onChange={(e) => setMatKind(e.target.value as DecisionMaterialKind)}>
+                  <SelectControl value={matKind} onChange={(e) => setMatKind(e.target.value as DecisionMaterialKind)}>
                     {DECISION_MATERIAL_KINDS.map((k) => (
                       <option key={k} value={k}>{t(`decisions.detail.materialKind.${k}`)}</option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
                 <button type="button" className="dc-secondary" onClick={() => setPickingMaterial(true)}>{t("workspace.openAFile")}</button>
                 <label className="dc-field">
@@ -2248,11 +2249,11 @@ function DecisionDetailView({
               >
                 <label className="dc-field">
                   {t("decisions.detail.actionKind")}
-                  <select value={actKind} onChange={(e) => setActKind(e.target.value as DecisionActionKind)}>
+                  <SelectControl value={actKind} onChange={(e) => setActKind(e.target.value as DecisionActionKind)}>
                     {DECISION_ACTION_KINDS.map((k) => (
                       <option key={k} value={k}>{t(`decisions.detail.actionKind.${k}`)}</option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
                 <label className="dc-field">
                   {t("decisions.detail.actionTitle")}
@@ -2319,7 +2320,7 @@ function DecisionDetailView({
               >
                 <label className="dc-field">
                   {t("decisions.detail.chooseOption")}
-                  <select
+                  <SelectControl
                     data-testid="decision-decide-option"
                     value={chosenOptionId}
                     onChange={(e) => setChosenOptionId(e.target.value)}
@@ -2330,7 +2331,7 @@ function DecisionDetailView({
                       </option>
                     ))}
                     <option value="none">{t("decisions.detail.optionNone")}</option>
-                  </select>
+                  </SelectControl>
                 </label>
                 <div className="dc-field">
                   <div className="dc-row" style={{ justifyContent: "space-between" }}>
@@ -2396,11 +2397,11 @@ function DecisionDetailView({
                 </label>
                 <label className="dc-field">
                   {t("decisions.detail.scope")}
-                  <select value={decideScope} onChange={(e) => setDecideScope(e.target.value as DecisionScope)}>
+                  <SelectControl value={decideScope} onChange={(e) => setDecideScope(e.target.value as DecisionScope)}>
                     {DECISION_SCOPES.map((sc) => (
                       <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
                 <button
                   type="submit"

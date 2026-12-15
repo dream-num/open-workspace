@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   MAIL_IMPORT_PRESET_SERVERS,
   type MailImportJobView, type MailImportProviderPreset, type MailImportSourceKind, type MailSecurity,
@@ -122,21 +123,21 @@ export function PersonalImportJobs({ mailbox }: { mailbox: string }) {
     <form className="ad-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label className="ad-field">
         {t("mail.import.personal.sourceKind")}
-        <select disabled={!enabled || busy} value={sourceKind} onChange={(event) => setSourceKind(event.target.value as MailImportSourceKind)}>
+        <SelectControl disabled={!enabled || busy} value={sourceKind} onChange={(event) => setSourceKind(event.target.value as MailImportSourceKind)}>
           <option value="imap">{t("mail.import.personal.kind.imap")}</option>
           <option value="mbox">{t("mail.import.personal.kind.mbox")}</option>
           <option value="eml">{t("mail.import.personal.kind.eml")}</option>
-        </select>
+        </SelectControl>
       </label>
 
       {sourceKind === "imap" ? <>
         <label className="ad-field">
           {t("mail.import.imapProvider")}
-          <select disabled={!enabled || busy} value={provider} onChange={(event) => onProviderChange(event.target.value as MailImportProviderPreset)}>
+          <SelectControl disabled={!enabled || busy} value={provider} onChange={(event) => onProviderChange(event.target.value as MailImportProviderPreset)}>
             <option value="imap">{t("mail.import.customImap")}</option>
             <option value="gmail">{t("mail.add.gmail")}</option>
             <option value="microsoft">{t("mail.add.microsoft")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field">
           {t("mail.import.oldAddress")}
@@ -148,7 +149,7 @@ export function PersonalImportJobs({ mailbox }: { mailbox: string }) {
         </label>
         <label className="ad-field">
           {t("mail.import.transport")}
-          <select disabled={!enabled || busy || provider !== "imap"} value={security} onChange={(event) => {
+          <SelectControl disabled={!enabled || busy || provider !== "imap"} value={security} onChange={(event) => {
             const next = event.target.value as MailSecurity;
             setSecurity(next);
             setPort(next === "tls" ? "993" : "143");
@@ -156,7 +157,7 @@ export function PersonalImportJobs({ mailbox }: { mailbox: string }) {
             <option value="tls">TLS</option>
             <option value="starttls">STARTTLS</option>
             <option value="none">{t("mail.import.loopback")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="ad-field">
           {t("mail.import.port")}

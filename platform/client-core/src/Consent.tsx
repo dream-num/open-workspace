@@ -1,3 +1,4 @@
+import { SelectControl } from "./ui/Select";
 import { useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { User } from "@open-workspace/core/api";
@@ -143,9 +144,9 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   const organizationField = asked && <div className="consent-organization">
     <label htmlFor="consent-organization">{t("workspace.consentOrganization")}</label>
     {asked.workspaces.length > 1
-      ? <select id="consent-organization" value={asked.workspace.id} disabled={busy} onChange={(event) => setOrganization(event.target.value)}>
+      ? <SelectControl id="consent-organization" value={asked.workspace.id} disabled={busy} onChange={(event) => setOrganization(event.target.value)}>
         {asked.workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-      </select>
+      </SelectControl>
       : <output id="consent-organization">{asked.workspace.name}</output>}
     <p className="consent-note">{t(signIn ? "workspace.consentSignInOnly" : "workspace.consentOrganizationOnly", { app: asked.app.name, organization: asked.workspace.name })}</p>
   </div>;

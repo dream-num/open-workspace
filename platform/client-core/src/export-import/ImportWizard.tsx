@@ -1,3 +1,4 @@
+import { SelectControl } from "../ui/Select";
 import { displayDate } from "../model";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -278,7 +279,7 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
       <div className="ow-iw-grid">
         <label className="ow-iw-field" htmlFor={sourceId}>
           <span>{t("workspace.import.sourceLabel")}</span>
-          <select
+          <SelectControl
             id={sourceId}
             value={source}
             disabled={busy}
@@ -287,13 +288,13 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
             {exportImportSources.map((src) => (
               <option key={src} value={src}>{t(`workspace.import.source.${src}`)}</option>
             ))}
-          </select>
+          </SelectControl>
         </label>
 
         {mode === "admin" && members && (
           <label className="ow-iw-field" htmlFor={memberSelectId}>
             <span>{t("workspace.import.targetMember")}</span>
-            <select
+            <SelectControl
               id={memberSelectId}
               value={targetUserId}
               disabled={busy}
@@ -305,7 +306,7 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
                   {member.email ? `${member.name} (${member.email})` : member.name}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           </label>
         )}
 

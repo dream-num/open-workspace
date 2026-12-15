@@ -5,6 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, Search, Trash2, Upload } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import {
@@ -206,16 +207,16 @@ export default function OrgRoles({ roleAssignments }: AdminPageProps) {
         <div className="og-attr-grid">
           <label className="og-field">
             {t("organization.role")}
-            <select value={resolveRoleId || roleList[0]?.id || ""} onChange={(e) => setResolveRoleId(e.target.value)}>
+            <SelectControl value={resolveRoleId || roleList[0]?.id || ""} onChange={(e) => setResolveRoleId(e.target.value)}>
               {roleList.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="og-field">
             {t("organization.orgRoles.department")}
-            <select value={resolveDeptId} onChange={(e) => setResolveDeptId(e.target.value)}>
+            <SelectControl value={resolveDeptId} onChange={(e) => setResolveDeptId(e.target.value)}>
               <option value="">{t("organization.orgRoles.rootDefault")}</option>
               {activeDepartments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <div className="og-csv-actions">
@@ -436,30 +437,30 @@ function AssignHolderDialog({ roles, members, departments, onClose, onSaved }: {
     }).then(onSaved)}>
     <label className="og-field">
       {t("organization.role")}
-      <select value={roleId} onChange={(e) => setRoleId(e.target.value)} required>
+      <SelectControl value={roleId} onChange={(e) => setRoleId(e.target.value)} required>
         {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.orgRoles.holderPerson")}
-      <select value={userId} onChange={(e) => setUserId(e.target.value)} required>
+      <SelectControl value={userId} onChange={(e) => setUserId(e.target.value)} required>
         <option value="">{t("organization.adminscopes.choosePrincipal")}</option>
         {members.map((m) => <option key={m.userId} value={m.userId}>{m.email ? `${m.name} (${m.email})` : m.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.orgRoles.department")}
-      <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+      <SelectControl value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
         <option value="">{t("organization.orgRoles.rootDefault")}</option>
         {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     {departmentId && <label className="og-field">
       {t("organization.orgRoles.inheritanceScope")}
-      <select value={scope} onChange={(e) => setScope(e.target.value as OrganizationRoleScope)}>
+      <SelectControl value={scope} onChange={(e) => setScope(e.target.value as OrganizationRoleScope)}>
         <option value="department_and_below">{t("organization.orgRoles.scopeAndBelow")}</option>
         <option value="department_only">{t("organization.orgRoles.scopeOnly")}</option>
-      </select>
+      </SelectControl>
     </label>}
   </FormDialog>;
 }
@@ -486,15 +487,15 @@ function AddConflictDialog({ roles, onClose, onSaved }: {
     }).then(onSaved)}>
     <label className="og-field">
       {t("organization.orgRoles.sodRoleA")}
-      <select value={roleAId} onChange={(e) => setRoleAId(e.target.value)} required>
+      <SelectControl value={roleAId} onChange={(e) => setRoleAId(e.target.value)} required>
         {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.orgRoles.sodRoleB")}
-      <select value={roleBId} onChange={(e) => setRoleBId(e.target.value)} required>
+      <SelectControl value={roleBId} onChange={(e) => setRoleBId(e.target.value)} required>
         {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
+      </SelectControl>
     </label>
     <label className="og-field">
       {t("organization.orgRoles.sodReason")}

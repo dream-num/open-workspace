@@ -10,6 +10,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
 import { AlignLeft, Building, CalendarDays, ChevronDown, Clock3, ListChecks, Users, Video, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays } from "@open-workspace/intl/time";
 import { calendarApi, type CalendarView, type EventKind, type TimeInput } from "./api";
@@ -228,11 +229,11 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
         </div>
         <div className="cal-quick-time-opts">
           <label className="cal-check"><Checkbox checked={allDay} onChange={(ev) => setAllDay(ev.target.checked)}/>{t("calendar.allDay")}</label>
-          {mode === "event" && <select aria-label={t("calendar.repeat")} value={rule ?? ""} onChange={(ev) => setRule(ev.target.value || null)}>
+          {mode === "event" && <SelectControl aria-label={t("calendar.repeat")} value={rule ?? ""} onChange={(ev) => setRule(ev.target.value || null)}>
             {repeats.map((choice) => <option key={choice.id} value={choice.rule ?? ""}>
               {t(`calendar.repeat.${choice.id}`, { day: weekday })}
             </option>)}
-          </select>}
+          </SelectControl>}
         </div>
       </details>
     </div>
@@ -274,19 +275,19 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       <CalendarDays size={20} aria-hidden/>
       <div className="cal-fields">
         {selectedCalendar && <span className="cal-swatch-mini" style={{ background: selectedCalendar.color }} aria-hidden/>}
-        <select aria-label={t("calendar.calendar")} value={calendar} onChange={(ev) => setCalendar(ev.target.value)}>
+        <SelectControl aria-label={t("calendar.calendar")} value={calendar} onChange={(ev) => setCalendar(ev.target.value)}>
           {writable.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select>
+        </SelectControl>
       </div>
     </div>}
 
     {mode === "task" && todoLists.length > 0 && <div className="cal-row">
       <ListChecks size={20} aria-hidden/>
-      <select aria-label={t("calendar.tasks.list")} value={taskList} onChange={(ev) => setTaskList(ev.target.value)}>
+      <SelectControl aria-label={t("calendar.tasks.list")} value={taskList} onChange={(ev) => setTaskList(ev.target.value)}>
         {todoLists.filter((entry) => entry.access !== "read").map((entry) => (
           <option key={entry.id} value={entry.id}>{entry.primary && entry.title === "My tasks" ? t("calendar.tasks.myTasks") : entry.title}</option>
         ))}
-      </select>
+      </SelectControl>
     </div>}
 
     {problem && <p className="cal-problem" role="alert">{problem}</p>}

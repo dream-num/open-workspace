@@ -1,3 +1,4 @@
+import { SelectControl } from "../ui/Select";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { atLeast, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
 import { Avatar } from "../PersonAvatar";
@@ -314,13 +315,13 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
 
   const roleName = (value: Role) => t(`workspace.share.role.${value}`);
   const roleSelect = (value: Role, onChange: (next: string) => void, label: string, extra = false) =>
-    <select className="sh-role" value={value} aria-label={label} disabled={busy} onChange={(event) => onChange(event.target.value)}>
+    <SelectControl className="sh-role" value={value} aria-label={label} disabled={busy} onChange={(event) => onChange(event.target.value)}>
       {offered(mine).map((choice) => <option key={choice} value={choice}>{roleName(choice)}</option>)}
       {!offered(mine).includes(value) && <option value={value}>{roleName(value)}</option>}
       {extra && <><option disabled>──────────</option><option value="remove">
         {t(file.driveId ? "workspace.share.removeDirectAccess" : "workspace.share.removeAccess")}
       </option></>}
-    </select>;
+    </SelectControl>;
 
   const heading = <div className="sh-head">
     {view !== "people" && <button type="button" className="sh-icon" aria-label={t("workspace.share.back")} title={t("workspace.share.back")}
@@ -409,10 +410,10 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
                 {current.from === "folder" && <small>{t("workspace.share.limitedByFolder", { name: folderName(current.where ?? "") })}</small>}
                 {current.from === "policy" && <small>{t("workspace.share.limitedByPolicy")}</small>}
                 {note(current)}</span>
-              <select value={current.value} disabled={!canManage || busy || Boolean(current.locked)} onChange={(event) => void change(key, event.target.value as Role)}>
+              <SelectControl value={current.value} disabled={!canManage || busy || Boolean(current.locked)} onChange={(event) => void change(key, event.target.value as Role)}>
                 {current.choices.map((choice) => <option key={choice.value} value={choice.value} disabled={!choice.available}>
                   {t(`workspace.share.atLeast.${choice.value}`)}{choice.excludedBy ? ` (${t(`workspace.share.excludedBy.${choice.excludedBy}`)})` : ""}</option>)}
-              </select>
+              </SelectControl>
             </label>;
           })}
           {!canManage && <p className="sh-note">{t("workspace.share.onlyManagersChangeSettings")}</p>}
@@ -453,14 +454,14 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
         <span className={`sh-avatar ${general ? "open" : ""}`} aria-hidden>{general ? <Building size={20}/> : <Lock size={20}/>}</span>
         <span className="sh-who">
           {general?.inherited || !(canShare || canManage) ? <strong>{generalLabel}</strong>
-            : <select className="sh-plain" value={generalValue} disabled={busy} aria-label={t("workspace.share.generalAccess")}
+            : <SelectControl className="sh-plain" value={generalValue} disabled={busy} aria-label={t("workspace.share.generalAccess")}
               onChange={(event) => void changeGeneral(event.target.value)}>
               <option value="restricted">{t("workspace.share.restricted")}</option>
               <option value="members">{organization}</option>
               {audiences.map((audience) => <option key={audience.id} value={`audience:${audience.id}`}>
                 {t("workspace.share.anyoneInAudience", { name: audience.name })}
               </option>)}
-            </select>}
+            </SelectControl>}
           <small>{general ? t(`workspace.share.anyoneInOrganization.${general.role}`)
             : t("workspace.share.onlyPeopleWithAccess")}{general?.inherited ? ` · ${t("workspace.share.fromFolder", { name: folderName(general.inherited) })}` : ""}</small>
         </span>

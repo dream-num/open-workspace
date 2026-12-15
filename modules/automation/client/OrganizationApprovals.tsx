@@ -4,6 +4,7 @@ import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/c
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Member } from "@open-workspace/core/organization";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { api, useLoaded } from "./api";
@@ -52,11 +53,11 @@ export function OrganizationApprovals({ flow, revision, onChange, onClose }: {
     <h2 id="fl-approval-heading">{t("flows.orgApprovals.title")}</h2>
     {directory.error ? <p role="alert">{errorText(directory.error)}</p> : !directory.value ? <p role="status">{t("flows.loading")}</p> : <>
       <label className="fl-conn-field">{t("flows.orgApprovals.account")}
-        <select value={account} disabled={Boolean(active) || busy} onChange={event => setAccount(event.target.value)}>
+        <SelectControl value={account} disabled={Boolean(active) || busy} onChange={event => setAccount(event.target.value)}>
           <option value="">{t("flows.orgApprovals.chooseAccount")}</option>
           {accounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           {active && !available && <option value={active.id}>{active.name}</option>}
-        </select>
+        </SelectControl>
       </label>
       {!accounts.length && <p className="fl-field-hint">{t("flows.orgApprovals.noAccounts")}</p>}
       <p>{t("flows.orgApprovals.routing")}</p>

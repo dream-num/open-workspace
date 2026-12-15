@@ -6,6 +6,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { administers } from "@open-workspace/core/organization";
 import {
@@ -362,10 +363,10 @@ export default function ProcessesPage(_props: AdminPageProps) {
           <h2>{mapData.process.name} — {t("models.processes.mapTitle")}</h2>
           <label className="md-field">
             <span>{t("models.processes.filterDepartment")}</span>
-            <select value={selectedDeptId} onChange={(e) => setSelectedDeptId(e.target.value)}>
+            <SelectControl value={selectedDeptId} onChange={(e) => setSelectedDeptId(e.target.value)}>
               <option value="">{t("models.learning.allDepartments")}</option>
               {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
         </div>
 
@@ -544,7 +545,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.processes.standards.formatLabel")}</span>
-            <select
+            <SelectControl
               data-testid="process-standards-export-format"
               value={exportFormat}
               onChange={(e) => setExportFormat(e.target.value as ProcessStandardsFormat)}
@@ -552,19 +553,19 @@ export default function ProcessesPage(_props: AdminPageProps) {
               {PROCESS_STANDARDS_FORMATS.map((fmt) => (
                 <option key={fmt} value={fmt}>{t(`models.processes.standards.format.${fmt}`)}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           {exportFormat !== "bpmn2" && (
             <label className="md-field">
               <span>{t("models.processes.standards.exportScopeLabel")}</span>
-              <select
+              <SelectControl
                 data-testid="process-standards-export-scope"
                 value={exportScope}
                 onChange={(e) => setExportScope(e.target.value as "all" | "selected")}
               >
                 <option value="all">{t("models.processes.standards.exportScopeAll")}</option>
                 <option value="selected" disabled={!selectedSlug}>{t("models.processes.standards.exportScopeSelected")}</option>
-              </select>
+              </SelectControl>
             </label>
           )}
           {exportFormat === "bpmn2" && (
@@ -624,7 +625,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.processes.standards.formatLabel")}</span>
-            <select
+            <SelectControl
               data-testid="process-standards-import-format"
               value={importFormat}
               onChange={(e) => setImportFormat(e.target.value as ProcessStandardsFormat)}
@@ -632,7 +633,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
               {PROCESS_STANDARDS_FORMATS.map((fmt) => (
                 <option key={fmt} value={fmt}>{t(`models.processes.standards.format.${fmt}`)}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.processes.standards.sourceNameLabel")}</span>
@@ -730,20 +731,20 @@ export default function ProcessesPage(_props: AdminPageProps) {
         <div className="md-fields">
           <label className="md-field">
             <span>{t("models.processes.tracesScope")}</span>
-            <select value={traceScope} onChange={(e) => setTraceScope(e.target.value as "process" | "all")}>
+            <SelectControl value={traceScope} onChange={(e) => setTraceScope(e.target.value as "process" | "all")}>
               <option value="process">{t("models.processes.tracesScopeProcess")}</option>
               <option value="all">{t("models.processes.tracesScopeAll")}</option>
-            </select>
+            </SelectControl>
           </label>
           <label className="md-field">
             <span>{t("models.connections.status")}</span>
-            <select value={traceStatus} onChange={(e) => setTraceStatus(e.target.value as "" | ModelCallTraceRecord["status"])}>
+            <SelectControl value={traceStatus} onChange={(e) => setTraceStatus(e.target.value as "" | ModelCallTraceRecord["status"])}>
               <option value="">{t("models.processes.tracesAllStatuses")}</option>
               <option value="done">{t("models.processes.traceStatus.done")}</option>
               <option value="fallback_done">{t("models.processes.traceStatus.fallback_done")}</option>
               <option value="failed">{t("models.processes.traceStatus.failed")}</option>
               <option value="degraded_rules_only">{t("models.processes.traceStatus.degraded_rules_only")}</option>
-            </select>
+            </SelectControl>
           </label>
         </div>
         {traces.length === 0 ? <p className="ad-message">{t("models.processes.noTraces")}</p> : (

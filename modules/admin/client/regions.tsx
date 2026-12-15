@@ -4,6 +4,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./regions.css";
 
 /*
@@ -224,15 +225,15 @@ export default function Regions() {
             <h3>{t("admin.regions.departments.assign")}</h3>
             <div className="rg-fields">
               <label>{t("admin.regions.departments.department")}
-                <select className="ad-input" required value={deptId} onChange={(event) => setDeptId(event.target.value)}>
+                <SelectControl className="ad-input" required value={deptId} onChange={(event) => setDeptId(event.target.value)}>
                   <option value="">{t("admin.regions.departments.chooseDept")}</option>
                   {compliance.departments.map((dept) => <option key={dept.departmentId} value={dept.departmentId}>{dept.displayPath}</option>)}
-                </select></label>
+                </SelectControl></label>
               <label>{t("admin.regions.region")}
-                <select className="ad-input" required value={deptRegion} onChange={(event) => setDeptRegion(event.target.value)}>
+                <SelectControl className="ad-input" required value={deptRegion} onChange={(event) => setDeptRegion(event.target.value)}>
                   <option value="">{t("admin.regions.choose")}</option>
                   {(regions ?? []).map((region) => <option key={region.id} value={region.id}>{region.name} ({region.id})</option>)}
-                </select></label>
+                </SelectControl></label>
               <label>{t("admin.regions.note")}
                 <input className="ad-input" maxLength={500} value={deptNote} onChange={(event) => setDeptNote(event.target.value)}/></label>
             </div>
@@ -248,20 +249,20 @@ export default function Regions() {
       <form className="rg-form" aria-labelledby="rg-tester" onSubmit={testResidency}>
         <div className="rg-fields">
           <label>{t("admin.regions.tester.action")}
-            <select className="ad-input" value={checkAction} onChange={(event) => setCheckAction(event.target.value as "store" | "process" | "send")}>
+            <SelectControl className="ad-input" value={checkAction} onChange={(event) => setCheckAction(event.target.value as "store" | "process" | "send")}>
               <option value="store">{t("admin.regions.tester.action.store")}</option>
               <option value="process">{t("admin.regions.tester.action.process")}</option>
               <option value="send">{t("admin.regions.tester.action.send")}</option>
-            </select></label>
+            </SelectControl></label>
           <label>{t("admin.regions.tester.region")}
             <input className="ad-input" value={checkRegion} placeholder={assignment.region.id} onChange={(event) => setCheckRegion(event.target.value)}/></label>
           {checkAction === "send" && <label>{t("admin.regions.tester.destination")}
             <input className="ad-input" value={checkDestination} placeholder={t("admin.regions.tester.destinationHint")} onChange={(event) => setCheckDestination(event.target.value)}/></label>}
           {compliance && compliance.departments.length > 0 && <label>{t("admin.regions.departments.department")}
-            <select className="ad-input" value={checkDept} onChange={(event) => setCheckDept(event.target.value)}>
+            <SelectControl className="ad-input" value={checkDept} onChange={(event) => setCheckDept(event.target.value)}>
               <option value="">{t("admin.regions.tester.orgWide")}</option>
               {compliance.departments.map((dept) => <option key={dept.departmentId} value={dept.departmentId}>{dept.displayPath}</option>)}
-            </select></label>}
+            </SelectControl></label>}
         </div>
         <div className="ad-actions">
           <button type="submit" className="ad-button" disabled={busy}>{t("admin.regions.tester.run")}</button>
@@ -310,10 +311,10 @@ export default function Regions() {
       <p className="ad-lead">{t("admin.regions.moveLead")}</p>
       {!moving && (others.length === 0 ? <p className="ad-message">{t("admin.regions.noOther")}</p> : <form className="rg-form" aria-label={t("admin.regions.plan")} onSubmit={plan}>
         <div className="rg-fields">
-          <label>{t("admin.regions.target")}<select className="ad-input" required value={target} onChange={(event) => setTarget(event.target.value)}>
+          <label>{t("admin.regions.target")}<SelectControl className="ad-input" required value={target} onChange={(event) => setTarget(event.target.value)}>
             <option value="">{t("admin.regions.choose")}</option>
             {others.map((region) => <option key={region.id} value={region.id}>{region.name} ({region.id})</option>)}
-          </select></label>
+          </SelectControl></label>
           <label>{t("admin.regions.note")}<input className="ad-input" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)}/></label>
         </div>
         <div className="ad-actions"><button type="submit" className="ad-button primary" disabled={busy || !target}>{t("admin.regions.plan")}</button></div>

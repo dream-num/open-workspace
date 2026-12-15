@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import RecurringTopics from "./recurring-topics";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   mappedKnowledgeFields, type MappingPreview, type OntologyDescription, type OntologyMapping, type OntologyMappingInput,
   type OntologyMappingState,
@@ -110,18 +111,18 @@ export default function OntologyMappings({
       {mappings.map((item, i) => <fieldset key={i} data-mapping-id={item.id} className={`ad-card${focusedTermId === item.id ? " ad-onto-focused" : ""}`}>
         <legend>{t(item.kind === "type" ? "admin.mappings.type" : "admin.mappings.relation")}</legend>
         <label>{t("admin.mappings.id")} <input className="ad-input" value={item.id} onChange={e => update(i, { id: e.target.value })}/></label>
-        <label>{t("admin.mappings.source")} <select className="ad-input" value={item.source} onChange={e => update(i, { source: e.target.value, topic: undefined })}>
+        <label>{t("admin.mappings.source")} <SelectControl className="ad-input" value={item.source} onChange={e => update(i, { source: e.target.value, topic: undefined })}>
           {sources(item.kind).map(s => <option key={s.id}>{s.id}</option>)}
-        </select></label>
+        </SelectControl></label>
         {item.kind === "type" && item.source === "Topic" && <label>{t("admin.mappings.topicMatch")} <input className="ad-input" maxLength={120} value={item.topic ?? ""} onChange={e => update(i, { topic: e.target.value || undefined })}/></label>}
         <label>{t("admin.mappings.description")} <input className="ad-input" value={item.description} onChange={e => update(i, { description: e.target.value })}/></label>
         {item.kind === "type" && <label>{t("admin.mappings.ownerId")} <input className="ad-input" maxLength={128} value={item.ownerId ?? ""} onChange={e => update(i, { ownerId: e.target.value.trim() || undefined })}/></label>}
         {item.kind === "type" && <>
           {(item.fields ?? []).map((field, j) => <div key={j}>
             <label>{t("admin.mappings.field")} <input className="ad-input" value={field.name} onChange={e => update(i, { fields: item.fields?.map((v, n) => j === n ? { ...v, name: e.target.value } : v) })}/></label>
-            <label>{t("admin.mappings.from")} <select className="ad-input" value={field.source} onChange={e => update(i, { fields: item.fields?.map((v, n) => j === n ? { ...v, source: e.target.value as typeof field.source } : v) })}>
+            <label>{t("admin.mappings.from")} <SelectControl className="ad-input" value={field.source} onChange={e => update(i, { fields: item.fields?.map((v, n) => j === n ? { ...v, source: e.target.value as typeof field.source } : v) })}>
               {mappedKnowledgeFields.map(id => <option key={id}>{id}</option>)}
-            </select></label>
+            </SelectControl></label>
             <button className="ad-button" type="button" onClick={() => update(i, { fields: item.fields?.filter((_, n) => n !== j) })}>{t("admin.mappings.removeField")}</button>
           </div>)}
           <button className="ad-button" type="button" onClick={() => update(i, { fields: [...item.fields ?? [], { name: "", source: "name" }] })}>{t("admin.mappings.addField")}</button>
@@ -132,15 +133,15 @@ export default function OntologyMappings({
         onClick={() => edit([...mappings, { id: "org.", kind, source: sources(kind)[0]?.id ?? "", description: "" }])}>{t(kind === "type" ? "admin.mappings.addType" : "admin.mappings.addRelation")}</button>)}</div>
       <div><button className="ad-button" type="button" disabled={!dirty} onClick={() => void change("draft")}>{t("admin.mappings.save")}</button></div>
       {mappings.length > 0 && <>
-        <label>{t("admin.mappings.sampleTerm")} <select className="ad-input" value={term} onChange={e => { setTerm(e.target.value); setReview(undefined); }}>
+        <label>{t("admin.mappings.sampleTerm")} <SelectControl className="ad-input" value={term} onChange={e => { setTerm(e.target.value); setReview(undefined); }}>
           <option value="">{t("admin.mappings.noSample")}</option>{mappings.map((m,i) => <option key={i} value={m.id}>{m.id}</option>)}
-        </select></label>
+        </SelectControl></label>
         {term && <label>{t("admin.mappings.entity")} <input className="ad-input" value={example} onChange={e => { setExample(e.target.value); setReview(undefined); }}/></label>}
       </>}
       <div><button className="ad-button" type="button" disabled={!!term && !example.trim()} onClick={() => void preview()}>{t("admin.mappings.preview")}</button></div>
-      {state.versions.length > 0 && <label>{t("admin.mappings.history")} <select className="ad-input" value={version ?? ""} onChange={e => { setVersion(Number(e.target.value) || undefined); setReview(undefined); }}>
+      {state.versions.length > 0 && <label>{t("admin.mappings.history")} <SelectControl className="ad-input" value={version ?? ""} onChange={e => { setVersion(Number(e.target.value) || undefined); setReview(undefined); }}>
         <option value="">{t("admin.mappings.chooseVersion")}</option>{state.versions.map(v => <option key={v}>{v}</option>)}
-      </select> <button className="ad-button" type="button" disabled={!version || version === state.published || dirty} onClick={() => void preview(version)}>{t("admin.mappings.previewRestore")}</button></label>}
+      </SelectControl> <button className="ad-button" type="button" disabled={!version || version === state.published || dirty} onClick={() => void preview(version)}>{t("admin.mappings.previewRestore")}</button></label>}
       {review && <section aria-label={t("admin.mappings.impact")}>
         <h3>{t("admin.mappings.impact")}</h3>
         {(["added","changed","removed"] as const).map(kind => review.changes[kind].length > 0 &&

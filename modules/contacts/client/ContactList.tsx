@@ -4,6 +4,7 @@ import { usePreference, writePreference } from "@open-workspace/client-core/home
 import { useT } from "@open-workspace/client-core/i18n";
 import { Copy, Download, EllipsisVertical, Pencil, Printer, SlidersHorizontal, Star, Tag, Trash2, X, Merge, Mail } from "@open-workspace/client-core/ui/icons";
 import { Modal } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Contact, ContactLabel } from "@open-workspace/contacts-contracts";
 
 type Column = "email" | "phone" | "jobTitle" | "labels.heading";
@@ -85,8 +86,8 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
       <h2 id="ct-settings">{t("contacts.listSettings")}</h2>
       <label><span><input type="checkbox" checked={dense} onChange={e => writePreference(key + "-density", e.target.checked ? "compact" : null)}/> {t("contacts.compact")}</span></label>
       {columns.map((column, index) => <label key={index}>{t("contacts.column", { count: index + 1 })}
-        <select value={column} onChange={e => { const next = [...columns]; const other = columns.indexOf(e.target.value as Column); [next[index], next[other]] = [next[other], next[index]]; setColumns(next); }}>
-          {defaults.map(key => <option key={key} value={key}>{t(key === "jobTitle" ? "contacts.titleCompany" : "contacts." + key)}</option>)}</select></label>)}
+        <SelectControl value={column} onChange={e => { const next = [...columns]; const other = columns.indexOf(e.target.value as Column); [next[index], next[other]] = [next[other], next[index]]; setColumns(next); }}>
+          {defaults.map(key => <option key={key} value={key}>{t(key === "jobTitle" ? "contacts.titleCompany" : "contacts." + key)}</option>)}</SelectControl></label>)}
       <footer><button onClick={() => setSettings(false)}>{t("contacts.done")}</button></footer></Modal>}
   </div>;
 }

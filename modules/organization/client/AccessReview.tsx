@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Download, Search, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   accessReviewSubjectKinds,
   type AccessReviewByPersonResult,
@@ -212,7 +213,7 @@ export default function AccessReview() {
         <div className="og-orgchart-controls">
           <label className="og-orgchart-filter">
             {t("organization.accessReview.selectPerson")}
-            <select
+            <SelectControl
               className="ad-input"
               aria-label={t("organization.accessReview.selectPerson")}
               value={selectedUserId}
@@ -224,7 +225,7 @@ export default function AccessReview() {
                   {member.name}{member.email ? ` (${member.email})` : ""}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="og-orgchart-filter">
             {t("organization.accessReview.filterResourceType")}
@@ -254,7 +255,7 @@ export default function AccessReview() {
         <div className="og-orgchart-controls">
           <label className="og-orgchart-filter">
             {t("organization.accessReview.subjectKind")}
-            <select
+            <SelectControl
               className="ad-input"
               aria-label={t("organization.accessReview.subjectKind")}
               value={subjectKind}
@@ -274,11 +275,11 @@ export default function AccessReview() {
                   )}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="og-orgchart-filter">
             {t("organization.accessReview.selectSubject")}
-            <select
+            <SelectControl
               className="ad-input"
               aria-label={t("organization.accessReview.selectSubject")}
               value={selectedSubjectId}
@@ -288,7 +289,7 @@ export default function AccessReview() {
               {subjectOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>{opt.label}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <div className="og-review-run">
             <button

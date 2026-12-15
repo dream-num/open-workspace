@@ -7,6 +7,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   securityAlertCapabilities, securityAlertKinds, securityAlertSeverities, securityAlertStatuses,
   type AlertEvaluationResult, type SecurityAlert, type SecurityAlertKind,
@@ -146,24 +147,24 @@ export default function AlertCenter() {
     <div className="al-toolbar">
       <label className="ad-field">
         {t("admin.alerts.status")}
-        <select className="ad-input" aria-label={t("admin.alerts.status")} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as "" | SecurityAlertStatus)}>
+        <SelectControl className="ad-input" aria-label={t("admin.alerts.status")} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as "" | SecurityAlertStatus)}>
           <option value="">{t("admin.alerts.anyStatus")}</option>
           {securityAlertStatuses.map((status) => <option key={status} value={status}>{t(`admin.alerts.status.${status}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field">
         {t("admin.alerts.severity")}
-        <select className="ad-input" aria-label={t("admin.alerts.severity")} value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value as "" | SecurityAlertSeverity)}>
+        <SelectControl className="ad-input" aria-label={t("admin.alerts.severity")} value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value as "" | SecurityAlertSeverity)}>
           <option value="">{t("admin.alerts.anySeverity")}</option>
           {securityAlertSeverities.map((severity) => <option key={severity} value={severity}>{t(`admin.alerts.severity.${severity}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field">
         {t("admin.alerts.kind")}
-        <select className="ad-input" aria-label={t("admin.alerts.kind")} value={kindFilter} onChange={(event) => setKindFilter(event.target.value as "" | SecurityAlertKind)}>
+        <SelectControl className="ad-input" aria-label={t("admin.alerts.kind")} value={kindFilter} onChange={(event) => setKindFilter(event.target.value as "" | SecurityAlertKind)}>
           <option value="">{t("admin.alerts.anyKind")}</option>
           {securityAlertKinds.map((kind) => <option key={kind} value={kind}>{t(`admin.alerts.kind.${kind}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <div className="al-toolbar-end">
         <button type="button" className="ad-button" disabled={busy || loading} onClick={() => void load()}>{t("admin.alerts.refresh")}</button>
@@ -240,9 +241,9 @@ export default function AlertCenter() {
         <form className="al-form" onSubmit={(event) => void saveTriage(event)}>
           <label className="ad-field">
             {t("admin.alerts.triageStatus")}
-            <select className="ad-input" aria-label={t("admin.alerts.triageStatus")} value={triageStatus} onChange={(event) => setTriageStatus(event.target.value as SecurityAlertStatus)}>
+            <SelectControl className="ad-input" aria-label={t("admin.alerts.triageStatus")} value={triageStatus} onChange={(event) => setTriageStatus(event.target.value as SecurityAlertStatus)}>
               {securityAlertStatuses.map((status) => <option key={status} value={status}>{t(`admin.alerts.status.${status}`)}</option>)}
-            </select>
+            </SelectControl>
           </label>
           <label className="ad-field">
             {t("admin.alerts.assignee")}

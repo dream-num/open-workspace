@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { NoticeChannel, NoticeView } from "@open-workspace/core/notification";
 import "./mail.css";
 
@@ -88,16 +89,16 @@ export default function Notices() {
         </label>)}
       </fieldset>
       {kind === "group" && <label className="ad-field">{t("admin.notices.group")}
-        <select className="ad-input" required value={target} onChange={(event) => setTarget(event.target.value)}>
+        <SelectControl className="ad-input" required value={target} onChange={(event) => setTarget(event.target.value)}>
           <option value="">{t("admin.notices.chooseGroup")}</option>
           {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-        </select>
+        </SelectControl>
       </label>}
       {kind === "person" && <label className="ad-field">{t("admin.notices.person")}
-        <select className="ad-input" required value={target} onChange={(event) => setTarget(event.target.value)}>
+        <SelectControl className="ad-input" required value={target} onChange={(event) => setTarget(event.target.value)}>
           <option value="">{t("admin.notices.choosePerson")}</option>
           {members.map((member) => <option key={member.userId} value={member.userId}>{member.name}{member.email ? ` (${member.email})` : ""}</option>)}
-        </select>
+        </SelectControl>
       </label>}
       <label className="ad-field">{t("admin.notices.subject")}
         <input className="ad-input" required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)}/>

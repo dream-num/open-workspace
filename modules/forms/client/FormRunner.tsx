@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Check, ChevronLeft, ChevronRight, Heart, Plus, Send, Star, ThumbUp, Trash2, Upload, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   isSafeHttpUrl,
   nextSectionFrom,
@@ -560,7 +561,7 @@ function QuestionInputCard({
 
       {q.type === "department" && (
         !isPublic && departments.length > 0 ? (
-          <select
+          <SelectControl
             id={inputId}
             className="fm-select"
             value={typeof value === "string" ? value : ""}
@@ -570,7 +571,7 @@ function QuestionInputCard({
             {departments.map((d) => (
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
-          </select>
+          </SelectControl>
         ) : (
           <input
             id={inputId}
@@ -716,7 +717,7 @@ function QuestionInputCard({
 
       {q.type === "dropdown" && (
         <div className="fm-col" style={{ gap: 8 }}>
-          <select
+          <SelectControl
             id={inputId}
             className="fm-select"
             value={otherSelected || isCustomSingle ? "__other__" : (typeof value === "string" ? value : "")}
@@ -735,7 +736,7 @@ function QuestionInputCard({
               <option key={opt.id} value={opt.label}>{opt.label}</option>
             ))}
             {q.allowOther && <option value="__other__">{t("forms.runner.otherOption")}</option>}
-          </select>
+          </SelectControl>
           {q.allowOther && (otherSelected || isCustomSingle) && (
             <input
               type="text"

@@ -13,6 +13,7 @@ import type { FileAccessCheck } from "@open-workspace/core/file-sending";
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type HeldSend } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { cardAccessOf, kindIcon } from "./cards";
@@ -398,9 +399,9 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
         {mergeRows[mergePreview]?.address && <div className="ml-merge-preview" aria-label={t("mail.merge.preview")}>
           <header>
             <strong>{t("mail.merge.preview")}</strong>
-            {mergeRows.length > 1 && <select aria-label={t("mail.merge.previewRecipient")} value={mergePreview} onChange={event => setMergePreview(Number(event.target.value))}>
+            {mergeRows.length > 1 && <SelectControl aria-label={t("mail.merge.previewRecipient")} value={mergePreview} onChange={event => setMergePreview(Number(event.target.value))}>
               {mergeRows.map((row, index) => <option key={index} value={index}>{row.address || `#${index + 1}`}</option>)}
-            </select>}
+            </SelectControl>}
           </header>
           <p><strong>{t("mail.compose.subject")}:</strong> {renderMailMergeTemplate(draft.subject, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</p>
           <pre>{draftText({ ...draft, text: renderMailMergeTemplate(draft.text, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company }) }, window.location.origin)}</pre>

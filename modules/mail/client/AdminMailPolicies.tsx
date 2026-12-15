@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
   MailAccessPolicy, MailAlias, MailGatewayConfig, MailOrgRule, MailOverview, MailRuleActionType, MailRuleDirection, MailSecurityPolicy, MailSpamAction,
 } from "@open-workspace/mail-contracts";
@@ -175,12 +176,12 @@ export function SecurityPolicyAdmin() {
         <input className="ad-input" type="number" min={1} max={20} value={policy.spamThreshold} disabled={busy}
           onChange={event => setPolicy({ ...policy, spamThreshold: Math.max(1, Math.min(20, Number(event.target.value) || 5)) })}/></label>
       <label className="ad-field">{t("mail.admin.security.spamAction")}
-        <select className="ad-input" value={policy.spamAction} disabled={busy}
+        <SelectControl className="ad-input" value={policy.spamAction} disabled={busy}
           onChange={event => setPolicy({ ...policy, spamAction: event.target.value as MailSpamAction })}>
           <option value="spam">{t("mail.admin.security.action.spam")}</option>
           <option value="quarantine">{t("mail.admin.security.action.quarantine")}</option>
           <option value="reject">{t("mail.admin.security.action.reject")}</option>
-        </select></label>
+        </SelectControl></label>
       <label className="ad-field">{t("mail.admin.security.maxOutboundMb")}
         <input className="ad-input" type="number" min={1} max={50} value={mb(policy.maxOutboundAttachmentBytes)} disabled={busy}
           onChange={event => setPolicy({ ...policy, maxOutboundAttachmentBytes: Math.max(1, Math.min(50, Number(event.target.value) || 25)) * 1024 * 1024 })}/></label>
@@ -301,11 +302,11 @@ export function OrgRulesAdmin() {
       <label className="ad-field">{t("mail.admin.rules.name")}
         <input className="ad-input" required value={name} onChange={event => setName(event.target.value)}/></label>
       <label className="ad-field">{t("mail.admin.rules.direction")}
-        <select className="ad-input" value={direction} onChange={event => setDirection(event.target.value as MailRuleDirection)}>
+        <SelectControl className="ad-input" value={direction} onChange={event => setDirection(event.target.value as MailRuleDirection)}>
           <option value="both">{t("mail.admin.rules.dir.both")}</option>
           <option value="inbound">{t("mail.admin.rules.dir.inbound")}</option>
           <option value="outbound">{t("mail.admin.rules.dir.outbound")}</option>
-        </select></label>
+        </SelectControl></label>
       <label className="ad-field">{t("mail.admin.rules.senderDomain")}
         <input className="ad-input" value={senderDomain} placeholder={t("mail.admin.rules.domainPlaceholder")} onChange={event => setSenderDomain(event.target.value)}/></label>
       <label className="ad-field">{t("mail.admin.rules.subjectContains")}
@@ -313,12 +314,12 @@ export function OrgRulesAdmin() {
       <label className="ad-field">{t("mail.admin.rules.attachmentContains")}
         <input className="ad-input" value={attachmentNameContains} onChange={event => setAttachmentNameContains(event.target.value)}/></label>
       <label className="ad-field">{t("mail.admin.rules.action")}
-        <select className="ad-input" value={actionType} onChange={event => setActionType(event.target.value as MailRuleActionType)}>
+        <SelectControl className="ad-input" value={actionType} onChange={event => setActionType(event.target.value as MailRuleActionType)}>
           <option value="quarantine">{t("mail.admin.rules.act.quarantine")}</option>
           <option value="reject">{t("mail.admin.rules.act.reject")}</option>
           <option value="tag">{t("mail.admin.rules.act.tag")}</option>
           <option value="route">{t("mail.admin.rules.act.route")}</option>
-        </select></label>
+        </SelectControl></label>
       {actionType !== "quarantine" && <label className="ad-field">{t(`mail.admin.rules.value.${actionType}`)}
         <input className="ad-input" required={actionType === "tag" || actionType === "route"} value={actionValue} onChange={event => setActionValue(event.target.value)}/></label>}
       <button type="submit" className="ad-button" disabled={busy || !name.trim()}>{t("mail.admin.rules.create")}</button>
@@ -398,12 +399,12 @@ export function GatewayAdmin() {
         <input className="ad-input" type="number" min={1} max={65535} value={config.port} disabled={busy}
           onChange={event => setConfig({ ...config, port: Number(event.target.value) || 587 })}/></label>
       <label className="ad-field">{t("mail.admin.gateway.security")}
-        <select className="ad-input" value={config.security} disabled={busy}
+        <SelectControl className="ad-input" value={config.security} disabled={busy}
           onChange={event => setConfig({ ...config, security: event.target.value as MailGatewayConfig["security"] })}>
           <option value="starttls">{t("mail.add.starttls")}</option>
           <option value="tls">{t("mail.add.tls")}</option>
           <option value="none">{t("mail.add.none")}</option>
-        </select></label>
+        </SelectControl></label>
       <label className="ad-field">{t("mail.admin.gateway.user")}
         <input className="ad-input" value={config.user ?? ""} disabled={busy}
           onChange={event => setConfig({ ...config, user: event.target.value })}/></label>

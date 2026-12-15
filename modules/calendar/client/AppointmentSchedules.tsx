@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { hasAvailability, type AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
 import type { PlainDate, WeekDay } from "@open-workspace/core/localization";
 import type { CalendarView } from "./api";
@@ -102,9 +103,9 @@ export function AppointmentSchedules({ calendars, zone, date, firstDay, create, 
     <header><h2 id={heading}>{t("calendar.schedule.pages")}</h2>
       <button className="cal-round" type="button" disabled={busy} onClick={onClose} aria-label={t("calendar.close")}><X size={20}/></button></header>
     <div className="cal-schedules-body">
-      <label>{t("calendar.calendar")}<select value={calendar} disabled={locked} onChange={event => {
+      <label>{t("calendar.calendar")}<SelectControl value={calendar} disabled={locked} onChange={event => {
         setRows(undefined); setProblem(""); setStale(false); withdraw(undefined); select(event.target.value);
-      }}>{calendars.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      }}>{calendars.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</SelectControl></label>
       {feedback}
       {!rows && !problem && <p role="status">{t("calendar.schedule.loading")}</p>}
       {rows?.length === 0 && <p>{t("calendar.schedule.empty")}</p>}

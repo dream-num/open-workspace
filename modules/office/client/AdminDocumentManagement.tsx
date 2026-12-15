@@ -8,6 +8,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./admin-doc-mgmt.css";
 
 export default function AdminDocumentManagement() {
@@ -188,9 +189,9 @@ export default function AdminDocumentManagement() {
         </label>
         <div className="odm-row">
           <label htmlFor="odm-font">{t("office.admin.docMgmt.fontFamily")}</label>
-          <select id="odm-font" className="ad-input" value={fontFamily} onChange={(e) => setFontFamily(e.target.value as BrandingFontChoice)}>
+          <SelectControl id="odm-font" className="ad-input" value={fontFamily} onChange={(e) => setFontFamily(e.target.value as BrandingFontChoice)}>
             {BRANDING_FONTS.map((font) => <option key={font} value={font}>{font === "inherit" ? t("office.admin.docMgmt.inherit") : font}</option>)}
-          </select>
+          </SelectControl>
         </div>
         <div className="odm-row">
           <label htmlFor="odm-accent">{t("office.admin.docMgmt.accentColor")}</label>
@@ -205,9 +206,9 @@ export default function AdminDocumentManagement() {
         </div>
         <div className="odm-row">
           <label htmlFor="odm-slide-theme">{t("office.admin.docMgmt.slideTheme")}</label>
-          <select id="odm-slide-theme" className="ad-input" value={slideTheme} onChange={(e) => setSlideTheme(e.target.value as SlideThemeChoice)}>
+          <SelectControl id="odm-slide-theme" className="ad-input" value={slideTheme} onChange={(e) => setSlideTheme(e.target.value as SlideThemeChoice)}>
             {SLIDE_THEMES.map((theme) => <option key={theme} value={theme}>{t(`office.admin.docMgmt.slideTheme.${theme}`)}</option>)}
-          </select>
+          </SelectControl>
         </div>
         <label className="ad-switch">
           <input type="checkbox" checked={sheetHeaderStyle} onChange={(e) => setSheetHeaderStyle(e.target.checked)}/>
@@ -240,9 +241,9 @@ export default function AdminDocumentManagement() {
         </div>
         <div className="odm-row">
           <label htmlFor="odm-tpl-kind">{t("office.admin.docMgmt.templateKind")}</label>
-          <select id="odm-tpl-kind" className="ad-input" value={tplKind} onChange={(e) => setTplKind(e.target.value as OrgTemplateKind)}>
+          <SelectControl id="odm-tpl-kind" className="ad-input" value={tplKind} onChange={(e) => setTplKind(e.target.value as OrgTemplateKind)}>
             {ORG_TEMPLATE_KINDS.map((kind) => <option key={kind} value={kind}>{describe(kind, locale).label}</option>)}
-          </select>
+          </SelectControl>
         </div>
         <div className="odm-row">
           <label htmlFor="odm-tpl-category">{t("office.admin.docMgmt.templateCategory")}</label>

@@ -1,3 +1,4 @@
+import { SelectControl } from "../ui/Select";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { insertTranscript, type VoiceEnding, type VoiceEngine, type VoiceState } from "@open-workspace/core/voice";
 import { callCapability } from "../capabilities";
@@ -283,15 +284,15 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       <div>
         {settings && <><label>{t("workspace.voice.language")}<input key={settings.language} defaultValue={settings.language ?? ""} maxLength={35}
           onBlur={event => { if (event.target.value !== (settings.language ?? "")) void change({ language: event.target.value || null }); }} /></label>
-        <label>{t("workspace.voice.ending")}<select value={settings.ending} disabled={!settings.may.ending}
+        <label>{t("workspace.voice.ending")}<SelectControl value={settings.ending} disabled={!settings.may.ending}
           onChange={event => void change({ ending: event.target.value as VoiceEnding })}>
           <option value="review">{t("workspace.voice.review")}</option><option value="send">{t("workspace.voice.send")}</option>
-        </select></label>
-        <label>{t("workspace.voice.silence")}<select value={settings.silenceSeconds} disabled={!settings.may.silence}
+        </SelectControl></label>
+        <label>{t("workspace.voice.silence")}<SelectControl value={settings.silenceSeconds} disabled={!settings.may.silence}
           onChange={event => void change({ silenceSeconds: Number(event.target.value) })}>
           <option value={0}>{t("workspace.voice.never")}</option>
           {Array.from({ length: 10 }, (_, index) => index + 1).map(n => <option key={n} value={n}>{n}</option>)}
-        </select></label>
+        </SelectControl></label>
         {pack && <button type="button" className="ow-voice-install" disabled={installing} onClick={() => void install()}>
           {installing ? t("workspace.voice.installing", { language: pack.language }) : t("workspace.voice.install", { language: pack.language })}
         </button>}</>}

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Mailbox, MailConnectOption, MailSecurity, MailSharedCandidate } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
 
@@ -91,12 +92,12 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
     <label className="ml-option"><span>{t("mail.add.host")}</span><input required value={value.host} onChange={(event) => change({ ...value, host: event.target.value })}/></label>
     <label className="ml-option"><span>{t("mail.add.port")}</span><input required inputMode="numeric" pattern="[0-9]{1,5}" value={value.port} onChange={(event) => change({ ...value, port: event.target.value })}/></label>
     <label className="ml-option"><span>{t("mail.add.security")}</span>
-      <select value={value.security} onChange={(event) => {
+      <SelectControl value={value.security} onChange={(event) => {
         const security = event.target.value as MailSecurity;
         change({ ...value, security, port: security === "tls" ? ports[0] : security === "starttls" ? ports[1] : value.port });
       }}>
         <option value="tls">{t("mail.add.tls")}</option><option value="starttls">{t("mail.add.starttls")}</option><option value="none">{t("mail.add.none")}</option>
-      </select></label>
+      </SelectControl></label>
   </fieldset>;
 
   return <div className="ml-dialog-backdrop">
@@ -147,7 +148,7 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
       {(kind === "shared" || kind === "delegated") && <form className="ml-add-form" onSubmit={addShared} aria-label={t(kind === "shared" ? "mail.add.shared" : "mail.add.delegated")}>
         <p className="ml-why">{t(kind === "shared" ? "mail.add.sharedHint" : "mail.add.delegatedHint")}</p>
         <label className="ml-option"><span>{t("mail.add.through")}</span>
-          <select value={via} onChange={(event) => setVia(event.target.value)}>{(kind === "shared" ? microsoft : gmail).map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</select></label>
+          <SelectControl value={via} onChange={(event) => setVia(event.target.value)}>{(kind === "shared" ? microsoft : gmail).map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</SelectControl></label>
         {kind === "shared" && (found === undefined ? <p className="ml-why" role="status">{t("mail.add.finding")}</p>
           : found.length ? <ul className="ml-found" aria-label={t("mail.add.found")}>
             {found.map((entry) => <li key={entry.address}>

@@ -8,6 +8,7 @@ import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/Pe
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, ArrowDown, ArrowUp, AtSign, CalendarDays, Clock3, Link, ListChecks, Lock, Repeat, Star, StarFilled, Trash2, UserPlus, Users, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { CalendarRefusal } from "./api";
 import { dateText } from "./format";
@@ -203,22 +204,22 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
         </div>
       </div>
       {!todo?.parent && !draft?.parent && <div className="cal-row"><Repeat size={20} aria-hidden/>
-        <select aria-label={t("calendar.repeat")} value={repeat} disabled={!editable || !dueDate} onChange={(change) => setRepeat(change.target.value)}>
+        <SelectControl aria-label={t("calendar.repeat")} value={repeat} disabled={!editable || !dueDate} onChange={(change) => setRepeat(change.target.value)}>
           <option value="">{t("calendar.repeat.none")}</option>
           {choices.filter((choice) => choice.rule).map((choice) => <option key={choice.id} value={choice.rule!}>
             {t(`calendar.repeat.${choice.id}`, { day: dueDate ? dateText(dueDate as PlainDate, locale, { weekday: "long" }) : "" })}</option>)}
           {repeat && !choices.some((choice) => choice.rule === repeat) && <option value={repeat}>{repeat}</option>}
-        </select>
+        </SelectControl>
       </div>}
       {!draft?.parent && !todo?.parent && <div className="cal-row"><ListChecks size={20} aria-hidden/>
-        <select aria-label={t("calendar.tasks.list")} value={list} disabled={!managing} onChange={(change) => setList(change.target.value)}>
+        <SelectControl aria-label={t("calendar.tasks.list")} value={list} disabled={!managing} onChange={(change) => setList(change.target.value)}>
           {(own.length ? own : lists).map((entry) => <option key={entry.id} value={entry.id}>{entry.primary && entry.title === "My tasks" ? t("calendar.tasks.myTasks") : entry.title}</option>)}
-        </select>
+        </SelectControl>
       </div>}
       <div className="cal-row"><Lock size={20} aria-hidden/>
-        <select aria-label={t("calendar.showAs")} value={busy ? "busy" : "free"} disabled={!editable} onChange={(change) => setBusy(change.target.value === "busy")}>
+        <SelectControl aria-label={t("calendar.showAs")} value={busy ? "busy" : "free"} disabled={!editable} onChange={(change) => setBusy(change.target.value === "busy")}>
           <option value="busy">{t("calendar.busy")}</option><option value="free">{t("calendar.free")}</option>
-        </select>
+        </SelectControl>
       </div>
 
       {todo && !todo.parent && <section className="cal-todo-steps" aria-label={t("calendar.tasks.steps")}>

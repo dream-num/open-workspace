@@ -7,6 +7,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import "./admin-files.css";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 /*
  * Apps › Files in Admin (W13; docs/design/permissions.md, section 5): the organization's administrators find any of
@@ -141,11 +142,11 @@ function FileDetails({ file, access, busy, failure, who, nameOf, members, date, 
       <thead><tr><th>{t("drive.adminFiles.setting")}</th><th>{t("drive.adminFiles.value")}</th><th>{t("drive.adminFiles.source")}</th><th>{t("drive.adminFiles.lock")}</th></tr></thead>
       <tbody>{settings.map((setting) => <tr key={setting.key}>
         <td>{t(settingNames[setting.key])}</td>
-        <td><select className="ad-input" aria-label={t(settingNames[setting.key])} value={setting.value} disabled={busy}
+        <td><SelectControl className="ad-input" aria-label={t(settingNames[setting.key])} value={setting.value} disabled={busy}
           onChange={(event) => void onSetting(setting.key, event.target.value as Role, setting.version)}>
           {setting.choices.map((choice) => <option key={choice.value} value={choice.value} disabled={!choice.available}>
             {t(`drive.adminFiles.atLeast.${choice.value}`)}{choice.excludedBy ? ` (${t(`drive.adminFiles.excludedBy.${choice.excludedBy}`)})` : ""}</option>)}
-        </select></td>
+        </SelectControl></td>
         <td>{from(setting)}</td>
         <td>{setting.locked
           ? <button type="button" className="ad-button" disabled={busy} onClick={() => void onSetting(setting.key, setting.value, setting.version, null)}>{t("drive.adminFiles.unlock")}</button>
@@ -162,11 +163,11 @@ function FileDetails({ file, access, busy, failure, who, nameOf, members, date, 
       <h2 className="df-heading">{t("drive.adminFiles.transfer")}</h2>
       <p className="ad-lead">{t("drive.adminFiles.transferLead")}</p>
       <form className="ad-filters" onSubmit={(event) => { event.preventDefault(); if (to) void onTransfer(to); }}>
-        <select className="ad-input" aria-label={t("drive.adminFiles.newOwner")} value={to} onChange={(event) => setTo(event.target.value)}>
+        <SelectControl className="ad-input" aria-label={t("drive.adminFiles.newOwner")} value={to} onChange={(event) => setTo(event.target.value)}>
           <option value="">{t("drive.adminFiles.choosePerson")}</option>
           {members.filter((member) => member.state === "active" && member.userId !== access.owner).map((member) =>
             <option key={member.userId} value={member.userId}>{member.name}{member.email ? ` (${member.email})` : ""}</option>)}
-        </select>
+        </SelectControl>
         <button type="submit" className="ad-button primary" disabled={busy || !to}>{t("drive.adminFiles.transferButton")}</button>
       </form>
     </>}

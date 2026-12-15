@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Phone } from "@open-workspace/client-core/ui/icons";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { addDays, createTimeService, icalendarDstPolicy } from "@open-workspace/intl/time";
 import type { AgentCallingSettings, AgentConversation } from "@open-workspace/copilot-contracts";
 import "./agent-call.css";
@@ -65,11 +66,11 @@ function SettingsForm() {
       {enabled && <>
         <label><input type="checkbox" checked={proposal} onChange={e => setProposal(e.target.checked)}/>{t("copilot.call.onProposal")}</label>
         <label>{t("copilot.call.at", { zone })}<input type="datetime-local" value={at} onChange={e => { setAt(e.target.value); setEvent(""); }}/></label>
-        {at && <label>{t("copilot.call.event")}<select value={event} onChange={e => setEvent(e.target.value)}>
+        {at && <label>{t("copilot.call.event")}<SelectControl value={event} onChange={e => setEvent(e.target.value)}>
           <option value="">{t("copilot.call.noEvent")}</option>
           {event && !events.some(item => item.event === event) && <option value={event}>{t("copilot.call.selectedEvent")}</option>}
           {events.map(item => <option key={item.event} value={item.event}>{item.title}</option>)}
-        </select></label>}
+        </SelectControl></label>}
       </>}
       <button type="submit">{t("copilot.call.save")}</button>
     </fieldset>

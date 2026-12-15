@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate } from "@open-workspace/core/localization";
 import { calendarApi, type BuildingView, type WorkLocationKind } from "./api";
 
@@ -104,20 +105,20 @@ export function WorkLocationDialog({ date, onClose, onSaved }: {
 
         <label className="cal-field">
           <span>{t("calendar.workloc.location")}</span>
-          <select value={kind} onChange={(e) => setKind(e.target.value as WorkLocationKind)}>
+          <SelectControl value={kind} onChange={(e) => setKind(e.target.value as WorkLocationKind)}>
             <option value="office">{t("calendar.workloc.kind.office")}</option>
             <option value="home">{t("calendar.workloc.kind.home")}</option>
             <option value="building" disabled={buildings.length === 0}>{t("calendar.workloc.kind.building")}</option>
             <option value="custom">{t("calendar.workloc.kind.custom")}</option>
-          </select>
+          </SelectControl>
         </label>
 
         {kind === "building" && (
           <label className="cal-field">
             <span>{t("calendar.admin.building")}</span>
-            <select value={buildingId} required onChange={(e) => setBuildingId(e.target.value)}>
+            <SelectControl value={buildingId} required onChange={(e) => setBuildingId(e.target.value)}>
               {buildings.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            </SelectControl>
           </label>
         )}
 

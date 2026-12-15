@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Building, Monitor, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { calendarApi, type BuildingView, type ResourceKind, type ResourceView } from "./api";
 import "./calendar.css";
 
@@ -166,10 +167,10 @@ export default function AdminResources() {
           <div className="cal-admin-row">
             <label>
               <span>{t("calendar.admin.resourceKind")}</span>
-              <select value={resKind} onChange={(e) => setResKind(e.target.value as ResourceKind)}>
+              <SelectControl value={resKind} onChange={(e) => setResKind(e.target.value as ResourceKind)}>
                 <option value="room">{t("calendar.resource.kind.room")}</option>
                 <option value="equipment">{t("calendar.resource.kind.equipment")}</option>
-              </select>
+              </SelectControl>
             </label>
             <label>
               <span>{t("calendar.admin.resourceName")}</span>
@@ -179,10 +180,10 @@ export default function AdminResources() {
           <div className="cal-admin-row">
             <label>
               <span>{t("calendar.admin.building")}</span>
-              <select value={resBuilding} onChange={(e) => setResBuilding(e.target.value)}>
+              <SelectControl value={resBuilding} onChange={(e) => setResBuilding(e.target.value)}>
                 <option value="">{t("calendar.admin.noBuildingOption")}</option>
                 {buildings.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              </SelectControl>
             </label>
             <label>
               <span>{t("calendar.admin.floor")}</span>

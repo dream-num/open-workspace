@@ -4,6 +4,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowUp, Building, ChevronDown, ChevronRight, Users as UsersIcon } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   departmentCapabilities, type Department, type OrgChartPerson, type OrgChartView,
 } from "@open-workspace/core/departments";
@@ -106,7 +107,7 @@ export default function OrgChart({ route }: AdminPageProps) {
     <div className="og-orgchart-controls">
       <label className="og-orgchart-filter" htmlFor={`${idPrefix}-dept`}>
         <span>{t("organization.orgchart.filterDepartment")}</span>
-        <select
+        <SelectControl
           id={`${idPrefix}-dept`}
           className="og-select"
           value={departmentId}
@@ -118,12 +119,12 @@ export default function OrgChart({ route }: AdminPageProps) {
           {departments.map((dept) => <option key={dept.id} value={dept.id}>
             {dept.displayPath ?? `/${dept.name}`}
           </option>)}
-        </select>
+        </SelectControl>
       </label>
 
       {sortedMembers.length > 0 && <label className="og-orgchart-filter" htmlFor={`${idPrefix}-person`}>
         <span>{t("organization.orgchart.jumpPerson")}</span>
-        <select
+        <SelectControl
           id={`${idPrefix}-person`}
           className="og-select"
           value={focusUserId ?? chart?.focus?.userId ?? ""}
@@ -131,7 +132,7 @@ export default function OrgChart({ route }: AdminPageProps) {
           {sortedMembers.map((member) => <option key={member.userId} value={member.userId}>
             {member.name}{member.title ? ` · ${member.title}` : ""}
           </option>)}
-        </select>
+        </SelectControl>
       </label>}
     </div>
 

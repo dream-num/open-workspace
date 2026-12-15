@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { getLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./public-https.css";
 
 type Provider = "cloudflare" | "alidns";
@@ -91,8 +92,8 @@ function DeviceTrust({ lan }: { lan?: { ip: string; fingerprint: string } }) {
       {downloaded && <p role="status">{t("admin.https.downloaded", { filename: downloaded.filename })}</p>}
     </div> : <p className="ad-hint">{t("admin.https.lanNotEnrolled")}</p>}
     <h4>{t("admin.https.phoneQr")}</h4>
-    <label className="ad-field">{t("admin.https.format")}<select className="ad-input" value={format} onChange={e => { setFormat(e.target.value); setTicket(undefined); }}>
-      <option value="cer">{t("admin.https.cer")}</option><option value="mobileconfig">{t("admin.https.apple")}</option></select></label>
+    <label className="ad-field">{t("admin.https.format")}<SelectControl className="ad-input" value={format} onChange={e => { setFormat(e.target.value); setTicket(undefined); }}>
+      <option value="cer">{t("admin.https.cer")}</option><option value="mobileconfig">{t("admin.https.apple")}</option></SelectControl></label>
     <button type="button" className="ad-button" disabled={busy} onClick={() => void create()}>{t("admin.https.createQr")}</button>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {ticket && <div className="ad-https-qr"><img width={176} height={176} src={ticket.image} alt={t("admin.https.qrAlt")}/>
@@ -149,8 +150,8 @@ export default function PublicHttps() {
         <legend>{t("admin.https.source")}</legend>
         <label className="ad-field">{t("admin.https.domain")}<input className="ad-input" required maxLength={253} value={domain} onChange={e => setDomain(e.target.value)}/></label>
         <label className="ad-field">{t("admin.https.email")}<input className="ad-input" required type="email" value={email} onChange={e => setEmail(e.target.value)}/></label>
-        <label className="ad-field">{t("admin.https.provider")}<select className="ad-input" value={provider} onChange={e => { setProvider(e.target.value as Provider); setCredential(""); }}>
-          <option value="cloudflare">{t("admin.https.cloudflare")}</option><option value="alidns">{t("admin.https.alidns")}</option></select></label>
+        <label className="ad-field">{t("admin.https.provider")}<SelectControl className="ad-input" value={provider} onChange={e => { setProvider(e.target.value as Provider); setCredential(""); }}>
+          <option value="cloudflare">{t("admin.https.cloudflare")}</option><option value="alidns">{t("admin.https.alidns")}</option></SelectControl></label>
         {provider === "alidns" && <label className="ad-field">{t("admin.https.account")}<input className="ad-input" required value={account} onChange={e => setAccount(e.target.value)}/></label>}
         <label className="ad-field">{t(provider === "alidns" ? "admin.https.secret" : "admin.https.token")}
           <input className="ad-input" type="password" autoComplete="new-password" value={credential} onChange={e => setCredential(e.target.value)}/></label>

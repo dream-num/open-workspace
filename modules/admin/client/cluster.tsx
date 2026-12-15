@@ -6,6 +6,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./regions.css";
 import "./cluster.css";
 
@@ -166,9 +167,9 @@ function MakeToken({ shared, url, onClose }: { shared: boolean; url: string; onC
         })}
       </fieldset>
       <label className="ad-field cl-field">{t("admin.cluster.expiresIn")}
-        <select className="ad-input" value={expires} onChange={(event) => setExpires(Number(event.target.value))}>
+        <SelectControl className="ad-input" value={expires} onChange={(event) => setExpires(Number(event.target.value))}>
           {EXPIRIES.map((minutes) => <option key={minutes} value={minutes}>{t(`admin.cluster.expiry.${minutes}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="ad-field cl-field">{t("admin.cluster.uses")}
         <input className="ad-input" type="number" min={1} max={100} value={uses} onChange={(event) => setUses(Math.max(1, Math.min(100, Number(event.target.value) || 1)))}/>

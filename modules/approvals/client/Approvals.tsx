@@ -12,6 +12,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import {
   Check, CircleCheckBig, Clock3, Copy, ExternalLink, FilePlus, LayoutTemplate, Send, Settings, X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   approvalRequestStatuses,
   approvalSubjectKinds,
@@ -314,38 +315,38 @@ export default function Approvals({ app, route }: AppPageProps) {
               <div className="ap-filters">
                 <label>
                   <span>{t("approvals.filter.kind")}</span>
-                  <select value={kindFilter} onChange={(e) => setKindFilter(e.target.value as ApprovalSubjectKind | "")}>
+                  <SelectControl value={kindFilter} onChange={(e) => setKindFilter(e.target.value as ApprovalSubjectKind | "")}>
                     <option value="">{t("approvals.filter.all")}</option>
                     {approvalSubjectKinds.map((k) => (
                       <option key={k} value={k}>
                         {t(`approvals.subject.${k}`)}
                       </option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
 
                 <label>
                   <span>{t("approvals.filter.state")}</span>
-                  <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value as ApprovalRequestStatus | "")}>
+                  <SelectControl value={stateFilter} onChange={(e) => setStateFilter(e.target.value as ApprovalRequestStatus | "")}>
                     <option value="">{t("approvals.filter.all")}</option>
                     {approvalRequestStatuses.map((s) => (
                       <option key={s} value={s}>
                         {t(`approvals.status.${s}`)}
                       </option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
 
                 <label>
                   <span>{t("approvals.filter.template")}</span>
-                  <select value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
+                  <SelectControl value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
                     <option value="">{t("approvals.filter.all")}</option>
                     {templates.map((tpl) => (
                       <option key={tpl.id} value={tpl.id}>
                         {tpl.name}
                       </option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
 
                 <label>

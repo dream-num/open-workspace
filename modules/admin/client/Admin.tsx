@@ -18,6 +18,7 @@ import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/cli
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
 import { ArrowLeft, Lock, Menu } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
 import { Navigation, NavigationSection, SectionCard } from "./navigation";
 import { IncidentsSummary } from "./incidents";
@@ -120,9 +121,9 @@ function RepeatIntervalField({ value, disabled, onChange }: { value: string; dis
   return <div className="ad-repeat">
     <input className="ad-input" type="number" required min={1} max={100000} step={1} disabled={disabled} aria-label={t("admin.repeat.count")}
       value={count} onChange={event => change(event.target.value, unit)}/>
-    <select className="ad-input" aria-label={t("admin.repeat.unit")} value={unit} disabled={disabled} onChange={event => change(count, event.target.value as Frequency)}>
+    <SelectControl className="ad-input" aria-label={t("admin.repeat.unit")} value={unit} disabled={disabled} onChange={event => change(count, event.target.value as Frequency)}>
       {frequencies.map(freq => <option key={freq} value={freq}>{t(`admin.repeat.${freq}`)}</option>)}
-    </select>
+    </SelectControl>
   </div>;
 }
 
@@ -137,9 +138,9 @@ function Field({ setting, value, disabled, onChange }: { setting: Setting; value
       <span>{value === "true" ? t("admin.on") : t("admin.off")}</span></label>;
   }
   if (setting.type === "enum") {
-    return <select className="ad-input" disabled={disabled} aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
+    return <SelectControl className="ad-input" disabled={disabled} aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
       {setting.options?.map((option) => <option key={option} value={option}>{optionLabel(setting, option, locale)}</option>)}
-    </select>;
+    </SelectControl>;
   }
   const kind = setting.type === "integer" || setting.type === "number" ? "number" : setting.type === "secret" ? "password" : setting.type === "url" ? "url" : "text";
   return <input className="ad-input" disabled={disabled} aria-label={name} type={kind} value={value} min={setting.minimum} max={setting.maximum}
@@ -241,10 +242,10 @@ function ExceptionOrderEditor({ settingKey, workspace, groups, groupsById, onSav
           </li>)}
         </ol>}
     {remaining.length > 0 && <div className="ad-actions">
-      <select className="ad-input" aria-label={t("admin.exceptionOrderAdd")} value={picked} onChange={(event) => setPicked(event.target.value)}>
+      <SelectControl className="ad-input" aria-label={t("admin.exceptionOrderAdd")} value={picked} onChange={(event) => setPicked(event.target.value)}>
         <option value="">{t("admin.exceptionOrderAdd")}</option>
         {remaining.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-      </select>
+      </SelectControl>
       <button type="button" className="ad-button" disabled={!picked || busy} onClick={add}>{t("admin.exceptionOrderAdd")}</button>
     </div>}
     <div className="ad-actions">

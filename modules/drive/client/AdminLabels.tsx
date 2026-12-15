@@ -7,6 +7,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./admin-labels.css";
 
 interface FieldDraft {
@@ -159,10 +160,10 @@ export default function AdminLabels() {
         </div>
         <div className="dl-row">
           <label htmlFor="dl-color">{t("drive.labels.admin.color")}</label>
-          <select id="dl-color" className="ad-input" value={color} onChange={(e) => setColor(e.target.value as LabelColorToken | "")}>
+          <SelectControl id="dl-color" className="ad-input" value={color} onChange={(e) => setColor(e.target.value as LabelColorToken | "")}>
             <option value="">{t("drive.labels.color.none")}</option>
             {LABEL_COLOR_TOKENS.map((token) => <option key={token} value={token}>{t(`drive.labels.color.${token}`)}</option>)}
-          </select>
+          </SelectControl>
         </div>
       </div>
       <div className="dl-row">
@@ -185,10 +186,10 @@ export default function AdminLabels() {
             <div className="dl-field-grid">
               <input className="ad-input" aria-label={t("drive.labels.admin.fieldName")} placeholder={t("drive.labels.admin.fieldName")}
                 value={field.name} onChange={(e) => setFields(fields.map((f, i) => i === index ? { ...f, name: e.target.value } : f))}/>
-              <select className="ad-input" aria-label={t("drive.labels.admin.fieldType")} value={field.type}
+              <SelectControl className="ad-input" aria-label={t("drive.labels.admin.fieldType")} value={field.type}
                 onChange={(e) => setFields(fields.map((f, i) => i === index ? { ...f, type: e.target.value as LabelFieldType } : f))}>
                 {LABEL_FIELD_TYPES.map((ft) => <option key={ft} value={ft}>{t(`drive.labels.fieldType.${ft}`)}</option>)}
-              </select>
+              </SelectControl>
               <label className="ad-switch">
                 <input type="checkbox" checked={field.required}
                   onChange={(e) => setFields(fields.map((f, i) => i === index ? { ...f, required: e.target.checked } : f))}/>

@@ -14,6 +14,7 @@ import {
   Table,
   Trash2,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
   CurrencyAnswer,
   FileUploadAnswerItem,
@@ -721,7 +722,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
         ) : (
           <div className="fm-col">
             <div className="fm-card fm-row" style={{ justifyContent: "space-between" }}>
-              <select
+              <SelectControl
                 className="fm-select"
                 style={{ maxWidth: 360 }}
                 aria-label={t("forms.builder.questionTitleLabel")}
@@ -731,7 +732,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                 {form.questions.map((q, idx) => (
                   <option key={q.id} value={idx}>{idx + 1}. {q.title}</option>
                 ))}
-              </select>
+              </SelectControl>
               <div className="fm-row">
                 <button
                   type="button"

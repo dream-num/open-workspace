@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Bolt, Eye, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Department } from "@open-workspace/core/departments";
 import {
   dynamicGroupBuiltInAttributes,
@@ -307,7 +308,7 @@ export function DynamicGroupDialog({
     }
     if ((row.attribute === "department" || row.attribute === "department_and_below") && (row.op === "eq" || row.op === "neq") && activeDepartments.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           aria-label={t("organization.dynamic.value")}
           value={row.value}
@@ -317,12 +318,12 @@ export function DynamicGroupDialog({
           {activeDepartments.map((dept) => (
             <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     if (row.attribute === "memberOf" && (row.op === "eq" || row.op === "neq") && otherGroups.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           aria-label={t("organization.dynamic.value")}
           value={row.value}
@@ -332,12 +333,12 @@ export function DynamicGroupDialog({
           {otherGroups.map((g) => (
             <option key={g.id} value={g.id}>{g.name}</option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     if (row.attribute === "manager" && (row.op === "eq" || row.op === "neq") && activeMembers.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           aria-label={t("organization.dynamic.value")}
           value={row.value}
@@ -347,7 +348,7 @@ export function DynamicGroupDialog({
           {activeMembers.map((m) => (
             <option key={m.userId} value={m.userId}>{m.name}{m.email ? ` (${m.email})` : ""}</option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     return (
@@ -417,14 +418,14 @@ export function DynamicGroupDialog({
               <div className="og-dynamic-combinator">
                 <label className="og-field">
                   {t("organization.dynamic.matchLogic")}
-                  <select
+                  <SelectControl
                     className="ad-input"
                     value={combinator}
                     onChange={(e) => { setCombinator(e.target.value as "and" | "or"); setPreview(undefined); }}
                   >
                     <option value="and">{t("organization.dynamic.matchAll")}</option>
                     <option value="or">{t("organization.dynamic.matchAny")}</option>
-                  </select>
+                  </SelectControl>
                 </label>
                 <label className="og-check og-dynamic-negate">
                   <input
@@ -439,7 +440,7 @@ export function DynamicGroupDialog({
               <div className="og-dynamic-rows">
                 {rows.map((row) => (
                   <div key={row.id} className="og-dynamic-row">
-                    <select
+                    <SelectControl
                       className="ad-input"
                       aria-label={t("organization.dynamic.attribute")}
                       value={row.attribute}
@@ -449,7 +450,7 @@ export function DynamicGroupDialog({
                         <option key={attr} value={attr}>{t(`organization.dynamic.attr.${attr}`)}</option>
                       ))}
                       <option value={CUSTOM_ATTR_SENTINEL}>{t("organization.dynamic.attr.custom")}</option>
-                    </select>
+                    </SelectControl>
                     {row.attribute === CUSTOM_ATTR_SENTINEL && (
                       <input
                         className="ad-input"
@@ -459,7 +460,7 @@ export function DynamicGroupDialog({
                         onChange={(e) => updateRow(row.id, { customKey: e.target.value })}
                       />
                     )}
-                    <select
+                    <SelectControl
                       className="ad-input"
                       aria-label={t("organization.dynamic.operator")}
                       value={row.op}
@@ -468,7 +469,7 @@ export function DynamicGroupDialog({
                       {dynamicGroupLeafOperators.map((op) => (
                         <option key={op} value={op}>{t(`organization.dynamic.op.${op}`)}</option>
                       ))}
-                    </select>
+                    </SelectControl>
                     {renderValueControl(row)}
                     {rows.length > 1 && (
                       <button

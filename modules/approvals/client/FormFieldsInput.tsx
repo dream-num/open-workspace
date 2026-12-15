@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { ChevronLeft, ChevronRight, Plus, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   approvalFormFieldsOf,
   normalizeFieldOptions,
@@ -294,7 +295,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
               {field.label}
               {field.required ? " *" : ""}
             </span>
-            <select
+            <SelectControl
               value={selectValue}
               disabled={disabled || field.readOnly}
               onChange={(e) => {
@@ -315,7 +316,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
                 </option>
               ))}
               {field.allowOther && <option value="__other__">{t("approvals.form.otherOption")}</option>}
-            </select>
+            </SelectControl>
           </label>
           {field.allowOther && selectValue === "__other__" && (
             <input
@@ -599,7 +600,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
             {field.required ? " *" : ""}
           </span>
           {departments.length > 0 ? (
-            <select
+            <SelectControl
               value={currentDept}
               disabled={disabled || field.readOnly}
               onChange={(e) => setField(field.id, e.target.value)}
@@ -610,7 +611,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
                   {d.displayPath ?? d.name}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           ) : (
             <input
               type="text"

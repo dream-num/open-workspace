@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { Send } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import {
   chatTargetCapabilities as ops, targetAudiences, WEBHOOK_ADDRESS,
@@ -150,9 +151,9 @@ export function NewWebhook({ webhooks, onCreated }: { webhooks: Webhook[]; onCre
     <form className="ad-card id-form" onSubmit={submit}>
       <p>{t("identity.platformTarget.webhookLead")}</p>
       <label htmlFor="target-platform">{t("identity.platformSetup.platform")}</label>
-      <select id="target-platform" value={platform} onChange={event => setPlatform(event.currentTarget.value)} disabled={busy}>
+      <SelectControl id="target-platform" value={platform} onChange={event => setPlatform(event.currentTarget.value)} disabled={busy}>
         {webhooks.map(entry => <option key={entry.platform} value={entry.platform}>{webhookName(t, entry)}</option>)}
-      </select>
+      </SelectControl>
       <label htmlFor="target-address">{t("identity.platformTarget.address")}</label>
       <input id="target-address" name="address" type="password" autoComplete="off" required aria-describedby="target-address-note" disabled={busy}/>
       <small id="target-address-note">{t("identity.platformTarget.addressNote")}</small>
@@ -206,9 +207,9 @@ export function NewAppTarget({ installations, onCreated }: { installations: Chat
       void create({ link }, workspaceOf(event.currentTarget));
     }}>
       <label htmlFor="target-installation">{t("identity.platformTarget.installation")}</label>
-      <select id="target-installation" value={installation} onChange={event => { setInstallation(event.currentTarget.value); setFound(undefined); }} disabled={busy}>
+      <SelectControl id="target-installation" value={installation} onChange={event => { setInstallation(event.currentTarget.value); setFound(undefined); }} disabled={busy}>
         {installations.map(entry => <option key={entry.id} value={entry.id}>{`${entry.installation ?? entry.appName} · ${entry.platform}`}</option>)}
-      </select>
+      </SelectControl>
       <label htmlFor="target-workspace-app">{t("identity.platformTarget.workspaceName")}</label>
       <input id="target-workspace-app" name="workspace" maxLength={80} disabled={busy}/>
       <AudienceFields value={audience} onChange={setAudience} groups={groups}/>

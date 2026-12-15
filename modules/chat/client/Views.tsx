@@ -9,6 +9,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Clock3, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChatLoading } from "./ChatLoading";
 import { chatApi } from "./api";
@@ -269,14 +270,14 @@ export function SearchView({ place, conversations, me, people }: {
     </div>
     <form className="ch-search-form" role="search" onSubmit={submit}>
       <input aria-label={t("chat.searchWords")} placeholder={t("chat.searchWords")} value={query} onChange={(event) => setQuery(event.target.value)}/>
-      <select aria-label={t("chat.searchIn")} value={conversation} onChange={(event) => setConversation(event.target.value)}>
+      <SelectControl aria-label={t("chat.searchIn")} value={conversation} onChange={(event) => setConversation(event.target.value)}>
         <option value="">{t("chat.allConversations")}</option>
         {conversations.filter((view) => view.kind !== "ephemeral").map((view) => <option key={view.id} value={view.id}>{nameOf(view, me, t)}</option>)}
-      </select>
-      <select aria-label={t("chat.searchFrom")} value={sender} onChange={(event) => setSender(event.target.value)}>
+      </SelectControl>
+      <SelectControl aria-label={t("chat.searchFrom")} value={sender} onChange={(event) => setSender(event.target.value)}>
         <option value="">{t("chat.anyone")}</option>
         {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-      </select>
+      </SelectControl>
       <label>{t("chat.searchAfter")}<input type="date" value={after} onChange={(event) => setAfter(event.target.value)}/></label>
       <label>{t("chat.searchBefore")}<input type="date" value={before} onChange={(event) => setBefore(event.target.value)}/></label>
       <button className="text-button" aria-label={t("chat.search")}><Search size={18}/>{t("chat.search")}</button>

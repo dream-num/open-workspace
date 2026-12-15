@@ -6,6 +6,7 @@ import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { documentRoute, withReturn } from "@open-workspace/core/navigation";
 import { Table, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { createBinding, listBindings, listRanges, readHeaders, removeBinding, validateBindings, type Project, type SheetRanges } from "./api";
 
 /*
@@ -126,25 +127,25 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     <button id={`${title}-book`} type="button" className="ss-input" onClick={() => setChoosing(true)}>{selected?.name ?? t("sites.bound.selectSpreadsheet")}</button>
     {ranges && <>
       <label className="ss-label" htmlFor={`${title}-target`}>{t("sites.bound.target")}</label>
-      <select id={`${title}-target`} className="ss-input" value={target} onChange={(event) => chooseTarget(event.target.value)}>
+      <SelectControl id={`${title}-target`} className="ss-input" value={target} onChange={(event) => chooseTarget(event.target.value)}>
         <option value="">{t("sites.bound.selectTarget")}</option>
         {offered.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
         <option value={RANGE}>{t("sites.bound.pickRange")}</option>
         <option value="cell">{t("sites.bound.cell")}</option>
-      </select>
+      </SelectControl>
     </>}
     {ranges && (target === RANGE || cellTarget) && <div className="ss-bind-range">
       <label>{t("sites.bound.worksheet")}
-        <select className="ss-input" value={sheet} onChange={(event) => { setSheet(event.target.value); setColumns([]); }}>
+        <SelectControl className="ss-input" value={sheet} onChange={(event) => { setSheet(event.target.value); setColumns([]); }}>
           {ranges.sheets.map((entry) => <option key={entry.id} value={entry.name}>{entry.name}</option>)}
-        </select></label>
+        </SelectControl></label>
       <label>{t(cellTarget ? "sites.bound.cell" : "sites.bound.range")}
         <input className="ss-input" value={range} placeholder={cellTarget ? "B2" : EXAMPLE_RANGE} onChange={(event) => { setRange(event.target.value.toUpperCase()); setColumns([]); }}/></label>
       {cellTarget ? <>
         <label>{t("sites.bound.name")}<input className="ss-input" value={name} onChange={(event) => setName(event.target.value.toLowerCase())}/></label>
-        <label>{t("sites.bound.cellMode")}<select className="ss-input" value={cellMode} onChange={(event) => setCellMode(event.target.value)}>
+        <label>{t("sites.bound.cellMode")}<SelectControl className="ss-input" value={cellMode} onChange={(event) => setCellMode(event.target.value)}>
           {["output", "text", "number", "checkbox"].map((mode) => <option key={mode} value={mode}>{t(`sites.bound.cellMode.${mode}`)}</option>)}
-        </select></label>
+        </SelectControl></label>
       </> : <><button type="button" className="text-button" disabled={!range.trim()} onClick={() => readColumns({ sheetName: sheet, range: range.trim() }, sheet)}>{t("sites.bound.readColumns")}</button>
       <small className="ss-note">{t("sites.bound.rangeHint")}</small></>}
     </div>}
@@ -160,12 +161,12 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
         <tbody>{columns.map((column) => <tr key={column.header}>
           <th scope="row">{column.header}</th>
           <td><input type="checkbox" checked={column.visible} aria-label={t("sites.bound.showColumn", { column: column.header })} onChange={(event) => change(column.header, { visible: event.target.checked })}/></td>
-          <td><select value={column.type} aria-label={t("sites.bound.typeOf", { column: column.header })} onChange={(event) => change(column.header, { type: event.target.value as BindingFieldType })}>
+          <td><SelectControl value={column.type} aria-label={t("sites.bound.typeOf", { column: column.header })} onChange={(event) => change(column.header, { type: event.target.value as BindingFieldType })}>
             {types.map((type) => <option key={type} value={type}>{t(`sites.bound.type.${type}`)}</option>)}
-          </select></td>
-          {form && <td><select value={column.role} aria-label={t("sites.bound.roleOf", { column: column.header })} onChange={(event) => change(column.header, { role: event.target.value as Role })}>
+          </SelectControl></td>
+          {form && <td><SelectControl value={column.role} aria-label={t("sites.bound.roleOf", { column: column.header })} onChange={(event) => change(column.header, { role: event.target.value as Role })}>
             {roles.map((role) => <option key={role} value={role}>{t(`sites.bound.role.${role}`)}</option>)}
-          </select></td>}
+          </SelectControl></td>}
         </tr>)}</tbody>
       </table>
     </>}

@@ -32,6 +32,7 @@ import {
   Users,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { passageAnchorHref } from "@open-workspace/core/anchors";
 import {
   GOAL_BINDING_ROLES,
@@ -462,7 +463,7 @@ function ShareGoalModal({
             <div className="dg-inline-form-row">
               {tab === "user" ? (
                 userCandidates.length > 0 ? (
-                  <select
+                  <SelectControl
                     className="dg-select"
                     value={selectedId}
                     aria-label={t("decisions.goals.sharePersonLabel")}
@@ -475,7 +476,7 @@ function ShareGoalModal({
                         {c.name}{c.email ? ` (${c.email})` : ""}
                       </option>
                     ))}
-                  </select>
+                  </SelectControl>
                 ) : (
                   <input
                     type="text"
@@ -487,7 +488,7 @@ function ShareGoalModal({
                   />
                 )
               ) : tab === "group" ? (
-                <select
+                <SelectControl
                   className="dg-select"
                   value={selectedId}
                   aria-label={t("decisions.goals.shareTabGroup")}
@@ -498,9 +499,9 @@ function ShareGoalModal({
                   {catalog.groups.map((g) => (
                     <option key={g.id} value={g.id}>{g.name}</option>
                   ))}
-                </select>
+                </SelectControl>
               ) : (
-                <select
+                <SelectControl
                   className="dg-select"
                   value={selectedId}
                   aria-label={t("decisions.goals.shareTabDepartment")}
@@ -511,10 +512,10 @@ function ShareGoalModal({
                   {catalog.departments.map((d) => (
                     <option key={d.id} value={d.id}>{d.displayPath || d.name}</option>
                   ))}
-                </select>
+                </SelectControl>
               )}
 
-              <select
+              <SelectControl
                 className="dg-select"
                 value={selectedRole}
                 aria-label={t("decisions.goals.roleSelectLabel")}
@@ -524,7 +525,7 @@ function ShareGoalModal({
                 <option value="viewer">{t("decisions.goals.shareRoleViewer")}</option>
                 <option value="commenter">{t("decisions.goals.shareRoleCommenter")}</option>
                 <option value="editor">{t("decisions.goals.shareRoleEditor")}</option>
-              </select>
+              </SelectControl>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy || !selectedId.trim()} data-testid="goal-share-add-btn">
@@ -671,7 +672,7 @@ function StartOaApprovalModal({
           <form className="dc-form" onSubmit={(e) => void handleSubmit(e)}>
             <label className="dc-field">
               <span>{t("decisions.goals.startApprovalTemplateLabel")}</span>
-              <select
+              <SelectControl
                 className="dg-select"
                 value={templateId}
                 data-testid="goal-approval-template-select"
@@ -681,7 +682,7 @@ function StartOaApprovalModal({
                 {templates.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             <label className="dc-field">
               <span>{t("decisions.goals.startApprovalTitleLabel")}</span>
@@ -974,7 +975,7 @@ export function GoalsListView({
 
         <div className="dg-toolbar-right">
           {teamMembers.length > 0 && (
-            <select
+            <SelectControl
               className="dg-select"
               style={{ width: "auto", minWidth: "180px", height: "34px" }}
               value={selectedMemberId}
@@ -988,7 +989,7 @@ export function GoalsListView({
                   {m.name}{m.title ? ` · ${m.title}` : ""}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           )}
           <div className="dg-segmented">
             {(["active", "archived", "all"] as const).map((tab) => (
@@ -1699,19 +1700,19 @@ export function GoalDashboard({
                   }}
                 >
                   <div className="dg-inline-form-row">
-                    <select className="dg-select" value={bindType} onChange={(e) => { setBindType(e.target.value); setBindId(""); }} aria-label={t("decisions.goals.bindTypeLabel")}>
+                    <SelectControl className="dg-select" value={bindType} onChange={(e) => { setBindType(e.target.value); setBindId(""); }} aria-label={t("decisions.goals.bindTypeLabel")}>
                       <option value={FILE_RESOURCE}>{t("decisions.goals.bindTypeFile")}</option>
                       <option value={["meet", "meeting"].join(".")}>{t("decisions.goals.bindTypeMeeting")}</option>
                       <option value={["chat", "conversation"].join(".")}>{t("decisions.goals.bindTypeChat")}</option>
-                    </select>
-                    <select className="dg-select" value={bindRole} onChange={(e) => setBindRole(e.target.value as GoalBindingRole)} aria-label={t("decisions.goals.bindRoleLabel")}>
+                    </SelectControl>
+                    <SelectControl className="dg-select" value={bindRole} onChange={(e) => setBindRole(e.target.value as GoalBindingRole)} aria-label={t("decisions.goals.bindRoleLabel")}>
                       {GOAL_BINDING_ROLES.filter((r) => r !== "approval").map((r) => (
                         <option key={r} value={r}>{t(`decisions.goals.bindingRole.${r}`)}</option>
                       ))}
-                    </select>
+                    </SelectControl>
                   </div>
                   {bindType === FILE_RESOURCE && driveFiles.length > 0 ? (
-                    <select
+                    <SelectControl
                       className="dg-select"
                       value={bindId}
                       onChange={(e) => {
@@ -1724,7 +1725,7 @@ export function GoalDashboard({
                       {driveFiles.map((f) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                       ))}
-                    </select>
+                    </SelectControl>
                   ) : (
                     <input
                       type="text"

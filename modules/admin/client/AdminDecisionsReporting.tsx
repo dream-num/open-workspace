@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_CAPABILITIES } from "@open-workspace/core/decisions";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import "./decisions-admin.css";
@@ -165,7 +166,7 @@ export default function AdminDecisionsReporting() {
         <div className="da-actions">
           <label className="da-field">
             {t("admin.decisionsReport.filterType")}
-            <select
+            <SelectControl
               aria-label={t("admin.decisionsReport.filterType")}
               data-testid="report-filter-type"
               value={selectedType}
@@ -175,11 +176,11 @@ export default function AdminDecisionsReporting() {
               {types.map((item) => (
                 <option key={item.id} value={item.id}>{item.name}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="da-field">
             {t("admin.decisionsReport.filterDepartment")}
-            <select
+            <SelectControl
               aria-label={t("admin.decisionsReport.filterDepartment")}
               data-testid="report-filter-department"
               value={selectedDepartment}
@@ -189,7 +190,7 @@ export default function AdminDecisionsReporting() {
               {departments.map((dept) => (
                 <option key={dept.id} value={dept.id}>{dept.displayPath || dept.name}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <button type="button" className="ad-button" onClick={() => void load()} disabled={loading}>

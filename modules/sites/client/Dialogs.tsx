@@ -14,6 +14,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Building, Globe, Lock, Plus, Settings, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { getAnalytics, listVersions, publish, reviewPublication, unpublish, updateProject, type Project } from "./api";
 
 /* The editor's dialogs, after Google Sites': Share with others, Publish to the web, Embed, a new page and the settings. */
@@ -72,9 +73,9 @@ function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
       </li>)}
     </ul>}
     {picked.length > 0 && <div className="ss-add-row">
-      {roles.length > 1 ? <select value={role} aria-label={t("sites.share.roleForNew")} onChange={(event) => setRole(event.target.value as Role)}>
+      {roles.length > 1 ? <SelectControl value={role} aria-label={t("sites.share.roleForNew")} onChange={(event) => setRole(event.target.value as Role)}>
         {roles.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-      </select> : <span>{roles[0].label}</span>}
+      </SelectControl> : <span>{roles[0].label}</span>}
       <button type="button" className="text-button" onClick={() => setPicked([])}>{t("sites.cancel")}</button>
       <button type="button" className="primary" onClick={() => void onAdd(picked, role).then((done) => { if (done) setPicked([]); })}>{t("sites.share.send")}</button>
     </div>}
@@ -126,10 +127,10 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
     return <li key={keyOf(subject)}>{member ? <Avatar user={{ ...member, id: member.state === "active" ? member.userId : undefined }} className="ss-avatar" size={32}/>
       : <span className="ss-avatar" aria-hidden>{subject.kind === "group" ? <Users size={18}/> : initial(name)}</span>}
       <span className="ss-who"><strong>{name}{subject.kind === "user" && subject.id === me ? ` ${t("sites.share.you")}` : ""}</strong>{directory.email(subject) && <small>{directory.email(subject)}</small>}</span>
-      {roleSelect ? <select className="ss-role" value={roleSelect.role} disabled={busy} aria-label={t("sites.share.roleOf", { name })} onChange={(event) => roleSelect.onChange(event.target.value as Role | "remove")}>
+      {roleSelect ? <SelectControl className="ss-role" value={roleSelect.role} disabled={busy} aria-label={t("sites.share.roleOf", { name })} onChange={(event) => roleSelect.onChange(event.target.value as Role | "remove")}>
         {roleSelect.choices.map((choice) => <option key={choice} value={choice}>{roleName(choice)}</option>)}
         <option value="remove">{t("sites.share.removeAccess")}</option>
-      </select> : <span className="ss-fixed">{fixed}</span>}
+      </SelectControl> : <span className="ss-fixed">{fixed}</span>}
     </li>;
   };
 
@@ -173,16 +174,16 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
       <div className="ss-general">
         <span className={`ss-avatar ${draftGeneral ? "open" : ""}`} aria-hidden>{draftGeneral ? <Building size={20}/> : <Lock size={20}/>}</span>
         <span className="ss-who"><strong>{t("sites.share.draft")}</strong>
-          <select className="ss-plain" value={draftGeneral ? "members" : "restricted"} disabled={!canManage || busy} aria-label={t("sites.share.draftAccess")}
+          <SelectControl className="ss-plain" value={draftGeneral ? "members" : "restricted"} disabled={!canManage || busy} aria-label={t("sites.share.draftAccess")}
             onChange={(event) => void act(() => event.target.value === "members" ? grantDraft({ kind: "members" }, "editor") : revokeDraft({ kind: "members" }))}>
             <option value="restricted">{t("sites.share.restricted")}</option><option value="members">{organization}</option>
-          </select>
+          </SelectControl>
           <small>{draftGeneral ? t("sites.share.organizationEdits") : t("sites.share.onlyAdded")}</small></span>
       </div>
       <div className="ss-general">
         <span className={`ss-avatar ${project.publicAccess || siteGeneral ? "open" : ""}`} aria-hidden>{project.publicAccess ? <Globe size={20}/> : siteGeneral ? <Building size={20}/> : <Lock size={20}/>}</span>
         <span className="ss-who"><strong>{t("sites.share.publishedSite")}</strong>
-          <select className="ss-plain" value={project.publicAccess ? "public" : siteGeneral ? "members" : "restricted"} disabled={!project.access.canShare || busy} aria-label={t("sites.share.publishedAccess")}
+          <SelectControl className="ss-plain" value={project.publicAccess ? "public" : siteGeneral ? "members" : "restricted"} disabled={!project.access.canShare || busy} aria-label={t("sites.share.publishedAccess")}
             onChange={(event) => {
               const next = event.target.value;
               void act(async () => {
@@ -198,7 +199,7 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
             <option value="restricted">{t("sites.share.restricted")}</option>
             <option value="members">{organization}</option>
             <option value="public" disabled={!canManage}>{t("sites.share.public")}</option>
-          </select>
+          </SelectControl>
           <small>{project.publicAccess ? t("sites.share.publicViews") : siteGeneral ? t("sites.share.organizationViews") : t("sites.share.onlyNamed", { count: sitePeople.length })}</small>
           {project.publicAccess && project.address && project.published && (
             <small><a href={sitesAddresses.publicView(project.address)} target="_blank" rel="noopener noreferrer">{t("sites.share.openPublicLink")}</a></small>
@@ -269,10 +270,10 @@ export function PublishDialog({ project, onClose, onPublished, onUnpublished }: 
       <input id={`${title}-address`} value={address} onChange={(event) => setAddress(event.target.value.toLowerCase())} aria-invalid={Boolean(problem)}/></div>
     {problem ? <small className="ss-error">{problem}</small> : <small className="ss-note">{t("sites.addressStays")}</small>}
     <label className="ss-label" htmlFor={`${title}-version`}>{t("sites.versionToPublish")}</label>
-    <select id={`${title}-version`} value={version} onChange={(event) => setVersion(Number(event.target.value))}>
+    <SelectControl id={`${title}-version`} value={version} onChange={(event) => setVersion(Number(event.target.value))}>
       {(versions.length ? versions : [{ version: project.version } as SiteVersion]).map((entry) => <option key={entry.version} value={entry.version}>
         {entry.createdBy ? t("sites.versionBy", { version: entry.version, name: entry.createdBy.name, via: entry.via ?? "" }) : String(entry.version)}</option>)}
-    </select>
+    </SelectControl>
     <h3>{t("sites.whoCanView")}</h3>
     {reviewFailure && <p role="alert" className="ss-error">{reviewFailure} <button type="button" className="text-button" onClick={() => setRefresh(value => value + 1)}>{t("sites.refreshReview")}</button></p>}
     {publication && <>
@@ -476,11 +477,11 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
         <ul className="ss-navigation">
           {items.map((item, index) => <li key={index}>
             <input value={item.label} aria-label={t("sites.navigationLabel")} onChange={(event) => setItems(items.map((other, at) => at === index ? { ...other, label: event.target.value } : other))}/>
-            <select value={"page" in item.target ? item.target.page : "url" in item.target ? "" : ""} aria-label={t("sites.navigationTarget")}
+            <SelectControl value={"page" in item.target ? item.target.page : "url" in item.target ? "" : ""} aria-label={t("sites.navigationTarget")}
               onChange={(event) => setItems(items.map((other, at) => at === index ? { ...other, target: { page: event.target.value } } : other))}>
               {"url" in item.target && <option value="">{item.target.url}</option>}
               {pages.map((path) => <option key={path} value={path}>{path}</option>)}
-            </select>
+            </SelectControl>
             <button type="button" className="ss-icon" aria-label={t("sites.removeItem")} title={t("sites.removeItem")} onClick={() => setItems(items.filter((_item, at) => at !== index))}><Trash2 size={18}/></button>
           </li>)}
         </ul>
@@ -495,14 +496,14 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
           </label>)}
         </fieldset>
         <label className="ss-label" htmlFor={`${title}-default`}>{t("sites.languagesDefault")}</label>
-        <select id={`${title}-default`} value={fallback} disabled={!supported.length} onChange={(event) => setFallback(event.target.value)}>
+        <SelectControl id={`${title}-default`} value={fallback} disabled={!supported.length} onChange={(event) => setFallback(event.target.value)}>
           {supported.map((tag) => <option key={tag} value={tag}>{nameOf(tag)}</option>)}
-        </select>
+        </SelectControl>
         <label className="ss-label" htmlFor={`${title}-routing`}>{t("sites.languagesRouting")}</label>
-        <select id={`${title}-routing`} value={routing} disabled={!supported.length} onChange={(event) => setRouting(event.target.value as LanguageRouting)}>
+        <SelectControl id={`${title}-routing`} value={routing} disabled={!supported.length} onChange={(event) => setRouting(event.target.value as LanguageRouting)}>
           <option value="prefix">{t("sites.routing.prefix")}</option>
           <option value="single">{t("sites.routing.single")}</option>
-        </select>
+        </SelectControl>
         {!supported.length && <p className="ss-note">{t("sites.languagesNone")}</p>}
       </div> : section === "domains" ? <div>
         <label className="ss-label" htmlFor={`${title}-domain`}>{t("sites.customDomainLabel")}</label>
@@ -545,17 +546,17 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
           onChange={(event) => setBannerColor(event.target.value)}/>
       </div> : <div>
         <label className="ss-label" htmlFor={`${title}-theme`}>{t("sites.tab.themes")}</label>
-        <select id={`${title}-theme`} value={theme.name} onChange={event => {
+        <SelectControl id={`${title}-theme`} value={theme.name} onChange={event => {
           const selected = siteThemes.find(entry => entry.name === event.target.value);
           if (selected) setTheme(selected);
-        }}>{siteThemes.map(entry => <option key={entry.name} value={entry.name}>{t(`sites.theme.${entry.name.toLowerCase()}`)}</option>)}</select>
+        }}>{siteThemes.map(entry => <option key={entry.name} value={entry.name}>{t(`sites.theme.${entry.name.toLowerCase()}`)}</option>)}</SelectControl>
         <label className="ss-label" htmlFor={`${title}-primary`}>{t("sites.themeColor")}</label>
         <input id={`${title}-primary`} type="color" value={theme.primary} onChange={event => setTheme({ ...theme, primary: event.target.value })}/>
         <label className="ss-label" htmlFor={`${title}-logo`}>{t("sites.logo")}</label>
-        <select id={`${title}-logo`} value={logo} onChange={(event) => setLogo(event.target.value)}>
+        <SelectControl id={`${title}-logo`} value={logo} onChange={(event) => setLogo(event.target.value)}>
           <option value="">{t("sites.noLogo")}</option>
           {images.map((path) => <option key={path} value={path}>{path}</option>)}
-        </select>
+        </SelectControl>
         <p className="ss-note">{t("sites.logoHint")}</p>
       </div>}
     </div>

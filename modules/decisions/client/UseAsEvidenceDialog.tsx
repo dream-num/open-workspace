@@ -5,6 +5,7 @@ import type { DecisionEvidenceMenuTarget } from "@open-workspace/client-core/dec
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, ExternalLink, Search, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   DECISION_SCOPES,
   EVIDENCE_KINDS,
@@ -407,7 +408,7 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
           <div className="ue-grid">
             <label className="ue-field">
               <span>{t("decisions.useAsEvidence.kindLabel")}</span>
-              <select
+              <SelectControl
                 value={kind}
                 disabled={busy}
                 data-testid="use-as-evidence-kind"
@@ -418,13 +419,13 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
                     {t(`decisions.evidence.kind.${k}`)}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
 
             {kind === "position" && (
               <label className="ue-field">
                 <span>{t("decisions.useAsEvidence.stanceLabel")}</span>
-                <select
+                <SelectControl
                   value={stance}
                   disabled={busy}
                   required
@@ -436,13 +437,13 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
                       {t(`decisions.evidence.stance.${s}`)}
                     </option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
             )}
 
             <label className="ue-field">
               <span>{t("decisions.useAsEvidence.scopeLabel")}</span>
-              <select
+              <SelectControl
                 value={scope}
                 disabled={busy}
                 data-testid="use-as-evidence-scope"
@@ -454,14 +455,14 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
                     {t(`decisions.scope.${sc}`)}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
           </div>
 
           {selectedDecision && selectedDecision.options.length > 0 && (
             <label className="ue-field">
               <span>{t("decisions.useAsEvidence.optionLabel")}</span>
-              <select
+              <SelectControl
                 value={optionChoice}
                 disabled={busy}
                 data-testid="use-as-evidence-option"
@@ -478,7 +479,7 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
                     </option>
                   )),
                 )}
-              </select>
+              </SelectControl>
             </label>
           )}
 

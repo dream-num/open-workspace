@@ -33,6 +33,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { filesChanged } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./team-drive.css";
 
 export type TeamDriveView = Omit<TeamDrive, "members"> & { members?: (TeamDriveMember & { inactive?: true })[]; trashedAt?: number };
@@ -368,11 +369,11 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                 <PersonChip id={member.userId} name={name} size={24}/>
                 {person?.email && <small>{person.email}</small>}
               </span>}
-              {edit ? <select className="td-role" aria-label={t("drive.teamDrives.roleFor", { name })}
+              {edit ? <SelectControl className="td-role" aria-label={t("drive.teamDrives.roleFor", { name })}
                 value={member.role} disabled={busy} onChange={event => event.target.value === "remove"
                   ? void removeMember(member.userId) : void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>
                 {options}<option value="remove">{t("drive.teamDrives.removeAccess")}</option>
-              </select> : <span className="td-role-read">{t(roleNames[member.role])}</span>}
+              </SelectControl> : <span className="td-role-read">{t(roleNames[member.role])}</span>}
             </li>;
           })}
         </ul> : drive.members?.length ? <div className="td-table-wrap">
@@ -389,8 +390,8 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                   {member.inactive && <div className="ad-hint">{t("drive.teamDrives.memberInactive")}</div>}
                 </td>
                 <td>{edit && !(administration && me === member.userId)
-                  ? <select className="ad-input" aria-label={t("drive.teamDrives.roleFor", { name })} value={member.role} disabled={busy || member.inactive}
-                    onChange={(event) => void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>{options}</select>
+                  ? <SelectControl className="ad-input" aria-label={t("drive.teamDrives.roleFor", { name })} value={member.role} disabled={busy || member.inactive}
+                    onChange={(event) => void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>{options}</SelectControl>
                   : t(roleNames[member.role])}</td>
                 {edit && <td><button className={button} type="button" disabled={busy} aria-label={t("drive.adminFiles.removeName", { name })}
                   onClick={() => void removeMember(member.userId)}>{t("drive.adminFiles.remove")}</button></td>}
@@ -404,7 +405,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
           event.preventDefault();
           if (validChoice) void changeMember(person, role, true);
         }}>
-          <select className="ad-input" aria-label={t("drive.teamDrives.choosePerson")} value={person} onChange={(event) => setPerson(event.target.value)}>
+          <SelectControl className="ad-input" aria-label={t("drive.teamDrives.choosePerson")} value={person} onChange={(event) => setPerson(event.target.value)}>
             <option value="">{t("drive.teamDrives.choosePerson")}</option>
             {eligibleServices.length > 0 ? <>
               {eligible.length > 0 && <optgroup label={t("drive.teamDrives.people")}>
@@ -414,9 +415,9 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                 {eligibleServices.map((account) => <option key={account.id} value={account.id}>{t("drive.teamDrives.serviceAccountOption", { name: account.name })}</option>)}
               </optgroup>
             </> : eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.userId}{member.email ? ` (${member.email})` : ""}</option>)}
-          </select>
-          <select className="ad-input" aria-label={t("drive.teamDrives.newRole")} value={role}
-            onChange={(event) => setRole(event.target.value as TeamDriveRole)}>{options}</select>
+          </SelectControl>
+          <SelectControl className="ad-input" aria-label={t("drive.teamDrives.newRole")} value={role}
+            onChange={(event) => setRole(event.target.value as TeamDriveRole)}>{options}</SelectControl>
           <button className={administration ? "ad-button primary" : button} type="submit"
             disabled={busy || !validChoice}>{t("drive.teamDrives.addMember")}</button>
         </form>}
@@ -453,13 +454,13 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
           <input className="ad-input" type="number" min="1" step="any" aria-label={t("drive.teamDrives.quotaInput")}
             placeholder={t("drive.teamDrives.quotaPlaceholder")} value={limitAmount}
             onChange={(event) => setLimitAmount(event.target.value)}/>
-          <select className="ad-input" aria-label={t("drive.teamDrives.quotaUnit")} value={limitUnit}
+          <SelectControl className="ad-input" aria-label={t("drive.teamDrives.quotaUnit")} value={limitUnit}
             onChange={(event) => setLimitUnit(event.target.value as "KB" | "MB" | "GB" | "TB")}>
             <option value="KB">KB</option>
             <option value="MB">MB</option>
             <option value="GB">GB</option>
             <option value="TB">TB</option>
-          </select>
+          </SelectControl>
           <button className="ad-button primary" type="submit" disabled={busy || !limitAmount.trim()}>{t("drive.teamDrives.saveQuota")}</button>
           {storageStatus.limitBytes !== null && <button className="ad-button" type="button" disabled={busy}
             onClick={() => void saveStorageLimit(true)}>{t("drive.teamDrives.clearQuota")}</button>}
@@ -501,7 +502,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
           <div className="td-gov-grid">
             <label className="td-gov-field">
               <span>{t("drive.teamDrives.governance.ownerDepartment")}</span>
-              <select
+              <SelectControl
                 className={administration ? "ad-input" : "td-gov-input"}
                 aria-label={t("drive.teamDrives.governance.ownerDepartment")}
                 value={governance.ownerDepartmentId ?? ""}
@@ -512,12 +513,12 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                 {departments.map((dept) => (
                   <option key={dept.id} value={dept.id}>{dept.displayPath || dept.name}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
 
             <label className="td-gov-field">
               <span>{t("drive.teamDrives.governance.defaultAudience")}</span>
-              <select
+              <SelectControl
                 className={administration ? "ad-input" : "td-gov-input"}
                 aria-label={t("drive.teamDrives.governance.defaultAudience")}
                 value={governance.defaultAudience}
@@ -530,7 +531,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                 {teamDriveAudienceKinds.map((kind) => (
                   <option key={kind} value={kind}>{t(audienceNames[kind])}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
           </div>
 
@@ -560,7 +561,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
           {(governance.defaultAudience === "members" || governance.defaultAudience === "departments") && (
             <label className="td-gov-field">
               <span>{t("drive.teamDrives.governance.defaultRole")}</span>
-              <select
+              <SelectControl
                 className={administration ? "ad-input" : "td-gov-input"}
                 aria-label={t("drive.teamDrives.governance.defaultRole")}
                 value={governance.defaultAudienceRole}
@@ -571,7 +572,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                 }))}
               >
                 {audienceRoleOptions}
-              </select>
+              </SelectControl>
             </label>
           )}
 
@@ -580,7 +581,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             <div className="td-gov-grid">
               <label className="td-gov-field">
                 <span>{t("drive.teamDrives.governance.approverSource")}</span>
-                <select
+                <SelectControl
                   className={administration ? "ad-input" : "td-gov-input"}
                   aria-label={t("drive.teamDrives.governance.approverSource")}
                   value={governance.accessApproval.approverSource}
@@ -594,7 +595,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                   }))}
                 >
                   {approverSourceOptions}
-                </select>
+                </SelectControl>
               </label>
 
               <label className="td-gov-field">
@@ -625,7 +626,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
             {governance.accessApproval.approverSource === "department_heads" && departments.length > 0 && (
               <label className="td-gov-field">
                 <span>{t("drive.teamDrives.governance.approverDepartment")}</span>
-                <select
+                <SelectControl
                   className={administration ? "ad-input" : "td-gov-input"}
                   aria-label={t("drive.teamDrives.governance.approverDepartment")}
                   value={governance.accessApproval.departmentId ?? ""}
@@ -642,7 +643,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                   {departments.map((dept) => (
                     <option key={dept.id} value={dept.id}>{dept.displayPath || dept.name}</option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
             )}
 
@@ -736,7 +737,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
               <div className="td-gov-grid">
                 <label className="td-gov-field">
                   <span>{t("drive.teamDrives.governance.publishApproverSource")}</span>
-                  <select
+                  <SelectControl
                     className={administration ? "ad-input" : "td-gov-input"}
                     aria-label={t("drive.teamDrives.governance.publishApproverSource")}
                     value={governance.publishApproval.approverSource}
@@ -750,7 +751,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                     }))}
                   >
                     {approverSourceOptions}
-                  </select>
+                  </SelectControl>
                 </label>
 
                 <label className="td-gov-field">
@@ -781,7 +782,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
               {governance.publishApproval.approverSource === "department_heads" && departments.length > 0 && (
                 <label className="td-gov-field">
                   <span>{t("drive.teamDrives.governance.approverDepartment")}</span>
-                  <select
+                  <SelectControl
                     className={administration ? "ad-input" : "td-gov-input"}
                     aria-label={t("drive.teamDrives.governance.approverDepartment")}
                     value={governance.publishApproval.departmentId ?? ""}
@@ -798,7 +799,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                     {departments.map((dept) => (
                       <option key={dept.id} value={dept.id}>{dept.displayPath || dept.name}</option>
                     ))}
-                  </select>
+                  </SelectControl>
                 </label>
               )}
 
@@ -838,7 +839,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
 
               <label className="td-gov-field">
                 <span>{t("drive.teamDrives.governance.defaultLabel")}</span>
-                <select
+                <SelectControl
                   className={administration ? "ad-input" : "td-gov-input"}
                   aria-label={t("drive.teamDrives.governance.defaultLabel")}
                   value={governance.publishApproval.defaultLabelId ?? ""}
@@ -855,7 +856,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
                   {labels.map((labelDef) => (
                     <option key={labelDef.id} value={labelDef.id}>{labelDef.name}</option>
                   ))}
-                </select>
+                </SelectControl>
               </label>
 
               <label className="td-gov-check">

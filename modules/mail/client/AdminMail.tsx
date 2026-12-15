@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { MailConnectKind, MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
 import { mailConnectKinds } from "@open-workspace/mail-contracts";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
@@ -50,10 +51,10 @@ function RetainMailbox({ overview, members, onChange }: { overview: MailOverview
   return <details><summary>{t("mail.admin.retain")}</summary>
     <p className="ad-value">{t("mail.admin.retainHelp")}</p>
     <form className="ad-filters ad-audit-filters" onSubmit={event => { event.preventDefault(); void retain(); }}>
-      <label className="ad-field">{t("mail.admin.formerMailbox")}<select className="ad-input" required value={from} onChange={event => setFrom(event.target.value)}>
-        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => !active.has(row.user)))}</select></label>
-      <label className="ad-field">{t("mail.admin.successorMailbox")}<select className="ad-input" required value={to} onChange={event => setTo(event.target.value)}>
-        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => active.has(row.user)))}</select></label>
+      <label className="ad-field">{t("mail.admin.formerMailbox")}<SelectControl className="ad-input" required value={from} onChange={event => setFrom(event.target.value)}>
+        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => !active.has(row.user)))}</SelectControl></label>
+      <label className="ad-field">{t("mail.admin.successorMailbox")}<SelectControl className="ad-input" required value={to} onChange={event => setTo(event.target.value)}>
+        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => active.has(row.user)))}</SelectControl></label>
       <button type="submit" className="ad-button" disabled={pending || !former || !next}>{t("mail.admin.retain")}</button>
     </form>{notice && <p role="status">{notice}</p>}
   </details>;
@@ -89,10 +90,10 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
     </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void bind({ user, address, bound: true }); }}>
       <label className="ad-field">{t("mail.admin.person")}
-        <select className="ad-input" value={user} required onChange={(event) => setUser(event.target.value)}>
+        <SelectControl className="ad-input" value={user} required onChange={(event) => setUser(event.target.value)}>
           <option value="">{t("mail.admin.choosePerson")}</option>
           {members.map((member) => <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)}
-        </select></label>
+        </SelectControl></label>
       <label className="ad-field">{t("mail.admin.mailbox")}
         <input className="ad-input" type="email" required value={address} list="mail-admin-addresses" onChange={(event) => setAddress(event.target.value)}/></label>
       <datalist id="mail-admin-addresses">{overview.testMailboxes.map((mailbox) => <option key={mailbox.address} value={mailbox.address}/>)}</datalist>
@@ -131,10 +132,10 @@ function OrganizationSenders({ overview, onChange }: { overview: MailOverview; o
     </div>)}
     <form className="ad-filters ad-audit-filters" onSubmit={event => { event.preventDefault(); void bind(account, address, true); }}>
       <label className="ad-field">{t("mail.admin.senderAccount")}
-        <select className="ad-input" required value={account} onChange={event => setAccount(event.target.value)}>
+        <SelectControl className="ad-input" required value={account} onChange={event => setAccount(event.target.value)}>
           <option value="">{t("mail.admin.chooseSender")}</option>
           {accounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
+        </SelectControl></label>
       <label className="ad-field">{t("mail.admin.senderAddress")}
         <input className="ad-input" type="email" required value={address} onChange={event => setAddress(event.target.value)}/></label>
       <button className="ad-button" type="submit" disabled={busy || !account || !address}>{t("mail.admin.give")}</button>
@@ -176,10 +177,10 @@ function SharedMailboxes({ overview, members }: { overview: MailOverview; member
       </table> : <p className="ad-hint">{t("mail.admin.noMembers")}</p>}
       <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void set(mailbox.address, adding[mailbox.address] ?? "", { read: true, sendAs: false, manage: false }); }}>
         <label className="ad-field">{t("mail.admin.addMember")}
-          <select className="ad-input" required value={adding[mailbox.address] ?? ""} onChange={(event) => setAdding({ ...adding, [mailbox.address]: event.target.value })}>
+          <SelectControl className="ad-input" required value={adding[mailbox.address] ?? ""} onChange={(event) => setAdding({ ...adding, [mailbox.address]: event.target.value })}>
             <option value="">{t("mail.admin.choosePerson")}</option>
             {members.filter((member) => !mailbox.members.some((entry) => entry.user === member.userId)).map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
-          </select></label>
+          </SelectControl></label>
         <button type="submit" className="ad-button">{t("mail.admin.add")}</button>
         <button type="button" className="ad-button" onClick={() => void run(() => callCapability("mail.shared.remove", { mailbox: mailbox.address }))}>{t("mail.admin.removeShared")}</button>
       </form>

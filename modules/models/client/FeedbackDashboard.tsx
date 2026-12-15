@@ -7,6 +7,7 @@ import {
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   feedbackEvalCandidateStates,
   feedbackRequestTargetKinds,
@@ -370,11 +371,11 @@ export function FeedbackDashboard({
             </label>
             <label className="md-field">
               <span>{t("models.feedback.targetKind")}</span>
-              <select value={targetKind} onChange={(e) => setTargetKind(e.target.value as FeedbackRequestTargetKind)}>
+              <SelectControl value={targetKind} onChange={(e) => setTargetKind(e.target.value as FeedbackRequestTargetKind)}>
                 {feedbackRequestTargetKinds.map((kind) => (
                   <option key={kind} value={kind}>{t(`models.feedback.targetKind.${kind}`)}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             <label className="md-field">
               <span>{t("models.feedback.targetId")}</span>
@@ -400,21 +401,21 @@ export function FeedbackDashboard({
           <div className="md-fields">
             <label className="md-field">
               <span>{t("models.feedback.targetDepartment")}</span>
-              <select value={targetDeptId} onChange={(e) => setTargetDeptId(e.target.value)}>
+              <SelectControl value={targetDeptId} onChange={(e) => setTargetDeptId(e.target.value)}>
                 <option value="">{t("models.feedback.selectDepartment")}</option>
                 {departments.map((d) => (
                   <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             <label className="md-field">
               <span>{t("models.feedback.targetGroup")}</span>
-              <select value={targetGroupId} onChange={(e) => setTargetGroupId(e.target.value)}>
+              <SelectControl value={targetGroupId} onChange={(e) => setTargetGroupId(e.target.value)}>
                 <option value="">{t("models.feedback.selectGroup")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>{g.name}</option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             <label className="md-field">
               <span>{t("models.feedback.endsOn")}</span>
@@ -518,14 +519,14 @@ export function FeedbackDashboard({
           <h2>{t("models.feedback.candidatesTitle")}</h2>
           <label className="md-field md-fb-inline-filter">
             <span>{t("models.feedback.candidateFilter")}</span>
-            <select
+            <SelectControl
               value={candidateState}
               onChange={(e) => setCandidateState(e.target.value as FeedbackEvalCandidateState)}
             >
               {feedbackEvalCandidateStates.filter((s) => s !== "none").map((state) => (
                 <option key={state} value={state}>{t(`models.feedback.candidateState.${state}`)}</option>
               ))}
-            </select>
+            </SelectControl>
           </label>
         </div>
         <p className="md-hint">{t("models.feedback.candidatesLead")}</p>

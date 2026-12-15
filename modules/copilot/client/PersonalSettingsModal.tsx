@@ -14,6 +14,7 @@ import {
   Volume2,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { VoiceEnding, VoiceState } from "@open-workspace/core/voice";
 import { COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { AgentSettings } from "./Agent";
@@ -115,7 +116,7 @@ function VoiceSpeechSettings() {
 
         <div className="cp-field">
           <label htmlFor="cp-voice-ending">{t("workspace.voice.ending")}</label>
-          <select
+          <SelectControl
             id="cp-voice-ending"
             value={voice.ending}
             disabled={saving || !voice.may.ending}
@@ -123,13 +124,13 @@ function VoiceSpeechSettings() {
           >
             <option value="review">{t("workspace.voice.review")}</option>
             <option value="send">{t("workspace.voice.send")}</option>
-          </select>
+          </SelectControl>
           {!voice.may.ending && <p className="cp-in-effect">{t("copilot.read.locked")}</p>}
         </div>
 
         <div className="cp-field">
           <label htmlFor="cp-voice-silence">{t("workspace.voice.silence")}</label>
-          <select
+          <SelectControl
             id="cp-voice-silence"
             value={voice.silenceSeconds}
             disabled={saving || !voice.may.silence}
@@ -139,7 +140,7 @@ function VoiceSpeechSettings() {
             {Array.from({ length: 10 }, (_, index) => index + 1).map((seconds) => (
               <option key={seconds} value={seconds}>{t("copilot.settings.voice.seconds", { count: seconds })}</option>
             ))}
-          </select>
+          </SelectControl>
           {!voice.may.silence && <p className="cp-in-effect">{t("copilot.read.locked")}</p>}
         </div>
       </div>}

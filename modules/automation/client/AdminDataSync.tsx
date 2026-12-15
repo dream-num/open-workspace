@@ -12,6 +12,7 @@ import {
   type DataNodeParameterField, type DataNodeVersionView,
 } from "@open-workspace/automation-contracts/data-sync";
 import { Check, History, Pencil, Plus, RotateCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useAutomationAdminPrivileges } from "./api";
 import "./flows.css";
 
@@ -487,24 +488,24 @@ function CreateConnectionModal({
     }}>
     <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.datasync.layer")}
-        <select value={layer} onChange={(e) => setLayer(e.target.value as "organization" | "department")}>
+        <SelectControl value={layer} onChange={(e) => setLayer(e.target.value as "organization" | "department")}>
           {isOrgAdmin && <option value="organization">{t("flows.datasync.layer.organization")}</option>}
           <option value="department">{t("flows.datasync.layer.department")}</option>
-        </select>
+        </SelectControl>
       </label>
       <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
-        <select value={kind} onChange={(e) => setKind(e.target.value as DataConnectionKind)}>
+        <SelectControl value={kind} onChange={(e) => setKind(e.target.value as DataConnectionKind)}>
           <option value="sqlite">{t("flows.datasync.kind.sqlite")}</option>
           <option value="postgres">{t("flows.datasync.kind.postgres")}</option>
           <option value="http">{t("flows.datasync.kind.http")}</option>
-        </select>
+        </SelectControl>
       </label>
     </div>
     {layer === "department" && <label className="fl-conn-field">{t("flows.datasync.department")}
-      <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+      <SelectControl value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
         <option value="">{t("flows.panel.choose")}</option>
         {departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
-      </select>
+      </SelectControl>
     </label>}
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
     {kind === "sqlite" && <label className="fl-conn-field">{t("flows.datasync.sqlitePath")}<input value={sqlitePath} placeholder={t("flows.datasync.placeholder.sqlitePath")} onChange={(e) => setSqlitePath(e.target.value)}/></label>}
@@ -522,10 +523,10 @@ function CreateConnectionModal({
     <label className="fl-conn-field">{t("flows.datasync.secret")}<input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)}/></label>
     <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.datasync.modeLabel")}
-        <select value={mode} onChange={(e) => setMode(e.target.value as DataConnectionAccessMode)}>
+        <SelectControl value={mode} onChange={(e) => setMode(e.target.value as DataConnectionAccessMode)}>
           <option value="read_only">{t("flows.datasync.mode.read_only")}</option>
           <option value="read_write">{t("flows.datasync.mode.read_write")}</option>
-        </select>
+        </SelectControl>
       </label>
       <label className="fl-conn-field">{t("flows.datasync.maxConcurrentQueries")}
         <input type="number" min={1} max={100} value={maxConcurrentQueries} onChange={(e) => setMaxConcurrentQueries(e.target.value)}/>
@@ -604,27 +605,27 @@ function PublishNodeModal({
       onDone();
     }}>
     {!editing && <label className="fl-conn-field">{t("flows.datasync.connection")}
-      <select value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
+      <SelectControl value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
         {connections.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.kind})</option>)}
-      </select>
+      </SelectControl>
     </label>}
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.description")}<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)}/></label>
     <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.datasync.accessModeLabel")}
-        <select value={accessMode} onChange={(e) => setAccessMode(e.target.value as DataNodeAccessMode)}>
+        <SelectControl value={accessMode} onChange={(e) => setAccessMode(e.target.value as DataNodeAccessMode)}>
           <option value="read">{t("flows.datasync.accessMode.read")}</option>
           <option value="write">{t("flows.datasync.accessMode.write")}</option>
-        </select>
+        </SelectControl>
       </label>
       <label className="fl-conn-field">{t("flows.datasync.rowLimit")}<input type="number" min={1} max={10000} value={rowLimit} onChange={(e) => setRowLimit(e.target.value)}/></label>
     </div>
     {isHttp ? <>
       <div className="fl-conn-fields">
         <label className="fl-conn-field">{t("flows.datasync.httpMethod")}
-          <select value={httpMethod} onChange={(e) => setHttpMethod(e.target.value as DataNodeHttpSpec["method"])}>
+          <SelectControl value={httpMethod} onChange={(e) => setHttpMethod(e.target.value as DataNodeHttpSpec["method"])}>
             {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <label className="fl-conn-field">{t("flows.datasync.httpPath")}<input value={httpPath} onChange={(e) => setHttpPath(e.target.value)}/></label>
       </div>
@@ -642,10 +643,10 @@ function PublishNodeModal({
     </div>}
     <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.datasync.sensitivityLabel")}
-        <select value={sensitivityLabelId} onChange={(e) => setSensitivityLabelId(e.target.value)}>
+        <SelectControl value={sensitivityLabelId} onChange={(e) => setSensitivityLabelId(e.target.value)}>
           <option value="">{t("flows.datasync.noLabel")}</option>
           {labels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="fl-conn-field">{t("flows.datasync.adminContact")}<input value={adminContact} placeholder={t("flows.datasync.placeholder.adminContact")} onChange={(e) => setAdminContact(e.target.value)}/></label>
     </div>
@@ -736,7 +737,7 @@ function NodeGrantsModal({
     <form onSubmit={(e) => void add(e)} className="fl-ds-grant-form">
       <div className="fl-conn-fields">
         <label className="fl-conn-field">{t("flows.datasync.principalType")}
-          <select value={subjectKind} onChange={(e) => {
+          <SelectControl value={subjectKind} onChange={(e) => {
             const next = e.target.value as DataNodeGrantSubjectKind;
             setSubjectKind(next);
             setSubjectId(
@@ -750,16 +751,16 @@ function NodeGrantsModal({
             {isOrgAdmin && <option value="group">{t("flows.datasync.principal.group")}</option>}
             {isOrgAdmin && <option value="organization.role">{t("flows.datasync.principal.organization.role")}</option>}
             <option value="user">{t("flows.datasync.principal.user")}</option>
-          </select>
+          </SelectControl>
         </label>
         <label className="fl-conn-field">{t("flows.datasync.principalTarget")}
-          <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+          <SelectControl value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
             <option value="">{t("flows.panel.choose")}</option>
             {subjectKind === "department" && departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
             {subjectKind === "group" && groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             {subjectKind === "organization.role" && orgRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             {subjectKind === "user" && members.map((m) => <option key={m.userId} value={m.userId}>{m.name} ({m.email ?? m.userId})</option>)}
-          </select>
+          </SelectControl>
         </label>
       </div>
       {subjectKind === "department" && <>

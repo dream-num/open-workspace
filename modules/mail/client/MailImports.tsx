@@ -3,6 +3,7 @@ import { importImapProviders, type ImportImapProvider, type MailImportView } fro
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { PrivateImportLogin } from "./PrivateImportLogin.tsx";
 import "./mail-import.css";
 import type { MailOverview } from "@open-workspace/mail-contracts";
@@ -92,24 +93,24 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
       if (creation.current?.pair !== pair) creation.current = { pair, id: crypto.randomUUID() };
       void run("create", { id: creation.current.id, ...input, target: target.trim() });
     }}>
-      {!personal && <label className="ad-field">{t("mail.import.source")}<select required value={source} onChange={event => setSource(event.target.value)}>
+      {!personal && <label className="ad-field">{t("mail.import.source")}<SelectControl required value={source} onChange={event => setSource(event.target.value)}>
         <option value="">{t("mail.import.choose")}</option>
         <option value="private">{t("mail.import.separate")}</option>
         {sources.map(account => <option key={JSON.stringify([account.user, account.address])} value={JSON.stringify([account.user, account.address])}>{account.name} · {account.address}</option>)}
-      </select></label>}
+      </SelectControl></label>}
       {separate && <>
-        {members && <label className="ad-field">{t("mail.import.person")}<select required value={owner} onChange={event => setOwner(event.target.value)}>
+        {members && <label className="ad-field">{t("mail.import.person")}<SelectControl required value={owner} onChange={event => setOwner(event.target.value)}>
           <option value="">{t("mail.import.choose")}</option>{members.map(person => <option value={person.userId} key={person.userId}>{person.name}</option>)}
-        </select></label>}
+        </SelectControl></label>}
         <label className="ad-field">{t("mail.import.oldAddress")}<input required type="email" value={privateAddress} onChange={event => setPrivateAddress(event.target.value)}/></label>
-        <label className="ad-field">{t("mail.import.imapProvider")}<select value={imapProvider} onChange={event => setImapProvider(event.target.value as ImportImapProvider | "")}>
+        <label className="ad-field">{t("mail.import.imapProvider")}<SelectControl value={imapProvider} onChange={event => setImapProvider(event.target.value as ImportImapProvider | "")}>
           <option value="">{t("mail.import.customImap")}</option><option value="gmail">{t("mail.add.gmail")}</option><option value="microsoft">{t("mail.add.microsoft")}</option>
-        </select></label>
+        </SelectControl></label>
         {preset && <p className="ad-hint">{t("mail.import.allowedHost", { host: preset.host })}</p>}
         <label className="ad-field">{t("mail.import.host")}<input required readOnly={Boolean(preset)} value={preset?.host ?? host} onChange={event => setHost(event.target.value)}/></label>
-        <label className="ad-field">{t("mail.import.transport")}<select disabled={Boolean(preset)} value={sourceServer.security} onChange={event => {
+        <label className="ad-field">{t("mail.import.transport")}<SelectControl disabled={Boolean(preset)} value={sourceServer.security} onChange={event => {
           setSecurity(event.target.value); setPort(event.target.value === "tls" ? "993" : "143");
-        }}><option value="tls">TLS</option><option value="starttls">STARTTLS</option><option value="none">{t("mail.import.loopback")}</option></select></label>
+        }}><option value="tls">TLS</option><option value="starttls">STARTTLS</option><option value="none">{t("mail.import.loopback")}</option></SelectControl></label>
         <label className="ad-field">{t("mail.import.port")}<input required type="number" min="1" max="65535" readOnly={Boolean(preset)} value={preset ? 993 : port} onChange={event => setPort(event.target.value)}/></label>
       </>}
       {!personal && <><label className="ad-field">{t("mail.import.target")}<input required type="email" value={target} list="mail-import-targets" onChange={event => setTarget(event.target.value)}/></label>

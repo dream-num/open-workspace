@@ -17,7 +17,7 @@ import { seedWorkday, workdayQueues, workdayWal } from "../../platform/database/
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { checkAgent, configureAgent, type TestAgent } from "./enterprise-agent.mts";
 import { suiteOwner } from "./enterprise-suite.mts";
-import { runWorkday, suiteSchedule, workdayApi, workdayPlacement, type WorkdayOptions } from "./enterprise-workday.mts";
+import { AdmissionRefused, runWorkday, suiteSchedule, workdayApi, workdayPlacement, type WorkdayOptions } from "./enterprise-workday.mts";
 
 const { values } = parseArgs({ options: {
   large: { type: "boolean", default: false },
@@ -47,6 +47,7 @@ const { values } = parseArgs({ options: {
   httpGateway: { type: "boolean", default: false },
   compare: { type: "boolean", default: false },
   rates: { type: "string" },
+  rateSeconds: { type: "string" },
   seconds: { type: "string", default: "30" },
   active: { type: "string" },
   drainRate: { type: "string" },
@@ -123,6 +124,7 @@ async function request(node: Pick<Node, "address">, session: Pick<Session, "cook
 async function call<T>(node: Pick<Node, "address">, session: Session, operation: string, input: object) {
   const response = await request(node, session, operation, input);
   const { body } = response;
+  if (response.status === 503 && body?.admitted === false) throw new AdmissionRefused(operation);
   if (response.status !== 200) throw new Error(operation + " " + response.status + " " + (body as { message?: string }).message);
   return body as T;
 }
@@ -521,6 +523,7 @@ if (import.meta.main) {
         apiCount: values.apiCount === undefined ? undefined : Number(values.apiCount), writers: values.writers === undefined ? undefined : Number(values.writers),
         workerPool: Number(values.workerPool),
         soakSeconds: Number(values.soakSeconds), primaryWriter: values.primaryWriter, httpGateway: values.httpGateway, rates: rates.length ? rates : [30, 200],
+        rateSeconds: values.rateSeconds?.split(",").map(Number),
         baseRate: Number(values.baseRate), searchRate: Number(values.searchRate) };
       const agent = options.agentEvery ? {
         endpoint: process.env.ENTERPRISE_TEST_AGENT_URL ?? "", token: process.env.ENTERPRISE_TEST_AGENT_TOKEN ?? "",

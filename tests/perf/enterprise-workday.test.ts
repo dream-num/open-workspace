@@ -3,9 +3,20 @@ import { test } from "node:test";
 import type { KnowledgePassage } from "../../platform/core/src/knowledge.ts";
 import { activities, requireAgentResult, requireFlowResult, suiteOwner } from "./enterprise-suite.mts";
 import { checkAgent } from "./enterprise-agent.mts";
-import { checkResults, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayLimits, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
+import { checkResults, postStages, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayLimits, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
 
 import { queryDifference, queryGroup } from "./postgres-calls.mts";
+
+test("a workday burst returns to the same rate with a separate observation window", () => {
+  const workload = { rates: [20, 200, 20], seconds: 10 };
+  assert.deepEqual(postStages({ ...workload, rateSeconds: [60, 5, 30] }), [
+    { rate: 20, duration: 60 }, { rate: 200, duration: 5 }, { rate: 20, duration: 30 },
+  ]);
+  assert.deepEqual(postStages({ ...workload, soakSeconds: 120 }).map(s => s.duration), [120, 120, 120]);
+  assert.throws(() => postStages({ ...workload, rateSeconds: [5] }));
+  assert.throws(() => postStages({ ...workload, rateSeconds: [5, 0, 5] }));
+  assert.throws(() => postStages({ ...workload, rateSeconds: [5, 3, 5], soakSeconds: 60 }));
+});
 
 test("workday statement groups are bounded and count each round trip once", () => {
   assert.equal(queryGroup("  BEGIN"), "transaction");

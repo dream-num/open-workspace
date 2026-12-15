@@ -12,6 +12,7 @@ type Profile = "office" | "challenge";
 export type SearchMode = "on" | "idle" | "off";
 export interface WorkdayOptions {
   seconds: number; baseRate: number; searchRate: number; rates: number[];
+  rateSeconds?: number[];
   workerPool?: number; soakSeconds?: number; suiteRate?: number; agentEvery?: number; splitForms?: boolean;
   sendLimit?: number; searchEngine?: "database" | "tantivy"; visibilitySeconds?: number; probeEvery?: number; warmSearchSeconds?: number;
   profile?: Profile; searchMode?: SearchMode; apiCount?: number; liveApi?: number; writers?: number; primaryWriter?: boolean; httpGateway?: boolean;
@@ -21,6 +22,21 @@ export interface WorkdayOptions {
 export function workdayLimits(sendLimit = 32) {
   assert(Number.isSafeInteger(sendLimit) && sendLimit >= 1 && sendLimit <= 512, "Use a bounded send window of 1 to 512.");
   return { senders: sendLimit, broadcasts: Math.max(96, 3 * sendLimit), requests: Math.max(128, 4 * sendLimit) };
+}
+
+/** Only an explicit before-work refusal can remove a delivery expectation. */
+export class AdmissionRefused extends Error {}
+
+/** Run a short overload between sustained stages without reconnecting or resetting the worker queues. */
+export function postStages({ rates, seconds, soakSeconds, rateSeconds }: Pick<WorkdayOptions, "rates" | "seconds" | "soakSeconds" | "rateSeconds">) {
+  if (rateSeconds) {
+    assert(!soakSeconds && rateSeconds.length === rates.length, "Supply one duration per rate or one soak duration.");
+  }
+  return rates.map((rate, i) => {
+    const duration = rateSeconds ? rateSeconds[i]! : soakSeconds || seconds;
+    assert(Number.isSafeInteger(duration) && duration > 0, "Use positive whole seconds per stage.");
+    return { rate, duration };
+  });
 }
 
 export function suiteSchedule({ suiteRate = 0, agentEvery = 0 }: Pick<WorkdayOptions, "suiteRate" | "agentEvery">) {
@@ -50,8 +66,9 @@ export function workdayApi(index: number, nodes: number, operation: string, prim
 }
 interface Node {
   address: string;
+  /** A remote host can forward its long-lived sockets separately from HTTP. */
   live?: string;
-  resources(): Promise<{ groups?: QueryGroups; calls: number; micros: number; rss: number; peakKiB: number }>;
+  resources(): Promise<{ groups?: QueryGroups; calls: number; micros: number; rss: number; peakKiB: number; nativeSelections?: number }>;
 }
 interface Reader { person: string; cookie: string }
 interface Work {
@@ -166,6 +183,7 @@ interface Broadcast {
 export async function runWorkday(options: WorkdayOptions, nodes: Node[], sessions: Reader[], work: Work) {
   const online = sessions.length - 1;
   const { seconds, baseRate, rates, profile = "office", searchMode = "on" } = options;
+  const stages = postStages(options);
   const limits = workdayLimits(options.sendLimit);
   const visibilitySeconds = options.visibilitySeconds ?? 0;
   assert(Number.isSafeInteger(visibilitySeconds) && visibilitySeconds >= 0 && visibilitySeconds <= 300);
@@ -193,6 +211,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     console.log(JSON.stringify({ suiteSetupMs: Math.round(performance.now() - setup) }));
   }
   const sockets: WebSocket[] = [];
+  const liveByNode = nodes.map(() => 0);
   const pending = new Map<string, Broadcast>();
   let latest: { id: string; text: string; reader: number; due: number } | undefined;
   let closed = 0, wrong = 0, resets = 0, duplicate = 0, failures = 0;
@@ -200,7 +219,8 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
   const resetReasons: Record<string, number> = {};
   const closeCodes: Record<number, number> = {};
   const connect = async (i: number) => {
-    const node = nodes[options.liveApi ?? i % nodes.length];
+    const shard = options.liveApi ?? i % nodes.length;
+    const node = nodes[shard];
     const ws = new WebSocket((node.live ?? node.address).replace("http:", "ws:") + LIVE_ROUTE, {
       protocols: [LIVE_PROTOCOL], headers: { cookie: sessions[i].cookie, origin: "http://127.0.0.1:4999" },
     });
@@ -242,6 +262,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
       ws.onopen = () => { clearTimeout(timer); resolve(); };
       ws.onerror = () => { clearTimeout(timer); reject(Error("Live handshake failed")); };
     });
+    liveByNode[shard]++;
     ws.send(JSON.stringify({ type: "subscribe", types: ["chat.*"] }));
   };
   const processes = work.worker ? [...nodes, work.worker] : nodes;
@@ -256,6 +277,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const editingOriginal = new Set<string>();
     const push = distribution(), lag = distribution(), ordinary = distribution();
     let planned = 0, expected = 0, received = 0, sent = 0, ack = 0, read = 0, sending = 0;
+    let rejected = 0;
     const skipped = { deadline: 0, requests: 0, senders: 0, broadcasts: 0, session: 0 };
     const before = await work.wal?.();
     const first = await resources();
@@ -350,6 +372,13 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
           ack++;
           if (performance.now() <= end) completed.ack++;
           probe(id, text, reader, due);
+        } catch (error) {
+          if (error instanceof AdmissionRefused) {
+            rejected++;
+            expected -= room.size;
+            pending.delete(id);
+          }
+          throw error;
         } finally { sending--; }
       });
     };
@@ -440,7 +469,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const after = await work.wal?.();
     const report = { name, profile, limits, searchEngine: options.searchEngine ?? "database", searchMode, suiteRate, agentEvery, liveApi: options.liveApi, splitForms: !!options.splitForms, apis: nodes.length, workerPool: options.workerPool ?? 0, primaryWriter: !!options.primaryWriter, writers: options.writers, httpGateway: !!options.httpGateway, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
       ...(nodes[0].live && { stopWall, stageMs: stop - start }),
-      wrong, duplicate, resets, resetReasons, failures, closed, closeCodes, drainMs, health, queues,
+      rejected, unconfirmed: sent - ack - rejected, wrong, duplicate, resets, resetReasons, failures, closed, closeCodes, drainMs, health, queues,
       ...(requests.size && { suiteRequests: Object.fromEntries([...requests].map(([key, times]) => [key, times.summary()])) }),
       ...(before && after && { wal: walDifference(before, after) }),
       calls: drained.reduce((total, node, i) => total + node.calls - first[i].calls, 0),
@@ -449,6 +478,9 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
         groupsByNode: drained.map((node, i) => queryDifference(first[i].groups!, node.groups!)),
       }),
       callsByNode: drained.map((node, i) => node.calls - first[i].calls),
+      ...(first.some(node => node.nativeSelections !== undefined) && {
+        nativeSelections: drained.map((node, i) => (node.nativeSelections ?? 0) - (first[i].nativeSelections ?? 0)),
+      }),
       cores: used.map((sample, i) => (sample.micros - first[i].micros) / (stop - start) / 1000),
       rssMiB: used.map(sample => Math.round(sample.rss / 1048576)), peakMiB: drained.map(sample => Math.round(sample.peakKiB / 1024)),
       lag: lag.summary(), ordinary: ordinary.summary(), push: push.summary(), operations: summary };
@@ -457,8 +489,8 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     if (queues.some(row => row.state === "failed" && row.count)) process.exitCode = 1;
     assert.equal(jobs.size + pending.size, 0, "Timed out draining outstanding work");
     assert.equal(received, expected);
-    assert.equal(sent, ack);
-    assert.equal(read, sent);
+    assert.equal(sent - rejected, ack);
+    if (rejected || read !== ack) process.exitCode = 1;
     for (const { errors, missed } of stats.values()) if (errors || missed) process.exitCode = 1;
     if (name === "warm") assert.equal(ack, 1);
   }
@@ -468,7 +500,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     for (let i = 0; i < sessions.length; i += 32) {
       await Promise.all(sessions.slice(i, i + 32).map((_, j) => connect(i + j)));
     }
-    console.log(JSON.stringify({ connected: sockets.length, connectMs: Math.round(performance.now() - began) }));
+    console.log(JSON.stringify({ connected: sockets.length, liveByNode, connectMs: Math.round(performance.now() - began) }));
     if (searchMode !== "off") {
       await search(work, sessions, 0, true);
       await search(work, sessions, 1, false);
@@ -476,9 +508,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     await stage("warm", 0, 0, 1, 1);
     await stage("office", baseRate, 0, 0, seconds);
     await stage("search", baseRate, searchRate, 0, seconds);
-    const duration = options.soakSeconds || seconds;
-    assert(Number.isSafeInteger(duration) && duration > 0);
-    for (const rate of rates) await stage("mixed", baseRate, searchRate, rate, duration);
+    for (const { rate, duration } of stages) await stage("mixed", baseRate, searchRate, rate, duration);
     await stage("recovery", baseRate, 0, 0, seconds);
     if (searchMode === "off") {
       verify();

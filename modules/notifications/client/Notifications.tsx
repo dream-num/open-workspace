@@ -1,12 +1,13 @@
 import { attentionKindName } from "@open-workspace/client-core/attention";
-import { useEffect, useState } from "react";
+import { startTransition, useActionState, useEffect, useOptimistic, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Popover } from "@open-workspace/client-core/shell";
-import { EllipsisVertical } from "@open-workspace/client-core/ui/icons";
+import { EllipsisVertical, X } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ATTENTION_FILTER_KINDS, type AttentionKindDeclaration, type AttentionPreferencesView } from "@open-workspace/core/attention";
 import type { DeviceView, NotificationPreferences } from "@open-workspace/core/notification";
 import {
@@ -65,10 +66,10 @@ function ListView({ route }: { route: string }) {
   return <section className="nt-card nt-inbox" aria-label={t("notifications.title")}>
     <NotificationFilters status={status} onChange={value => { location.hash = notificationRoute(value, kind); }}/>
     <div className="nt-head">
-      <select className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => { location.hash = notificationRoute(status, event.target.value); }}>
+      <SelectControl className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => { location.hash = notificationRoute(status, event.target.value); }}>
         <option value="">{t("notifications.attention.allKinds")}</option>
         {ATTENTION_FILTER_KINDS.map((entry) => <option key={entry.id} value={entry.id}>{t(`notifications.attention.kind.${entry.key}`)}</option>)}
-      </select>
+      </SelectControl>
       {status !== "dismissed" && <>
         <button type="button" className="nt-text-button" disabled={!unread} onClick={() => void mark({ all: true }).then(refresh, refresh)}>{unread ? t("notifications.markAllReadCount", { count: unread }) : t("notifications.markAllRead")}</button>
         <Popover label={t("notifications.moreActions")} icon={<EllipsisVertical size={20}/>}>
@@ -80,9 +81,11 @@ function ListView({ route }: { route: string }) {
       </>}
     </div>
     {digestNote && <p className="nt-note" role="status">{digestNote}</p>}
-    <NotificationList key={route} status={status} kind={kind || undefined} limit={20} variant="page"/>
+    <NotificationList status={status} kind={kind || undefined} limit={20} variant="page"/>
   </section>;
 }
+
+type AttentionPatch = Parameters<typeof updateAttentionPreferences>[0];
 
 function SettingsView() {
   const t = useT();
@@ -90,7 +93,13 @@ function SettingsView() {
   const who = useSession();
   const version = useVersion();
   const [preferences, setPreferences] = useState<NotificationPreferences>();
-  const [attentionPrefs, setAttentionPrefs] = useState<AttentionPreferencesView>();
+  const [savedAttention, setSavedAttention] = useState<AttentionPreferencesView>();
+  const [attentionPrefs, previewAttention] = useOptimistic(savedAttention, (prefs, patch: AttentionPatch) => {
+    // The delegate's display name comes from the server together with the ID.
+    const { delegateUserId, ...changes } = patch;
+    if (!prefs || delegateUserId !== undefined) return prefs;
+    return { ...prefs, ...changes };
+  });
   const [declaredKinds, setDeclaredKinds] = useState<AttentionKindDeclaration[]>([]);
   const [newDigestTime, setNewDigestTime] = useState("12:00");
   const [devices, setDevices] = useState<DeviceView[]>();
@@ -102,21 +111,40 @@ function SettingsView() {
     if (savingPreference) return;
     let current = true;
     void readPreferences().then((result) => { if (current) setPreferences(result); }, (error: Error) => { if (current) failed(error); });
-    void getAttentionPreferences().then((result) => { if (current) setAttentionPrefs(result); }, () => undefined);
     void listAttentionKinds().then((result) => { if (current) setDeclaredKinds(result.kinds); }, () => undefined);
     void readDevices().then((result) => { if (current) setDevices(result); }, (error: Error) => { if (current) failed(error); });
     return () => { current = false; };
   }, [version, savingPreference]);
 
-  async function saveAttentionPref(patch: Parameters<typeof updateAttentionPreferences>[0]) {
-    setMessage(undefined);
+  // Apply clicks immediately, but write in order so an earlier response cannot undo a later click.
+  const [, saveAttention, savingAttention] = useActionState(async (_: void, patch: AttentionPatch) => {
     try {
       const saved = await updateAttentionPreferences(patch);
-      setAttentionPrefs(saved);
+      setSavedAttention(saved);
       setMessage({ text: t("notifications.attention.settingsSaved") });
     } catch (error) {
       failed(error as Error);
     }
+  }, undefined);
+
+  useEffect(() => {
+    if (savingAttention) return;
+    let current = true;
+    void getAttentionPreferences().then((result) => { if (current) setSavedAttention(result); }, () => undefined);
+    return () => { current = false; };
+  }, [version, savingAttention]);
+
+  useEffect(() => {
+    if (!message || message.failed) return;
+    const timer = window.setTimeout(() => setMessage(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  function saveAttentionPref(patch: AttentionPatch) {
+    startTransition(() => {
+      previewAttention(patch);
+      saveAttention(patch);
+    });
   }
 
   async function changePreference(app: string, value: { inApp?: boolean; push?: boolean }) {
@@ -135,7 +163,10 @@ function SettingsView() {
     : desktop === "ask" ? t("notifications.desktop.ask") : t("notifications.desktop.note");
   const active = devices?.filter((device) => device.revokedAt === undefined) ?? [];
   return <>
-    {message && <p className={`nt-message ${message.failed ? "failed" : ""}`} role={message.failed ? "alert" : "status"}>{message.text}</p>}
+    {message && <p className={`nt-message ${message.failed ? "failed" : ""}`} role={message.failed ? "alert" : "status"}>
+      {message.text}
+      {message.failed && <button type="button" className="nt-text-button" aria-label={t("workspace.close")} onClick={() => setMessage(undefined)}><X size={18}/></button>}
+    </p>}
     <section className="nt-card" aria-labelledby="nt-desktop">
       <h2 id="nt-desktop">{t("notifications.desktop.title")}</h2>
       <label className="nt-row">

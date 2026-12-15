@@ -31,6 +31,10 @@ The bell opens on All. Google uses 36px rounded filter buttons with a filled sel
 
 ## Behavior
 
+The header reserves a place for the bell while its unread count loads. In the bell and the inbox, the selected filter keeps the same width. The previous result remains visible and inert until the new filter finishes loading. A new filter starts with its first page and manual pagination.
+
+Attention preferences respond immediately and save in click order. The confirmation appears 24px above the bottom of the viewport for four seconds, leaving the switches in place. The digest time and its actions share a vertical center.
+
 In the full page, date-ordered lists group entries under Today, Yesterday and Earlier in the reader's time zone. To do keeps priority order and includes only pending decisions and tasks. Ordinary mentions and announcements appear in All and, until read, Unread. Urgent and important entries carry a label beside the time. Other priorities are quiet. The More actions menu holds Build digest. Dismissed omits that menu and Mark all as read.
 
 Dismissing from a row or a floating card offers Undo in the workspace snackbar for eight seconds. Undo and Restore use the same operation. Neither decides a request nor completes a task.

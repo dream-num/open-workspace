@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useMemo, useOptimistic, useState, type FormEvent, type ReactNode } from "react";
 import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { appName, panelLabel, startPageApps, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { localeNames, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { applyLocalization, deviceTimeZone, refreshLocalization, useLocalizationPreferences } from "@open-workspace/client-core/localization";
+import { Snackbar } from "@open-workspace/client-core/ui/Snackbar";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { localizationPreferencesCapabilities as capabilities, type LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import type { LearningEmployeeNotice, LearningErasureRecord } from "@open-workspace/core/learning";
 import { formatters } from "@open-workspace/intl/format";
@@ -47,13 +49,16 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   const [choosingLanguage, setChoosingLanguage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string }>();
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<{ section: "language" | "start" | "learning"; text: string }>();
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [startPage, setStartPage] = useState<StartPagePreferenceView>();
-  const [startPageBusy, setStartPageBusy] = useState(false);
-  const [startPageMessage, setStartPageMessage] = useState("");
+  const [choice, previewChoice] = useOptimistic(startPage?.personalChoice ?? "");
   const [learningNotice, setLearningNotice] = useState<LearningEmployeeNotice>();
   const [learningBusy, setLearningBusy] = useState(false);
-  const [learningMessage, setLearningMessage] = useState("");
   const [erasureResult, setErasureResult] = useState<LearningErasureRecord>();
   useEffect(() => {
     let active = true;
@@ -75,21 +80,25 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
     }
     return list;
   }, [startPage?.companyHomeAvailable, servicesOff, locale, t]);
-  async function updateStartPage(next: string) {
-    setStartPageBusy(true);
-    setStartPageMessage("");
+  const [, saveStartPage] = useActionState(async (_: void, next: string) => {
     try {
       const updated = await callCapability<StartPagePreferenceView>("workspace.startpage.set", {
         scope: "personal",
         target: next || null,
       });
       setStartPage(updated);
-      setStartPageMessage(t("localization.startPage.saved"));
+      setNotice({ section: "start", text: t("localization.startPage.saved") });
     } catch (err) {
-      setStartPageMessage(err instanceof Error ? err.message : String(err));
-    } finally {
-      setStartPageBusy(false);
+      setError({ code: "internal", message: err instanceof Error ? err.message : String(err) });
     }
+  }, undefined);
+  function updateStartPage(next: string) {
+    setNotice(undefined);
+    setError(undefined);
+    startTransition(() => {
+      previewChoice(next);
+      saveStartPage(next);
+    });
   }
   useEffect(() => {
     if (!modelsConfigured) { setLearningNotice(undefined); return; }
@@ -111,32 +120,32 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
         },
       });
     }
-    setLearningBusy(true); setLearningMessage("");
+    setLearningBusy(true); setNotice(undefined); setError(undefined);
     try {
       const updated = await callCapability<LearningEmployeeNotice>("models.learning.optout.set", patch);
       setLearningNotice(updated);
-      setLearningMessage(t("localization.learning.saved"));
+      setNotice({ section: "learning", text: t("localization.learning.saved") });
     } catch (err) {
       if (previous) setLearningNotice(previous);
-      setLearningMessage(err instanceof Error ? err.message : String(err));
+      setError({ code: "internal", message: err instanceof Error ? err.message : String(err) });
     } finally { setLearningBusy(false); }
   }
   async function requestLearningErasure() {
-    setLearningBusy(true); setLearningMessage("");
+    setLearningBusy(true); setNotice(undefined); setError(undefined);
     try {
       const record = await callCapability<LearningErasureRecord>("models.learning.erasure.request", { reason: "Employee self-service erasure" });
       setErasureResult(record);
       const updated = await callCapability<LearningEmployeeNotice>("models.learning.notice.get", {});
       setLearningNotice(updated);
-      setLearningMessage(t("localization.learning.erased"));
+      setNotice({ section: "learning", text: t("localization.learning.erased") });
     } catch (err) {
-      setLearningMessage(err instanceof Error ? err.message : String(err));
+      setError({ code: "internal", message: err instanceof Error ? err.message : String(err) });
     } finally { setLearningBusy(false); }
   }
   const command = async (action?: { changes: Draft } | { reset: Field }) => {
     setBusy(true);
     setError(undefined);
-    setSaved(false);
+    setNotice(undefined);
     try {
       let answer: LocalizationPreferencesView;
       if (action && view) {
@@ -158,7 +167,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
       } else {
         setEdits({});
       }
-      setSaved(Boolean(action));
+      if (action) setNotice({ section: "language", text: t("localization.saved") });
     } catch (failure) {
       setError({ code: failure instanceof CapabilityRefusal ? failure.code : "internal", message: failure instanceof Error ? failure.message : String(failure) });
     } finally {
@@ -172,7 +181,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   function edit<K extends Field>(field: K, value: Values[K]) {
     if (!prefs) return;
     setEdits(current => ({ ...current, [field]: { value, expectedVersion: current[field]?.expectedVersion ?? prefs[field].version } }));
-    setSaved(false);
+    setNotice(undefined);
   }
   const prefs = view?.preferences;
   const firstLanguage = view && prefs?.uiLocale.version === 0 && !prefs.uiLocale.locked
@@ -218,7 +227,9 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
         <h1>{t("localization.title")}</h1>
         {error && <div className="lr-message" role="alert">
           <p>{error.code === "conflict" ? t("localization.conflict") : error.message}</p>
-          {(error.code === "conflict" || !prefs) && <button type="button" className="text-button" onClick={() => window.location.reload()}>{t("localization.reload")}</button>}
+          {error.code === "conflict" || !prefs
+            ? <button type="button" className="text-button" onClick={() => window.location.reload()}>{t("localization.reload")}</button>
+            : <button type="button" className="text-button" onClick={() => setError(undefined)}>{t("workspace.close")}</button>}
         </div>}
         {!prefs && !error && <p role="status">{t("localization.loading")}</p>}
         {prefs && view && <form className="lr-form" onSubmit={save}>
@@ -244,7 +255,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
             <p>{t("localization.preview", { number: example!.number(12345.67), time: example!.dateTime(Date.UTC(2026, 0, 15, 12), { dateStyle: "medium", timeStyle: "short" }) })}</p>
             <button className="lr-save" type="submit" disabled={busy || !editing}>{t("localization.save")}</button>
           </div>
-          {saved && !editing && <p role="status">{t("localization.saved")}</p>}
+          {notice?.section === "language" && !editing && <Snackbar className="lr-saved" message={notice.text}/>}
         </form>}
         {choosingLanguage && prefs && view && !prefs.uiLocale.locked && <LanguageChooser
           options={view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]} value={edits.uiLocale?.value ?? prefs.uiLocale.value}
@@ -254,23 +265,22 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
           <div className="lr-field">
             <div className="lr-control">
               <label htmlFor="startPage">{t("localization.startPage.title")}</label>
-              <select
+              <SelectControl
                 id="startPage"
-                value={startPage.personalChoice ?? ""}
-                disabled={startPageBusy}
-                onChange={(event) => void updateStartPage(event.target.value)}
+                value={choice}
+                onChange={(event) => updateStartPage(event.target.value)}
               >
                 <option value="">{t("localization.startPage.useOrganization")}</option>
                 {startPageOptions.map((option) => (
                   <option key={option.id} value={option.id}>{option.label}</option>
                 ))}
-              </select>
+              </SelectControl>
             </div>
             <div className="lr-detail">
               <small>{t("localization.startPage.lead")}</small>
             </div>
           </div>
-          {startPageMessage && <p role="status">{startPageMessage}</p>}
+          {notice?.section === "start" && <Snackbar className="lr-saved" message={notice.text}/>}
         </section>}
         {learningNotice && <section id="settings-learning" className="lr-form" aria-label={t("localization.learning.title")}>
           <h2>{t("localization.learning.title")}</h2>
@@ -309,7 +319,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
               {t("localization.learning.requestErasure")}
             </button>
           </div>
-          {learningMessage && <p role="status">{learningMessage}</p>}
+          {notice?.section === "learning" && <Snackbar className="lr-saved" message={notice.text}/>}
           {erasureResult && <p role="status">{erasureResult.adminNotice}</p>}
         </section>}
       </main>

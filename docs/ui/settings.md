@@ -41,6 +41,8 @@ The personal Settings components were rendered in Chromium with fixture preferen
 | Language chooser with the two available languages | 560×232, radius 28px; 504×56 search field | 358×232 with 16px on either side; 302×56 search field |
 | Form Save | 40px high, radius 20px | Same size |
 
+The personal settings cards have a 16px gap. The language, format region and start page controls share a 10×5px arrow centered vertically, 14px from the trailing edge. The section navigation collapses when the space left by the account sidebar falls below 680px. Save feedback floats above the page so cards keep their positions.
+
 The chooser searches the languages allowed by the workspace, including their native names and BCP 47 tags. Its Save button stages a language for the form; the form's Save commits all changed preferences together. Cancel and Escape discard the dialog selection.
 
 The format region list uses localized language-and-region names. **Other format region** accepts a BCP 47 tag and preserves saved custom tags after a reload. Workspace derives the date and time conventions from that tag; Calendar offers additional selectors. Workspace also shows each field's source, organization lock and inheritance action beside the individual preference.

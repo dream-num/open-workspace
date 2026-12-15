@@ -5,6 +5,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ATTENTION_FILTER_KINDS } from "@open-workspace/core/attention";
 import { Bell as BellIcon, ChevronRight, Settings } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { getAttentionPreferences, liveTypes, mark, notificationRoute, readPage, refresh, showOnDesktop, useUnread, type AttentionFilterStatus } from "./data";
 import { NotificationFilters, NotificationList } from "./List";
 import "./notifications.css";
@@ -57,12 +58,12 @@ export default function Bell() {
         </div>
         <div className="nt-bell-filters" onClick={(event) => event.stopPropagation()}>
           <NotificationFilters status={status} onChange={setStatus}/>
-          <select className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => setKind(event.target.value)}>
+          <SelectControl className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => setKind(event.target.value)}>
             <option value="">{t("notifications.attention.allKinds")}</option>
             {ATTENTION_FILTER_KINDS.map((entry) => <option key={entry.id} value={entry.id}>{t(`notifications.attention.kind.${entry.key}`)}</option>)}
-          </select>
+          </SelectControl>
         </div>
-        <NotificationList key={`${status}:${kind}`} status={status} kind={kind || undefined} limit={10} variant="bell"/>
+        <NotificationList status={status} kind={kind || undefined} limit={10} variant="bell"/>
         <a className="nt-all" href={notificationRoute(status, kind)}>{t("notifications.seeAll")}<ChevronRight size={18} aria-hidden/></a>
       </div>
     </Popover>

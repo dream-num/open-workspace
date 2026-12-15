@@ -62,7 +62,7 @@ interface ListProps {
 
 export function NotificationList(props: ListProps) {
   const Identity = appFor("agent")?.Identity ?? StaticIdentity;
-  return <Identity>{identity => <Rows {...props} identity={identity}/>}</Identity>;
+  return <Identity>{identity => <Rows key={identity?.id} {...props} identity={identity}/>}</Identity>;
 }
 
 function Rows({ status, kind, limit, variant, identity }: ListProps & { identity?: AppIdentity }) {
@@ -70,12 +70,19 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
   const locale = useLocale();
   const session = useSession();
   const version = useVersion();
-  const [entries, setEntries] = useState<AttentionItemView[]>();
+  // Keep the last result in place while a filter loads, without exposing stale actions.
+  const [result, setResult] = useState<{ status: AttentionFilterStatus; kind?: string; items: AttentionItemView[] }>();
+  const changing = result && (result.status !== status || result.kind !== kind);
   const list = useRef<HTMLUListElement>(null);
   const [loadMore, setLoadMore] = useState<() => void>();
   const [scrollEnabled, setScrollEnabled] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failure, setFailure] = useState("");
+
+  useEffect(() => {
+    setScrollEnabled(false);
+    setFailure("");
+  }, [status, kind]);
 
   useEffect(() => {
     let current = true;
@@ -88,7 +95,9 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
       try {
         const page = await listAttention({ limit, before, status, ...(kind ? { kind } : {}) });
         if (!current) return;
-        setEntries(previous => before ? [...(previous ?? []), ...page.items] : page.items);
+        setResult(previous => ({
+          status, kind, items: before && previous ? [...previous.items, ...page.items] : page.items,
+        }));
         if (page.next) setLoadMore(() => () => void load(page.next));
         setUnread(page.unread);
         setFailure("");
@@ -106,7 +115,7 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
   // Only observe the last row after the reader has asked for more in this filter.
   useEffect(() => {
     const last = list.current?.lastElementChild;
-    if (!scrollEnabled || !last || !loadMore) return;
+    if (changing || !scrollEnabled || !last || !loadMore) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
         observer.disconnect();
@@ -115,7 +124,7 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
     }, { root: list.current, rootMargin: "0px 0px 120px" });
     observer.observe(last);
     return () => observer.disconnect();
-  }, [scrollEnabled, loadMore]);
+  }, [changing, scrollEnabled, loadMore]);
 
   const act = (event: MouseEvent, work: () => Promise<unknown>) => {
     // The list stays open: the bell's panel closes on a click of anything else it holds.
@@ -125,16 +134,17 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
   };
 
   if (failure) return <p className="nt-empty" role="alert">{failure}</p>;
-  if (!entries) return <p className="nt-empty" role="status">{t("notifications.loading")}</p>;
+  if (!result) return <p className="nt-empty" role="status">{t("notifications.loading")}</p>;
+  const { items: entries } = result;
   if (!entries.length) {
     let message = t("notifications.none");
-    if (status === "dismissed") message = t("notifications.noneDismissed");
-    if (status === "todo") message = t("notifications.noTasks");
-    if (status === "unread") message = t("notifications.noneUnread");
-    return <p className="nt-empty"><Bell size={32} aria-hidden/>{message}</p>;
+    if (result.status === "dismissed") message = t("notifications.noneDismissed");
+    if (result.status === "todo") message = t("notifications.noTasks");
+    if (result.status === "unread") message = t("notifications.noneUnread");
+    return <p className="nt-empty" aria-busy={changing}><Bell size={32} aria-hidden/>{message}</p>;
   }
   // The task queue is ordered by priority, so dates do not form contiguous groups there.
-  const grouped = variant === "page" && status !== "todo";
+  const grouped = variant === "page" && result.status !== "todo";
   const calendar = grouped ? activityCalendar() : undefined;
   const today = calendar?.daysAgo(0) ?? 0;
   const yesterday = calendar?.daysAgo(1) ?? 0;
@@ -145,7 +155,7 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
     ? { kind: "person", id: sessionUser.id, name: sessionUser.name, ...(sessionUser.picture ? { picture: sessionUser.picture } : {}) }
     : undefined;
   return <>
-    <ul ref={list} className="nt-list" aria-label={t("notifications.title")}>
+    <ul ref={list} className="nt-list" aria-busy={changing} inert={changing} aria-label={t("notifications.title")}>
       {entries.map((entry, index) => {
         const active = isAttentionTodo(entry.state);
         const heading = grouped && (!index || section(entry.at) !== section(entries[index - 1].at));
@@ -207,12 +217,12 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
         </Fragment>;
       })}
     </ul>
-    {loadMore && !scrollEnabled && <button type="button" className="nt-more" onClick={(event) => {
+    {!changing && loadMore && !scrollEnabled && <button type="button" className="nt-more" onClick={(event) => {
       event.stopPropagation();
       if (variant === "bell") setScrollEnabled(true);
       loadMore();
     }}>{t("notifications.showMore")}{variant === "bell" && <ChevronDown size={18} aria-hidden/>}</button>}
-    {scrollEnabled && (loadingMore || loadMore) && <span className="nt-scroll-status" role="status">
+    {!changing && scrollEnabled && (loadingMore || loadMore) && <span className="nt-scroll-status" role="status">
       {loadingMore ? t("notifications.loading") : t("notifications.scrollMore")}
     </span>}
   </>;

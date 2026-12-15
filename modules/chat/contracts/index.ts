@@ -28,6 +28,12 @@ export * from "./forward.ts";
 export * from "./flow-message.ts";
 export * from "./forward-rules.ts";
 
+/** A page of shared rooms, without message previews or membership lists. */
+export interface CommonConversations {
+  items: { id: string; name: string; avatarUrl?: string; avatarPeople?: Pick<ChatPerson, "id" | "name" | "picture">[] }[];
+  next?: { lastActivityAt: number; id: string };
+}
+
 /**
  * Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and
  * settings. A person's conversation with themselves (`self`, BRG-012) has them alone: nobody else reads or joins it,

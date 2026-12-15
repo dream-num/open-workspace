@@ -63,6 +63,20 @@ test("drag-to-select helpers snap 15-minute slots, normalize ranges, move events
   );
 });
 
+test("event details center over the calendar when neither side fits and stay inside the viewport", () => {
+  const day = { left: 334, top: 364, right: 2458, bottom: 398, width: 2124, height: 34 };
+  const desktop = { width: 2560, height: 1197, panel: { left: 256, right: 2488 } };
+  assert.deepEqual(anchoredPopoverPosition(day, 496, 367, desktop), { left: 1124, top: 364 });
+  const late = { left: 312, top: 730, right: 1416, bottom: 774, width: 1104, height: 44 };
+  const compact = { width: 1440, height: 900, panel: { left: 256, right: 1424 } };
+  assert.deepEqual(anchoredPopoverPosition(late, 496, 316, compact), { left: 592, top: 568 });
+  assert.deepEqual(anchoredPopoverPosition(late, 496, 432, compact), { left: 592, top: 452 });
+  const narrow = { ...late, right: 460, width: 148 };
+  assert.deepEqual(anchoredPopoverPosition(narrow, 496, 316, compact), { left: 472, top: 568 });
+  assert.deepEqual(anchoredPopoverPosition({ ...day, top: -40 }, 496, 367, { ...desktop, panel: { left: 0, right: 400 } }),
+    { left: 16, top: 16 });
+});
+
 test("an all-day event keeps its dates whatever the viewer's zone, and a timed one sits on that zone's wall clock", () => {
   const week = daysOf({ view: "week", date: "2026-11-20" }, 7);
   const offsite: Placed = { id: "offsite", start: "2026-11-20T05:00:00.000Z", end: "2026-11-23T05:00:00.000Z", time: { kind: "allDay", start: "2026-11-20", end: "2026-11-23" } };

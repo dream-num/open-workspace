@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { captureSmtp, mailText } from "../apps/api/src/testing-smtp";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
+test.use({ timezoneId: "Asia/Tokyo" });
+
 /* BP2: an organizer publishes their calendar. Two visitors see only free slots, book without an account,
  * and manage the winning reservation using the private link delivered by SMTP. */
 test("BP2: a guest books a published time, receives its email and can cancel from the private link", async ({ browser, page }, info) => {
@@ -154,6 +156,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await guest.getByRole("button", { name: "Book", exact: true }).click();
     await expect(guest.getByRole("heading", { name: "Booking confirmed" })).toBeVisible();
     expect((await guest.getByRole("dialog", { name: "Booking confirmed" }).boundingBox())?.width).toBe(400);
+    await expect(guest.getByRole("dialog").locator('a[href*="/meet/"]')).toHaveCount(0);
     await info.attach("booking-confirmed", { body: await guest.screenshot(), contentType: "image/png" });
     await guest.getByRole("button", { name: "Close" }).click();
     await expect(guest.getByRole("status")).toHaveText(/No availability/);
@@ -172,8 +175,10 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await attached.click();
     await expect(page).toHaveURL(meeting);
     await expect(page.getByRole("heading", { name: "Office hours" })).toBeVisible();
-    await info.attach("booking-meet-lobby", { body: await page.screenshot(), contentType: "image/png" });
-    await page.getByRole("button", { name: "Join now" }).click();
+    const join = page.getByRole("button", { name: "Join now" });
+    await expect(join).toBeVisible();
+    await info.attach("booking-meet-lobby", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await join.click();
     await expect(page.getByTestId("tile")).toHaveCount(1);
     await info.attach("booking-meet-room", { body: await page.screenshot(), contentType: "image/png" });
     await page.getByRole("button", { name: "Leave call" }).click();
@@ -254,10 +259,54 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect.poll(() => Boolean(offline())).toBe(true);
     expect(mailText(offline()!.data)).not.toContain("/#/meet/");
     await page.goto(`${server.origin}/#/calendar/day/${target}`);
-    await page.getByRole("button", { name: /^Office hours,/ }).click();
-    await expect(page.getByRole("dialog")).toContainText("offline@example.test");
+    const entry = page.getByRole("button", { name: /^Office hours,/ });
+    const details = page.getByRole("dialog");
+    async function expectDayCard() {
+      await expect(details).toContainText("offline@example.test");
+      await expect.poll(async () => {
+        const panel = (await page.locator(".cal-panel").boundingBox())!;
+        const event = (await entry.boundingBox())!;
+        const card = (await details.boundingBox())!;
+        const top = Math.max(16, Math.min(event.y, page.viewportSize()!.height - 16 - card.height));
+        return Math.max(Math.abs(card.x + card.width / 2 - panel.x - panel.width / 2), Math.abs(card.y - top));
+      }).toBeLessThanOrEqual(1);
+    }
+    await entry.click({ position: { x: 36, y: 10 } });
+    await expectDayCard();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    await entry.click({ position: { x: (await entry.boundingBox())!.width - 36, y: 10 } });
+    await expectDayCard();
     await expect(page.getByRole("dialog").getByRole("link", { name: "Open meeting" })).toHaveCount(0);
     await info.attach("booking-calendar-no-video", { body: await page.screenshot(), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 1024 });
+    await expectDayCard();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    await entry.press("Enter");
+    await expectDayCard();
+    await page.keyboard.press("Escape");
+    // The evening card stays against the bottom inset. A midday event has room to track the scroll.
+    await call("calendar.event.create", { title: "Midday review", time: {
+      kind: "zoned", start: `${target}T12:00`, end: `${target}T13:00`, timeZone: "UTC",
+    } });
+    await page.reload();
+    const midday = page.getByRole("button", { name: /^Midday review,/ });
+    await midday.click();
+    await expect(details).toContainText("Midday review");
+    const initialTop = (await midday.boundingBox())!.y;
+    await page.locator(".cal-scroll").evaluate(grid => { grid.scrollTop -= 96; });
+    await expect.poll(async () => (await midday.boundingBox())!.y).toBe(initialTop + 96);
+    await expect.poll(async () => (await details.boundingBox())!.y).toBe(initialTop + 96);
+    await info.attach("booking-calendar-scrolled", { body: await page.screenshot(), contentType: "image/png" });
+    await page.keyboard.press("Escape");
+    await page.goto(`${server.origin}/#/calendar/week/${target}`);
+    await entry.click();
+    await expect(details).toContainText("offline@example.test");
+    const weekCard = (await details.boundingBox())!, weekEvent = (await entry.boundingBox())!;
+    const gap = Math.max(weekCard.x - weekEvent.x - weekEvent.width, weekEvent.x - weekCard.x - weekCard.width);
+    expect(Math.abs(gap - 12)).toBeLessThanOrEqual(1);
+    await info.attach("booking-calendar-week", { body: await page.screenshot(), contentType: "image/png" });
   } finally {
     try { await Promise.all([visitors.close(), other.close(), page.close()]); }
     finally { try { await server.stop(); } finally { await relay.close(); } }

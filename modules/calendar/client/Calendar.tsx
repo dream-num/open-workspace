@@ -1,6 +1,6 @@
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { ManagedBooking } from "@open-workspace/calendar-contracts/booking";
@@ -65,7 +65,7 @@ const weekendsKey = (owner: string) => `ow.calendar.weekends.${owner}`;
 type Dialog =
   | { kind: "quickNew"; draft: Draft; anchor?: AnchorRect; ghost?: GhostSelection }
   | { kind: "new"; draft: Draft }
-  | { kind: "details"; occurrence: Occurrence; anchor?: AnchorRect; highlighted?: boolean }
+  | { kind: "details"; occurrence: Occurrence; anchor?: HTMLButtonElement; highlighted?: boolean }
   | { kind: "edit"; event: EventView; occurrence: Occurrence }
   | { kind: "sharing"; calendar: CalendarView }
   | { kind: "newCalendar" }
@@ -91,11 +91,6 @@ const VIEW_ITEMS: readonly { view: View; shortcut: string }[] = [
   { view: "schedule", shortcut: "A" },
   { view: "fourDays", shortcut: "X" },
 ];
-
-function rectOfElement(el: HTMLElement): AnchorRect {
-  const r = el.getBoundingClientRect();
-  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
-}
 
 function formatClock(minutes: number, locale: string): string {
   const clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
@@ -877,7 +872,7 @@ function TimeGrid({ days, today, occurrences, highlightedOccurrenceId, todos, lo
   todoActions: TodoActions; busy: { id: string; who: string; start: Instant; end: Instant }[];
   toLocal: (at: Instant) => string; zone: string; locale: string;
   onDay: (day: PlainDate) => void;
-  onOpen: (occurrence: Occurrence, anchor: AnchorRect) => void;
+  onOpen: (occurrence: Occurrence, anchor: HTMLButtonElement) => void;
   onMoveEvent: (occurrence: Occurrence, deltaDays: number, deltaMinutes: number, resizeDeltaMinutes: number) => void;
   onSelectTime: (day: PlainDate, startMin: number, endMin: number, anchor: AnchorRect) => void;
   onSelectDays: (start: PlainDate, end: PlainDate, anchor: AnchorRect) => void;
@@ -1060,7 +1055,7 @@ function TimeGrid({ days, today, occurrences, highlightedOccurrenceId, todos, lo
         {days.map((day, index) => <div key={day} className="cal-allday-cell" style={{ gridColumn: index + 1 }} onPointerDown={startAllDayDrag(index)}/>)}
         {bars.map((bar) => "todo" in bar.occurrence ? null : <button key={`${bar.occurrence.id}`} type="button" className="cal-bar"
           data-event-id={bar.occurrence.event} data-occurrence-start={bar.occurrence.start} data-anchor-highlight={highlightedOccurrenceId === bar.occurrence.id ? "true" : undefined}
-          onClick={(ev) => onOpen(bar.occurrence as Occurrence, rectOfElement(ev.currentTarget))}
+          onClick={(ev) => onOpen(bar.occurrence as Occurrence, ev.currentTarget)}
           style={{ gridColumn: `${bar.first + 1} / span ${bar.span}`, gridRow: bar.lane + 1, "--event": bar.occurrence.color } as CSSProperties}
           aria-label={`${label(bar.occurrence)}, ${bar.occurrence.time.kind === "allDay" ? t("calendar.allDay") : timeText(bar.occurrence.start, zone, locale)}`}>{label(bar.occurrence)}</button>)}
         {shownAllDayGhost && <div className="cal-bar cal-ghost-bar" data-testid="cal-ghost-allday"
@@ -1108,7 +1103,7 @@ function TimeGrid({ days, today, occurrences, highlightedOccurrenceId, todos, lo
                 onPointerDown={editable ? startEventPointer(occurrence, "move") : undefined}
                 onClick={(ev) => {
                   if (eventDragSkipClick.current) return;
-                  onOpen(occurrence, rectOfElement(ev.currentTarget));
+                  onOpen(occurrence, ev.currentTarget);
                 }}
                 aria-label={`${label(occurrence)}, ${start} – ${end}`}>
                 <span className="cal-event-title">{label(occurrence)}</span>{short ? <span>, {start}</span> : <span className="cal-event-time">{start} – {end}</span>}
@@ -1143,7 +1138,7 @@ function MonthGrid({ days, month, today, showWeekends, occurrences, highlightedO
   onWorkLocation: (day: PlainDate) => void;
   onTodo: (todo: Todo) => void; toLocal: (at: Instant) => string; zone: string; locale: string;
   onDay: (day: PlainDate) => void;
-  onOpen: (occurrence: Occurrence, anchor: AnchorRect) => void;
+  onOpen: (occurrence: Occurrence, anchor: HTMLButtonElement) => void;
   onSelectRange: (start: PlainDate, end: PlainDate, anchor: AnchorRect) => void;
 }) {
   const t = useT();
@@ -1227,7 +1222,7 @@ function MonthGrid({ days, month, today, showWeekends, occurrences, highlightedO
             </button>}
             {here.slice(0, 3).map((occurrence) => <button key={occurrence.id} type="button" className={inAllDayRow(occurrence) ? "cal-bar" : "cal-chip"}
               data-event-id={occurrence.event} data-occurrence-start={occurrence.start} data-anchor-highlight={highlightedOccurrenceId === occurrence.id ? "true" : undefined}
-              onClick={(ev) => onOpen(occurrence, rectOfElement(ev.currentTarget))}
+              onClick={(ev) => onOpen(occurrence, ev.currentTarget)}
               style={{ "--event": occurrence.color } as CSSProperties} aria-label={`${label(occurrence)}, ${inAllDayRow(occurrence) ? t("calendar.allDay") : timeText(occurrence.start, zone, locale)}`}>
               {!inAllDayRow(occurrence) && <span className="cal-dot" aria-hidden/>}{!inAllDayRow(occurrence) && <span className="cal-chip-time">{timeText(occurrence.start, zone, locale)}</span>}{label(occurrence)}
             </button>)}

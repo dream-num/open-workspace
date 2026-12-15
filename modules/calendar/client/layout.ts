@@ -154,7 +154,7 @@ export function anchoredPopoverPosition(
   anchor: AnchorRect,
   popoverWidth: number,
   popoverHeight: number,
-  viewport: { width: number; height: number },
+  viewport: { width: number; height: number; panel?: Pick<AnchorRect, "left" | "right"> },
   gap = 12,
   margin = 16,
 ): { left: number; top: number } {
@@ -165,6 +165,10 @@ export function anchoredPopoverPosition(
     left = anchor.right + gap;
   } else if (spaceLeft >= popoverWidth) {
     left = anchor.left - gap - popoverWidth;
+  } else if (viewport.panel) {
+    // A day-wide event leaves no side free. Center its details on the calendar, excluding the drawers.
+    const center = (viewport.panel.left + viewport.panel.right) / 2;
+    left = Math.max(margin, Math.min(center - popoverWidth / 2, viewport.width - margin - popoverWidth));
   } else if (spaceRight >= spaceLeft) {
     left = Math.max(margin, viewport.width - margin - popoverWidth);
   } else {

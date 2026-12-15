@@ -16,7 +16,7 @@ import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { calendarApi, members, shareAudiences, shareGroups, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope, type ShareAudience, type ShareGroup } from "./api";
 import { ReminderField, ScopeDialog } from "./EventDialog";
 import { appointmentTime, ownTimeText, whenText } from "./format";
-import { anchoredPopoverPosition, type AnchorRect } from "./layout";
+import { anchoredPopoverPosition } from "./layout";
 
 /*
  * The event's details, as Google Calendar's event popover shows them (docs/ui/calendar.md: 496px, radius 28px, the
@@ -139,7 +139,7 @@ function OccurrenceConflictActions({ occurrence, zone, saved }: { occurrence: Oc
 }
 
 export function EventDetails({ occurrence, anchor, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
-  occurrence: Occurrence; anchor?: AnchorRect; highlighted?: boolean; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
+  occurrence: Occurrence; anchor?: HTMLButtonElement; highlighted?: boolean; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -161,16 +161,27 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   useLayoutEffect(() => {
     const popover = popoverRef.current;
     if (!floating || !anchor || !popover) { setPos(undefined); return; }
-    // Meeting links and private briefs can push the RSVP controls down after the event loads.
-    const place = () => setPos(anchoredPopoverPosition(anchor, popover.offsetWidth, popover.offsetHeight, {
-      width: window.innerWidth, height: window.innerHeight,
-    }));
+    const panel = anchor.closest(".cal-panel");
+    // Both the grid and the card can resize while event details and meeting links load.
+    const place = () => {
+      if (!anchor.isConnected) return;
+      const next = anchoredPopoverPosition(anchor.getBoundingClientRect(), popover.offsetWidth, popover.offsetHeight, {
+        width: window.innerWidth, height: window.innerHeight, panel: panel?.getBoundingClientRect(),
+      });
+      setPos(current => current?.left === next.left && current.top === next.top ? current : next);
+    };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(popover);
+    observer.observe(anchor);
+    if (panel) {
+      observer.observe(panel);
+      panel.addEventListener("scroll", place, true);
+    }
     window.addEventListener("resize", place);
     return () => {
       observer.disconnect();
+      panel?.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
     };
   }, [floating, anchor]);
@@ -367,11 +378,8 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   </div>;
   const detailsClass = highlighted ? "cal-details cal-anchor-detail" : "cal-details";
   if (floating) {
-    const place = pos ?? (anchor
-      ? anchoredPopoverPosition(anchor, 496, 340, { width: window.innerWidth, height: window.innerHeight })
-      : { left: 16, top: 80 });
     return <div ref={popoverRef} role="dialog" aria-labelledby={heading} className={`cal-floating-popover ${detailsClass}`}
-      style={{ left: place.left, top: place.top }}>
+      style={pos}>
       {body}
     </div>;
   }

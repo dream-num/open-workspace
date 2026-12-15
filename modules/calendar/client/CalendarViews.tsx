@@ -1,20 +1,15 @@
-import type { CSSProperties, MouseEvent } from "react";
+import type { CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { Instant, LocalDateTime, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { parsePlainDate, plainDate } from "@open-workspace/intl/time";
 import type { Occurrence } from "./api";
 import { dateText, timeText } from "./format";
-import { daysOf, inAllDayRow, monthDays, onDate, type AnchorRect } from "./layout";
+import { daysOf, inAllDayRow, monthDays, onDate } from "./layout";
 
 /*
  * Year view (4x3 grid of 12 mini-months) and Schedule/Agenda view (chronological rows with date badges,
  * calendar color dots, time column and hover pill highlight), aligned with Google Calendar (docs/ui/calendar.md).
  */
-
-function rectOf(event: MouseEvent<HTMLElement>): AnchorRect {
-  const r = event.currentTarget.getBoundingClientRect();
-  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
-}
 
 export function YearGrid({ date, today, firstDay, occurrences, toLocal, locale, onDay }: {
   date: PlainDate; today: PlainDate; firstDay: WeekDay; occurrences: Occurrence[];
@@ -64,7 +59,7 @@ export function ScheduleView({ days, today, occurrences, toLocal, zone, locale, 
   days: PlainDate[]; today: PlainDate; occurrences: Occurrence[];
   toLocal: (at: Instant) => LocalDateTime; zone: string; locale: string;
   onDay: (day: PlainDate) => void;
-  onOpen: (occurrence: Occurrence, anchor: AnchorRect) => void;
+  onOpen: (occurrence: Occurrence, anchor: HTMLButtonElement) => void;
 }) {
   const t = useT();
   const label = (occurrence: Occurrence) => occurrence.hidden ? t("calendar.busy") : occurrence.title || t("calendar.noTitle");
@@ -94,7 +89,7 @@ export function ScheduleView({ days, today, occurrences, toLocal, zone, locale, 
             const allDay = inAllDayRow(occ);
             const when = allDay ? t("calendar.allDay") : `${timeText(occ.start, zone, locale)} – ${timeText(occ.end, zone, locale)}`;
             return <button key={`${occ.id}/${day}`} type="button" className="cal-schedule-row"
-              onClick={(ev) => onOpen(occ, rectOf(ev))}>
+              onClick={(ev) => onOpen(occ, ev.currentTarget)}>
               <span className="cal-dot" style={{ "--event": occ.color } as CSSProperties} aria-hidden/>
               <span className="cal-schedule-time">{when}</span>
               <span className="cal-schedule-title">{label(occ)}</span>

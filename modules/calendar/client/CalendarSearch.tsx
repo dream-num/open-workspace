@@ -5,7 +5,6 @@ import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays, createTimeService, dateOf, isPlainDate } from "@open-workspace/intl/time";
 import { calendarApi, type CalendarView, type Member, type Occurrence } from "./api";
 import { dateText, timeText } from "./format";
-import type { AnchorRect } from "./layout";
 
 const time = createTimeService();
 const fields = ["search", "calendar", "person", "location", "without", "from", "to"] as const;
@@ -63,7 +62,7 @@ export function CalendarSearchForm({ query, calendars, people, submit, close }: 
 
 export function CalendarSearchResults({ query, revision, date, zone, locale, unchecked, onOpen }: {
   query: string; revision: number; date: PlainDate; zone: TimeZoneId; locale: string; unchecked: Set<string>;
-  onOpen: (occurrence: Occurrence, anchor: AnchorRect) => void;
+  onOpen: (occurrence: Occurrence, anchor: HTMLButtonElement) => void;
 }) {
   const t = useT();
   const [results, setResults] = useState<Occurrence[]>();
@@ -109,7 +108,7 @@ export function CalendarSearchResults({ query, revision, date, zone, locale, unc
       previous = day;
       return <div className="cal-find-row" key={occ.id}>
         <span className="cal-find-day">{first && <><strong>{dateText(day, locale, { day: "numeric" })}</strong><span>{dateText(day, locale, { month: "short", year: "numeric" })}, {dateText(day, locale, { weekday: "short" })}</span></>}</span>
-        <button type="button" className="cal-schedule-row" onClick={e => onOpen(occ, e.currentTarget.getBoundingClientRect())}>
+        <button type="button" className="cal-schedule-row" onClick={e => onOpen(occ, e.currentTarget)}>
           <span className="cal-dot" style={{ "--event": occ.color } as CSSProperties}/>
           <span className="cal-schedule-time">{occ.time.kind === "allDay" ? t("calendar.allDay") : `${timeText(occ.start, zone, locale)} – ${timeText(occ.end, zone, locale)}`}</span>
           <span className="cal-schedule-title">{occ.title || t("calendar.noTitle")}</span>

@@ -17,7 +17,7 @@ export interface OpenedStores {
 // Include disabled modules in offline copies. An allowlist excludes deployment keys,
 // the external revocation journal and exports sent to a customer-selected bucket.
 export const workspaceAreas = [
-  "blobs", "brand", "agent-voice", "chat-voice", "chat-avatars", "chat-emoji", "chat-link-previews",
+  "blobs", "brand", "agent-faces", "agent-voice", "chat-voice", "chat-avatars", "chat-emoji", "chat-link-previews",
   "covers", "exports", "imports", "learning-exports", "learning-exports-s3", "recording", "recording-speech",
 ] as const;
 

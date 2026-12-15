@@ -103,7 +103,7 @@ test("postgres with an object store: a backup of both, taken while the server ru
   // The backup: the database and the object store together, while the server runs.
   const set = join(temporary(t, "sets"), "set");
   const taken = objectAreas(production.config);
-  const extra = ["agent-voice", "chat-emoji", "recording-speech", "univer-files", "univer-blocks"];
+  const extra = ["agent-faces", "agent-voice", "chat-emoji", "recording-speech", "univer-files", "univer-blocks"];
   try {
     for (const area of extra) {
       const pending = await taken.areas[area]!.begin("retained-1");

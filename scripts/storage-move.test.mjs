@@ -36,7 +36,7 @@ test("storage:move verifies existing Drive and SDK files under their stable keys
   await mkdir(join(directory, "files"));
   await writeFile(join(directory, "files", "sdk-id"), "document");
   await writeFile(join(directory, "files", oldUpload), "sdk");
-  const areas = ["agent-voice", "brand", "chat-voice", "chat-emoji", "chat-avatars", "chat-link-previews",
+  const areas = ["agent-faces", "agent-voice", "brand", "chat-voice", "chat-emoji", "chat-avatars", "chat-link-previews",
     "covers", "exports", "imports", "learning-exports", "learning-exports-s3", "recording", "recording-speech"];
   for (const area of [...areas, "private-local"]) {
     await mkdir(join(directory, area));

@@ -65,7 +65,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { isAllowedOrigin, parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
-import type { UnitAction, UniverType } from "@univerjs/protocol";
+import { CommentUpdateEventType, type UnitAction, type UniverType } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
@@ -434,10 +434,12 @@ export const exchange: ServerModule = {
         await services.find(PENDING_CHANGES_PORT)?.markWorktreeEditedByPerson(workspace, worktreeId).catch(() => undefined);
       },
     });
-    if (events && commentService.supportsCommentReactions) {
-      commentService.on("commentReactionChanged", async ({ unitID, threadID, replyID, customData }) => {
+    if (events) {
+      commentService.on("commentCommitted", async ({ update, customData }) => {
+        if (update.type !== CommentUpdateEventType.Reaction) return;
+        const { unitId, threadId, replyId } = update;
         const context = customData.context as ExecutionContext | undefined;
-        if (context) await events.publish(context, officeEvents.reactionChanged.type, { id: unitID, threadId: threadID, commentId: replyID }, { subject: unitID });
+        if (context) await events.publish(context, officeEvents.reactionChanged.type, { id: unitId, threadId, commentId: replyId }, { subject: unitId });
       });
     }
     if (events && tasks) {

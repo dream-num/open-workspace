@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { IDocumentBody } from "@univerjs/core";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
@@ -113,10 +114,14 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await gracePage.keyboard.type("@ad");
   await expect(person(gracePage, /Ada Lovelace/)).toBeVisible({ timeout: 15_000 });
   const keys = await gracePage.context().newCDPSession(gracePage);
+  // Both "ad" and "ada" match Ada. Wait for the committed text's results before picking her.
+  const composed = gracePage.waitForResponse((response) => response.url() === api("capabilities/organization.people.search")
+    && response.request().postDataJSON()?.query === "ada");
   await keys.send("Input.imeSetComposition", { text: "a", selectionStart: 1, selectionEnd: 1 });
   await keys.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
   await expect(person(gracePage, /Ada Lovelace/), "the panel is still open").toBeVisible();
   await keys.send("Input.insertText", { text: "a" });
+  await composed;
   await expect(person(gracePage, /Ada Lovelace/)).toBeVisible({ timeout: 15_000 });
   await gracePage.keyboard.press("Enter");
   await expect(panel(gracePage)).toHaveCount(0);
@@ -130,6 +135,15 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await expect.poll(() => kept(gracePage, doc.id), { timeout: 20_000 }).toEqual([[{ text: "Ask @Ada Lovelace first", mentions: [ada] }]]);
   await expect(notice(gracePage)).toContainText(/^Ada Lovelace will be notified in \d+ seconds?/, { timeout: 15_000 });
   await expect.poll(() => told(adaPage), { timeout: 40_000 }).toEqual(["Grace Hopper mentioned you in a comment"]);
+
+  const root = (await call<Threads>(adaPage, "office.comment.list", { id: doc.id })).threads[0].comments[0];
+  const selection = async () => {
+    const response = await adaPage.request.get(api("files/" + doc.id + "/content"));
+    expect(response.status()).toBe(200);
+    const { dataStream, customDecorations } = (await response.json()).body as IDocumentBody;
+    return customDecorations?.filter((mark) => mark.id === root.commentId).map((mark) => dataStream.slice(mark.startIndex, mark.endIndex + 1)) ?? [];
+  };
+  await expect.poll(selection, { timeout: 15_000 }).toEqual(["Office"]);
 
   // Ada's editor shows the mention as one, and so does Grace's after it is opened again.
   for (const page of [adaPage, gracePage]) {
@@ -155,11 +169,13 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await author.focus();
   await author.press("Escape");
   await expect(profile).toHaveCount(0);
+  await expect.poll(selection).toEqual(["Office"]);
   // Her own thread is hers to delete, with commenting alone.
   await card(gracePage, "Ask").hover();
   await card(gracePage, "Ask").getByRole("button", { name: "More options", exact: true }).first().click();
   await gracePage.getByRole("button", { name: "Delete", exact: true }).filter({ visible: true }).first().click();
   await expect.poll(() => kept(adaPage, doc.id), { timeout: 20_000 }).toEqual([]);
+  await expect.poll(selection, { timeout: 15_000 }).toEqual([]);
 });
 
 test("Silent mentions follow the author across Office files and keep the choice made on insertion", async () => {
@@ -380,6 +396,7 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
   await expect.poll(() => told(gracePage), { timeout: 40_000 }).toEqual(["Ada Lovelace mentioned you in a comment"]);
 
   await gracePage.bringToFront();
+  await visit(gracePage, "#/files");
   await gracePage.getByRole("button", { name: /^Notifications: [1-9]/ }).click();
   await gracePage.getByRole("list", { name: "Notifications" }).getByText("Ada Lovelace mentioned you in a comment").click();
   await expect(gracePage.locator('[data-u-comp="sidebar"] [data-comment-active="true"]')).toContainText("please", { timeout: 20_000 });

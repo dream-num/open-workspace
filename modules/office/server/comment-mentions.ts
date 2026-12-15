@@ -171,9 +171,7 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
   }
 
   const watched: ICommentDatabaseAdapter = {
-    supportsReplyToCommentId: store.supportsReplyToCommentId,
-    supportsCommentAttachments: store.supportsCommentAttachments,
-    setCommentReaction: store.setCommentReaction?.bind(store),
+    setCommentReaction: (input, context) => store.setCommentReaction(input, context),
     createRoot: (input, context) => told(context, input, [{ id: input.threadID }], input.content, () => store.createRoot(input, context), (result) => result.status === "created"),
     createReply: (input, context) => told(context, input, [{ id: input.replyID }], input.content, () => store.createReply(input, context), (result) => result.status === "created"),
     async editComment(input, context) {

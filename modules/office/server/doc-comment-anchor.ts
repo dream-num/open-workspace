@@ -1,18 +1,35 @@
-import type { IChangeset } from "@univerjs/protocol";
-import { AddCommentMutation } from "@univerjs/thread-comment";
-import { CollabError, materializeDocCommentAnchors, type IDocCommentAnchorSource } from "@univerjs-pro/collaboration-service";
+import { BuildTextUtils, CustomDecorationType, JSONX, type IDocumentBody, type IDocumentData, type IMutationInfo } from "@univerjs/core";
+import { RichTextEditingMutation } from "@univerjs/docs";
 
-export async function attachDocCommentAnchors(changeset: IChangeset, source: IDocCommentAnchorSource) {
-  for (const mutation of changeset.mutations) {
-    if (mutation.id !== AddCommentMutation.id) continue;
-    let params;
-    try { params = JSON.parse(mutation.data); } catch { throw new CollabError("INVALID_REQUEST", "Invalid document comment."); }
-    // Normalize requests from tabs opened before the SDK upgrade. Both versions go through the same authorization.
-    if (params?.workspaceDocAnchor === true) {
-      delete params.workspaceDocAnchor;
-      params.deriveDocumentCommentAnchor = true;
-      mutation.data = JSON.stringify(params);
+interface CommentRange {
+  startOffset: number;
+  endOffset: number;
+  segmentId: string;
+  collapsed: false;
+}
+
+/** Use the live decoration for the quote and for removal. The original offsets can move as people edit. */
+export function docCommentRange(document: IDocumentData, thread: { id: string; threadId: string }) {
+  function find(body: IDocumentBody | undefined, segmentId: string, path: string[]) {
+    const mark = body?.customDecorations?.find((item) =>
+      item.type === CustomDecorationType.COMMENT && (item.id === thread.id || item.id === thread.threadId));
+    if (!body || !mark) return;
+    const range: CommentRange = { startOffset: mark.startIndex, endOffset: mark.endIndex + 1, segmentId, collapsed: false };
+    return { id: mark.id, body, range, path };
+  }
+  const main = find(document.body, "", ["body"]);
+  if (main) return main;
+  for (const collection of ["headers", "footers", "notes"] as const) {
+    for (const [id, segment] of Object.entries(document[collection] ?? {})) {
+      const found = find(segment?.body, id, [collection, id, "body"]);
+      if (found) return found;
     }
   }
-  return materializeDocCommentAnchors(changeset, source);
+}
+
+/** The same retained span as Docs. DELETED removes just this decoration, leaving the text in place. */
+export function docCommentMark(unitId: string, id: string, range: CommentRange, type: CustomDecorationType.COMMENT | CustomDecorationType.DELETED, path = ["body"]): IMutationInfo {
+  const text = BuildTextUtils.customDecoration.add({ ranges: [range], id, type });
+  const actions = JSONX.getInstance().editOp(text.serialize(), path);
+  return { id: RichTextEditingMutation.id, params: { unitId, segmentId: range.segmentId, actions, textRanges: null } };
 }

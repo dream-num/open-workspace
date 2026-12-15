@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { IBaseSnapshot, IDocumentBody, IDocumentData, IWorkbookData } from "@univerjs/core";
-import type { CommentReaction, UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
+import { CustomDecorationType, type IBaseSnapshot, type IDocumentBody, type IDocumentData, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
+import type { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { CollabError } from "@univerjs-pro/collaboration-service";
 import type { IBoardData } from "@univerjs-pro/boards";
 import type { ISlideData } from "@univerjs-pro/slides";
 import { DEFAULT_DOC_SUBUNIT_ID } from "@univerjs/docs-thread-comment";
-import { CommentSolvedStatus } from "@univerjs/protocol";
+import { CommentSolvedStatus, type ICommentReaction as CommentReaction } from "@univerjs/protocol";
 import { AddCommentMutation, DeleteCommentMutation, deserializeThreadCommentAnchor, getDT, serializeThreadCommentAnchor, ThreadCommentAnchorKind } from "@univerjs/thread-comment";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -13,13 +13,14 @@ import { callerOf } from "@open-workspace/server-core/documents";
 import { token } from "@open-workspace/server-core/module";
 import type { Collaboration } from "./collaboration.ts";
 import { commentBody } from "./comment-mentions.ts";
+import { docCommentMark, docCommentRange } from "./doc-comment-anchor.ts";
 import { commentLocations, commentVisible, visibleBoardPages, visibleSheets, visibleSlides } from "./knowledge-comments.ts";
 
 /*
  * The comments of the editors' documents for the workspace's own capabilities (MN3): read, started, answered, edited and
  * deleted through the SDK's comment service, as the editors do, so its rules, its rooms and what listens to it (the search
  * index, the mentions, the AI disclosure) are the same for a program as for a person. A thread's place is the document's:
- * starting one sends the changeset an editor sends, made only of the comment, which needs commenting and not editing.
+ * starting one sends the changeset an editor sends, including the selected range in Docs. This only needs permission to comment.
  */
 
 /** Where a thread stands, by the document's kind. */
@@ -73,12 +74,11 @@ function placeOf(kind: string, snapshot: unknown, subUnitId: string, thread: { t
     case "base": return { tableId: subUnitId, recordId: anchor && "recordId" in anchor ? anchor.recordId : thread.ref };
     default: {
       if (anchor) return element;
-      const data = snapshot as IDocumentData;
-      const bodies = [data.body, ...[...Object.values(data.headers ?? {}), ...Object.values(data.footers ?? {})].map((segment) => segment?.body)];
-      for (const body of bodies) {
-        const mark = body?.customDecorations?.find((each) => each.id === thread.id || each.id === thread.threadId);
-        // The marks of a field, such as a mention's, are the document's and not its words.
-        if (body && mark) return { quote: body.dataStream.slice(mark.startIndex, mark.endIndex + 1).replace(/[\u0000-\u0009\u000b-\u001f]/g, "") };
+      const found = docCommentRange(snapshot as IDocumentData, thread);
+      if (found) {
+        const { body, range } = found;
+        // Field markers, such as the ones around a mention, are not part of the quote.
+        return { quote: body.dataStream.slice(range.startOffset, range.endOffset).replace(/[\u0000-\u0009\u000b-\u001f]/g, "") };
       }
       return thread.ref ? { quote: thread.ref } : {};
     }
@@ -140,17 +140,10 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
     }
   }
 
-  function attachmentInput(attachments: string[] | undefined) {
-    if (attachments === undefined) return {};
-    if (!comments.supportsCommentAttachments) throw new WorkspaceError("precondition_failed", "The installed comment service does not support attachments.");
-    return { attachments };
-  }
-
   const service: OfficeComments = {
-    get supportsCommentAttachments() { return comments.supportsCommentAttachments === true; },
-    get supportsCommentReactions() { return comments.supportsCommentReactions === true; },
+    supportsCommentAttachments: true,
+    supportsCommentReactions: true,
     async react(context, file, thread, comment, emoji, active) {
-      if (!comments.supportsCommentReactions) throw new WorkspaceError("precondition_failed", "The installed comment service does not support reactions.");
       return asked(() => comments.setCommentReaction({ unitID: file, threadID: thread, replyID: comment, emoji, active }, as(context)));
     },
     async threads(context, file, thread, range) {
@@ -185,14 +178,16 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       const caller = callerOf(context);
       const { snapshot, revision, kind } = await collaboration.read(caller, file);
       const { subUnitId, ref, range } = anchorOf(kind, snapshot, place);
-      const thread = await asked(() => comments.addComment({ unitID: file, content: JSON.stringify(body), mentions: [], ...attachmentInput(attachments) }, as(context)));
+      const thread = await asked(() => comments.addComment({ unitID: file, content: JSON.stringify(body), mentions: [], attachments }, as(context)));
       const { threadId, replies: [root] } = thread;
       try {
-        // The SDK derives the same mark for programmatic and interactive comments.
-        await collaboration.submit(caller, file, [{ id: AddCommentMutation.id, params: {
-          unitId: file, subUnitId, ...(range ? { deriveDocumentCommentAnchor: true } : {}),
+        const mutations: IMutationInfo[] = [];
+        if (range) mutations.push(docCommentMark(file, root.replyId, range, CustomDecorationType.COMMENT));
+        mutations.push({ id: AddCommentMutation.id, params: {
+          unitId: file, subUnitId,
           comment: { id: root.replyId, threadId, ref, personId: context.actor.id, dT: getDT(), unitId: file, subUnitId, text: body, ...range },
-        } }], revision);
+        } });
+        await collaboration.submit(caller, file, mutations, revision);
       } catch (error) {
         // A thread without its place is seen by nobody: what was kept of it is taken back.
         await comments.deleteComment({ unitID: file, threadID: threadId }, { ...as(context), customData: { context, trusted: true } }).catch(() => undefined);
@@ -201,14 +196,11 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       return { threadId, commentId: root.replyId };
     },
     async reply(context, file, thread, body, replyToCommentId, attachments) {
-      if (replyToCommentId !== undefined && !comments.supportsReplyToCommentId) {
-        throw new WorkspaceError("precondition_failed", "The installed comment service does not support replies to a specific comment.");
-      }
-      const request = { unitID: file, threadID: thread, content: JSON.stringify(body), mentions: [], ...attachmentInput(attachments), ...(replyToCommentId !== undefined ? { replyToCommentId } : {}) };
+      const request = { unitID: file, threadID: thread, content: JSON.stringify(body), mentions: [], attachments, replyToCommentID: replyToCommentId };
       const reply = await asked(() => comments.replyComment(request, as(context)));
       return { threadId: reply.threadId, commentId: reply.replyId };
     },
-    edit: (context, file, thread, comment, body, attachments) => asked(() => comments.editComment({ unitID: file, threadID: thread, replyID: comment, content: JSON.stringify(body), mentions: [], ...attachmentInput(attachments) }, as(context))),
+    edit: (context, file, thread, comment, body, attachments) => asked(() => comments.editComment({ unitID: file, threadID: thread, replyID: comment, content: JSON.stringify(body), mentions: [], attachments }, as(context))),
     async remove(context, file, thread, comment) {
       await asked(() => comments.deleteComment({ unitID: file, threadID: thread, ...(comment !== undefined ? { replyID: comment } : {}) }, as(context)));
       if (comment !== undefined && comment !== thread) return;
@@ -216,7 +208,13 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       const caller = callerOf(context);
       const { snapshot, revision, kind } = await collaboration.read(caller, file);
       const place = commentLocations(kind, snapshot).find((entry) => entry.thread.threadId === thread);
-      if (place) await collaboration.submit(caller, file, [{ id: DeleteCommentMutation.id, params: { unitId: file, subUnitId: place.subUnitId, commentId: place.thread.id } }], revision).catch(() => undefined);
+      if (!place) return;
+      const mutations: IMutationInfo[] = [{ id: DeleteCommentMutation.id, params: { unitId: file, subUnitId: place.subUnitId, commentId: place.thread.id } }];
+      if (kind === "doc" || kind === "smartdoc") {
+        const found = docCommentRange(snapshot as IDocumentData, place.thread);
+        if (found) mutations.push(docCommentMark(file, found.id, found.range, CustomDecorationType.DELETED, found.path));
+      }
+      await collaboration.submit(caller, file, mutations, revision);
     },
   };
   return service;

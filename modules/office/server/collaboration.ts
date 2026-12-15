@@ -21,6 +21,7 @@ import { getBoardsEmptySnapshot } from "@univerjs-pro/boards";
 import { getPdfsEmptySnapshot, type IPdfUnitData } from "@univerjs-pro/pdfs";
 import { getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, type ISlideData } from "@univerjs-pro/slides";
 import { ErrorCode, UnitAction, UniverType, type IChangeset } from "@univerjs/protocol";
+import { AddCommentMutation } from "@univerjs/thread-comment";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
@@ -42,7 +43,6 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import { token } from "@open-workspace/server-core/module";
 import type { ToolChange, toolChanges } from "./tool-changes.ts";
 import { presentationExportSource } from "./presentation-export.ts";
-import { attachDocCommentAnchors } from "./doc-comment-anchor.ts";
 import { visibleSheets, visibleSlides } from "./knowledge-comments.ts";
 import { indexPdf } from "./knowledge-pdf.ts";
 import { slideElementText } from "./slide-text.ts";
@@ -683,20 +683,15 @@ export function setUpCollaboration(options: CollaborationOptions) {
         }
       }
     }
+    // Old tabs expect the server to supply the mark. Accepting that request would lose the selection.
     if (changeset.type === UniverType.UNIVER_DOC) {
-      await attachDocCommentAnchors(changeset, {
-        userID: ctx.userID,
-        async readDocument(unitID, revision) {
-          const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: changeset.type, revision },
-            { userID: ctx.userID, customData: { trusted: true } });
-          return await dataOf(changeset.type, loaded) as IDocumentData;
-        },
-        async ownsRootComment(unitID, threadID, commentID, userID) {
-          const { comments: threads } = await comments.listComments({ unitID, threadIDs: [threadID] }, ctx);
-          const root = threads[threadID]?.replies[0];
-          return root?.replyId === commentID && root.userId === userID;
-        },
-      });
+      for (const mutation of changeset.mutations) {
+        if (mutation.id !== AddCommentMutation.id) continue;
+        const input = paramsOf(mutation) as { deriveDocumentCommentAnchor?: boolean; workspaceDocAnchor?: boolean } | undefined;
+        if (input?.deriveDocumentCommentAnchor || input?.workspaceDocAnchor) {
+          throw new CollabError("INVALID_REQUEST", "Reload the document before commenting on selected text.");
+        }
+      }
     }
     await next();
     // BP65 (W.2): when a human person edits a document directly, clear active visual AI text marks while preserving provenance history.

@@ -237,7 +237,9 @@ All seven S1 Business Plus AI capabilities (`server/generate/bp28-tools.ts`, `sh
 
 ## Docs comment anchors
 
-The native Docs command sends a commenter's selected range with the root comment. The collaboration SDK checks ownership and the base revision, generates a decoration and verifies it after OT. The commit still passes through the protected-part guard. A client-supplied rich-text mutation requires edit access. The committed permission requirements distinguish comment anchors from content edits for approvals and file history.
+The native Docs command submits a selection decoration and the root comment together. For HTTP and MCP the Office server builds the same change from the selected quote. It reads the current position on deletion, including in a header, footer or note. Removing a reply leaves the selection alone. Older tabs that request a server-generated mark must reload before submitting a range comment.
+
+The collaboration SDK recognizes a rich-text change that only marks or unmarks a comment and checks the live document after transformation. Changes to text or formatting still require edit access. The comment service supplies the stored author for the workspace's author or manager deletion check. Comment-only changes leave approvals and file history alone.
 
 ## Discussions in the Office editors
 

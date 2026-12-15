@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { IDocumentBody } from "@univerjs/core";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import type { NotificationPage } from "@open-workspace/core/notification";
 import type { OfficeMentions } from "@open-workspace/core/office-mention";
@@ -252,7 +253,7 @@ test(database + ": comment attachments use each reader's Drive access and reacti
 });
 
 test(database + ": a program lists, starts, answers, edits and deletes comments with mentions over HTTP and MCP, under the rights a person has, in every kind of document", async (context) => {
-  const { ok, refused, tool, app, ada, bob, carol, dan, events, told, native, database: stored } = await workspace(context, database, 1);
+  const { ok, refused, tool, app, ada, bob, carol, dan, events, told, native, call, database: stored } = await workspace(context, database, 1);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Launch plan", text: "The launch is in May.\nBob leads it." }, ada);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "commenter" }, ada);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "dan" }, role: "viewer" }, ada);
@@ -261,6 +262,14 @@ test(database + ": a program lists, starts, answers, edits and deletes comments 
   // Bob, who may only comment, starts a thread on the document's words, for himself over HTTP and by a program over MCP.
   const started = await ok<Made>("office.comment.add", { id: doc.id, quote: "in May", text: "Is Dan sure?\nAsk him", mentions: [{ person: "dan", replace: "Dan" }] }, bob);
   assert.deepEqual(started.comment, { commentId: started.commentId, attachments: [], reactions: [], author: { id: "bob", name: "bob" }, text: "Is @dan sure?\nAsk him", createdAt: (started.comment as unknown as { createdAt: number }).createdAt, mentions: [{ person: { id: "dan", name: "dan" } }] });
+  // The list can fall back to the original quote even if the document has lost its decoration.
+  async function selectedText() {
+    const response = await call("GET", `/workspace-api/files/${doc.id}/content`, undefined, ada);
+    assert.equal(response.status, 200);
+    const { dataStream, customDecorations } = response.body.body as IDocumentBody;
+    return customDecorations?.filter((mark) => mark.id === started.commentId).map((mark) => dataStream.slice(mark.startIndex, mark.endIndex + 1)) ?? [];
+  }
+  assert.deepEqual(await until(selectedText, marks => marks.length > 0), ["in May"]);
   const answered = await tool<Made>("office.comment.reply", { id: doc.id, threadId: started.threadId, text: "June, says", mentions: [{ person: "ada", withoutNotifying: true }] }, program.headers);
   assert.equal(answered.comment.text, "June, says @ada");
   const [notice] = await until(() => told(dan), (found) => found.length === 1);
@@ -304,7 +313,9 @@ test(database + ": a program lists, starts, answers, edits and deletes comments 
   await assert.rejects(tool("office.comment.delete", away, program.headers), /waits for a decision/);
   await ok("office.comment.delete", away, bob);
   assert.equal((await ok<Threads>("office.comment.list", { id: doc.id }, ada)).threads[0].comments.length, 1);
+  assert.deepEqual(await selectedText(), ["in May"]);
   await ok("office.comment.delete", { id: doc.id, threadId: started.threadId }, bob);
+  assert.deepEqual(await until(selectedText, marks => marks.length === 0), []);
   assert.deepEqual((await ok<Threads>("office.comment.list", { id: doc.id }, ada)).threads, []);
   assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada)).mentions, []);
   await pastTheDelay(1);

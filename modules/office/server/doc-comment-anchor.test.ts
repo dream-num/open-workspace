@@ -1,63 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getDocsEmptySnapshot, LocaleType } from "@univerjs/core";
-import { UniverType, type IChangeset } from "@univerjs/protocol";
-import { attachDocCommentAnchors } from "./doc-comment-anchor.ts";
+import { CustomDecorationType, getDocsEmptySnapshot, LocaleType } from "@univerjs/core";
+import { isDocCommentDecorationMutation } from "@univerjs/docs";
+import { docCommentMark, docCommentRange } from "./doc-comment-anchor.ts";
 
-function submission(startOffset: number, endOffset: number, segmentId?: string): IChangeset {
-  const unitId = "doc";
-  const subUnitId = "default_doc";
-  const comment = { unitId, subUnitId, id: "thread", threadId: "thread", personId: "grace", startOffset, endOffset, segmentId };
-  return {
-    userID: "grace", memberID: "review", unitID: unitId, type: UniverType.UNIVER_DOC, baseRev: 1, revision: 2,
-    mutations: [{ id: "thread-comment.mutation.add-comment", data: JSON.stringify({ unitId, subUnitId, deriveDocumentCommentAnchor: true, comment }) }],
-  };
-}
+const thread = { id: "root", threadId: "thread" };
+const document = () => ({ ...getDocsEmptySnapshot("doc", LocaleType.EN_US), body: { dataStream: "Review these figures\r\n" } });
 
-const read = async () => ({ ...getDocsEmptySnapshot("doc", LocaleType.EN_US), body: { dataStream: "Review these figures\r\n" } });
-
-const source = {
-  userID: "grace",
-  readDocument: read,
-  ownsRootComment: async (unit: string, thread: string, root: string, user: string) =>
-    unit === "doc" && thread === "thread" && root === thread && user === "grace",
-};
-
-test("a pre-upgrade tab uses the same SDK authorization", async () => {
-  const change = submission(0, 3);
-  change.mutations[0].data = change.mutations[0].data.replace("deriveDocumentCommentAnchor", "workspaceDocAnchor");
-  await assert.rejects(attachDocCommentAnchors(change, { ...source, userID: "someone-else" }));
-  assert.equal(change.mutations.length, 1);
+test("a program marks the selected words with a comment-only Docs change", () => {
+  const range = { startOffset: 7, endOffset: 12, segmentId: "", collapsed: false as const };
+  const mutation = docCommentMark("doc", thread.id, range, CustomDecorationType.COMMENT);
+  assert.equal(isDocCommentDecorationMutation(mutation, { unitId: "doc", documentData: document() }), true);
+  assert.equal(isDocCommentDecorationMutation(mutation, { unitId: "other" }), false);
+  const outside = docCommentMark("doc", thread.id, { ...range, endOffset: 40 }, CustomDecorationType.COMMENT);
+  assert.equal(isDocCommentDecorationMutation(outside, { documentData: document() }), false);
 });
 
-test("a reviewer's text range produces only a retained span with its comment decoration", async () => {
-  const changeset = submission(7, 12);
-  assert.equal(await attachDocCommentAnchors(changeset, source), true);
-  assert.equal(await attachDocCommentAnchors(changeset, source), false);
-  const [, anchor] = changeset.mutations;
-  assert.equal(anchor.id, "doc.mutation.rich-text-editing");
-  assert.deepEqual(JSON.parse(anchor.data).actions, ["body", { et: "text-x", e: [
-    { t: "r", len: 7 }, { t: "r", len: 5, oldBody: { dataStream: "", customDecorations: [] }, body: { dataStream: "", customDecorations: [{ id: "thread", type: 0, startIndex: 0, endIndex: 4 }] } },
-  ] }]);
-});
-
-test("out-of-document comment ranges are refused before appending an anchor", async () => {
-  for (const [start, end] of [[1, 1], [-1, 2], [1, 40]]) {
-    const changeset = submission(start, end);
-    await assert.rejects(attachDocCommentAnchors(changeset, source), /Invalid document comment anchor/);
-    assert.equal(changeset.mutations.length, 1);
-  }
-});
-
-test("a decoration requires a stored thread owned by the caller", async () => {
-  const changeset = submission(0, 3);
-  await assert.rejects(attachDocCommentAnchors(changeset, { ...source, ownsRootComment: async () => false }), /owned root comment/);
-  assert.equal(changeset.mutations.length, 1);
-});
-
-test("an anchor in a header uses that story's offsets and leaves the main body alone", async () => {
-  const changeset = submission(0, 4, "heading");
-  const document = { ...await read(), headers: { heading: { headerId: "heading", body: { dataStream: "Name\r\n" } } } };
-  await attachDocCommentAnchors(changeset, { ...source, readDocument: async () => document });
-  assert.deepEqual(JSON.parse(changeset.mutations[1].data).actions.slice(0, 3), ["headers", "heading", "body"]);
+test("removing a comment uses the current range in its own segment and leaves other marks alone", () => {
+  const other = { startIndex: 0, endIndex: 3, id: "another", type: CustomDecorationType.COMMENT };
+  const root = { startIndex: 5, endIndex: 8, id: thread.id, type: CustomDecorationType.COMMENT };
+  const data = { ...document(), body: { dataStream: "Main text\r\n", customDecorations: [other] },
+    headers: { heading: { headerId: "heading", body: { dataStream: "Team name\r\n", customDecorations: [root] } } } };
+  const found = docCommentRange(data, thread);
+  assert.ok(found);
+  assert.deepEqual(found.range, { startOffset: 5, endOffset: 9, segmentId: "heading", collapsed: false });
+  assert.equal(found.body.dataStream.slice(found.range.startOffset, found.range.endOffset), "name");
+  const removal = docCommentMark("doc", found.id, found.range, CustomDecorationType.DELETED, found.path);
+  assert.equal(isDocCommentDecorationMutation(removal, { unitId: "doc", documentData: data }), true);
+  assert.deepEqual(found.path, ["headers", "heading", "body"]);
+  assert.equal(docCommentRange({ ...data, headers: {} }, thread), undefined);
 });

@@ -47,21 +47,54 @@
 :root[data-theme="dark"] .pc-card { border: 1px solid var(--ow-color-divider-soft); background: var(--ow-color-surface-tonal); }
 .pc-head { display: flex; gap: 16px; align-items: center; }
 .pc-head .pp-avatar { font-size: var(--ow-font-size-28); }
-.pc-names { display: grid; min-width: 0; }
-.pc-name { font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); overflow: hidden; text-overflow: ellipsis; }
+.pc-popup.placed > .pc-card { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.pc-names { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.pc-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.pc-heading .pp-badge { max-width: 100%; box-sizing: border-box; height: auto; overflow-wrap: anywhere; }
+.pc-name { font: var(--ow-font-weight-medium) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); overflow-wrap: anywhere; }
 .pc-line { color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
 p.pc-line { margin: 12px 0 0; }
-.pc-bio { margin: 10px 0 0; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); overflow-wrap: anywhere; }
+.pc-card > .pc-bio { margin: 10px 0 0; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); overflow-wrap: anywhere; }
 .pc-mark { justify-self: start; padding: 0 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-20); }
 .pc-departed { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
 .pc-owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pc-owner-link { padding: 0; border: 0; background: none; color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); text-decoration: underline; cursor: pointer; }
 .pc-owner-link:hover { opacity: 0.85; }
 .pc-owner-link:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; border-radius: var(--ow-radius-4); }
-.pc-facts { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); }
+.pc-facts { margin: 14px 0 0; padding: 12px 0 0; border-block-start: 1px solid var(--ow-color-divider-soft); list-style: none;
+  display: grid; gap: 8px; overflow-wrap: anywhere; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.pc-facts:empty { display: none; }
+.pc-fact { display: grid; grid-template-columns: 30% minmax(0, 1fr); column-gap: 8px; align-items: start; }
+.pc-fact:lang(zh) { grid-template-columns: 72px minmax(0, 1fr); }
+.pc-fact > * { color: var(--ow-color-on-surface); }
+.pc-fact > .pc-holder > .pc-trigger, .pc-card .pc-fact > button.pc-link, .pc-detail button.pc-link { color: var(--ow-color-primary); }
+.pc-fact > .pc-holder > .pc-trigger:hover, .pc-link:hover { text-decoration: underline; }
+.pc-link, .pc-item, .pc-member > .pc-trigger { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: inherit; font: inherit; text-align: start; text-decoration: none; overflow-wrap: anywhere; }
+.pc-link { justify-self: start; gap: 4px; max-width: 100%; border-radius: var(--ow-radius-4); }
+.pc-link svg, .pc-item svg { flex-shrink: 0; }
+.pc-link:dir(rtl) > svg, .pc-item:dir(rtl) > svg, .pc-detail > .pc-heading:dir(rtl) svg { transform: scaleX(-1); }
+.pc-link[aria-expanded="true"] { background: var(--ow-color-primary-container); box-shadow: 0 0 0 3px var(--ow-color-primary-container); font-weight: var(--ow-font-weight-medium); }
+.pc-link:focus-visible, .pc-item:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.pc-card:has(> .pc-detail:not(.placed)) > :not(.pc-detail) { display: none; }
+.pc-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; outline: none; }
+.pc-detail.placed { position: fixed; z-index: 31; max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.pc-detail > .pc-heading { flex-wrap: nowrap; margin-bottom: 6px; }
+.pc-detail > .pc-heading > button { flex-shrink: 0; }
+.pc-detail > .pc-heading > .pc-name { font-size: var(--ow-font-size-16); }
+.pc-label { margin-top: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.pc-item, .pc-member > .pc-trigger { box-sizing: border-box; width: 100%; min-height: var(--ow-control-height-36); padding: 6px 8px; border-radius: var(--ow-radius-8); }
+.pc-item > svg { margin-inline-start: auto; }
+.pc-item > .pc-line { margin-inline-start: auto; }
+.pc-item > .pc-line + svg { margin-inline-start: 0; }
+.pc-item[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.pc-item:hover, .pc-member > .pc-trigger:hover { background: var(--ow-color-state-hover); }
 .pc-sections { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding-block-start: 10px; border-block-start: 1px solid var(--ow-color-divider-soft); }
-.pc-unavailable { display: flex; gap: 6px; align-items: center; color: var(--ow-color-on-surface-disabled); }
+.pc-time, .pc-unavailable { display: flex; gap: 8px; align-items: center; }
+.pc-unavailable { font-size: var(--ow-font-size-12); }
 .pc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pc-card:not(.gc-card) > .pc-actions { justify-content: center; gap: 16px; margin-top: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-divider-soft); }
 .pc-action { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-sm);
   background: none; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .pc-action:hover { background: var(--ow-color-state-hover); }
@@ -108,10 +141,11 @@ a.pc-action { text-decoration: none; }
 .rp-box > input { flex: 1; min-width: 160px; min-height: 0; height: var(--ow-control-height-32); padding: 0 4px; border: 0; outline: 0; box-shadow: none; background: transparent;
   color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .rp-box > input:focus { border: 0; box-shadow: none; outline: 0; }
-.rp-chip { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-28); padding-inline: 2px 6px; border-radius: var(--ow-radius-14);
+.rp-chip { display: inline-flex; max-width: 100%; box-sizing: border-box; align-items: center; gap: 6px; height: var(--ow-control-height-28); padding-inline: 2px 6px; border-radius: var(--ow-radius-14);
   background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .rp-chip .pp-avatar { width: 24px; height: var(--ow-control-height-24); font-size: var(--ow-font-size-12); }
-.rp-chip button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.rp-chip > span[title] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rp-chip button { display: grid; flex: none; place-items: center; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
 /* Keep specificity at one class so a host dialog (such as Chat's Find dialog) can override width regardless of stylesheet order. */
 :where(.rp-field) .pp-popup { width: 100%; max-width: 533px; }
 .pp-avatar.rp-space { border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); }

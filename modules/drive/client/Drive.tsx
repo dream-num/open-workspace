@@ -1028,7 +1028,12 @@ export function Drive({ app, route, files }: AppPageProps) {
 
   /* ---- search (DS1): the query is in the address, and every chip writes a new one ---- */
   const go = (query: FileQuery) => { window.location.hash = searchHref(query); };
-  const runSearch = (query: FileQuery) => { rememberSearch(scope ?? "local", formatFileQuery(query)); go(query); };
+  const runSearch = (query: FileQuery) => {
+    // Replaying the current address does not fire a hash change.
+    setQuery(wordsText(query));
+    rememberSearch(scope ?? "local", formatFileQuery(query));
+    go(query);
+  };
   // The people whose files the person sees, to filter by owner: from the catalog, without the person.
   const owners = [...new Map(files.filter((file) => file.owner && !file.owner.me && file.owner.name)
     .map((file) => [file.owner!.id, { id: file.owner!.id, name: file.owner!.name! }])).values()].sort((left, right) => inNameOrder(left, right));

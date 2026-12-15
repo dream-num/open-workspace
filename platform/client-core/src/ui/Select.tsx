@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type Ref, type SelectHTMLAttributes } from "react";
+import { createElement, useId, type ComponentPropsWithRef, type ReactNode, type Ref, type SelectHTMLAttributes } from "react";
 
 export interface SelectOption {
   value: string;
@@ -15,10 +15,23 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   children?: ReactNode;
 }
 
-/**
- * Shared single-value select (U7a). Retains native `<select>` styled progressively with CSS `appearance: base-select`
- * (0 KB extra JS, zero DOM inflation, full native keyboard/touch/E2E `.selectOption()` compatibility).
- */
+// The browser's implicit value box cannot be styled when the label is wider than the field.
+// Let the native picker clone the selected option into a shrinkable, single-line value box.
+const customizable = typeof window !== "undefined" && "HTMLSelectedContentElement" in window;
+
+/** Native select for inline controls and fields that already have their own label and layout. */
+export function SelectControl({ children, ...props }: ComponentPropsWithRef<"select">) {
+  return (
+    <select {...props}>
+      {customizable && !props.multiple && props.size === undefined && (
+        <button type="button">{createElement("selectedcontent")}</button>
+      )}
+      {children}
+    </select>
+  );
+}
+
+/** Shared field with optional label, hint and validation feedback. */
 export function Select({ label, hint, error, options, id, className = "", selectRef, children, "aria-describedby": describedBy, ...rest }: SelectProps) {
   const generated = useId();
   const fieldId = id ?? generated;
@@ -26,7 +39,7 @@ export function Select({ label, hint, error, options, id, className = "", select
   const errorId = error ? `${fieldId}-error` : undefined;
   const described = [describedBy, errorId, hintId].filter(Boolean).join(" ") || undefined;
   const select = (
-    <select
+    <SelectControl
       {...rest}
       id={fieldId}
       ref={selectRef}
@@ -37,7 +50,7 @@ export function Select({ label, hint, error, options, id, className = "", select
       {options ? options.map((opt) => (
         <option key={opt.value} value={opt.value} disabled={opt.disabled}>{opt.label}</option>
       )) : children}
-    </select>
+    </SelectControl>
   );
   if (!label && !hint && !error) return select;
   return (

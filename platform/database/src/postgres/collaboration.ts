@@ -1,10 +1,11 @@
-import { PostgresCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-postgres";
+import { migratePostgresComment, PostgresCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-postgres";
 import { migratePostgresCore, PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
 import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
 import { PostgresFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-postgres";
 import { PostgresHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-postgres";
 import { PostgresWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-postgres";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
+import { commentLayout } from "../comment-schema.ts";
 import { univerFileBlobs, univerPrefix, type CollaborationObjects } from "../objects.ts";
 import { checklistPool, type PostgresDatabase } from "./database.ts";
 
@@ -28,6 +29,7 @@ export async function postgresCollaboration(database: PostgresDatabase, objects?
     throw new Error("The Univer Server SDK keeps the blocks of sheets in an object store in this database: set WORKSPACE_STORAGE=s3 and that store's settings.");
   }
   if (coreInPostgres) await migratePostgresCore({ pool });
+  if (components.includes("comment")) await upgradeComments(database);
   const checklist = checklistPool(database);
   const documents = objects && !coreInPostgres
     ? await PostgresS3DatabaseAdapter.create({ pool: checklist.pool, s3: { client: objects.client, bucket: objects.bucket, prefix: univerPrefix(objects, "blocks") } })
@@ -43,4 +45,38 @@ export async function postgresCollaboration(database: PostgresDatabase, objects?
   // The adapters hold nothing of their own: the pool is the workspace's, and ends with it; the object store's client
   // is the workspace's too.
   return { database: documents, commitChecklist: (context, input) => checklist.inside(() => documents.commitChangeset(context, input)), files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
+}
+
+/** The SDK migrates v1. Serialize conversion of the two Insiders layouts on the version row. */
+async function upgradeComments({ pool }: PostgresDatabase) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: [row] } = await client.query<{ version: number }>(
+      "SELECT version FROM collaboration.schema_versions WHERE component = 'comment' FOR UPDATE");
+    if (row.version !== 1) {
+      const { rows } = await client.query<{ table_name: string; column_name: string }>(
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'collaboration' AND table_name IN ('comments', 'comment_reactions')");
+      const columns = (name: string) => rows.filter(column => column.table_name === name).map(column => column.column_name);
+      const layout = commentLayout(row.version, columns("comments"), columns("comment_reactions"), "postgres");
+      if (layout === "replies") {
+        await client.query(`ALTER TABLE collaboration.comments ADD COLUMN attachments TEXT[];
+          CREATE TABLE collaboration.comment_reactions (
+            unit_id TEXT NOT NULL, reply_id TEXT NOT NULL, emoji TEXT NOT NULL, user_id TEXT NOT NULL,
+            PRIMARY KEY (unit_id, reply_id, emoji, user_id),
+            FOREIGN KEY (unit_id, reply_id) REFERENCES collaboration.comments(unit_id, reply_id) ON DELETE CASCADE
+          )`);
+      } else if (layout === "preview") {
+        await client.query("UPDATE collaboration.schema_versions SET version = 2 WHERE component = 'comment' AND version = 3");
+      }
+    }
+    await client.query("COMMIT");
+    if (row.version !== 1) return;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  await migratePostgresComment({ pool });
 }

@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { SQLiteCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-sqlite";
+import Database from "libsql";
+import { migrateSQLiteComment, SQLiteCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-sqlite";
 import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
 import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
 import { SQLiteHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-sqlite";
 import { SQLiteWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-sqlite";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
+import { commentLayout } from "../comment-schema.ts";
 import { univerFileBlobs, type CollaborationObjects } from "../objects.ts";
 
 /**
@@ -19,7 +21,10 @@ export async function sqliteCollaboration(directory: string, objects?: Collabora
   await mkdir(directory, { recursive: true });
   const filename = resolve(directory, "collaboration.sqlite");
   // A database written by an older SDK is migrated in place; the SDK backs it up first.
-  if (existsSync(filename)) await migrateSQLiteCore({ filename });
+  if (existsSync(filename)) {
+    await migrateSQLiteCore({ filename });
+    await upgradeComments(filename);
+  }
   const database = new SQLiteDatabaseAdapter({ filename });
   // Versions and comments are kept in the same file, each by its own adapter.
   const history = new SQLiteHistoryDatabaseAdapter({ filename });
@@ -32,4 +37,38 @@ export async function sqliteCollaboration(directory: string, objects?: Collabora
     // Every adapter holds the file open: one left undisposed keeps it locked after the server has closed.
     close: async () => { await worktrees.dispose(); await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
   };
+}
+
+/** Upgrade existing comment stores before any of the adapters open the shared file. */
+async function upgradeComments(filename: string) {
+  const db = new Database(filename, { fileMustExist: true });
+  try {
+    const row = db.prepare("SELECT version FROM collaboration_schema_versions WHERE component = 'comment'").get() as { version: number } | undefined;
+    if (!row) return;
+    const { version } = row;
+    if (version !== 1) {
+      const columns = (table: string) => (db.prepare("SELECT name FROM pragma_table_info(?)").all(table) as { name: string }[]).map(column => column.name);
+      const layout = commentLayout(version, columns("collaboration_comments"), columns("collaboration_comment_reactions"), "sqlite");
+      if (layout === "current") return;
+      const backup = `${filename}.comment-v${version}.backup`;
+      if (existsSync(backup)) throw new Error(`Backup target already exists: ${backup}`);
+      db.prepare("VACUUM INTO ?").run(backup);
+      db.transaction(() => {
+        if (layout === "replies") {
+          db.exec(`ALTER TABLE collaboration_comments ADD COLUMN attachments_json TEXT;
+            CREATE TABLE collaboration_comment_reactions (
+              unit_id TEXT NOT NULL, reply_id TEXT NOT NULL, emoji TEXT NOT NULL, user_id TEXT NOT NULL,
+              PRIMARY KEY (unit_id, reply_id, emoji, user_id),
+              FOREIGN KEY (unit_id, reply_id) REFERENCES collaboration_comments(unit_id, reply_id) ON DELETE CASCADE
+            )`);
+        } else {
+          db.exec("UPDATE collaboration_schema_versions SET version = 2 WHERE component = 'comment' AND version = 3");
+        }
+      })();
+      return;
+    }
+  } finally {
+    db.close();
+  }
+  await migrateSQLiteComment({ filename });
 }

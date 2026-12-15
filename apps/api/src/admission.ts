@@ -7,20 +7,25 @@ type PoolStatus = () => { max: number; waiting: number } | undefined;
  * Pool slots belong to the deployment. Overlap non-SQL work with checkouts.
  * A full wave waiting on the pool halves the next admission window. */
 export function capabilityAdmission(pool: PoolStatus) {
+  type Lane = { active: number; queued: number };
+  type Waiter = { lane: Lane; start(): void };
   let active = 0;
-  const pending = new Set<() => void>();
-  const byRoute = new Map<string, number>();
+  const pending = new Set<Waiter>();
+  const byRoute = new Map<string, Lane>();
 
-  function capacity() {
-    const status = pool();
-    return status ? status.max * (status.waiting >= status.max ? 2 : 4) : Infinity;
+  function capacity(status: { max: number; waiting: number }) {
+    return status.max * (status.waiting >= status.max ? 2 : 4);
   }
+
   function resume() {
-    const limit = capacity();
-    for (const start of pending) {
+    const status = pool();
+    const limit = status ? capacity(status) : Infinity;
+    for (const waiter of pending) {
       if (active >= limit) break;
-      pending.delete(start);
-      start();
+      // Preserve order within each route without blocking a read behind a
+      // full write window. A waiter never owns a database connection.
+      if (status && waiter.lane.active >= status.max * 2) continue;
+      waiter.start();
     }
   }
 
@@ -28,44 +33,50 @@ export function capabilityAdmission(pool: PoolStatus) {
     acquire(route: string) {
       const status = pool();
       if (!status) return;
-      // A single producer cannot fill the FIFO with sends and starve the
-      // corresponding reads. Use the registered route, never the raw URL.
-      const admitted = byRoute.get(route) ?? 0;
-      if (admitted >= status.max * 2) return false;
+      resume();
+      const lane = byRoute.get(route) ?? { active: 0, queued: 0 };
+      const immediate = active < capacity(status) && lane.active < status.max * 2;
+      // Leave one waiting slot per connection for reads and one for marks
+      // even if every write permit and every other write slot is taken.
+      if (!immediate && (lane.queued >= status.max * 6 || pending.size >= status.max * 8)) return false;
+      byRoute.set(route, lane);
       let state: "waiting" | "running" | "done" = "waiting";
       let resolve!: (admitted: boolean) => void;
       const ready = new Promise<boolean>(done => { resolve = done; });
       let timeout: NodeJS.Timeout | undefined;
-      function start() {
+      const waiter = { lane, start };
+      function dequeue() {
+        if (pending.delete(waiter)) lane.queued--;
         clearTimeout(timeout);
+      }
+      function start() {
+        dequeue();
         active++;
+        lane.active++;
         state = "running";
         resolve(true);
       }
       function release() {
         if (state === "done") return;
         if (state === "waiting") {
-          pending.delete(start);
-          clearTimeout(timeout);
+          dequeue();
           resolve(false);
-        } else active--;
-        const remaining = byRoute.get(route)! - 1;
-        if (remaining) byRoute.set(route, remaining);
-        else byRoute.delete(route);
+        } else {
+          active--;
+          lane.active--;
+        }
+        if (!lane.active && !lane.queued) byRoute.delete(route);
         state = "done";
         resume();
       }
-      resume();
-      if (active < capacity()) start();
-      else if (pending.size < status.max * 8) {
-        // Keep a bounded burst of callers outside the pool. A send can
-        // immediately trigger reads and marks while the next sends arrive.
-        pending.add(start);
+      if (immediate) start();
+      else {
+        pending.add(waiter);
+        lane.queued++;
         // Never queue longer than a primary connection checkout.
         timeout = setTimeout(release, 10_000);
         timeout.unref();
-      } else return false;
-      byRoute.set(route, admitted + 1);
+      }
       return { ready, release };
     },
   };

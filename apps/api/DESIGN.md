@@ -43,7 +43,7 @@ Respond to capability POSTs on PostgreSQL with a per-route concurrency hint in `
 
 PostgreSQL APIs share one FIFO across capability POST requests within each process. Allow four active requests per pool slot while healthy to overlap non-SQL work. Halve the active window when as many checkouts are waiting as there are pool slots. Allow at most eight waiting requests per slot for the overlapping sends, message reads and read marks. A waiting request owns no connection. Expire it at ten seconds and release disconnected callers. Overflow and expiry return HTTP 503 with `Retry-After` and `admitted: false` before running a capability. Other errors give no such assurance. Health, upgrades and control routes bypass the FIFO.
 
-Count running and waiting calls together for each registered capability route. One route can hold at most two calls per pool slot. A burst of sends then leaves space for message reads, read marks and other work. Query strings cannot create another allowance.
+Count running and waiting calls separately for each registered capability route. Each route may run two calls per pool slot and queue six. This leaves at least two of the eight waiting slots per connection available to other routes during a single-route burst. Start the oldest eligible request, skipping a full route so that reads and marks can proceed. Preserve FIFO order within a route. Query strings cannot create another allowance.
 
 The deployment divides the database connection budget among APIs. The sum bounds admission across those processes without a central service. A busy process cannot borrow permits from a quiet peer. Other protocols and background jobs retain their own limits. SQLite has no checkout queue and bypasses this admission policy.
 

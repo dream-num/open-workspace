@@ -53,7 +53,8 @@ test("RT1: overload refuses before a capability runs and leaves the health endpo
   app.post(routes.capability("test.read"), async () => ({ ok: true }));
   await app.ready();
   const post = async () => app.inject({ method: "POST", url });
-  const pending = Array.from({ length: 2 }, post);
+  // Two writes run, six wait, and another route can still start.
+  const pending = Array.from({ length: 8 }, post);
   await new Promise(resolve => setImmediate(resolve));
   try {
     const refused = await app.inject({ method: "POST", url: url + "?another=1" });
@@ -68,5 +69,35 @@ test("RT1: overload refuses before a capability runs and leaves the health endpo
   } finally { resume(); }
   for (const reply of await Promise.all(pending)) assert.equal(reply.statusCode, 200);
   assert.equal((await post()).statusCode, 200);
-  assert.equal(writes, 3);
+  assert.equal(writes, 9);
+});
+
+
+test("RT1: a full write window holds a burst in order and lets queued reads make progress", async () => {
+  const pool = { max: 1, waiting: 1 };
+  const admission = capabilityAdmission(() => pool);
+  const take = (route: string) => {
+    const ticket = admission.acquire(route);
+    assert.ok(ticket);
+    return ticket;
+  };
+  const first = take("send"), second = take("send");
+  const cancelled = take("send"), third = take("send"), fourth = take("send");
+  const read = take("read");
+  cancelled.release();
+  assert.equal(await cancelled.ready, false);
+  pool.waiting = 0;
+  const mark = take("mark");
+  assert.equal(await read.ready, true);
+  assert.equal(await mark.ready, true);
+  const order: number[] = [];
+  void third.ready.then(() => order.push(3));
+  void fourth.ready.then(() => order.push(4));
+  first.release();
+  assert.equal(await third.ready, true);
+  assert.deepEqual(order, [3]);
+  second.release();
+  assert.equal(await fourth.ready, true);
+  assert.deepEqual(order, [3, 4]);
+  for (const ticket of [third, fourth, read, mark]) ticket.release();
 });

@@ -529,6 +529,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   useEffect(() => {
     if (!scope) return;
     const saved = takeSourceDraft(scope);
+    // The account can resolve after an app has supplied a prompt or the person has started typing.
+    if (draft) return;
     if (!saved) {
       const pending = store.draft.current;
       if (pending?.scope === scope) {

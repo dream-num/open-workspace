@@ -20,9 +20,22 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 const customizable = typeof window !== "undefined" && "HTMLSelectedContentElement" in window;
 
 /** Native select for inline controls and fields that already have their own label and layout. */
-export function SelectControl({ children, ...props }: ComponentPropsWithRef<"select">) {
+export function SelectControl({ children, onKeyDown, ...props }: ComponentPropsWithRef<"select">) {
   return (
-    <select {...props}>
+    <select {...props} onKeyDown={(event) => {
+      // A customizable picker dispatches Escape from its option. Let the browser close just the picker.
+      if (event.key === "Escape" && event.target instanceof HTMLOptionElement) {
+        event.stopPropagation();
+        const select = event.currentTarget;
+        // Wait for the modal's next-frame focus guard. Never take focus from another control.
+        const dialog = select.closest('[role="dialog"], dialog');
+        if (dialog) requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (document.activeElement === dialog) select.focus({ preventScroll: true });
+        }));
+        return;
+      }
+      onKeyDown?.(event);
+    }}>
       {customizable && !props.multiple && props.size === undefined && (
         <button type="button">{createElement("selectedcontent")}</button>
       )}

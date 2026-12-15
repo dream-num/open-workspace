@@ -1,4 +1,4 @@
-import { startTransition, useActionState, useEffect, useMemo, useOptimistic, useState, type FormEvent, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useMemo, useOptimistic, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { appName, panelLabel, startPageApps, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -80,15 +80,19 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
     }
     return list;
   }, [startPage?.companyHomeAvailable, servicesOff, locale, t]);
-  const [, saveStartPage] = useActionState(async (_: void, next: string) => {
+  // Keep each confirmed value for rollback, but only report the last selection.
+  const latestStartPage = useRef(0);
+  const [, saveStartPage] = useActionState(async (_: void, { next, request }: { next: string; request: number }) => {
     try {
       const updated = await callCapability<StartPagePreferenceView>("workspace.startpage.set", {
         scope: "personal",
         target: next || null,
       });
       setStartPage(updated);
-      setNotice({ section: "start", text: t("localization.startPage.saved") });
+      if (request === latestStartPage.current) setNotice({ section: "start", text: t("localization.startPage.saved") });
     } catch (err) {
+      if (request !== latestStartPage.current) return;
+      setNotice(undefined);
       setError({ code: "internal", message: err instanceof Error ? err.message : String(err) });
     }
   }, undefined);
@@ -97,7 +101,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
     setError(undefined);
     startTransition(() => {
       previewChoice(next);
-      saveStartPage(next);
+      saveStartPage({ next, request: ++latestStartPage.current });
     });
   }
   useEffect(() => {
@@ -280,7 +284,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
               <small>{t("localization.startPage.lead")}</small>
             </div>
           </div>
-          {notice?.section === "start" && <Snackbar className="lr-saved" message={notice.text}/>}
+          {notice?.section === "start" && !error && <Snackbar className="lr-saved" message={notice.text}/>}
         </section>}
         {learningNotice && <section id="settings-learning" className="lr-form" aria-label={t("localization.learning.title")}>
           <h2>{t("localization.learning.title")}</h2>

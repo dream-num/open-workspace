@@ -212,6 +212,10 @@ test("the bell puts a live mention first in All and waits for Show more before l
     await expect(panel.getByRole("status")).toHaveCount(0);
     await expect(more).toHaveCount(0);
     await expect(list.getByText(mention)).toHaveCount(1);
+    await panel.getByRole("button", { name: "Unread", exact: true }).click();
+    await expect(rows).toHaveCount(10);
+    await expect(list).toHaveJSProperty("scrollTop", 0);
+    await expect(rows.first()).toBeInViewport();
     await panel.getByRole("button", { name: "To do", exact: true }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("Priority notice 0");

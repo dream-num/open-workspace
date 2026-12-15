@@ -12,11 +12,13 @@ for (const pack of ["google", "slack"]) {
     expect(add.y + add.height / 2).toBe(time.y + time.height / 2);
 
     const update = "**/notifications.attention.preferences.update";
-    const release = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    let count = 0;
     await page.route(update, async route => {
-      await release.promise;
+      await (++count === 1 ? first : second).promise;
       await route.continue();
-    }, { times: 1 });
+    }, { times: 2 });
     const saved = page.getByRole("status").filter({ hasText: "Attention preferences saved." });
     try {
       await toggle.click();
@@ -24,8 +26,12 @@ for (const pack of ["google", "slack"]) {
       expect(await toggle.boundingBox()).toEqual(position);
       await toggle.click();
       await expect(toggle).toBeChecked({ checked: original });
+      first.resolve();
+      await expect.poll(() => count).toBe(2);
+      expect(await saved.count()).toBe(0);
     } finally {
-      release.resolve();
+      first.resolve();
+      second.resolve();
     }
     await expect(saved).toBeVisible();
     expect(await toggle.boundingBox()).toEqual(position);
@@ -124,6 +130,45 @@ for (const pack of ["google", "slack"]) {
       const updated = page.waitForResponse("**/workspace.startpage.set");
       await start.selectOption(original);
       await updated;
+    }
+  });
+
+  test(`${pack} a failed queued start page change never shows an earlier save as successful`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/settings`);
+    const start = page.getByLabel("Start page", { exact: true });
+    const saved = page.getByRole("region", { name: "General" }).getByRole("status");
+    const original = await start.inputValue();
+    const update = "**/workspace.startpage.set";
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    let count = 0;
+    await page.route(update, async route => {
+      if (++count === 1) {
+        await first.promise;
+        await route.continue();
+      } else {
+        await second.promise;
+        await route.abort();
+      }
+    }, { times: 2 });
+    try {
+      await start.selectOption("drive");
+      await start.selectOption("calendar");
+      first.resolve();
+      await expect.poll(() => count).toBe(2);
+      await expect(start).toHaveValue("calendar");
+      expect(await saved.count()).toBe(0);
+      second.resolve();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(start).toHaveValue("drive");
+      expect(await saved.count()).toBe(0);
+    } finally {
+      first.resolve();
+      second.resolve();
+      await page.unroute(update);
+      const restored = page.waitForResponse(update);
+      await start.selectOption(original);
+      await restored;
     }
   });
 

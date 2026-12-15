@@ -155,7 +155,7 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
     ? { kind: "person", id: sessionUser.id, name: sessionUser.name, ...(sessionUser.picture ? { picture: sessionUser.picture } : {}) }
     : undefined;
   return <>
-    <ul ref={list} className="nt-list" aria-busy={changing} inert={changing} aria-label={t("notifications.title")}>
+    <ul key={`${result.status}:${result.kind ?? ""}`} ref={list} className="nt-list" aria-busy={changing} inert={changing} aria-label={t("notifications.title")}>
       {entries.map((entry, index) => {
         const active = isAttentionTodo(entry.state);
         const heading = grouped && (!index || section(entry.at) !== section(entries[index - 1].at));

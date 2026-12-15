@@ -1,5 +1,5 @@
 import { attentionKindName } from "@open-workspace/client-core/attention";
-import { startTransition, useActionState, useEffect, useOptimistic, useState } from "react";
+import { startTransition, useActionState, useEffect, useOptimistic, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
@@ -117,13 +117,14 @@ function SettingsView() {
   }, [version, savingPreference]);
 
   // Apply clicks immediately, but write in order so an earlier response cannot undo a later click.
-  const [, saveAttention, savingAttention] = useActionState(async (_: void, patch: AttentionPatch) => {
+  const latestAttention = useRef(0);
+  const [, saveAttention, savingAttention] = useActionState(async (_: void, { patch, request }: { patch: AttentionPatch; request: number }) => {
     try {
       const saved = await updateAttentionPreferences(patch);
       setSavedAttention(saved);
-      setMessage({ text: t("notifications.attention.settingsSaved") });
+      if (request === latestAttention.current) setMessage({ text: t("notifications.attention.settingsSaved") });
     } catch (error) {
-      failed(error as Error);
+      if (request === latestAttention.current) failed(error as Error);
     }
   }, undefined);
 
@@ -141,9 +142,10 @@ function SettingsView() {
   }, [message]);
 
   function saveAttentionPref(patch: AttentionPatch) {
+    setMessage(undefined);
     startTransition(() => {
       previewAttention(patch);
-      saveAttention(patch);
+      saveAttention({ patch, request: ++latestAttention.current });
     });
   }
 

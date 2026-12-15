@@ -596,7 +596,7 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-smart-chip { padding-inline: 16px; border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .dr-suggest-list { margin: 0; padding: 8px 0 0; list-style: none; }
 .dr-suggest-row { display: flex; align-items: center; gap: 16px; min-height: var(--ow-control-height-52); padding-inline: 22px 24px; cursor: pointer; }
-.dr-suggest-row[aria-selected="true"], .dr-suggest-row:hover { background: var(--ow-color-state-hover); }
+.dr-suggest-row[aria-selected="true"], .dr-suggest-row:hover, .dr-source-menu button:enabled:hover { background: var(--ow-color-item-highlight); }
 .dr-suggest-mark { display: inline-grid; place-items: center; flex: 0 0 20px; color: var(--ow-color-on-surface-variant); }
 .dr-suggest-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .dr-suggest-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

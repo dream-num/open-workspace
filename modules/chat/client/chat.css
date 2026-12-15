@@ -43,7 +43,7 @@
 :root[data-theme="dark"] :is(.ch-search-box[data-open="true"], .ch-search-suggestions) { background: var(--ow-color-surface-container-high); box-shadow: 0 0 0 1px var(--ow-color-divider), var(--ow-elevation-popup); }
 .ch-search-suggestions :is(.pp-heading, .pp-end) { display: none; }
 .ch-search-suggestions .pp-option { height: max(48px, var(--ow-control-height-48)); padding-inline: 6px; border-radius: var(--ow-radius-sm); }
-.ch-search-suggestions button { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 40px; padding-inline: 13px; border: 0; border-radius: var(--ow-radius-sm); background: transparent; color: var(--ow-color-primary); }
+.ch-search-suggestions button { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 40px; padding-inline: 13px; border: 0; border-radius: var(--ow-radius-sm); background: transparent; color: var(--ow-color-on-surface); }
 .ch-search-suggestions p { padding: 8px 12px; }
 
 /* Menus opened from buttons */

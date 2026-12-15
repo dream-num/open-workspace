@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AiReportProblemMenu } from "@open-workspace/client-core/AiReportProblemItem";
 import { appById, appName } from "@open-workspace/client-core/apps";
 import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -82,6 +83,7 @@ export function Overview({ question, modules, files }: { question: string; modul
       <Bolt size={20}/>{t(busy ? "workspace.search.answering" : "drive.find.overview")}</button>
     {error && <p role="alert">{error}</p>}
     {answer && <div className="dr-answer" role="status"><p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
+      {answer.found && <AiReportProblemMenu outputId={`search-answer:${question.trim().slice(0, 120)}`} outputKind="search_result"/>}
       <PassageLinks passages={answer.sources} files={files}/></div>}
   </div>;
 }

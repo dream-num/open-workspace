@@ -1,4 +1,5 @@
 import { compose } from "../../apps/api/src/server.ts";
+import type { AttachLive } from "../../apps/api/src/live.ts";
 import { readConfig } from "../../platform/server-core/src/config.ts";
 import { countPostgresCalls } from "./postgres-calls.mts";
 import type { SuiteNode } from "./enterprise-load.mts";
@@ -40,12 +41,19 @@ process.once("message", async ({ url, directory, pool, metrics, pgCalls, workday
       WORKSPACE_LIVE_DIRECT: "1", WORKSPACE_CHAT_BATCH_READS: "1",
     }),
   });
+  const native = workday && !workday.workerOnly ? process.env.CHAT_LOAD_NATIVE : undefined;
+  let attach: AttachLive | undefined;
   const server = await compose(config, undefined, undefined, {
+    ...(native && { liveTransport: open => { attach = open; } }),
     outsideTransport: async () => { throw new Error("Outside network disabled during benchmark."); },
   });
+  const gateway = native ? await (await import("../../apps/api/src/testing-native-live.ts")).nativeLive(native, attach!) : undefined;
   process.once("disconnect", async () => {
-    await server.close();
-    counter?.restore();
+    try { await server.close(); }
+    finally {
+      await gateway?.close();
+      counter?.restore();
+    }
     process.exit(0);
   });
   if (workday?.workerOnly) {
@@ -54,5 +62,5 @@ process.once("message", async ({ url, directory, pool, metrics, pgCalls, workday
   }
   const address = await server.app.listen({ host: "127.0.0.1", port: 0 });
   const scrape = metrics ? (await server.notes()).map(note => /Metrics for Prometheus at (http:\S+\/metrics)\./.exec(note)?.[1]).find(Boolean) : undefined;
-  process.send!({ address, scrape });
+  process.send!({ address, scrape, live: gateway?.address, nativePid: gateway?.pid });
 });

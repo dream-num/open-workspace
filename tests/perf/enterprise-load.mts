@@ -103,7 +103,8 @@ async function startNode(url: string, directory: string, pool: number, workday?:
     assert(sample && Number.isSafeInteger(sample.calls));
     return sample;
   }
-  return { address: String(ready.address), scrape: ready.scrape as string | undefined, calls, resources, async close() {
+  return { address: String(ready.address), ...(typeof ready.live === "string" && { live: ready.live, nativePid: Number(ready.nativePid) }),
+    scrape: ready.scrape as string | undefined, calls, resources, async close() {
     if (child.connected) child.disconnect();
     await exited;
   } };
@@ -470,6 +471,10 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
         formsGateway = await startGateway({ routes: async () => ({ api: [api[1]], collab: [] }) });
         formsEntry = { address: "http://127.0.0.1:" + await formsGateway.listen(0) };
       }
+    }
+    if (process.env.CHAT_LOAD_NATIVE) {
+      assert(nodes.every(node => node.live && node.nativePid), "Every API must use the selected Live transport");
+      console.log(JSON.stringify({ nativeLivePids: nodes.map(node => node.nativePid) }));
     }
     console.log(JSON.stringify({ nodes: nodes.length, pool, readyMs: Math.round(performance.now() - started) }));
     await runWorkday(options, nodes, sessions, {

@@ -50,6 +50,7 @@ export function workdayApi(index: number, nodes: number, operation: string, prim
 }
 interface Node {
   address: string;
+  live?: string;
   resources(): Promise<{ groups?: QueryGroups; calls: number; micros: number; rss: number; peakKiB: number }>;
 }
 interface Reader { person: string; cookie: string }
@@ -200,7 +201,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
   const closeCodes: Record<number, number> = {};
   const connect = async (i: number) => {
     const node = nodes[options.liveApi ?? i % nodes.length];
-    const ws = new WebSocket(node.address.replace("http:", "ws:") + LIVE_ROUTE, {
+    const ws = new WebSocket((node.live ?? node.address).replace("http:", "ws:") + LIVE_ROUTE, {
       protocols: [LIVE_PROTOCOL], headers: { cookie: sessions[i].cookie, origin: "http://127.0.0.1:4999" },
     });
     sockets.push(ws);
@@ -428,6 +429,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     await sleep(Math.max(0, start + duration * 1000 - performance.now()));
     const cutoff = { ...completed, sampledLateMs: Math.max(0, Math.round(performance.now() - end)), inFlight: jobs.size, incomplete: pending.size };
     const stop = performance.now();
+    const stopWall = Date.now();
     const used = await resources();
     while ((jobs.size || pending.size) && performance.now() - stop < 30_000) await sleep(20);
     const drained = await resources();
@@ -437,6 +439,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const queues = await work.queues();
     const after = await work.wal?.();
     const report = { name, profile, limits, searchEngine: options.searchEngine ?? "database", searchMode, suiteRate, agentEvery, liveApi: options.liveApi, splitForms: !!options.splitForms, apis: nodes.length, workerPool: options.workerPool ?? 0, primaryWriter: !!options.primaryWriter, writers: options.writers, httpGateway: !!options.httpGateway, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
+      ...(nodes[0].live && { stopWall, stageMs: stop - start }),
       wrong, duplicate, resets, resetReasons, failures, closed, closeCodes, drainMs, health, queues,
       ...(requests.size && { suiteRequests: Object.fromEntries([...requests].map(([key, times]) => [key, times.summary()])) }),
       ...(before && after && { wal: walDifference(before, after) }),

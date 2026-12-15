@@ -39,11 +39,18 @@ test("Ada shares a file and a folder with Grace, who may do what her role says a
 
   // From the Share dialog, Ada gives Grace a viewer's access to the budget.
   await visit(ada, `#/folder/${folder}`);
+  const fullLists: string[] = [];
+  ada.on("request", request => {
+    if (/capabilities\/organization\.(member|group)\.list$/.test(request.url())) fullLists.push(request.url());
+  });
   const dialog = await shareDialog(ada, `Budget ${stamp}`);
   await expect(dialog.getByRole("heading", { name: "People with access" })).toBeVisible();
   await expect(dialog.getByRole("combobox", { name: "General access" })).toHaveValue("restricted");
   await dialog.getByRole("combobox", { name: "Add people and groups" }).fill("grace@example.com");
-  await dialog.getByRole("option", { name: /\bgrace@example\.com$/ }).click();
+  const graceOption = dialog.getByRole("option", { name: /\bgrace@example\.com$/ });
+  await expect(graceOption.locator(".sh-avatar")).toBeVisible();
+  await graceOption.click();
+  expect(fullLists).toEqual([]);
   await dialog.getByRole("combobox", { name: "Role for the people you add" }).selectOption("viewer");
   await expect(dialog.getByRole("checkbox", { name: "Notify people" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Share", exact: true }).click();

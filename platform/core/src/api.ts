@@ -12,6 +12,7 @@ import type { PendingInvitation, WorkspaceSummary } from "./organization.ts";
 
 /** The server's own routes sit under this prefix. The Univer endpoints keep the paths the SDK gives them. */
 export const API = "/workspace-api";
+export const MAX_AVAILABILITY_IDS = 50;
 
 export const routes = {
   /** GET: what the server can do right now, as a `ServerStatus`. */
@@ -23,7 +24,7 @@ export const routes = {
    */
   live: `${API}/health/live`,
   ready: `${API}/health/ready`,
-  /** GET: the capabilities the caller may use, each with whether it can run now, as `CatalogEntry[]`. */
+  /** GET: the caller's catalog. With ?availability=id,id only the requested IDs and their availability are returned. */
   capabilities: `${API}/capabilities`,
   /** POST: runs one capability. The body is its input; the answer is its output, or an `ErrorBody`. */
   capability: (id: string) => `${API}/capabilities/${id}`,

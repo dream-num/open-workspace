@@ -52,13 +52,18 @@ enum Frame {
     Send(Utf8Bytes, u64),
     Close(CloseFrame),
 }
+enum Output {
+    Control(Value),
+    Written(u64),
+    Expired(u64),
+}
 struct Gateway {
     protocol: String,
     limit: usize,
     ping: Duration,
     next: AtomicU64,
     peers: Mutex<HashMap<u64, mpsc::Sender<Frame>>>,
-    parent: mpsc::Sender<Value>,
+    parent: mpsc::Sender<Output>,
 }
 impl Gateway {
     fn dispatch(&self, command: Input) {
@@ -157,7 +162,11 @@ async fn upgrade(
     tokio::spawn(async move {
         let _permit = permit;
         let start = async {
-            state.parent.send(json!(["open", id, headers])).await.ok()?;
+            state
+                .parent
+                .send(Output::Control(json!(["open", id, headers])))
+                .await
+                .ok()?;
             if !matches!(queue.recv().await, Some(Frame::Accept)) {
                 return None;
             }
@@ -168,7 +177,7 @@ async fn upgrade(
             run(&state, id, stream, queue).await;
         }
         state.peers.lock().unwrap().remove(&id);
-        let _ = state.parent.send(json!(["end", id])).await;
+        let _ = state.parent.send(Output::Control(json!(["end", id]))).await;
     });
     accepted
         .await
@@ -193,10 +202,17 @@ async fn run(
     ping.tick().await;
     let mut answered = true;
     loop {
+        let mut approved = false;
         let (message, limit) = tokio::select! {
             frame=queue.recv()=> match frame {
                 Some(Frame::Send(text,until)) => {
-                    let Some(limit)=remaining(until) else { break; };
+                    let Some(limit)=remaining(until) else {
+                        // No byte entered the socket. The parent may repeat
+                        // the policy check while preserving this peer's order.
+                        if state.parent.send(Output::Expired(id)).await.is_err(){break;}
+                        continue;
+                    };
+                    approved = until != 0;
                     (Message::Text(text), limit)
                 }
                 Some(Frame::Close(close)) => (Message::Close(Some(close)),WRITE),
@@ -204,7 +220,7 @@ async fn run(
             },
             input=ws.next()=>match input {
                 Some(Ok(Message::Text(text))) => {
-                    if state.parent.try_send(json!(["text",id,text.as_str()])).is_err(){break;}
+                    if state.parent.try_send(Output::Control(json!(["text",id,text.as_str()]))).is_err(){break;}
                     continue;
                 }
                 Some(Ok(Message::Pong(_)))=>{answered=true;continue;}
@@ -226,7 +242,42 @@ async fn run(
         {
             break;
         }
+        if approved && state.parent.send(Output::Written(id)).await.is_err() {
+            break;
+        }
     }
+}
+
+fn write_output(queue: &mut mpsc::Receiver<Output>, mut out: impl Write) -> io::Result<()> {
+    let mut written = Vec::new();
+    let mut expired = Vec::new();
+    while let Some(first) = queue.blocking_recv() {
+        let mut control = None;
+        for item in std::iter::once(first)
+            .chain(std::iter::from_fn(|| queue.try_recv().ok()))
+            .take(PIPE)
+        {
+            match item {
+                Output::Written(id) => written.push(id),
+                Output::Expired(id) => expired.push(id),
+                Output::Control(value) => {
+                    control = Some(value);
+                    break;
+                }
+            }
+        }
+        // A control record (especially an end) cannot overtake a receipt.
+        if !written.is_empty() || !expired.is_empty() {
+            writeln!(out, "{}", json!(["receipts", written, expired]))?;
+            written.clear();
+            expired.clear();
+        }
+        if let Some(value) = control {
+            writeln!(out, "{value}")?;
+        }
+        out.flush()?;
+    }
+    Ok(())
 }
 
 #[tokio::main(worker_threads = 2)]
@@ -249,17 +300,15 @@ async fn main() -> io::Result<()> {
     let (stop, mut shutdown) = watch::channel(false);
     let writer = stop.clone();
     std::thread::spawn(move || {
-        let mut out = io::stdout().lock();
-        while let Some(value) = output.blocking_recv() {
-            if writeln!(out, "{value}").and_then(|_| out.flush()).is_err() {
-                break;
-            }
-        }
+        let _ = write_output(&mut output, io::BufWriter::new(io::stdout().lock()));
         let _ = writer.send(true);
     });
     state
         .parent
-        .send(json!(["ready", listener.local_addr()?.port()]))
+        .send(Output::Control(json!([
+            "ready",
+            listener.local_addr()?.port()
+        ])))
         .await
         .unwrap();
     std::thread::spawn(move || {
@@ -296,6 +345,30 @@ async fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipts_are_batched_without_crossing_a_disconnect() {
+        let (tx, mut rx) = mpsc::channel(4);
+        tx.try_send(Output::Written(1)).unwrap();
+        tx.try_send(Output::Expired(2)).unwrap();
+        tx.try_send(Output::Control(json!(["end", 2]))).unwrap();
+        tx.try_send(Output::Written(3)).unwrap();
+        drop(tx);
+        let mut data = Vec::new();
+        write_output(&mut rx, &mut data).unwrap();
+        let lines: Vec<Value> = data
+            .as_slice()
+            .lines()
+            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                json!(["receipts", [1], [2]]),
+                json!(["end", 2]),
+                json!(["receipts", [3], []])
+            ]
+        );
+    }
     #[test]
     fn a_stale_delivery_never_enters_the_socket() {
         assert!(remaining(1).is_none());

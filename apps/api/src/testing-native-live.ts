@@ -24,6 +24,18 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   const ready = deferred<string>();
   type Device = { closed: AbortController; connection: ReturnType<AttachLive> };
   const devices = new Map<number, Device>();
+  // The hub serializes a device's live and replay writes. Leave its head
+  // pending until Rust either writes it or positively refuses it as stale.
+  type Receipt = "written" | "expired" | "closed";
+  const pending = new Map<number, (result: Receipt) => void>();
+  let expired = 0;
+  function confirm(id: number, status: Receipt) {
+    const finish = pending.get(id);
+    if (!finish) return;
+    pending.delete(id);
+    if (status === "expired") expired++;
+    finish(status);
+  }
   let batch: { op: "send"; text: string; to: [number, number][] } | undefined;
   let scheduled = false;
   let capacity: ReturnType<typeof deferred<void>> | undefined;
@@ -80,7 +92,13 @@ export async function nativeLive(executable: string, attach: AttachLive) {
       queued: {
         transitMs: 10,
         writable: () => capacity?.promise,
-        sendApproved: (text, expires) => send(id, text, expires),
+        sendApproved(text, expires) {
+          if (closed.signal.aborted || pipe.destroyed || pipe.writableEnded) return Promise.resolve("closed" as const);
+          return new Promise<Receipt>(resolve => {
+            pending.set(id, resolve);
+            send(id, text, expires);
+          });
+        },
       },
       close(code, reason) { flush(); write({ op: "close", id, code, reason }); },
     }, () => write({ op: "accept", id }), closed.signal).catch(() => {
@@ -91,12 +109,17 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   }
   function end(id: number) {
     devices.get(id)?.closed.abort();
+    confirm(id, "closed");
     devices.delete(id);
   }
   const lines = createInterface({ input: child.stdout });
   lines.on("line", line => {
     const [kind, id, data] = JSON.parse(line);
     if (kind === "ready") ready.resolve("http://127.0.0.1:" + id);
+    if (kind === "receipts") {
+      for (const device of id) confirm(device, "written");
+      for (const device of data) confirm(device, "expired");
+    }
     if (kind === "open") open(id, data);
     if (kind === "text") void devices.get(id)?.connection.then(c => c?.receive(data));
     if (kind === "end") end(id);
@@ -112,8 +135,8 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   return {
     address: await ready.promise, pid: child.pid,
     sample() {
-      const result = { waits, longestWaitMs, peakPipeBytes, batches, targets };
-      waits = longestWaitMs = peakPipeBytes = batches = targets = 0;
+      const result = { waits, longestWaitMs, peakPipeBytes, batches, targets, expired, pending: pending.size };
+      waits = longestWaitMs = peakPipeBytes = batches = targets = expired = 0;
       return result;
     },
     async close() {

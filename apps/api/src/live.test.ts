@@ -13,12 +13,12 @@ import { nativeLive } from "./testing-native-live.ts";
  * message after the upgrade.
  */
 
-async function listening(context: TestContext, variables: Record<string, string> = {}) {
+async function listening(context: TestContext, variables: Record<string, string> = {}, wrap?: (open: AttachLive) => AttachLive) {
   let attach: AttachLive | undefined;
   const workspace = await accountsServer(context, variables, undefined, { liveTransport: open => { attach = open; } });
   await workspace.server.app.listen({ port: 0, host: "127.0.0.1" });
   if (process.env.CHAT_LOAD_NATIVE) {
-    const gateway = await nativeLive(process.env.CHAT_LOAD_NATIVE, attach!);
+    const gateway = await nativeLive(process.env.CHAT_LOAD_NATIVE, wrap ? wrap(attach!) : attach!);
     context.after(() => gateway.close());
     return { ...workspace, url: gateway.address.replace("http:", "ws:") + LIVE_ROUTE };
   }
@@ -136,6 +136,40 @@ test("a change one person makes reaches another's connection within a second, an
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(live.events().map(named), [`files.file.changed ${shared}`], "Grace is sent the change of the file shared with her, and nothing of the other");
   assert.deepEqual(live.events()[0].data, { id: shared, kind: "doc", fields: ["name"] });
+});
+
+test("RT1: a native socket refuses a stale frame before the first byte and accepts a fresh retry", {
+  skip: !process.env.CHAT_LOAD_NATIVE, timeout: 30_000,
+}, async context => {
+  const outcomes: string[] = [];
+  let confirm!: () => void;
+  const confirmed = new Promise<void>(resolve => { confirm = resolve; });
+  const { url, call, capability, person } = await listening(context, {}, open => (request, peer, accept, closed) => {
+    const queue = peer.queued!;
+    return open(request, { ...peer, queued: {
+      ...queue,
+      async sendApproved(text, expires) {
+        const outcome = await queue.sendApproved(text, outcomes.length ? expires : Date.now() - 1);
+        assert.ok(outcome);
+        outcomes.push(outcome);
+        if (outcomes.length === 3) confirm();
+        return outcome;
+      },
+    } }, accept, closed);
+  });
+  const ada = await person("ada", "member");
+  const id = (await call("POST", "/workspace-api/files", { kind: "doc", name: "Notes", parentId: null }, ada)).body.id;
+  const live = await client(context, url, ada);
+  live.say({ type: "subscribe", types: ["files.file.*"] });
+  live.say({});
+  await live.until(messages => messages.some(message => message.type === "error"));
+  for (const name of ["First", "Next"]) {
+    await capability("drive.file.update", { id, name }, ada);
+    await live.until(() => live.events().length === (name === "First" ? 1 : 2));
+  }
+  await confirmed;
+  assert.equal(new Set(live.events().map(event => event.id)).size, 2);
+  assert.deepEqual(outcomes, ["expired", "written", "written"]);
 });
 
 test("a connection that reconnects after the last event it received is sent what it missed, once, and then what comes next", async (context) => {

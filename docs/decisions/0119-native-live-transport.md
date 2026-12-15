@@ -13,7 +13,10 @@ service in a transport would make changes to file sharing and session revocation
 Keep one Live hub and one client contract. Compare its usual Node socket to a loopback Rust
 transport injected by a TypeScript test host. The transport can see only the recipients approved by
 the hub for each body. A stalled pipe must stop work before a read decision. Recheck after a wait.
-Expire an approval before starting a socket write. Drop a slow connection and resume through the
+Expire an approval before starting a socket write. Keep a single unconfirmed delivery per device.
+Batch the results on the return pipe without moving them across disconnects. A refusal before a
+write can repeat identity and resource checks within the original deadline. A timeout during a
+write has an unknown outcome and closes the stream. Drop a slow connection and resume through the
 ordinary cursor or reset path. The outbox remains the recovery source. Redis is only for shared buses.
 
 Mail and the gateway can share HTTP connection handling without sharing a process, credentials or
@@ -30,7 +33,11 @@ permission cache and a second wire protocol would all expand the release surface
    Track missed sends, rejected sends, receipts per device, duplicates, resets, CPU and memory.
 3. Start with 1,000 accounts and two 500-member rooms at 100 messages/s. Separately check history
    paging, notifications, read convergence and revocation. A fast incomplete delivery fails.
-4. Only qualify the 100,000-account mixed workload after the release checks. Check search visibility,
+4. For scaling results, run on two physical hosts with direct private network connections. Record
+   which host runs each API, Live shard, worker, database and client generator. Check the source
+   addresses at PostgreSQL and Redis. Record time synchronization error, both processes' CPU and
+   memory, calls per confirmed post and complete delivery counts. A same-host run is a local control.
+5. Only qualify the 100,000-account mixed workload after the release checks. Check search visibility,
    disconnects, backlog recovery and a 30-minute steady run before making a capacity claim.
 
 ## Consequences

@@ -23,7 +23,9 @@
 .cb-public header h2 span { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--ow-color-primary); color: var(--ow-color-on-primary); text-transform: uppercase; }
 .cb-duration, .cb-public .cb-description { grid-column: 2; }
 .cb-duration { padding-inline-start: 4px; gap: 24px; }
-.cb-public .cb-description { white-space: pre-wrap; margin: 0; }
+.cb-public .cb-description { white-space: pre-wrap; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cb-description :is(ul, ol) { margin: 0; padding-inline-start: 24px; }
+.cb-description a { color: var(--ow-color-primary); text-decoration: underline; }
 .cb-calendar { padding: 24px 32px 28px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .cb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
 .cb-toolbar h2 { font-size: 18px; line-height: 26px; }

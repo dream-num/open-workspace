@@ -8,39 +8,18 @@ import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { AlignLeft, CalendarDays, ChevronDown, Clock3, Copy, Mail, Plus, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { Select } from "@open-workspace/client-core/ui/Select";
-import { TextArea } from "@open-workspace/client-core/ui/TextArea";
+import { BookingQuestions, BookingReminders } from "./BookingOptions";
+import { DescriptionEditor } from "./BookingDescription";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
-import type { AppointmentSchedule, AppointmentSettings, BookingWindow } from "@open-workspace/calendar-contracts/booking";
+import { descriptionText, type AppointmentSchedule, type AppointmentSettings, type BookingWindow } from "@open-workspace/calendar-contracts/booking";
 import type { PlainDate, WeekDay } from "@open-workspace/core/localization";
 import type { CalendarView } from "./api";
+import { additionalPeriod, AdjustedHours, PeriodFields, workday } from "./AdjustedHours";
 import { SchedulePreview } from "./SchedulePreview";
 import "./schedule-editor.css";
 
 const days: WeekDay[] = [1, 2, 3, 4, 5, 6, 7];
 const durations = [15, 30, 45, 60, 90, 120];
-const workday = { startMinute: 540, endMinute: 1020 };
-const clock = (minute: number) => new Date(minute * 60000).toISOString().slice(11, 16);
-
-function additionalPeriod(rows: BookingWindow[]) {
-  if (!rows.length) return workday;
-  // Prefer the hour after a break. A day ending at midnight may still have earlier gaps.
-  const ordered = [...rows].sort((a, b) => a.startMinute - b.startMinute);
-  const end = ordered.at(-1)!.endMinute;
-  if (end <= 1380) {
-    const startMinute = Math.min(end + 60, 1380);
-    return { startMinute, endMinute: startMinute + 60 };
-  }
-  let start = 0;
-  for (const row of ordered) {
-    if (row.startMinute > start) {
-      const startMinute = Math.max(start, Math.min(workday.startMinute, row.startMinute - 60));
-      return { startMinute, endMinute: Math.min(row.startMinute, startMinute + 60) };
-    }
-    start = Math.max(start, row.endMinute);
-  }
-  if (start < 1440) return { startMinute: start, endMinute: 1440 };
-}
-
 function Section({ icon: Icon, title, hint, fold, children }: {
   icon: typeof Clock3; title: string; hint?: string; fold?: boolean; children?: ReactNode;
 }) {
@@ -73,16 +52,8 @@ function WeekHours({ windows, change }: { windows: BookingWindow[]; change: (nex
       <span>{names[day - 1]}</span>
       {!last && <div className="cs-period"><span>{t("calendar.schedule.unavailable")}</span>{plus}</div>}
       {rows.map((row, index) => {
-        const field = (start: boolean) => {
-          const name = start ? "startMinute" : "endMinute";
-          return <TextField aria-label={t(start ? "calendar.schedule.from" : "calendar.schedule.until")} type="time" required
-            value={Number.isFinite(row[name]) ? clock(row[name]) : ""} onChange={event => {
-              const value = event.target.valueAsNumber / 60000;
-              change(windows.map(item => item !== row ? item : { ...row, [name]: !start && value === 0 ? 1440 : value }));
-            }}/>;
-        };
         return <div className="cs-period" key={index}>
-          {field(true)}<span aria-hidden>–</span>{field(false)}
+          <PeriodFields row={row} change={next => change(windows.map(item => item === row ? { ...row, ...next } : item))}/>
           <IconButton icon={X} size="sm" label={t("calendar.schedule.removePeriod")} onClick={() => change(windows.filter(item => item !== row))}/>
           {row === last && plus}
           {!index && <IconButton icon={Copy} size="sm" label={t("calendar.schedule.copyHours")} aria-expanded={copy === day}
@@ -117,6 +88,11 @@ export function ScheduleEditor({ schedule, date, firstDay, zone, calendars, cale
   const [details, setDetails] = useState(false);
   const [preview, setPreview] = useState(false);
   const [windows, setWindows] = useState(() => schedule?.windows ?? days.slice(0, 5).map(weekday => ({ weekday, ...workday })));
+  const [adjustments, setAdjustments] = useState(schedule?.adjustments ?? []);
+  const [anchor, setAnchor] = useState(date);
+  const [questions, setQuestions] = useState(schedule?.questions ?? []);
+  const [leads, setLeads] = useState(schedule?.reminderMinutes ?? (schedule ? [] : [1440]));
+  const [lines, setLines] = useState(schedule?.descriptionLines);
   const [timeZone, setZone] = useState(schedule?.timeZone ?? zone);
   const zones = useMemo(() => [...new Set([zone, schedule?.timeZone ?? zone, "UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])].sort(), [zone, schedule]);
   const [duration, setDuration] = useState(String(schedule?.durationMinutes ?? 60));
@@ -147,17 +123,25 @@ export function ScheduleEditor({ schedule, date, firstDay, zone, calendars, cale
     const data = new FormData(event.currentTarget);
     const text = (name: string) => String(data.get(name) ?? "");
     const ordered = [...windows].sort((a, b) => a.weekday - b.weekday || a.startMinute - b.startMinute);
-    if (ordered.some((row, index) => row.startMinute >= row.endMinute ||
+    const invalidAdjustment = adjustments.some(({ periods }) => [...periods].sort((a, b) => a.startMinute - b.startMinute)
+      .some((row, i, rows) => row.startMinute >= row.endMinute || i > 0 && rows[i - 1].endMinute > row.startMinute));
+    if (invalidAdjustment || ordered.some((row, index) => row.startMinute >= row.endMinute ||
       (ordered[index - 1]?.weekday === row.weekday && ordered[index - 1].endMinute > row.startMinute))) {
       setInvalid(true);
       return;
     }
     if (!details) { setDetails(true); return; }
-    onSave({ title: text("title").trim(), ...(host.trim() && { hostName: host.trim() }), description: text("description"), timeZone,
+    if (tooLong) return;
+    onSave({ title: text("title").trim(), ...(host.trim() && { hostName: host.trim() }), description, timeZone,
+      ...(lines?.length && { descriptionLines: lines }), ...(questions.length && { questions }),
+      ...(leads.length && { reminderMinutes: leads }), ...(adjustments.length && { adjustments }),
       conferencing: text("conferencing") === "none" ? "none" : "meet", includeInvitation: invite,
       durationMinutes: Number(duration), minimumLeadMinutes: Number(lead), advanceDays: Number(advance), bufferMinutes: Number(buffer),
       ...(limit && { dailyLimit: Number(limit) }), windows: ordered });
   }
+  const description = lines ? descriptionText(lines) : schedule?.description ?? "";
+  const tooLong = description.length > 8000 || (lines?.length ?? 0) > 500 || lines?.some(line =>
+    line.runs.length > 500 || line.runs.some(run => (run.href?.length ?? 0) > 2048));
   const durationLabel = (value: number) => value > 0 && value % 60 === 0
     ? t("calendar.schedule.hours", { count: value / 60 }) : t("calendar.schedule.minutes", { count: value });
   return <Modal className={`cs-editor${preview ? " cs-show-preview" : ""}`} labelledBy={heading} onClose={close} focus={title}>
@@ -188,6 +172,11 @@ export function ScheduleEditor({ schedule, date, firstDay, zone, calendars, cale
             <label>{t("calendar.schedule.advance")}<TextField type="number" required min={0} value={advance} onChange={e => setAdvance(e.target.value)}/></label>
             <label>{t("calendar.schedule.lead")}<TextField type="number" required min={0} value={lead} onChange={e => setLead(e.target.value)}/></label>
           </Section>
+          <Section icon={Clock3} title={t("calendar.schedule.adjusted")} hint={t("calendar.schedule.adjustHint")}>
+            <AdjustedHours date={anchor} firstDay={firstDay} windows={windows} rows={adjustments} change={(rows, day) => {
+              setDirty(true); setInvalid(false); setAdjustments(rows); if (day) setAnchor(day);
+            }}/>
+          </Section>
           <Section icon={CalendarDays} fold title={t("calendar.schedule.limits")} hint={t("calendar.schedule.limitsHint", { buffer, limit: limit || t("calendar.schedule.noLimit") })}>
             <label>{t("calendar.schedule.buffer")}<TextField type="number" required min={0} max={1440} value={buffer} onChange={e => setBuffer(e.target.value)}/></label>
             <label>{t("calendar.schedule.limit")}<TextField type="number" min={1} value={limit} onChange={e => setLimit(e.target.value)}/></label>
@@ -208,23 +197,28 @@ export function ScheduleEditor({ schedule, date, firstDay, zone, calendars, cale
             </Select>
           </Section>
           <Section icon={AlignLeft} title={t("calendar.schedule.description")} hint={t("calendar.schedule.descriptionHint")}>
-            <TextArea name="description" aria-label={t("calendar.addDescription")} placeholder={t("calendar.addDescription")} maxLength={8000} rows={5} defaultValue={schedule?.description}/>
+            <DescriptionEditor locked={locked} lines={schedule?.descriptionLines} text={schedule?.description}
+              change={value => { setLines(value); setDirty(true); }}/>
           </Section>
-          <Section icon={Users} title={t("calendar.schedule.form")} hint={t("calendar.schedule.formHint")}/>
-          <Section icon={Mail} fold title={t("calendar.schedule.confirmations")} hint={t(invite ? "calendar.schedule.invite" : "calendar.schedule.text")}>
+          <Section icon={Users} fold title={t("calendar.schedule.form")} hint={[t("calendar.schedule.formHint"), ...questions.map(q => q.label)].join(" · ")}>
+            <BookingQuestions questions={questions} change={items => { setDirty(true); setQuestions(items); }}/>
+          </Section>
+          <Section icon={Mail} fold title={t("calendar.schedule.confirmations")}
+            hint={[t(invite ? "calendar.schedule.invite" : "calendar.schedule.text"), leads.length ? t("calendar.schedule.emailReminder") : ""].filter(Boolean).join(" · ")}>
             <Select aria-label={t("calendar.schedule.mail")} value={invite ? "invite" : "text"} onChange={e => setInvite(e.target.value === "invite")}>
               <option value="text">{t("calendar.schedule.text")}</option><option value="invite">{t("calendar.schedule.invite")}</option>
             </Select>
+            <BookingReminders leads={leads} change={items => { setDirty(true); setLeads(items); }}/>
           </Section>
         </fieldset>
       </div>
-      <div className="cs-feedback">{invalid && <p role="alert">{t("calendar.schedule.invalid")}</p>}{feedback}</div>
+      <div className="cs-feedback">{details && tooLong && <p role="alert">{t("calendar.schedule.longDescription")}</p>}{invalid && <p role="alert">{t("calendar.schedule.invalid")}</p>}{feedback}</div>
       <footer>
         {details && <Button variant="outlined" disabled={locked} onClick={() => setDetails(false)}>{t("calendar.schedule.back")}</Button>}
         <Button variant="filled" type="submit" disabled={locked}>{t(!details ? "calendar.schedule.next" : schedule?.publicId ? "calendar.schedule.savePublic" : "calendar.schedule.saveDraft")}</Button>
       </footer>
     </form>
-    <SchedulePreview date={date} firstDay={firstDay} zone={timeZone} windows={windows} calendar={calendar} duration={Number(duration)}
+    <SchedulePreview anchor={anchor} setAnchor={setAnchor} adjustments={adjustments} firstDay={firstDay} zone={timeZone} windows={windows} calendar={calendar} duration={Number(duration)}
       expanded={preview} onBack={() => setPreview(false)}/>
     {asking && <Modal className="cs-discard" labelledBy={discard} onClose={() => setAsking(false)}>
       <h2 id={discard}>{t("calendar.schedule.discardQuestion")}</h2>

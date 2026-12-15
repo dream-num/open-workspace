@@ -11,6 +11,8 @@ import type { AppointmentSlot, BookingChallengePayload, GuestBookingInput, Guest
 import { appointmentIdSchema } from "@open-workspace/calendar-contracts/booking";
 import { BookingConfirmation, BookingManagement } from "./BookingManagement";
 import { bookingRequestId } from "./booking-request";
+import { BookingDescription } from "./BookingDescription";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { BookingGrid, gridStart } from "./BookingGrid";
 import { bookingSummary, bookingZone } from "./format";
 import "./booking.css";
@@ -42,6 +44,8 @@ function Available({ id }: { id: string }) {
   useEffect(() => { document.title = page?.title ?? t("calendar.booking.page"); }, [page?.title, t]);
   const [slot, choose] = useState<AppointmentSlot>();
   const [first, setFirst] = useState(""), [last, setLast] = useState(""), [email, setEmail] = useState("");
+  const answerVersion = useRef<number>(undefined);
+  const [responses, setResponses] = useState(() => new Map<string, string>());
   const [searchFrom, setSearchFrom] = useState<string>();
   const [exhausted, setExhausted] = useState(false);
   const firstField = useRef<HTMLInputElement>(null);
@@ -58,7 +62,13 @@ function Available({ id }: { id: string }) {
   useEffect(() => {
     const controller = new AbortController();
     void request<PublicAppointmentPage>(`${endpoint}/${id}?${query}`, undefined, controller.signal).then(page => {
-      if (!controller.signal.aborted) setAnswer({ query, page });
+      if (controller.signal.aborted) return;
+      // The organizer can reuse a question ID with a different prompt in a later revision.
+      if (answerVersion.current !== page.version) {
+        answerVersion.current = page.version;
+        setResponses(new Map());
+      }
+      setAnswer({ query, page });
     }, reason => { if (!controller.signal.aborted) setAnswer({ query, error: Number(reason) || 503 }); });
     return () => controller.abort();
   }, [id, query, refresh]);
@@ -108,8 +118,10 @@ function Available({ id }: { id: string }) {
     const guest = [first.trim(), last.trim()].join(" "), address = email.trim(), answerText = challengeAnswer.trim();
     if (!first.trim() || !last.trim() || guest.length > 200 || !address || !challenge || !answerText) { setNotice(t("calendar.booking.details")); return; }
     const submission = { nonce: challenge.nonce, token: challenge.token, answer: answerText };
-    if (proposed.current?.expectedVersion !== page.version || proposed.current.start !== slot.start || proposed.current.name !== guest || proposed.current.email !== address) {
-      proposed.current = { expectedVersion: page.version, start: slot.start, name: guest, email: address, requestId: bookingRequestId(), challenge: submission };
+    const values = (page.questions ?? []).map(q => ({ id: q.id, value: responses.get(q.id)?.trim() ?? "" })).filter(answer => answer.value);
+    const answers = values.length ? values : undefined;
+    if (JSON.stringify(proposed.current?.answers) !== JSON.stringify(answers) || proposed.current?.expectedVersion !== page.version || proposed.current.start !== slot.start || proposed.current.name !== guest || proposed.current.email !== address) {
+      proposed.current = { expectedVersion: page.version, start: slot.start, name: guest, email: address, requestId: bookingRequestId(), answers, challenge: submission };
     } else {
       proposed.current = { ...proposed.current, challenge: submission };
     }
@@ -119,7 +131,7 @@ function Available({ id }: { id: string }) {
       choose(undefined);
     }
     catch (reason) {
-      if (reason === 409) { choose(undefined); setNotice(t("calendar.booking.taken")); reload(); }
+      if (reason === 409) { setResponses(new Map()); choose(undefined); setNotice(t("calendar.booking.taken")); reload(); }
       else if (reason === 404) { choose(undefined); setNotice(""); setAnswer({ query, error: 404 }); }
       else if (reason === 429) { setNotice(t("calendar.booking.rateLimited")); }
       else if (reason === 400) { setNotice(t("calendar.booking.details")); setChallengeRefresh(count => count + 1); }
@@ -138,7 +150,8 @@ function Available({ id }: { id: string }) {
       <h1>{info?.title ?? t("calendar.booking.page")}</h1>
       {info && <div className="cb-duration"><Clock3 size={20}/>{t("calendar.booking.duration", { count: info.durationMinutes })}</div>}
       {info && info.conferencing !== "none" && <div className="cb-duration"><Video size={20}/>{t("calendar.booking.videoHint")}</div>}
-      {info?.description && <p className="cb-description">{info.description}</p>}
+      {info?.description && <div className="cb-description">{info.descriptionLines?.length
+        ? <BookingDescription lines={info.descriptionLines}/> : info.description}</div>}
     </header>
     <section className="cb-calendar">
       <div className="cb-toolbar"><h2>{t("calendar.booking.select")}</h2>
@@ -157,7 +170,7 @@ function Available({ id }: { id: string }) {
     <footer>{t("calendar.booking.powered")}</footer>
     {receipt && <BookingConfirmation booking={receipt} zone={zone} email={proposed.current?.email ?? email} close={() => {
       setReceipt(undefined); proposed.current = undefined;
-      setFirst(""); setLast(""); setEmail(""); reload();
+      setResponses(new Map()); setFirst(""); setLast(""); setEmail(""); reload();
     }}/>}
     {slot && page && <Modal className="cb-contact" labelledBy="cb-title" focus={firstField} onClose={close}>
       <form onSubmit={event => void submit(event)}>
@@ -168,6 +181,10 @@ function Available({ id }: { id: string }) {
         <label>{t("calendar.booking.first")}<input ref={firstField} autoComplete="given-name" required maxLength={199} disabled={pending} value={first} onChange={e => setFirst(e.target.value)}/></label>
         <label>{t("calendar.booking.last")}<input autoComplete="family-name" required maxLength={199} disabled={pending} value={last} onChange={e => setLast(e.target.value)}/></label>
         <label>{t("calendar.booking.email")}<input type="email" autoComplete="email" required maxLength={254} disabled={pending} value={email} onChange={e => setEmail(e.target.value)}/></label>
+        {page.questions?.map(q => <label key={q.id}>{q.type === "phone" ? t("calendar.schedule.phone") : q.label}{q.required && " *"}
+          <TextField type={q.type === "phone" ? "tel" : "text"} autoComplete={q.type === "phone" ? "tel" : "off"} required={q.required}
+            pattern={q.required ? ".*\\S.*" : undefined} maxLength={300} disabled={pending} value={responses.get(q.id) ?? ""}
+            onChange={e => setResponses(new Map(responses).set(q.id, e.target.value))}/></label>)}
         <label>{challenge ? t("calendar.booking.verification", { prompt: challenge.prompt }) : t("calendar.booking.verificationLoading")}
           <input inputMode="numeric" autoComplete="off" required maxLength={32} disabled={pending || !challenge} value={challengeAnswer} onChange={e => setChallengeAnswer(e.target.value)}/></label>
         {notice && <p role="alert">{notice}</p>}

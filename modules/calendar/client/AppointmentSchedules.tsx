@@ -4,7 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { X } from "@open-workspace/client-core/ui/icons";
-import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
+import { hasAvailability, type AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
 import type { PlainDate, WeekDay } from "@open-workspace/core/localization";
 import type { CalendarView } from "./api";
 import { ScheduleEditor } from "./ScheduleEditor";
@@ -112,7 +112,7 @@ export function AppointmentSchedules({ calendars, zone, date, firstDay, create, 
         <div><strong>{row.title}</strong><span>{t(row.publicId ? "calendar.schedule.published" : "calendar.schedule.draft")}</span></div>
         {row.publicId && <label>{t("calendar.schedule.shareLink")}<TextField type="url" readOnly value={publicPage(row.publicId)}
           onFocus={event => event.currentTarget.select()}/></label>}
-        {!row.publicId && !row.windows.length && <p>{t("calendar.schedule.needsPeriod")}</p>}
+        {!row.publicId && !hasAvailability(row) && <p>{t("calendar.schedule.needsPeriod")}</p>}
         <div className="cal-schedule-actions">
           <button type="button" className="cal-text-button" disabled={locked} onClick={() => void open(row)}>{t("calendar.schedule.edit")}</button>
           {row.publicId ? <><button type="button" className="cal-text-button" disabled={locked} onClick={() => void copyLink(row.publicId!)}>
@@ -120,7 +120,7 @@ export function AppointmentSchedules({ calendars, zone, date, firstDay, create, 
             </button>
             <a href={publicPage(row.publicId)} target="_blank" rel="noreferrer">{t("calendar.schedule.open")}</a>
             <button type="button" className="cal-text-button" disabled={locked} onClick={() => withdraw(row.id)}>{t("calendar.schedule.withdraw")}</button></>
-            : <button type="button" className="cal-filled" disabled={locked || !row.windows.length} onClick={() => void change("publish", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.publish")}</button>}
+            : <button type="button" className="cal-filled" disabled={locked || !hasAvailability(row)} onClick={() => void change("publish", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.publish")}</button>}
         </div>
         {withdrawing === row.id && <div className="cal-schedule-withdraw"><p>{t("calendar.schedule.withdrawNote")}</p>
           <button type="button" className="cal-text-button" disabled={busy} onClick={() => withdraw(undefined)}>{t("calendar.cancel")}</button>

@@ -14,14 +14,14 @@
 .cs-panel footer .ow-ui-btn:last-child { margin-inline-start: auto; }
 .cs-scroll { min-height: 0; flex: 1; overflow: auto; padding-inline-start: var(--inset); overscroll-behavior: contain; }
 .cs-panel fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
-.cs-panel :is(.ow-ui-input, .ow-ui-select, .ow-ui-textarea), .cal-schedules-body :is(input, select) {
+.cs-option :is(.ow-ui-input, .ow-ui-select), .cs-panel :is(.ow-ui-input, .ow-ui-select, .ow-ui-textarea), .cal-schedules-body :is(input, select) {
   width: 100%; min-width: 0; min-height: 0; height: 40px; border: 0; padding: 0 12px; border-radius: var(--ow-radius-4);
   box-shadow: none; background-color: var(--ow-color-surface-container); color: var(--ow-color-on-surface); font: 400 14px/20px var(--ow-font-family-body);
 }
-.cs-panel .ow-ui-select { padding-inline-end: 24px; }
+.cs-option .ow-ui-select, .cs-panel .ow-ui-select { padding-inline-end: 24px; }
 .cs-panel .ow-ui-textarea { padding-block: 12px; height: 144px; resize: vertical; }
 .cs-panel :is(.ow-ui-input, .ow-ui-select, .ow-ui-textarea):hover { background-color: var(--ow-color-state-hover-variant); }
-.cs-panel :is(.ow-ui-input, .ow-ui-select, .ow-ui-textarea):focus, .cal-schedules-body :is(input, select):focus { box-shadow: inset 0 -2px var(--ow-color-primary); }
+.cs-option :is(.ow-ui-input, .ow-ui-select):focus, .cs-panel :is(.ow-ui-input, .ow-ui-select, .ow-ui-textarea):focus, .cal-schedules-body :is(input, select):focus { box-shadow: inset 0 -2px var(--ow-color-primary); }
 .cs-panel input.cs-title {
   width: calc(100% - 16px); height: 32px; margin: 8px 0 16px; padding: 0 2px; border-radius: 0;
   font: 400 22px/28px var(--ow-font-family-display); background: transparent; box-shadow: inset 0 -1px var(--ow-color-outline-variant);
@@ -52,6 +52,60 @@
 .cs-copy label { display: flex; align-items: center; gap: 6px; }
 .cs-section .cs-zone { display: block; padding: 6px 0 2px; background: var(--ow-color-surface-container); border-radius: 4px; text-indent: 12px; font-size: 12px; line-height: 16px; }
 .cs-zone .ow-ui-select { height: 28px; text-indent: 0; }
+.cs-adjustments { position: relative; margin-top: 14px; }
+.cs-adjustment { display: grid; grid-template-columns: 100px 1fr 32px; align-items: start; margin-bottom: 8px; }
+.cs-adjustment > .ow-ui-icon-btn { margin-top: 8px; }
+.cs-adjustment .cs-period input.ow-ui-input { width: 72px; padding: 0; font-size: 12px; }
+.cs-adjustment .cs-period:has(> span:first-child) { padding-inline-end: 0; }
+.cs-adjustment .cs-date { width: 96px; height: 40px; padding-inline: 3px; margin-top: 4px; background: var(--ow-color-surface-container); border-radius: 4px; color: inherit; font-size: 13px; }
+.cs-picker::after { content: ""; position: absolute; top: 100%; height: 12px; width: 1px; }
+.cs-picker { scroll-margin-block: 12px; position: absolute; z-index: 2; inset-inline-start: 0; display: grid; grid-template-columns: repeat(7, 1fr); width: 250px; padding: 8px 16px 6px;
+  font: 500 11px/28px var(--ow-font-family-body); text-align: center; color: var(--ow-color-on-surface); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-dialog); }
+.cs-picker > div { grid-column: 1 / -1; display: flex; align-items: center; padding-inline-start: 12px; height: 40px; }
+.cs-picker > div strong { margin-inline-end: auto; }
+.cs-picker .ow-ui-btn { min-width: 0; margin: 2px auto; width: 24px; height: 24px; min-height: 0; padding: 0; font: inherit; color: inherit; }
+.cs-picker .ow-ui-btn:focus, .cs-picker [aria-pressed="true"] { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.cs-picker .cs-outside, .cs-picker [aria-disabled="true"] { color: var(--ow-color-on-surface-variant); opacity: .6; }
+.cs-picker [aria-disabled="true"] { text-decoration: line-through; }
+.cs-description { margin: 10px -8px 0 0; background: var(--ow-color-surface-container); border-radius: 4px; }
+.cs-description:focus-within { background: var(--ow-color-state-hover-variant); box-shadow: inset 0 -2px var(--ow-color-primary); }
+.cs-description [role=toolbar] { display: flex; align-items: center; gap: 2px; padding: 4px 16px 0; }
+.cs-description [role=toolbar] .ow-ui-icon-btn { height: 32px; min-width: 0; width: 34px; }
+.cs-description [role=toolbar] button:is(:nth-child(4), :nth-child(6)) { margin-inline-start: 8px; position: relative; }
+.cs-description [role=toolbar] button:is(:nth-child(4), :nth-child(6))::before { content: ""; position: absolute; inset-inline-start: -5px;
+  height: 20px; border-inline-start: 1px solid var(--ow-color-outline-variant); }
+.cs-description [role=textbox] { padding: 4px 16px 14px; min-height: 112px; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
+.cs-description [role=textbox]:empty::before { content: attr(data-placeholder); color: var(--ow-color-on-surface-variant); pointer-events: none; }
+.cs-description :is(ul, ol) { margin: 0; padding-inline-start: 24px; }
+.cs-description a { color: var(--ow-color-primary); }
+.cs-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.cs-chips > span { display: inline-flex; align-items: center; padding-inline: 10px; min-height: 32px; max-width: 100%; border-radius: 8px; border: 1px solid var(--ow-color-outline-variant); }
+.cs-chips > span:has(button) { padding: 0; }
+.cs-chips .ow-ui-btn { padding-inline: 10px; height: auto; min-height: 30px; white-space: normal; overflow-wrap: anywhere; }
+.cs-chips .ow-ui-icon-btn { width: 30px; height: 30px; }
+.cs-questions > small { margin-bottom: 12px; }
+.cs-reminders { margin-block: 18px 4px; }
+.cs-reminders > label, .cs-option label { display: flex; align-items: center; gap: 16px; }
+.cs-reminders > :is(small, .cs-lead, button) { margin-inline-start: 36px; }
+.cs-reminders > small { margin-block: 4px 12px; }
+.cs-reminders .cs-lead .ow-ui-select { max-width: calc(100% - 40px); }
+.cs-lead { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.cs-lead .ow-ui-select { width: auto; }
+.app-dialog.cs-option { z-index: 103; box-shadow: var(--ow-elevation-dialog), 0 0 0 100vmax var(--ow-color-scrim); width: min(280px, calc(100vw - 32px)); padding: 24px; border-radius: 28px; background: var(--ow-color-surface-tonal); }
+.app-dialog.cs-option.cs-wide { width: min(340px, calc(100vw - 32px)); }
+.cs-panel .cs-option h2 { margin-bottom: 16px; font: 400 24px/32px var(--ow-font-family-display); color: inherit; text-transform: none; letter-spacing: normal; }
+.cs-option :is(.ow-ui-select, .ow-ui-input) { margin-bottom: 16px; }
+.cs-option .cs-lead .ow-ui-input { width: 88px; }
+.cs-option .cs-lead .ow-ui-select { flex: 1; }
+.cs-option .ow-ui-select { max-width: 200px; }
+.cs-option .dialog-actions { margin-top: 24px; }
+.cs-option [role=alert] { color: var(--ow-color-error); }
+@media (max-width: 455px) {
+  .cs-adjustment { grid-template-columns: 1fr 32px; }
+  .cs-adjustment > div:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .cs-description [role=toolbar] { padding-inline: 4px; }
+  .cs-description { margin-inline-end: 0; }
+}
 .cs-feedback:not(:empty) { padding: 8px 16px; max-height: 30%; overflow: auto; }
 .cs-feedback [role=alert] { color: var(--ow-color-error); }
 .app-dialog.cs-discard { padding: 24px; width: min(400px, calc(100vw - 32px)); }
@@ -95,6 +149,11 @@
   .cs-day { grid-template-columns: 38px 1fr; }
   .cs-period input.ow-ui-input { width: min(94px, calc((100vw - 206px)/2)); padding: 0 2px; font-size: 13px; }
   .cs-period .ow-ui-icon-btn { width: 28px; min-width: 28px; }
+}
+@media (max-width: 410px) {
+  .cs-adjustment { grid-template-columns: 1fr 32px; }
+  .cs-adjustment > div:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .cs-adjustment > .ow-ui-icon-btn { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 370px) {
   .cs-day { display: block; }

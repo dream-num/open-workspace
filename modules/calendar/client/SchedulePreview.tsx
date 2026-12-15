@@ -3,7 +3,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight } from "@open-workspace/client-core/ui/icons";
-import type { BookingWindow } from "@open-workspace/calendar-contracts/booking";
+import type { BookingAdjustment, BookingWindow } from "@open-workspace/calendar-contracts/booking";
 import type { PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { addDays, createTimeService, localMilliseconds, weekDayOf } from "@open-workspace/intl/time";
 import { calendarApi, type BusyAnswer } from "./api";
@@ -17,12 +17,12 @@ const position = (start: number, end: number) => ({ top: start * hour / 60, heig
 
 /** Preview the draft's weekly hours, including days outside the public booking horizon.
  * Only free/busy is needed here. The booking server applies lead time, daily limits and buffers. */
-export function SchedulePreview({ date, firstDay, zone, calendar, windows, duration, expanded, onBack }: {
-  date: PlainDate; firstDay: WeekDay; zone: string; calendar: string; windows: BookingWindow[]; duration: number; expanded: boolean; onBack: () => void;
+export function SchedulePreview({ anchor, setAnchor, adjustments, firstDay, zone, calendar, windows, duration, expanded, onBack }: {
+  anchor: PlainDate; setAnchor: (date: PlainDate) => void; adjustments: BookingAdjustment[];
+  firstDay: WeekDay; zone: string; calendar: string; windows: BookingWindow[]; duration: number; expanded: boolean; onBack: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
-  const [anchor, setAnchor] = useState(date);
   const days = daysOf({ view: "week", date: anchor }, firstDay);
   const today = time.today(zone);
   const from = time.dayBounds(days[0], zone).start, to = time.dayBounds(days[6], zone).end;
@@ -36,7 +36,8 @@ export function SchedulePreview({ date, firstDay, zone, calendar, windows, durat
       () => { if (active) setAnswer({ calendar, error: "unavailable" }); });
     return () => { active = false; };
   }, [calendar, from, to, zone]);
-  const earliest = Math.min(9 * 60, ...windows.map(row => row.startMinute).filter(Number.isFinite));
+  const periods = days.map(day => adjustments.find(row => row.date === day)?.periods ?? windows.filter(row => row.weekday === weekDayOf(day)));
+  const earliest = Math.min(9 * 60, ...periods.flat().map(row => row.startMinute).filter(Number.isFinite));
   useEffect(() => {
     if (grid.current) grid.current.scrollTop = Math.max(0, earliest / 60 - 2.5) * hour;
   }, [earliest, expanded]);
@@ -56,10 +57,10 @@ export function SchedulePreview({ date, firstDay, zone, calendar, windows, durat
       </div>)}</div>
       <div className="cs-columns" style={{ height: hour * 24 }}>
         <div>{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * hour }}>{hourText(i + 1, locale)}</span>)}</div>
-        {days.map(day => {
+        {days.map((day, index) => {
           const midnight = localMilliseconds(day + "T00:00:00");
           return <div key={day} className="cs-column" aria-label={dateText(day, locale, { dateStyle: "full" })} role="group">
-            {windows.filter(row => row.weekday === weekDayOf(day) && row.endMinute > row.startMinute).map(({ startMinute, endMinute }, index) => {
+            {periods[index].filter(row => row.endMinute > row.startMinute).map(({ startMinute, endMinute }, index) => {
               const label = wallClockText(clock(startMinute), locale) + " – " + wallClockText(clock(endMinute), locale);
               const count = duration > 0 ? Math.floor((endMinute - startMinute) / duration) : 0;
               return <div key={index} className="cs-band" title={label} role="img" aria-label={label} style={position(startMinute, endMinute)}>

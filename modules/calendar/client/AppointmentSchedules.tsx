@@ -4,6 +4,8 @@ import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
+import { Select } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { X } from "@open-workspace/client-core/ui/icons";
 import type { AppointmentSchedule, AppointmentSettings, BookingWindow } from "@open-workspace/calendar-contracts/booking";
 import type { WeekDay } from "@open-workspace/core/localization";
@@ -110,7 +112,7 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
         {rows?.length === 0 && <p>{t("calendar.schedule.empty")}</p>}
         <ul className="cal-schedule-list">{rows?.map(row => <li key={row.id}>
           <div><strong>{row.title}</strong><span>{t(row.publicId ? "calendar.schedule.published" : "calendar.schedule.draft")}</span></div>
-          {row.publicId && <label>{t("calendar.schedule.shareLink")}<input type="url" readOnly value={publicPage(row.publicId)}
+          {row.publicId && <label>{t("calendar.schedule.shareLink")}<TextField type="url" readOnly value={publicPage(row.publicId)}
             onFocus={event => event.currentTarget.select()}/></label>}
           {!row.publicId && !row.windows.length && <p>{t("calendar.schedule.needsPeriod")}</p>}
           <div className="cal-schedule-actions">
@@ -168,14 +170,14 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
   }
   return <form onSubmit={save}><fieldset className="cal-schedule-edit-fields" disabled={busy}>
     <label>{t("calendar.schedule.title")}<input name="title" required maxLength={1024} defaultValue={schedule?.title}/></label>
-    <label>{t("calendar.schedule.hostName")}<input name="hostName" maxLength={120} defaultValue={schedule?.hostName}/></label>
+    <label>{t("calendar.schedule.hostName")}<TextField name="hostName" maxLength={120} defaultValue={schedule?.hostName}/></label>
     <div className="cal-schedule-fields">
-      <label>{t("calendar.schedule.conferencing")}<select name="conferencing" defaultValue={schedule?.conferencing ?? (schedule || meetAvailable ? "meet" : "none")}>
+      <label>{t("calendar.schedule.conferencing")}<Select name="conferencing" defaultValue={schedule?.conferencing ?? (schedule || meetAvailable ? "meet" : "none")}>
         <option value="meet" disabled={!meetAvailable}>{t("calendar.schedule.meet")}</option><option value="none">{t("calendar.schedule.noMeet")}</option>
-      </select></label>
-      <label>{t("calendar.schedule.mail")}<select name="invitation" defaultValue={schedule?.includeInvitation ? "invite" : "text"}>
+      </Select></label>
+      <label>{t("calendar.schedule.mail")}<Select name="invitation" defaultValue={schedule?.includeInvitation ? "invite" : "text"}>
         <option value="text">{t("calendar.schedule.text")}</option><option value="invite">{t("calendar.schedule.invite")}</option>
-      </select></label>
+      </Select></label>
     </div>
     <label>{t("calendar.addDescription")}<textarea name="description" maxLength={8000} rows={2} defaultValue={schedule?.description}/></label>
     <div className="cal-schedule-fields"><label>{t("calendar.timeZone")}<select name="timeZone" defaultValue={zoneId}>{zones.map(id => <option key={id}>{id}</option>)}</select></label>

@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone } from "@open-workspace/client-core/localization";
 import { Modal } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Clock3, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { API } from "@open-workspace/core/api";
 import { addDays, createTimeService } from "@open-workspace/intl/time";
@@ -126,7 +127,7 @@ function Available({ id }: { id: string }) {
     } finally { setPending(false); }
   }
   if (error) return <section className="cb-panel"><p role="alert">{failure(error)}</p>
-    {error !== 404 && <button onClick={reload}>{t("calendar.booking.retry")}</button>}</section>;
+    {error !== 404 && <Button onClick={reload}>{t("calendar.booking.retry")}</Button>}</section>;
   const info = answer?.page;
   const host = info?.hostName || t("calendar.calendar");
   const zoneText = bookingZone(zone, locale, slot?.start ?? page?.slots[0]?.start ?? date + "T12:00:00Z");
@@ -171,9 +172,9 @@ function Available({ id }: { id: string }) {
           <input inputMode="numeric" autoComplete="off" required maxLength={32} disabled={pending || !challenge} value={challengeAnswer} onChange={e => setChallengeAnswer(e.target.value)}/></label>
         {notice && <p role="alert">{notice}</p>}
         <div className="cb-actions">
-          <button type="button" disabled={pending} onClick={close}>{t("calendar.cancel")}</button>
-          {!challenge && notice && <button type="button" onClick={() => { setNotice(""); setChallengeRefresh(value => value + 1); }}>{t("calendar.booking.retry")}</button>}
-          <button className="cb-primary" type="submit" disabled={pending || !challenge}>{t("calendar.booking.book")}</button>
+          <Button disabled={pending} onClick={close}>{t("calendar.cancel")}</Button>
+          {!challenge && notice && <Button onClick={() => { setNotice(""); setChallengeRefresh(value => value + 1); }}>{t("calendar.booking.retry")}</Button>}
+          <Button variant="filled" className="cb-primary" type="submit" disabled={pending || !challenge}>{t("calendar.booking.book")}</Button>
         </div>
       </form>
     </Modal>}

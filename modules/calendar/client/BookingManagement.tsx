@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone } from "@open-workspace/client-core/localization";
 import { Modal } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Check, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { GuestBookingReceipt, ManagedBooking, PrivateBooking } from "@open-workspace/calendar-contracts/booking";
 import { bookingSummary, bookingZone } from "./format";
@@ -29,7 +30,7 @@ export function BookingConfirmation({ booking, zone, email, close }: {
     <div>{t("calendar.booking.sentTo")}<br/>{email}</div>
     <AppointmentCard booking={booking} zone={zone}/>
     <div>{t("calendar.booking.change")}<br/>{t("calendar.booking.mailLink")}</div>
-    <div className="cb-actions"><button onClick={close}>{t("calendar.close")}</button></div>
+    <div className="cb-actions"><Button onClick={close}>{t("calendar.close")}</Button></div>
   </Modal>;
 }
 
@@ -68,7 +69,7 @@ export function BookingManagement({ reference, request, signedIn = false, backgr
   }
   if (!booking) return <section className="cb-panel"><h1>{t("calendar.booking.manage")}</h1>
     {error ? <><p role="alert">{t(error === 404 ? (signedIn ? "calendar.booking.verifiedOnly" : "calendar.booking.unavailable") : "calendar.booking.failed")}</p>
-      {error !== 404 && <button onClick={() => retry(attempt + 1)}>{t("calendar.booking.retry")}</button>}</>
+      {error !== 404 && <Button onClick={() => retry(attempt + 1)}>{t("calendar.booking.retry")}</Button>}</>
       : <p role="status">{t("calendar.booking.loading")}</p>}
   </section>;
   const guest = "publicId" in booking ? booking : undefined;
@@ -86,14 +87,14 @@ export function BookingManagement({ reference, request, signedIn = false, backgr
           {guest.meetingCode && <a href={`/#/meet/${encodeURIComponent(guest.meetingCode)}`} rel="noreferrer"><Video size={18}/>{t("calendar.booking.join")}</a>}
         </div></div>}
         <div>{t("calendar.booking.change")}<br/>
-          <button ref={cancelButton} onClick={() => confirm(true)}>{t("calendar.booking.cancelAppointment")}</button>
+          <Button ref={cancelButton} onClick={() => confirm(true)}>{t("calendar.booking.cancelAppointment")}</Button>
         </div>
       </>}
-      <div className="cb-actions"><button onClick={close}>{t(guest && booking.cancelled ? "calendar.booking.rebook" : "calendar.close")}</button></div>
+      <div className="cb-actions"><Button onClick={close}>{t(guest && booking.cancelled ? "calendar.booking.rebook" : "calendar.close")}</Button></div>
       {confirming && <Modal className="cb-cancel" labelledBy="cb-question" focus={keep} onClose={() => { if (!saving) confirm(false); }}>
         <h2 id="cb-question">{t("calendar.booking.cancelQuestion")}</h2>
-        <div className="cb-actions"><button ref={keep} disabled={saving} onClick={() => confirm(false)}>{t("calendar.booking.keep")}</button>
-          <button disabled={saving} onClick={() => void cancel()}>{t("calendar.booking.confirmCancel")}</button></div>
+        <div className="cb-actions"><Button ref={keep} disabled={saving} onClick={() => confirm(false)}>{t("calendar.booking.keep")}</Button>
+          <Button disabled={saving} onClick={() => void cancel()}>{t("calendar.booking.confirmCancel")}</Button></div>
       </Modal>}
     </Modal>
   </>;

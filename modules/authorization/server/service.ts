@@ -828,8 +828,14 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (!found?.resolveReaders || transactionReads.getStore() || !readers.length) return undefined;
     const { workspace, type, id } = resource;
     const local = readers.filter(context => context.workspace === workspace);
-    return found.resolveReaders(workspace, id, local).then(async placements => {
-      const lookup = resourceFacts(workspace, type, [id], [...new Set(placements.values())]);
+    const resolving = found.resolveReaders(workspace, id, local);
+    const direct = found.directReaderRules ? resourceFacts(workspace, type, [id], []) : undefined;
+    return Promise.all([resolving, direct?.facts]).then(async ([placements]) => {
+      const all = [...new Set(placements.values())];
+      // A resolver gaining a parent or a creator default must still see every
+      // applicable rule. Never let an optimization narrow the grant lookup.
+      const lookup = direct && all.every(item => !item.parents.length && !item.boundary?.creatorsManage)
+        ? direct : resourceFacts(workspace, type, [id], all);
       // Without grants or creator defaults, no subject can contribute to roleOf. Avoid constructing
       // promises, maps and subject keys per socket. The placement and decision remain per reader.
       const facts = await lookup.facts;

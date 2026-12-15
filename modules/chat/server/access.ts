@@ -36,6 +36,7 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
 
   authorization.register({
     type: CONVERSATION,
+    directReaderRules: true,
     async resolve(workspace, ids, context) {
       const user = context.actor.id;
       const [roles, entries] = await Promise.all([

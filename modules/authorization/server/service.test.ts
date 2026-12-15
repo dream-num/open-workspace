@@ -76,6 +76,7 @@ test("live checks share grants and settings, with an independent current decisio
   });
   authorization.register({
     type: "test.room",
+    directReaderRules: true,
     async resolve(_workspace, ids, context) { return new Map(ids.map(id => [id, placement(context)])); },
     async resolveReaders(_workspace, _id, readers) { return new Map(readers.map(context => [context, placement(context)])); },
   });
@@ -86,7 +87,10 @@ test("live checks share grants and settings, with an independent current decisio
   visible.delete("bob");
   assert.deepEqual(await Promise.all(authorization.readChecks!(room, readers)!), [true, false, false, false]);
   assert.deepEqual([grants, settings], [2, 2]);
-  assert.deepEqual(await authorization.readBatch!(room, readers), [true, false, false, false]);
+  const live = authorization.readBatch!(room, readers);
+  // No serial wait for placement before starting the direct grant query.
+  assert.equal(grants, 3);
+  assert.deepEqual(await live, [true, false, false, false]);
   assert.deepEqual([grants, settings], [3, 3]);
   assert.equal(authorization.readChecks!(file("notes"), readers), undefined);
   const agent = { ...as("ada"), actor: { ...as("ada").actor, agent: { id: "bot", name: "Helper" } } };

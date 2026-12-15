@@ -89,7 +89,8 @@ test("phone navigation keeps flow links and one request action on each approval 
   const create = page.getByRole("button", { name: "新建流程", exact: true });
   await expect(create).toBeVisible();
   expect(await create.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
-  await page.getByRole("link", { name: "链路追踪", exact: true }).click();
+  await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "流程", exact: true }).click();
+  await page.getByRole("navigation", { name: "流程", exact: true }).getByRole("link", { name: "链路追踪" }).click();
   await expect(page).toHaveURL(/#\/flows\/traces/);
 
   await page.goto("/#/approvals");

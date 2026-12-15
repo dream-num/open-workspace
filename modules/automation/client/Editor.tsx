@@ -4,7 +4,7 @@ import {
   checkIfTask, exportAs, insertTask, listFilterTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, replaceTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
 } from "@open-workspace/automation-contracts/tree";
 import type { DataSyncSchemaView, NodeUpgradeNotice } from "@open-workspace/automation-contracts/data-sync";
-import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
+import { isAiStep } from "@open-workspace/automation-contracts/ai";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { INCOMING_WEBHOOK_STARTER_KEY } from "@open-workspace/automation-contracts/incoming-webhooks";
@@ -14,11 +14,13 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDateTime, formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Maximize, Repeat, Search, ShieldCheck, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
-import { appOfModule } from "./FlowMarks";
-import { Chart, STARTER, stepName } from "./Chart";
+import { moduleLabel } from "./FlowMarks";
+import { actionDescription, actionHint, availabilityHint, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
+import { Chart, STARTER, stepName, stepTitle } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
 import { Activity } from "./Home";
@@ -44,13 +46,13 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const loaded = useLoaded(() => Promise.all([api.flow(id), api.functions(), api.starters()]), [id]);
   const [flow, setFlow] = useState<FlowView>();
   const [definition, setDefinition] = useState<FlowDocument>();
-  const [findings, setFindings] = useState<FlowFinding[]>();
+  const [reported, setFindings] = useState<FlowFinding[]>();
   const [status, setStatus] = useState<"saved" | "saving" | "checking" | "failed">("saved");
   const [problem, setProblem] = useState("");
   const [selected, setSelected] = useState<string>(STARTER);
   const [side, setSide] = useState<Side>("step");
   const [adding, setAdding] = useState<Slot>();
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(100);
   const [name, setName] = useState("");
   const [runId, setRunId] = useState<string>();
   const revision = useRef(0);
@@ -150,6 +152,38 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const all = [...walk(nodes)];
   const node = all.find((each) => each.pointer === selected);
   const organizationReview = requiresOrganizationReview(definition);
+  const findings = reported?.map((finding) => {
+    if (finding.code === "no_steps") return { ...finding, message: t("flows.checks.noSteps"), fix: t("flows.checks.addStep") };
+    if (finding.code === "acts_outside" || finding.code === "cannot_undo") {
+      const step = all.find(each => each.pointer === finding.pointer);
+      if (step?.kind !== "call") return finding;
+      const action = stepName(step.function, t);
+      const message = t(finding.code === "acts_outside" ? "flows.checks.external" : "flows.checks.destructive", { action });
+      return { ...finding, message, fix: t("flows.checks.testConfirm") };
+    }
+    if (!finding.pointer || !["input_missing", "input_invalid", "input_unknown", "type_mismatch"].includes(finding.code)) return finding;
+    const [pointer, key] = finding.pointer.split("/with/");
+    const step = all.find(each => each.pointer === pointer);
+    if (!key || step?.kind !== "call") return finding;
+    const path = `${step.function.split(":")[0]}.${key}`;
+    const field = inputText(path, "label", key);
+    const action = stepName(step.function, t);
+    if (finding.code === "input_unknown") {
+      return { ...finding, message: t("flows.checks.unknownInput", { action, field: key }), fix: t("flows.checks.removeInput", { field: key }) };
+    }
+    if (finding.code === "type_mismatch") {
+      return { ...finding, message: t("flows.checks.inputMismatch", { field }), fix: t("flows.checks.changeVariable") };
+    }
+    if (finding.code === "input_invalid") {
+      const properties = functions.get(step.function)?.input.properties as Record<string, InputSchema> | undefined;
+      const choices = inputChoices(properties?.[key])?.map(option => inputOption(path, option, t));
+      const fix = choices && choices.length <= 10
+        ? t("flows.checks.choiceInput", { field, choices: choices.join(" · ") })
+        : t("flows.checks.changeInput", { field });
+      return { ...finding, message: t("flows.checks.invalidInput", { field }), fix };
+    }
+    return { ...finding, message: t("flows.checks.missingInput", { action, field }), fix: t("flows.checks.fillInput", { field }) };
+  });
   const errors = (findings ?? []).filter((finding) => finding.severity === "error");
 
   const change = (next: FlowDocument) => {
@@ -239,11 +273,20 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     if (!name.trim() || name === flow.name) { setName(flow.name); return; }
     try { await api.rename(id, name.trim()); setFlow((current) => current && { ...current, name: name.trim() }); } catch (error) { setProblem(errorText(error)); setName(flow.name); }
   };
+  const changeZoom = (step: number) => setZoom(value => Math.max(30, Math.min(150, value + step)));
   const fit = () => {
     const box = canvas.current;
-    const chart = box?.querySelector<HTMLElement>(".fl-root");
-    if (!box || !chart) return;
-    setZoom(Math.max(0.3, Math.min(1, (box.clientWidth - 32) / (chart.scrollWidth || 1), (box.clientHeight - 32) / (chart.scrollHeight || 1))));
+    const layer = box?.querySelector<HTMLElement>(".fl-zoomed");
+    const chart = layer?.querySelector<HTMLElement>(".fl-root");
+    if (!box || !layer || !chart) return;
+    // The sticky toolbar reserves space above the chart even when the canvas is scrolled.
+    const width = box.clientWidth - 32;
+    const height = box.clientHeight - layer.offsetTop - 16;
+    const scale = Math.min(1, width / (chart.scrollWidth || 1), height / (chart.scrollHeight || 1));
+    // A narrow canvas can need a smaller overview than the manual zoom controls allow.
+    setZoom(Math.max(1, Math.floor(scale * 100)));
+    const center = (layer.offsetWidth - box.clientWidth) / 2;
+    box.scrollTo({ top: 0, left: getComputedStyle(box).direction === "rtl" ? -center : center });
   };
   const statusText = status === "saving" ? t("flows.editor.saving") : status === "checking" ? t("flows.editor.checking") : status === "failed" ? t("flows.editor.notSaved")
     : errors.length ? t("flows.editor.problems", { count: String(errors.length) }) : t("flows.editor.checksPass");
@@ -307,12 +350,13 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         </header>
         <div className="fl-canvas" ref={canvas}>
           <div className="fl-zoom" role="toolbar" aria-label={t("flows.editor.zoom")}>
-            <button type="button" aria-label={t("flows.editor.zoomOut")} title={t("flows.editor.zoomOut")} onClick={() => setZoom((value) => Math.max(0.3, value - 0.1))}><ZoomOut size={18}/></button>
-            <span>{Math.round(zoom * 100)}%</span>
-            <button type="button" aria-label={t("flows.editor.zoomIn")} title={t("flows.editor.zoomIn")} onClick={() => setZoom((value) => Math.min(1.5, value + 0.1))}><ZoomIn size={18}/></button>
-            <button type="button" aria-label={t("flows.editor.fit")} title={t("flows.editor.fit")} onClick={fit}><Fit size={18}/></button>
+            <IconButton icon={ZoomOut} label={t("flows.editor.zoomOut")} disabled={zoom <= 30} onClick={() => changeZoom(-10)}/>
+            <span className="fl-zoom-value" aria-live="polite">{zoom}%</span>
+            <IconButton icon={ZoomIn} label={t("flows.editor.zoomIn")} disabled={zoom >= 150} onClick={() => changeZoom(10)}/>
+            <span role="separator" aria-orientation="vertical"/>
+            <IconButton icon={Maximize} label={t("flows.editor.fit")} onClick={fit}/>
           </div>
-          <div className="fl-zoomed" style={zoom === 1 ? undefined : { transform: `scale(${zoom})` }}>
+          <div className="fl-zoomed" style={zoom === 100 ? undefined : { transform: `scale(${zoom / 100})` }}>
             <Chart definition={definition} functions={functions} starters={starters} findings={findings} selected={side === "test" || side === "step" ? selected : undefined}
               onSelect={(pointer) => { setSelected(pointer); if (side !== "test") showSide("step"); }}
               onRemove={editable && side !== "test" ? remove : undefined} onInsert={editable && side !== "test" ? openPicker : undefined} onMove={editable && side !== "test" ? (pointer, slot) => move(pointer, slot) : undefined}
@@ -326,7 +370,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         </div>
       </div>
       <aside className="fl-side" aria-label={t(adding ? "flows.add.title" : side === "activity" ? "flows.nav.activity" : `flows.editor.side.${side}`)}>
-        {adding ? <AddStep key={adding.sequence + adding.index} functions={[...functions.values()]} onClose={closePicker} onChoose={choose}/> : <>
+        {adding ? <AddStep key={adding.sequence + adding.index} functions={loaded.value?.[1] ?? []} onClose={closePicker} onChoose={choose}/> : <>
           {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable} activeSchedule={flow.enabled ? flow.schedule : undefined}
             onChange={change} onRemove={remove} onMove={shift} onPlace={move}/>}
           {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
@@ -460,7 +504,7 @@ function AddStep({ functions, onClose, onChoose }: {
   const matches = (text: string) => !words || text.toLowerCase().includes(words);
   // The steps that ask a model have a section and names of their own. One whose feature the organization turned off is
   // not offered at all (FLW-016); one that only lacks a model is shown with the reason.
-  const ai = functions.filter((fn) => isAiStep(fn.id) && fn.availability.state !== "not_enabled" && matches(`${stepName(fn.name, t)} ${t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`)} ${fn.id}`));
+  const ai = functions.filter((fn) => isAiStep(fn.id) && fn.availability.state !== "not_enabled" && matches(`${stepName(fn.name, t)} ${actionHint(fn, t)} ${fn.id}`));
   // Asking for approval is the engine's own step, offered beside Check if and the loop (F3).
   const approval = functions.find((fn) => fn.id === decisionSteps.ask.id);
   const until = functions.find((fn) => fn.id === waitUntilStep.id);
@@ -476,13 +520,32 @@ function AddStep({ functions, onClose, onChoose }: {
     ...(approval ? [{ fn: approval, label: "flows.step.ask", line: "flows.add.askLine", Icon: Hand }] : []),
     ...(until ? [{ fn: until, label: "flows.step.waitUntil", line: "flows.add.waitUntilLine", Icon: Clock3 }] : []),
   ].filter(({ fn, label, line }) => matches(`${fn.id} ${t(label)} ${t(line)}`));
-  const others = functions.filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && fn.id !== waitUntilStep.id && matches(`${fn.id} ${fn.description} ${stepName(fn.name, t)}`));
-  const modules = [...new Set(others.map((fn) => fn.id.split(".")[0]))];
-  const option = (fn: FlowFunction, label: string, line = fn.description.split(". ")[0], icon?: ReactNode) => <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
-    title={fn.availability.state !== "ready" ? fn.availability.reason : fn.description} onClick={() => onChoose({ kind: "call", fn })}>
-    <span className="fl-option-title">{icon}{label}</span>
-    <span className="fl-option-line">{fn.availability.state !== "ready" ? fn.availability.reason ?? t("flows.add.unavailable") : line}</span>
-  </button>;
+  // Keep the former English names searchable, and resolve the catalog once per language change.
+  const choices = useMemo(() => functions
+    .filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && fn.id !== waitUntilStep.id)
+    .map((fn) => {
+      const label = stepName(fn.name, t);
+      const description = actionDescription(fn);
+      const hint = actionHint(fn, t, description);
+      const terms = [fn.id, stepTitle(fn.name), fn.description, description, label, hint].join(" ").toLowerCase();
+      return { fn, label, hint, terms };
+    }), [functions, t]);
+  const modules = new Map<string, typeof choices>();
+  for (const choice of choices) {
+    if (!choice.terms.includes(words)) continue;
+    const module = choice.fn.id.split(".")[0];
+    const group = modules.get(module);
+    if (group) group.push(choice);
+    else modules.set(module, [choice]);
+  }
+  const option = (fn: FlowFunction, label: string, hint: string, icon?: ReactNode) => {
+    const line = availabilityHint(fn, t, hint);
+    return <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
+      title={line} onClick={() => onChoose({ kind: "call", fn })}>
+      <span className="fl-option-title">{icon}{label}</span>
+      <span className="fl-option-line">{line.split(". ")[0]}</span>
+    </button>;
+  };
   return <div className="fl-add" role="dialog" aria-labelledby="fl-add-title" onKeyDown={(event) => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
@@ -494,7 +557,7 @@ function AddStep({ functions, onClose, onChoose }: {
     <div className="fl-add-list">
       {ai.length > 0 && <section aria-label={t("flows.ai.group")}>
         <h3>{t("flows.ai.group")}</h3>
-        {ai.map((fn) => option(fn, stepName(fn.name, t), t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`), <AgentEntryMark size={18}/>))}
+        {ai.map((fn) => option(fn, stepName(fn.name, t), actionHint(fn, t), <AgentEntryMark size={18}/>))}
       </section>}
       {(logic.length > 0 || special.length > 0) && <section aria-label={t("flows.add.logic")}>
         <h3>{t("flows.add.logic")}</h3>
@@ -504,13 +567,13 @@ function AddStep({ functions, onClose, onChoose }: {
 
         {special.map(({ fn, label, line, Icon }) => option(fn, t(label), t(line), <Icon size={18}/>))}
       </section>}
-      {!ai.length && !logic.length && !special.length && !modules.length && <p role="status">{t("flows.add.noMatches")}</p>}
-      {modules.map((module) => {
-        const app = appOfModule(module);
-        return <section key={module} aria-label={module}>
-          <h3>{app ? app.name : module}</h3>
-          {others.filter((fn) => fn.id.startsWith(`${module}.`)).map((fn) =>
-            option(fn, stepName(fn.name, t), undefined, fn.id === AGENT_STEP ? <AgentEntryMark size={18}/> : undefined))}
+      {!ai.length && !logic.length && !special.length && !modules.size && <p role="status">{t("flows.add.noMatches")}</p>}
+      {[...modules].map(([module, group]) => {
+        const label = moduleLabel(module);
+        return <section key={module} aria-label={label}>
+          <h3>{label}</h3>
+          {group.map(({ fn, label, hint }) =>
+            option(fn, label, hint, fn.id === AGENT_STEP ? <AgentEntryMark size={18}/> : undefined))}
         </section>;
       })}
     </div>

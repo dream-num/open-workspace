@@ -16,6 +16,7 @@ import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Star,
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { FlowMarks } from "./FlowMarks";
+import { eventName } from "./labels";
 import { isTimed, scheduleLine } from "./Chart";
 import { ShareReport } from "./ShareReport";
 
@@ -56,7 +57,7 @@ const templateText = (template: FlowTemplate, part: string, english: string) => 
  * is off and opened as its flowchart: nothing runs until its person has read it and turned it on. Where no model
  * serves drafting, the box is shown disabled with the reason.
  */
-export function Discover({ compact }: { compact?: boolean }) {
+export function Discover({ compact, approvals }: { compact?: boolean; approvals?: boolean }) {
   const t = useT();
   const id = useId();
   const [problem, setProblem] = useState("");
@@ -158,7 +159,7 @@ export function Discover({ compact }: { compact?: boolean }) {
     </div>
     {importing && <ImportModal onClose={() => setImporting(false)}/>}
     {!compact && <div className="fl-category-filter" role="group" aria-label={t("flows.studio.categories")}>
-      {[undefined, ...new Set([...categories, "approvals"])].map((key) => <button type="button" key={key ?? "all"} aria-pressed={category === key}
+      {[undefined, ...new Set(approvals ? [...categories, "approvals"] : categories)].map((key) => <button type="button" key={key ?? "all"} aria-pressed={category === key}
         onClick={() => setCategory(key)}>{key ? categoryName(key) : t("flows.studio.all")}</button>)}
     </div>}
     {!compact && categories.filter((key) => !category || category === key).map((category) => <section key={category} className="fl-templates" aria-label={categoryName(category)}>
@@ -173,7 +174,7 @@ export function Discover({ compact }: { compact?: boolean }) {
           onClick={() => start(template)}>{t("flows.templates.use")}</button>
       </li>)}</ul>
     </section>)}
-    {!compact && (!category || category === "approvals") && <section className="fl-templates" aria-label={t("flows.templates.approvals")}>
+    {approvals && (!category || category === "approvals") && <section className="fl-templates" aria-label={t("flows.templates.approvals")}>
       <h2>{t("flows.templates.approvals")}</h2>
       <ul>{approvalStarterTemplates.map((starter) => {
         const name = translateText(`flows.approvalStarter.${starter.slug}.name`, starter.name);
@@ -181,7 +182,7 @@ export function Discover({ compact }: { compact?: boolean }) {
         return <li key={starter.slug} className="fl-template">
           <h3>{name}</h3>
           <p>{description}</p>
-          <a className="fl-button" href={`#/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useApprovalStarterNamed", { name })}>
+          <a className="fl-button" href={`#/flows/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useApprovalStarterNamed", { name })}>
             {t("flows.templates.useApprovalStarter")}
           </a>
         </li>;
@@ -196,8 +197,16 @@ export function starterLine(flow: FlowView, t: (id: string, params?: Record<stri
   if (agentStarterOf(flow.definition)) return t("flows.starter.agent");
   if (startsOnIncomingWebhook(flow.definition)) return t("flows.starter.incomingWebhook");
   if (isTimed(flow.definition)) return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
-  return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
+  const type = schedule?.on?.one?.with?.type;
+  return type ? eventName(type, t) : t("flows.starter.manual");
 }
+
+function flowStatus(flow: FlowView) {
+  if (flow.enabled) return "on";
+  return flow.activeRevision === undefined ? "draft" : "off";
+}
+
+const flowStatuses = { draft: "flows.versions.draft", on: "flows.editor.on", off: "flows.editor.off" };
 
 export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string; onRan?(): void }) {
   const t = useT();
@@ -214,8 +223,10 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
   const [sharing, setSharing] = useState<FlowView>();
   const [importing, setImporting] = useState(false);
   const { creating, create } = useCreateFlow(setProblem);
+  const [status, setStatus] = useState("");
   const list = flows.value ?? [];
-  const failing = list.filter((flow) => flow.failing || flow.paused);
+  const visible = status ? list.filter((flow) => flowStatus(flow) === status) : list;
+  const failing = visible.filter((flow) => flow.failing || flow.paused);
   const toggle = async (flow: FlowView) => {
     setProblem("");
     try {
@@ -231,8 +242,15 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
     <Upload size={18}/>{t("flows.import.button")}
   </button>;
   return <section className={`fl-mine ${compact ? "compact" : ""}`} aria-label={t("flows.nav.mine")}>
-    {!compact && <div className="fl-discover-row"><h1>{t("flows.mine.title")}</h1>
-      {(!flows.value || list.length > 0) && <div className="fl-discover-actions">{importButton}{createButton}</div>}</div>}
+    {!compact && list.length > 0 && <div className="fl-discover-actions">
+      <label className="fl-status-filter">{t("flows.mine.filter")}
+        <SelectControl value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="">{t("flows.mine.all")}</option>
+          {Object.entries(flowStatuses).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
+        </SelectControl>
+      </label>
+      {importButton}{createButton}
+    </div>}
     {failing.map((flow) => <p key={flow.id} className="fl-notice" role="alert">
       {flow.paused ? <CirclePause size={18}/> : <CircleAlert size={18}/>}
       {flow.paused ? t("flows.mine.paused", { name: flow.name, reason: flow.paused.reason }) : t("flows.mine.failing", { name: flow.name, count: String(flow.failing!.runs), message: flow.failing!.error?.message ?? "" })}
@@ -242,9 +260,10 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
     {flows.error ? <p className="fl-error" role="alert">{errorText(flows.error)}</p> : !flows.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>
       : !list.length ? compact ? <p className="fl-empty">{t("flows.mine.empty")}</p>
         : <div className="fl-page-empty"><h2>{t("flows.mine.empty")}</h2><p>{t("flows.mine.emptyHint")}</p><div className="fl-discover-actions">{importButton}{createButton}</div></div>
+        : !visible.length ? <p className="fl-empty" role="status">{t("flows.mine.noMatches")}</p>
         : <table className="fl-table">
-        <thead><tr><th>{t("flows.mine.name")}</th>{!compact && <th>{t("flows.mine.starter")}</th>}{!compact && <th>{t("flows.mine.lastRun")}</th>}<th>{t("flows.mine.on")}</th></tr></thead>
-        <tbody>{list.map((flow) => {
+        <thead><tr><th>{t("flows.mine.name")}</th>{!compact && <th>{t("flows.mine.starter")}</th>}{!compact && <th>{t("flows.mine.lastRun")}</th>}<th>{t(compact ? "flows.mine.on" : "flows.activity.state")}</th></tr></thead>
+        <tbody>{visible.map((flow) => {
           const manual = !flow.definition.schedule && !startsOnIncomingWebhook(flow.definition);
           return <tr key={flow.id}>
             <td><a className="fl-flow-identity" href={`#/flows/f/${flow.id}`} aria-label={flow.name}>
@@ -254,6 +273,7 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
               {flow.enabled && flow.schedule?.next && <span className="fl-field-hint">{t("flows.schedule.nextRow", { when: formatWhen(Date.parse(flow.schedule.next.at), locale) })}</span>}</td>}
             {!compact && <td className={flow.lastRun ? "fl-flow-run" : "fl-flow-no-run"}><span className="fl-mobile-label">{t("flows.mine.lastRun")}</span>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}
             <td className="fl-row-actions">
+              {!compact && <span className="fl-flow-status">{t(flowStatuses[flowStatus(flow)])}</span>}
               {flow.reportDelivery && flow.service && <button type="button" className="fl-text-button" onClick={() => setSharing(flow)}>{t("flows.report.share", { name: flow.service.name })}</button>}
               {manual && flow.enabled && !flow.reportDelivery && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
               <button type="button" role="switch" aria-checked={flow.enabled} aria-label={t("flows.mine.toggle", { name: flow.name })} className={`fl-switch small ${flow.enabled ? "on" : ""}`}
@@ -415,7 +435,6 @@ export function Activity({ compact, onlyFlow }: { compact?: boolean; onlyFlow?: 
     <td>{formatWhen(run.at, locale)}</td>
   </tr>;
   return <section className={`fl-activity ${compact ? "compact" : ""}`} aria-label={t("flows.nav.activity")}>
-    {!compact && <h1>{t("flows.activity.title")}</h1>}
     {!onlyFlow && <Decisions compact={compact} onAnswered={() => void runs.reload()}/>}
     <div className="fl-filters">
       {!onlyFlow && <SelectControl aria-label={t("flows.activity.flow")} value={flow} onChange={(event) => setFlow(event.target.value)}>

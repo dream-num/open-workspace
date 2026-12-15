@@ -15,6 +15,7 @@ export default {
   "workspace.auth": {
     label: "登录方式",
     description: "用户的登录方式：local 表示个人工作区，oidc 表示由公司的身份提供方登录的账号，accounts 表示工作区自己保管的账号。",
+    options: { "local": "个人工作区", "oidc": "公司登录服务（OIDC）", "accounts": "工作区账号" },
   },
   "workspace.brand.color": {
     label: "品牌颜色",
@@ -122,6 +123,7 @@ export default {
   "workspace.database": {
     label: "数据库",
     description: "存放工作区数据的数据库。",
+    options: { "sqlite": "SQLite", "postgres": "PostgreSQL" },
   },
   "workspace.ocrPort": {
     label: "本地 OCR 端口",
@@ -134,6 +136,7 @@ export default {
   "workspace.searchEngine": {
     label: "关键词搜索",
     description: "使用内置 Tantivy 索引、直接搜索工作区数据库或将查询发送到独立搜索节点。",
+    options: { "tantivy": "内置 Tantivy 索引", "database": "工作区数据库", "replicas": "独立搜索节点" },
   },
   "workspace.databaseFailoverWait": {
     label: "故障切换等待时间",
@@ -186,10 +189,12 @@ export default {
   "workspace.log": {
     label: "日志格式",
     description: "服务器写日志的方式：text 为便于人阅读的文本行；json 为每行一个对象，含时间、级别、消息、机器、角色和请求 ID，供日志收集器读取。",
+    options: { "text": "文本", "json": "JSON" },
   },
   "workspace.logLevel": {
     label: "日志级别",
     description: "日志保留的最低重要程度：error、warn、info 或 debug。",
+    options: { "error": "错误", "warn": "警告", "info": "信息", "debug": "调试" },
   },
   "workspace.mailBackupDir": {
     label: "邮件归档目录",
@@ -361,6 +366,7 @@ export default {
   "workspace.storage": {
     label: "文件存储",
     description: "文件内容存放在本机数据目录或多台服务器共享的 S3 兼容对象存储中。",
+    options: { "local": "本地存储", "s3": "S3 对象存储" },
   },
   "workspace.testing": {
     label: "测试",
@@ -385,6 +391,7 @@ export default {
   "workspace.worker": {
     label: "后台处理程序",
     description: "此进程是否传递事件并运行任务：embedded 与 API 同在一个进程，off 只运行 API，only 只运行后台处理程序。多个进程共用这些队列。",
+    options: { "embedded": "与 API 同进程运行", "off": "仅运行 API", "only": "仅运行后台处理程序" },
   },
   "workspace.workerInterval": {
     label: "后台处理间隔",

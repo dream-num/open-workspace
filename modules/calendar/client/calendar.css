@@ -74,7 +74,10 @@
 .cal-people-heading { margin: 0 0 6px; padding-inline-start: 4px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); }
 .cal-people-box { position: relative; display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-40); padding-inline: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .cal-people-box:focus-within { background: var(--ow-color-surface-container-high); outline: 1px solid var(--ow-color-primary); }
-.cal-people-box > input[type="search"], .cal-people-box > input[type="search"]:focus { box-shadow: none; flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); outline: none; }
+.cal-people-box .pp-field { position: static; flex: 1; min-width: 0; height: 100%; }
+.cal-find-options .pp-field { min-width: 0; }
+.cal-find-options .pp-popup { width: 100%; }
+.cal-people-box .pp-field > input, .cal-people-box .pp-field > input:focus { box-shadow: none; flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); outline: none; }
 .cal-people > ul, .cal-list ul { margin: 4px 0 0; padding: 0; list-style: none; }
 .cal-people > ul > li { display: flex; align-items: center; gap: 4px; min-height: var(--ow-control-height-32); padding-inline-start: 12px; }
 .cal-people > ul > li span:first-child { flex: 1; }
@@ -289,14 +292,19 @@
 .cal-pre { white-space: pre-wrap; }
 
 /* Sharing and a new calendar. */
-.app-dialog.cal-sharing { width: min(560px, calc(100vw - 32px)); }
-.cal-sharing h3 { margin: 16px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.cal-sharing .pp-field { min-width: 0; width: 100%; }
+.cal-sharing .pp-popup { width: calc(100% + 26px); inset-inline-start: -13px; top: calc(100% + 8px); max-height: min(240px, 34dvh); border: 0; border-radius: var(--ow-radius-8); box-shadow: var(--ow-elevation-menu); }
+.cal-sharing .pp-option { height: var(--ow-control-height-56); }
+.cal-sharing .pp-end:last-child:not(:only-child) { padding-block: 4px; }
+.cal-sharing .sh-who small { white-space: nowrap; }
+.cal-sharing .sh-people select { max-width: 42%; }
+.cal-sharing .cal-setting { margin-block-start: 16px; }
+@media (max-width: 480px) {
+  .cal-sharing .sh-people li:has(select) { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; row-gap: 0; }
+  .cal-sharing .sh-people select { grid-area: 2 / 2 / 3 / 4; justify-self: start; max-width: 100%; margin-inline-start: -12px; }
+  .cal-sharing .sh-people .cal-round { grid-area: 1 / 3; }
+}
 .cal-setting { display: flex; flex-direction: column; gap: 6px; }
-.cal-shared { margin: 0; padding: 0; list-style: none; }
-.cal-shared li { display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-48); }
-.cal-shared li span { flex: 1; }
-.cal-share-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.cal-share-add input { flex: 1; min-width: 160px; }
 .cal-new-calendar input { width: 100%; }
 
 /* To-dos (L2), after Google Calendar's tasks and Google Tasks as Calendar shows them (docs/ui/calendar.md). */
@@ -346,10 +354,7 @@
 /* The Tasks page (aligned with Google Tasks: 680px centered single list or 340px multi-column board, inline composer & editor, hover actions, List options menu). */
 .cal-tasks { background: var(--ow-color-page); }
 .cal-tasks-side { padding: 12px 8px 16px; }
-.cal-tasks-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ow-control-gap-inline); padding-inline-start: 8px; margin-block-end: var(--ow-control-gap-section); }
-.cal-back-link { display: inline-flex; align-items: center; gap: var(--ow-control-gap-inline); height: var(--ow-control-height-36); padding-inline: 12px 16px; border-radius: var(--ow-radius-pill); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); text-decoration: none; }
-.cal-back-link:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
-.cal-tasks-create { width: 116px; min-width: 116px; margin: 0; }
+.cal-tasks-create { width: 116px; min-width: 116px; margin-inline-start: 8px; margin-block-end: var(--ow-control-gap-section); }
 .cal-tasks-filters { display: grid; gap: 4px; margin: 0 0 8px; padding: 0; list-style: none; }
 .cal-tasks-filters button { display: flex; align-items: center; justify-content: space-between; width: 100%; max-width: 240px; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 16px; border: 0; border-radius: var(--ow-radius-pill);
   background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); text-align: start; cursor: pointer; }
@@ -535,9 +540,6 @@
 .cal-star:disabled { opacity: .38; cursor: default; }
 
 /* BP34: Calendar parity — resources, working locations, Time Insights, shared team calendars, Mail events, AI scheduler. */
-.cal-tools-list { display: flex; flex-direction: column; gap: 2px; margin-block: 0 12px; padding-inline: 12px; }
-.cal-side-tool { display: flex; align-items: center; gap: 10px; width: 100%; height: var(--ow-control-height-36); padding-inline: 12px; border: 0; border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); text-align: start; text-decoration: none; cursor: pointer; }
-.cal-side-tool:hover { background: var(--ow-color-state-hover); }
 .cal-list-actions { display: inline-flex; align-items: center; gap: 2px; }
 
 .cal-workloc-row { display: grid; grid-template-columns: 48px minmax(0, 1fr); border-block-end: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
@@ -769,7 +771,6 @@
 .cal-find-day > span { font-size: var(--ow-font-size-11); text-transform: uppercase; }
 @media (max-width: 600px) {
   .cal-nav .cal-today { flex: none; }
-  .cal-nav .cal-settings-menu { display: none; }
   .cal-find-day { flex-wrap: wrap; gap: 2px; }
   .cal-find-results .cal-schedule-row { flex-wrap: wrap; gap: 4px 8px; }
   .cal-find-results .cal-schedule-time { flex-basis: auto; }
@@ -796,10 +797,13 @@
 @media (max-width: 460px) {
   .cal-page > .ph-bar:has(.cal-app-switch) { grid-template-rows: 48px auto; height: auto; flex: none; }
   .cal-page .ph-bar-navigation:has(.cal-app-switch) { height: auto; }
-  .cal-nav:has(.cal-app-switch) { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; row-gap: 6px; }
+  .cal-nav:has(.cal-app-switch) { display: grid; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; grid-template-rows: minmax(40px, auto) auto; row-gap: 6px; }
+  .cal-nav .cal-search-button { grid-area: 1 / 1; justify-self: start; }
+  .cal-nav .cal-settings-menu { grid-area: 1 / -2; justify-self: end; }
   .cal-nav .cal-view-wrap { min-width: 0; justify-self: center; max-width: 100%; }
   .cal-nav .cal-app-switch { grid-column: -2; justify-self: end; }
   .cal-nav .cal-view-btn { max-width: 100%; }
   .cal-nav .cal-view-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cal-nav:has(.cal-app-switch) .cal-period { grid-area: 1 / 1 / 2 / -1; font-size: var(--ow-font-size-18); line-height: var(--ow-font-line-24); }
+  .cal-nav:has(.cal-today) .cal-period { grid-column: 2 / -2; line-height: var(--ow-font-line-20); }
 }

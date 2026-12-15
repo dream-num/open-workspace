@@ -137,7 +137,8 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
     await visit(hedy, "#/calendar/week/2036-05-20");
 
     // Set repeating weekly location to Office, then override 2036-05-20 to Home.
-    await side(hedy).getByRole("button", { name: "Working location", exact: true }).click();
+    await hedy.getByRole("button", { name: "Settings", exact: true }).click();
+    await hedy.getByRole("button", { name: "Working location", exact: true }).click();
     const wl = dialog(hedy, "Working location");
     await wl.getByRole("radio", { name: "Weekly schedule" }).click();
     await wl.getByLabel("Location").selectOption("office");
@@ -232,6 +233,10 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
   const [hedy, grace] = pages;
   const stamp = Date.now().toString(36);
   const teamCalName = `Product Launches ${stamp}`;
+  const fullLists: string[] = [];
+  hedy.on("request", request => {
+    if (/capabilities\/organization\.(member|group)\.list$/.test(request.url())) fullLists.push(request.url());
+  });
   try {
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/calendar/week/2036-06-18");
@@ -247,7 +252,39 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
     // Hedy grants Grace write access on the team calendar via SharingDialog.
     await side(hedy).getByRole("button", { name: `Settings and sharing for ${teamCalName}` }).click();
     const sharing = dialog(hedy, `Share ${teamCalName}`);
-    await sharing.getByLabel("Add people").fill("Grace Hopper");
+    const search = sharing.getByRole("combobox", { name: "Add people" });
+    await search.focus();
+    await expect(sharing.getByRole("listbox")).toHaveCount(0);
+    // A refused address-book search cannot be retried against a broader directory.
+    const fallbackQueries: string[] = [];
+    hedy.on("request", request => {
+      if (request.url().endsWith("/organization.people.search") && request.postDataJSON()?.query) fallbackQueries.push(request.postDataJSON().query);
+    });
+    await hedy.route("**/capabilities/contacts.addressbook.search", route =>
+      route.fulfill({ status: 403, json: { code: "forbidden", message: "Directory search denied" } }), { times: 1 });
+    await search.fill("Denied");
+    await expect(sharing.getByRole("listbox")).toContainText("The directory can't be reached");
+    expect(fallbackQueries).toEqual([]);
+
+    // A namesake must not receive the grant. Changing the query clears the old choice immediately.
+    await hedy.route("**/capabilities/contacts.addressbook.search", route => route.fulfill({ json: {
+      results: ["first", "second"].map(id => ({ source: "directory", kind: "person", id, name: "Grace Hopper", email: `${id}@example.com`, rank: "directory" })),
+      more: false,
+    } }), { times: 1 });
+    await search.fill("Grace");
+    await expect(sharing.getByRole("option", { name: /Grace Hopper/ })).toHaveCount(2);
+    await sharing.getByRole("option", { name: /second@example/ }).click();
+    await expect(sharing.getByText("second@example.com")).toBeVisible();
+    await sharing.getByLabel("Permission").selectOption("manage");
+    await sharing.getByRole("button", { name: "Cancel", exact: true }).click();
+    await search.fill("Grace Hopper");
+    await expect(sharing.getByRole("option", { name: /first@example/ })).toHaveCount(0);
+    const result = sharing.getByRole("option", { name: /Grace Hopper.*grace@example\.com/ });
+    await expect(result.locator(".pp-avatar")).toBeVisible();
+    await expect(sharing.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+    await result.click();
+    expect(fullLists).toEqual([]);
+    await expect(sharing.getByLabel("Permission")).toHaveValue("freeBusy");
     await sharing.getByLabel("Permission").selectOption("write");
     await sharing.getByRole("button", { name: "Share", exact: true }).click();
     await expect(sharing.getByRole("list", { name: "Shared with" })).toContainText("Grace Hopper");
@@ -317,7 +354,8 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
 
     await grace.setViewportSize({ width: 1440, height: 900 });
     await visit(grace, "#/calendar/week/2036-09-18");
-    await side(grace).getByRole("button", { name: "Events from Mail", exact: true }).click();
+    await grace.getByRole("button", { name: "Settings", exact: true }).click();
+    await grace.getByRole("button", { name: "Events from Mail", exact: true }).click();
     const mailDlg = dialog(grace, "Events from Mail");
     await expect(mailDlg.getByLabel("Automatically add events from Mail")).toBeChecked();
     await mailDlg.getByRole("button", { name: "Scan Mail now" }).click();

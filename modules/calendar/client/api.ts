@@ -79,7 +79,6 @@ export interface AiScheduleResult {
   draft?: { title?: string; durationMinutes: number; description?: string };
   suggestions: AiScheduleSuggestion[];
 }
-export interface GroupSummary { id: string; name: string }
 
 export interface CalendarView {
   id: string; name: string; description?: string; color: string; timeZone?: TimeZoneId; primary: boolean; kind?: CalendarKind; subscribed?: boolean;
@@ -122,8 +121,6 @@ export interface AccessList {
   calendar: string; owner: { id: string; name?: string }; organization: CalendarView["organization"];
   entries: { subject: CalendarShareSubject; level: AccessLevel; name?: string }[];
 }
-export interface Member { userId: string; name: string; email?: string; role: string; state: string }
-export interface ShareGroup { id: string; name: string; email?: string }
 export interface ShareAudience { id: string; name: string; description?: string }
 
 /** A refusal with what the server said beside its reason: for a time the clocks skip or repeat, the choices. */
@@ -238,13 +235,4 @@ export async function capabilityAvailability(id: string): Promise<{ state: strin
 }
 export const aiScheduleAvailability = () => capabilityAvailability(["calendar", "ai", "schedule"].join("."));
 
-let directory: Promise<Member[]> | undefined;
-/** The organization's active members, for guests and for whose free and busy to show; read once per page. */
-export const members = () => directory ??= callCapability<Member[]>("organization.member.list").then(
-  (found) => found.filter((member) => member.state === "active"), () => { directory = undefined; return []; });
-export const shareGroups = () => callCapability<ShareGroup[]>("organization.group.list").catch(() => [] as ShareGroup[]);
 export const shareAudiences = () => callCapability<ShareAudience[]>("organization.audience.list").catch(() => [] as ShareAudience[]);
-
-let groupDirectory: Promise<GroupSummary[]> | undefined;
-/** The organization's groups, for sharing team calendars with groups. */
-export const groups = () => groupDirectory ??= callCapability<GroupSummary[]>("organization.group.list").catch(() => { groupDirectory = undefined; return []; });

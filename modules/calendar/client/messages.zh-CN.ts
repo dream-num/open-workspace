@@ -453,7 +453,6 @@ export default {
   "calendar.tasks.waitsFor": "等待 {name} 确认",
   "calendar.tasks.waitsForYou": "建议给您的任务：确认后即可保留",
   "calendar.tasks.yesterday": "昨天",
-  "calendar.toolsHeading": "日历工具",
   "calendar.addPeopleOrGroups": "添加人员或群组",
   "calendar.admin.calendar.resources.name": "日历资源",
   "calendar.admin.resourcesTitle": "日历资源",

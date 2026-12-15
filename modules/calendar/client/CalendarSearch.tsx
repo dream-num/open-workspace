@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { PeoplePicker, useDirectoryEntries } from "@open-workspace/client-core/people/PeoplePicker";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ChevronDown, Search, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays, createTimeService, dateOf, isPlainDate } from "@open-workspace/intl/time";
-import { calendarApi, type CalendarView, type Member, type Occurrence } from "./api";
+import { calendarApi, type CalendarView, type Occurrence } from "./api";
 import { dateText, timeText } from "./format";
 
 const time = createTimeService();
 const fields = ["search", "calendar", "person", "location", "without", "from", "to"] as const;
 export const hasSearchFilters = (params: URLSearchParams) => fields.some(key => params.get(key)?.trim());
 
-export function CalendarSearchForm({ query, calendars, people, submit, close }: {
-  query: string; calendars: CalendarView[]; people: Member[]; submit: (params: URLSearchParams) => void; close: () => void;
+export function CalendarSearchForm({ query, calendars, submit, close }: {
+  query: string; calendars: CalendarView[]; submit: (params: URLSearchParams) => void; close: () => void;
 }) {
   const t = useT();
   const params = new URLSearchParams(query);
+  const [person, setPerson] = useState(params.get("person") ?? "");
+  const [personText, setPersonText] = useState<string>();
+  const [matched] = useDirectoryEntries(person && personText === undefined ? [person] : []);
   const [words, setWords] = useState(params.get("search") ?? "");
   const [options, setOptions] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -51,7 +55,10 @@ export function CalendarSearchForm({ query, calendars, people, submit, close }: 
     <button type="button" className="cal-round" aria-label={t("calendar.find.options")} aria-expanded={options} onClick={() => setOptions(!options)}><ChevronDown size={18}/></button>
     <div className="cal-find-options" hidden={!options}>
       <label>{t("calendar.find.calendar")}<SelectControl name="calendar" defaultValue={params.get("calendar") ?? ""}><option value="">{t("calendar.find.active")}</option>{calendars.filter(c => c.access !== "freeBusy").map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SelectControl></label>
-      <label>{t("calendar.find.who")}<SelectControl name="person" defaultValue={params.get("person") ?? ""}><option value="">{t("calendar.find.anyone")}</option>{people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</SelectControl></label>
+      <label>{t("calendar.find.who")}<PeoplePicker label={t("calendar.find.who")} placeholder={t("calendar.find.anyone")} kinds={["person"]} searchOnFocus={false}
+        value={personText ?? matched?.name ?? person} onValueChange={text => { setPerson(""); setPersonText(text); }}
+        onPick={entry => { setPerson(entry.id); setPersonText(entry.name); }}/></label>
+      <input type="hidden" name="person" value={person}/>
       <label>{t("calendar.find.where")}<input name="location" maxLength={500} defaultValue={params.get("location") ?? ""}/></label>
       <label>{t("calendar.find.without")}<input name="without" maxLength={500} defaultValue={params.get("without") ?? ""}/></label>
       <label>{t("calendar.find.from")}<input name="from" type="date" defaultValue={params.get("from") ?? ""}/></label>

@@ -27,6 +27,17 @@ test("GAT-24: input-method confirmation keeps a Calendar guest in the field unti
     await side.getByRole("menuitem", { name: "Event", exact: true }).click();
     const event = organizer.getByRole("dialog", { name: "New event" });
     const guest = event.getByLabel("Add guests");
+    // Leaving the guest field must not invite everyone in a matching contact label.
+    await organizer.route("**/capabilities/contacts.addressbook.search", route => route.fulfill({ json: {
+      results: [{ kind: "label", source: "label", id: "label:team", name: "Team", memberUserIds: ["first", "second"], memberCount: 2 }],
+      more: false,
+    } }), { times: 1 });
+    await guest.fill("Team");
+    await expect(event.getByRole("option", { name: /Team/ })).toBeVisible();
+    await guest.press("Tab");
+    await expect(event.getByRole("listbox")).toHaveCount(0);
+    await expect(event.getByRole("list", { name: "Guests" })).toHaveCount(0);
+    await guest.clear();
     await confirmCandidate(organizer, guest, "Grace", "Grace Hopper");
     await expect(guest).toHaveValue("Grace Hopper");
     await expect(event.getByRole("button", { name: "Remove Grace Hopper" })).toHaveCount(0);
@@ -35,7 +46,7 @@ test("GAT-24: input-method confirmation keeps a Calendar guest in the field unti
     await expect(guest).toHaveValue("");
     await event.getByRole("button", { name: "Close", exact: true }).click();
 
-    const person = organizer.getByLabel("Search for people");
+    const person = organizer.getByRole("combobox", { name: "Search for people" });
     await confirmCandidate(organizer, person, "Grace", "Grace Hopper");
     await expect(person).toHaveValue("Grace Hopper");
     await expect(side.getByRole("list", { name: "People shown" })).toHaveCount(0);

@@ -240,7 +240,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
 
     {mode === "event" && <div className="cal-row"><Users size={20} aria-hidden/>
       <div className="cal-fields cal-guests">
-        <PeoplePicker label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} kinds={["person", "agent"]}
+        <PeoplePicker searchOnFocus={false} label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} kinds={["person", "agent"]}
           exclude={[session?.principal?.user.id ?? "", ...guests.map(entry => entry.id)]}
           onPick={entry => setGuests(current => [...current, { id: entry.id, name: entry.name }])}/>
         {guests.length > 0 && <ul>{guests.map(entry => <li key={entry.id}>

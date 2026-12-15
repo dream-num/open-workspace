@@ -249,7 +249,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
             <PersonName id={person.id} entry={person.name ? { name: person.name } : undefined}/>
             {managing && <button type="button" className="cal-round tiny" aria-label={t("calendar.removeGuest", { name: person.name ?? person.id })} onClick={() => setRelated(related.filter((entry) => entry.id !== person.id))}><X size={14}/></button>}
           </li>)}</ul>}
-          {managing && <PeoplePicker label={t("calendar.tasks.addPeople")} placeholder={t("calendar.tasks.addPeople")} kinds={["person"]} exclude={[...relatedIds, todo?.owner.id ?? me]}
+          {managing && <PeoplePicker searchOnFocus={false} label={t("calendar.tasks.addPeople")} placeholder={t("calendar.tasks.addPeople")} kinds={["person"]} exclude={[...relatedIds, todo?.owner.id ?? me]}
             onPick={(entry) => setRelated([...related, { id: entry.id, name: entry.name }])}/>}
           {managing && todo && <label className="cal-check"><Checkbox checked={membersCanEdit} onChange={(change) => setMembersCanEdit(change.target.checked)}/>{t("calendar.tasks.membersCanEdit")}</label>}
         </div>
@@ -257,7 +257,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
       {todo && managing && !todo.parent && todo.state !== "done" && <div className="cal-row"><UserPlus size={20} aria-hidden/>
         <div className="cal-fields">
           {todo.assignedTo ? <span>{t("calendar.tasks.waitsFor", { name: todo.assignedTo.name ?? todo.assignedTo.id })}</span>
-            : <PeoplePicker label={t("calendar.tasks.assign")} placeholder={t("calendar.tasks.assign")} kinds={["person"]} exclude={[todo.owner.id]}
+            : <PeoplePicker searchOnFocus={false} label={t("calendar.tasks.assign")} placeholder={t("calendar.tasks.assign")} kinds={["person"]} exclude={[todo.owner.id]}
               onPick={(entry) => void act(() => todosApi.assign(todo.id, entry.id), t("calendar.tasks.assigned", { name: entry.name }))()}/>}
         </div>
       </div>}

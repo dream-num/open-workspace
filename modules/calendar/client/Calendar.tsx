@@ -1,4 +1,5 @@
-import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { directoryEntries, searchPeople } from "@open-workspace/client-core/people/directory";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -15,12 +16,12 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import {
   ArrowLeft, CalendarDays, CircleCheck, Search, Settings, Building, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Compass,
-  EllipsisVertical, Globe, House, ListChecks, Mail, Menu, Plus, Users, X,
+  EllipsisVertical, House, Menu, Plus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Instant, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import { createTimeService, dateOf, localMilliseconds, parsePlainDate } from "@open-workspace/intl/time";
-import { calendarApi, members, shareGroups, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence, type ResolvedWorkLocation } from "./api";
+import { calendarApi, type BusyAnswer, type CalendarView, type EventView, type Occurrence, type ResolvedWorkLocation } from "./api";
 import { AppointmentSchedules } from "./AppointmentSchedules";
 import { CalendarSearchForm, CalendarSearchResults, hasSearchFilters } from "./CalendarSearch";
 import { ScheduleView, YearGrid } from "./CalendarViews";
@@ -51,7 +52,7 @@ import "./booking.css";
  * Calendar, aligned 1:1 with Google Calendar (docs/ui/calendar.md): 64px top bar with drawer toggle, Today,
  * prev/next arrows, period heading, and a Material 3 View switcher menu (Day/Week/Month/Year/Schedule/4 days
  * with keyboard shortcuts and weekend/completed-task toggles); left 256px sidebar with Create dropdown, mini-month,
- * Meet with, Booking pages, Time Insights, collapsible My calendars & Other calendars, and Tasks link; interactive
+ * Meet with, Booking pages, Time Insights, and collapsible My calendars & Other calendars; interactive
  * grid supporting drag-to-select multi-time (15-min snap) and multi-day spans, drag-to-move/resize existing events,
  * and floating anchored quick-create & event-detail popovers.
  */
@@ -159,10 +160,6 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [occurrencesWindow, setOccurrencesWindow] = useState("");
   const [others, setOthers] = useState<Other[]>([]);
-  const [directory, setDirectory] = useState<Member[]>([]);
-  const [search, setSearch] = useState("");
-  const [peopleOpen, setPeopleOpen] = useState(false);
-  const [activePerson, setActivePerson] = useState(0);
   const [dialog, setDialog] = useState<Dialog>();
   useEffect(() => {
     if (!finding || dialog) return;
@@ -304,16 +301,13 @@ function CalendarGrid({ app, route }: AppPageProps) {
   useEffect(() => {
     if (!invite || !calendarsReady) return;
     let active = true;
-    void Promise.all([members(), shareGroups()]).then(([people, allGroups]) => {
+    const lookup = invite.includes("@")
+      ? searchPeople({ query: invite, kinds: ["person", "group"] }).then(page => page.results)
+      : directoryEntries([invite]);
+    void lookup.catch(() => []).then(entries => {
       if (!active) return;
-      const lowered = invite.toLowerCase();
-      const person = people.find((member) => member.email?.toLowerCase() === lowered || member.userId.toLowerCase() === lowered);
-      const group = !person ? allGroups.find((entry) => entry.email?.toLowerCase() === lowered || entry.id.toLowerCase() === lowered) : undefined;
-      const attendee = person
-        ? { id: person.userId, name: person.name }
-        : group
-          ? { id: group.id, name: group.name }
-          : { id: invite, name: invite };
+      const found = entries.find(entry => entry.id === invite || entry.email?.toLowerCase() === invite.toLowerCase());
+      const attendee = found ? { id: found.id, name: found.name } : { id: invite, name: invite };
       setDialog({ kind: "new", draft: { date: placeDateRef.current, attendees: [attendee] } });
       if (typeof window !== "undefined") {
         const [hashPath, hashSearch] = window.location.hash.split("?");
@@ -438,8 +432,6 @@ function CalendarGrid({ app, route }: AppPageProps) {
   useEffect(loadLocations, [loadLocations]);
   useEffect(loadTodos, [loadTodos]);
   useEffect(() => { void todosApi.lists().then(setTodoLists, () => setTodoLists([])); }, [dialog?.kind]);
-  useEffect(() => { void members().then(setDirectory); }, [me]);
-  const otherMembers = directory.filter(member => member.userId !== me);
 
   const freeBusyCalendars = calendars.filter((calendar) => calendar.access === "freeBusy" && !unchecked.has(calendar.id));
   const [shared, setShared] = useState<BusyAnswer[]>([]);
@@ -579,13 +571,13 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const drawerButton = <button type="button" className="cal-round cal-drawer-button" aria-label={t("calendar.mainMenu")} title={t("calendar.mainMenu")} aria-expanded={drawerOpen} onClick={toggleDrawer}><Menu size={24}/></button>;
   const navigation = tasks ? <div className="cal-nav">
     <h1 className="cal-period">{t("calendar.tasks.title")}</h1>{switcher}
-  </div> : finding ? <CalendarSearchForm key={searchQuery} query={searchQuery} calendars={calendars} people={directory}
+  </div> : finding ? <CalendarSearchForm key={searchQuery} query={searchQuery} calendars={calendars}
     submit={params => { location.hash = routeOf(place) + "?" + params; }} close={closeSearch}/> : <div className="cal-nav">
     <button type="button" className="cal-today" onClick={() => go({ date: today })}>{t("calendar.today")}</button>
     <button type="button" className="cal-round small" aria-label={t(`calendar.previous.${place.view}`)} title={t(`calendar.previous.${place.view}`)} onClick={() => go({ date: step(place, -1) })}><ChevronLeft size={20}/></button>
     <button type="button" className="cal-round small" aria-label={t(`calendar.next.${place.view}`)} title={t(`calendar.next.${place.view}`)} onClick={() => go({ date: step(place, 1) })}><ChevronRight size={20}/></button>
     <h1 className="cal-period">{title}</h1>
-    <button ref={findButton} type="button" className="cal-round" aria-label={t("workspace.search")} title={t("workspace.search")} onClick={() => { location.hash = routeOf(place) + "?search="; }}><Search size={22}/></button>
+    <button ref={findButton} type="button" className="cal-round cal-search-button" aria-label={t("workspace.search")} title={t("workspace.search")} onClick={() => { location.hash = routeOf(place) + "?search="; }}><Search size={22}/></button>
     <Popover label={t("workspace.settings")} icon={<Settings size={22}/>} className="cal-settings-menu">
       <button type="button" onClick={() => setDialog({ kind: "workLocation", date: place.date })}>{t("calendar.workloc.title")}</button>
       <button type="button" onClick={() => setDialog({ kind: "mailEvents" })}>{t("calendar.mail.title")}</button>
@@ -624,22 +616,8 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const miniMonth = parsePlainDate(mini).month;
   const weekDays = daysOf({ view: "week", date: today }, firstDay);
   const activeDaySet = useMemo(() => new Set(place.view === "year" || place.view === "schedule" ? [place.date] : days), [place.view, place.date, days]);
-  const peopleQuery = search.trim().toLowerCase();
-  const matches = peopleQuery ? otherMembers.filter(member =>
-    !others.some(other => other.id === member.userId) &&
-    [member.name, member.email, member.userId].some(value => value?.toLowerCase().includes(peopleQuery))) : [];
-  const candidates: PickerEntry[] = matches.slice(0, 20).map(member => ({
-    id: member.userId, name: member.name, email: member.email, kind: "person",
-  }));
-  const showingPeople = peopleOpen && Boolean(peopleQuery);
-  function showPerson(entry: PickerEntry) {
-    setOthers(current => current.some(person => person.id === entry.id) ? current : [...current, { id: entry.id, name: entry.name }]);
-    setSearch("");
-    setPeopleOpen(false);
-  }
-
   const taskView = useTasksView({
-    active: Boolean(tasks), ...tasks, me, zone, calendarHref,
+    active: Boolean(tasks), ...tasks, me, zone,
     onOpenItem: (id) => {
       // The employee may already have left the task while a confirmation was saving.
       if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
@@ -710,24 +688,9 @@ function CalendarGrid({ app, route }: AppPageProps) {
           <div className="cal-people-heading">{t("calendar.meetWith")}</div>
           <div className="cal-people-box">
             <Users size={18} aria-hidden/>
-            <input type="search" role="combobox" autoComplete="off" aria-autocomplete="list" aria-expanded={showingPeople}
-              aria-controls={showingPeople ? "cal-people-results" : undefined}
-              aria-activedescendant={showingPeople && candidates[activePerson] ? `cal-people-results-${activePerson}` : undefined}
-              aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
-              onFocus={() => setPeopleOpen(true)} onBlur={() => setPeopleOpen(false)}
-              onChange={e => { setSearch(e.target.value); setActivePerson(0); setPeopleOpen(true); }}
-              onKeyDown={e => {
-                if (composing(e)) return;
-                if (e.key === "Escape") { setPeopleOpen(false); return; }
-                if (e.key === "Enter" && showingPeople && candidates[activePerson]) { e.preventDefault(); showPerson(candidates[activePerson]); }
-                if ((e.key === "ArrowDown" || e.key === "ArrowUp") && candidates.length) {
-                  e.preventDefault();
-                  setPeopleOpen(true);
-                  setActivePerson((activePerson + (e.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length);
-                }
-              }}/>
-            {showingPeople && <div className="pp-popup"><PeopleList id="cal-people-results" label={t("workspace.people.people")}
-              results={candidates} more={matches.length > candidates.length} active={activePerson} onActive={setActivePerson} onPick={showPerson}/></div>}
+            <PeoplePicker label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} kinds={["person"]} searchOnFocus={false}
+              exclude={[me, ...others.map(other => other.id)]}
+              onPick={({ id, name }) => setOthers(current => current.some(person => person.id === id) ? current : [...current, { id, name }])}/>
           </div>
           {others.length > 0 && <ul aria-label={t("calendar.peopleShown")}>{others.map((other) => {
             const loc = other.answer?.workingLocations?.find((entry) => entry.date === place.date) ?? other.answer?.workingLocations?.[0];
@@ -767,12 +730,6 @@ function CalendarGrid({ app, route }: AppPageProps) {
             <button type="button" className="cal-round tiny" aria-label={t("calendar.team.browseTitle")} title={t("calendar.team.browseTitle")} onClick={() => setDialog({ kind: "discover" })}><Compass size={18}/></button>
             <button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={18}/></button>
           </span>}/>
-        <section className="cal-tools-list" aria-label={t("calendar.toolsHeading")}>
-          {!todosOff && <a href="#/calendar/tasks" className="cal-side-tool"><ListChecks size={16} aria-hidden/> {t("calendar.tasks.title")}</a>}
-          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "workLocation", date: place.date })}><House size={16} aria-hidden/> {t("calendar.workloc.title")}</button>
-          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "mailEvents" })}><Mail size={16} aria-hidden/> {t("calendar.mail.title")}</button>
-          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "externalCalendars" })}><Globe size={16} aria-hidden/> {t("calendar.coex.title")}</button>
-        </section>
       </aside> : undefined}
       overlays={taskView ? <TodoMentionNotice onChanged={loadTodos}/> : <>
         {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}

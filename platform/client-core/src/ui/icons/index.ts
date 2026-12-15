@@ -196,6 +196,7 @@ export { TableCellsMerge } from "./TableCellsMerge";
 export { TableProperties } from "./TableProperties";
 export { Tag } from "./Tag";
 export { TextCursorInput } from "./TextCursorInput";
+export { TransitionSlide } from "./TransitionSlide";
 export { Trash2 } from "./Trash2";
 export { Type } from "./Type";
 export { Underline } from "./Underline";

@@ -10,7 +10,7 @@ import { PageSurface } from "./frames/PageSurface";
 import { useT } from "./i18n";
 import { AppDisplayName, appPath, Modal, ProductIcon } from "./shell";
 import { filesPlace } from "./storage";
-import { ArrowLeft, Menu, Sparkles, X } from "./ui/icons";
+import { ArrowLeft, ListChecks, Menu, X } from "./ui/icons";
 
 function NavIcon({ app }: { app: AppManifest }) {
   if (app.Mark) {
@@ -63,7 +63,7 @@ export default function AccountShell({ app, children }: { app: AppManifest; chil
         <div className="ac-nav-section">
           <h2 className="ac-nav-label">{t("workspace.account.section.account")}</h2>
           <a className="ac-nav-link" href="#/onboarding" onClick={onPick}>
-            <Sparkles size={20}/>
+            <ListChecks size={20}/>
             <span>{t("workspace.onboarding.menuEntry")}</span>
           </a>
         </div>
@@ -74,7 +74,7 @@ export default function AccountShell({ app, children }: { app: AppManifest; chil
           <h2 className="ac-nav-label">{t(`workspace.account.section.${group.id}`)}</h2>
           {group.id === "account" && showOnboarding && (
             <a className="ac-nav-link" href="#/onboarding" onClick={onPick}>
-              <Sparkles size={20}/>
+              <ListChecks size={20}/>
               <span>{t("workspace.onboarding.menuEntry")}</span>
             </a>
           )}

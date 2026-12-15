@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "./AgentEntryMark";
 import { Avatar } from "./PersonAvatar";
 import type { ResolvedCard, ResolvedCardOk } from "@open-workspace/core/resource-links";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +16,7 @@ import {
 import { DRIVE_FILE_GET_CAP, DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "./resource-links";
 import { ProductIcon } from "./shell";
 import { askSecretary } from "./surface";
-import { Check, CircleAlert, File, History, Link as LinkIcon, Lock, Sparkles, Trash2 } from "./ui/icons";
+import { Check, CircleAlert, File, History, Link as LinkIcon, Lock, Trash2 } from "./ui/icons";
 import "./resource-card.css";
 
 /*
@@ -302,7 +303,7 @@ export function ResourceCard({
             className="ow-rc-summarize"
             onClick={(event) => { event.stopPropagation(); handleSummarize(); }}
           >
-            <Sparkles size={16} aria-hidden="true"/>
+            <AgentEntryMark size={16}/>
             <span>{t("workspace.resourceCard.summarizeFile")}</span>
           </button>
         </div>

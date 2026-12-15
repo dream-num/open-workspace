@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "./AgentEntryMark";
 import { displayDate } from "./model";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { passageAnchorHref } from "@open-workspace/core/anchors";
@@ -128,7 +129,7 @@ function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(
   const [results, setResults] = useState<KnowledgeSearchPage>(), [answer, setAnswer] = useState<KnowledgeAnswer>();
   const [busy, setBusy] = useState<"sources" | "answer">(), [error, setError] = useState("");
   const turn = useRef(0);
-  const agent = appById("agent"), Identity = agent?.Identity, Mark = agent?.Mark;
+  const Identity = appById("agent")?.Identity;
 
   function invalidate() { ++turn.current; setResults(undefined); setAnswer(undefined); setBusy(undefined); setError(""); }
 
@@ -286,8 +287,8 @@ function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(
         <h3>{t("workspace.search.sources")}</h3>
         {results.passages.length > 0 && <AiReportProblemMenu outputId={`search:${query.trim().slice(0, 120)}`} outputKind="search_result"/>}
       </div>
-      {results.passages.length ? <>{Identity && Mark && <Identity>{identity => identity?.active && <button type="button" className="ws-ask" disabled={Boolean(busy)} onClick={() => void ask()}>
-        <Mark size={24} state={busy === "answer" ? "thinking" : answer ? "done" : "idle"}/>{t("workspace.search.ask", { name: identity.name })}</button>}</Identity>}
+      {results.passages.length ? <>{Identity && <Identity>{identity => identity?.active && <button type="button" className="ws-ask" disabled={Boolean(busy)} onClick={() => void ask()}>
+        <AgentEntryMark size={24}/>{t("workspace.search.ask", { name: identity.name })}</button>}</Identity>}
         <PassageLinks passages={results.passages} name={name} newTab={newTab} highlight={query} action={action}/></> : <p>{t("workspace.search.empty")}</p>}
       {results.nextCursor && <button type="button" className="text-button" disabled={Boolean(busy)} onClick={() => search(undefined, results.nextCursor)}>{t("workspace.search.more")}</button>}
     </section>}

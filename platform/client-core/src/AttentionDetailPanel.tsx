@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "./AgentEntryMark";
 import { displayDate } from "./model";
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
@@ -12,7 +13,7 @@ import { PeoplePicker } from "./people/PeoplePicker";
 import { errorText } from "./shell";
 import { askSecretary, providerId } from "./surface";
 import { composing } from "./text";
-import { Clock3, ExternalLink, History, Sparkles, TriangleAlert, X } from "./ui/icons";
+import { Clock3, ExternalLink, History, TriangleAlert, X } from "./ui/icons";
 
 /*
  * Part K.5: Shared Attention Detail Panel sliding in from the right without leaving
@@ -382,7 +383,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
                 });
               }}
             >
-              <Sparkles size={14}/> {t("workspace.attention.askSecretary")}
+              <AgentEntryMark size={14}/> {t("workspace.attention.askSecretary")}
             </button>}
           </div>
 

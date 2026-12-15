@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { administers } from "@open-workspace/core/organization";
+import { AgentEntryMark } from "../AgentEntryMark";
 import { useSession } from "../account";
 import { openFeedbackDialog } from "../feedback/trigger";
 import { useLocale, useT } from "../i18n";
@@ -16,7 +17,6 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Workflow,
   X,
 } from "../ui/icons";
@@ -35,13 +35,13 @@ type AudienceFilter = "all" | "member" | "admin";
 interface ConceptGuide {
   id: string;
   audience: "member" | "admin" | "both";
-  icon: ComponentType<{ size?: number }>;
+  icon: ComponentType<{ size: number }>;
   href: string;
 }
 
 const CONCEPT_GUIDES: readonly ConceptGuide[] = [
   { id: "decisions", audience: "both", icon: Compass, href: "#/decisions" },
-  { id: "secretary", audience: "member", icon: Sparkles, href: "#/copilot" },
+  { id: "secretary", audience: "member", icon: AgentEntryMark, href: "#/copilot" },
   { id: "pendingChanges", audience: "both", icon: ShieldCheck, href: "#/approvals" },
   { id: "attention", audience: "member", icon: Bell, href: "#/notifications/settings" },
   { id: "flows", audience: "both", icon: Workflow, href: "#/flows" },

@@ -4,6 +4,8 @@ import { test, type TestContext } from "node:test";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import { accountsServer, type Headers } from "./testing.ts";
+import type { AttachLive } from "./live.ts";
+import { nativeLive } from "./testing-native-live.ts";
 
 /*
  * The live channel through the server as it is put together (K2): a change one person makes reaches another's
@@ -12,8 +14,14 @@ import { accountsServer, type Headers } from "./testing.ts";
  */
 
 async function listening(context: TestContext, variables: Record<string, string> = {}) {
-  const workspace = await accountsServer(context, variables);
+  let attach: AttachLive | undefined;
+  const workspace = await accountsServer(context, variables, undefined, { liveTransport: open => { attach = open; } });
   await workspace.server.app.listen({ port: 0, host: "127.0.0.1" });
+  if (process.env.CHAT_LOAD_NATIVE) {
+    const gateway = await nativeLive(process.env.CHAT_LOAD_NATIVE, attach!);
+    context.after(() => gateway.close());
+    return { ...workspace, url: gateway.address.replace("http:", "ws:") + LIVE_ROUTE };
+  }
   const { port } = workspace.server.app.server.address() as AddressInfo;
   return { ...workspace, url: `ws://127.0.0.1:${port}${LIVE_ROUTE}` };
 }

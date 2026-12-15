@@ -795,7 +795,8 @@
 @media (max-width: 460px) {
   .cal-page > .ph-bar:has(.cal-app-switch) { grid-template-rows: 48px auto; height: auto; flex: none; }
   .cal-page .ph-bar-navigation:has(.cal-app-switch) { height: auto; }
-  .cal-nav:has(.cal-app-switch) { display: grid; grid-template-columns: auto auto auto auto minmax(0, auto) auto; justify-content: space-between; row-gap: 6px; }
+  .cal-nav:has(.cal-app-switch) { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; row-gap: 6px; }
+  .cal-nav .cal-view-wrap { min-width: 0; justify-self: center; max-width: 100%; }
   .cal-nav .cal-app-switch { grid-column: -2; justify-self: end; }
   .cal-nav .cal-view-btn { max-width: 100%; }
   .cal-nav .cal-view-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

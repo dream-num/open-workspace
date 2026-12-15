@@ -133,20 +133,27 @@ export function publicBookings({ repository, time, tasks, memberships, addresses
   // A delivery is part of the original reservation, even if the public page is later withdrawn.
   // Queue only identifiers. Resolve the address and meeting again under the calendar write lock.
   const reminder = "calendar.booking.remind";
+  function due(booking: GuestAppointmentRecord, lead: number) {
+    const start = epochMilliseconds(booking.start), now = epochMilliseconds(time.now());
+    if (booking.cancelled || !booking.reminderMinutes?.includes(lead) || now < start - lead * 60_000) return false;
+    if (!lead) return now < epochMilliseconds(booking.end) && now <= start + 60_000;
+    // After an outage only the latest due reminder is useful. Never send the pre-start mail after start.
+    return now < start && !booking.reminderMinutes.some(other => other < lead && now >= start - other * 60_000);
+  }
   tasks?.defineQueue({ name: reminder, concurrency: 2, timeoutMs: 30_000, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2 });
   tasks?.define({ kind: reminder, queue: reminder, description: "Email one scheduled reminder for an active appointment.",
     async run({ id, lead }: { id: string; lead: number }, { context }) {
       const { workspace } = context;
       const known = await repository.booking(workspace, id);
-      if (!known || known.cancelled || !known.reminderMinutes?.includes(lead) || !await isOn(workspace)) return;
+      if (!known || !due(known, lead) || !await isOn(workspace)) return;
       const send = await mail()?.prepare?.(workspace);
       if (!send || !origin) throw unavailable();
       const deliver = async (store: CalendarRepository) => {
         const event = await store.event(workspace, known.event, "update");
         const current = await store.booking(workspace, id);
-        if (!current || current.cancelled || !current.reminderMinutes?.includes(lead) ||
+        if (!current || !due(current, lead) ||
           !event || event.calendar !== current.calendar || event.firstAt !== epochMilliseconds(current.start) ||
-          event.lastAt !== epochMilliseconds(current.end) || epochMilliseconds(time.now()) >= event.lastAt ||
+          event.lastAt !== epochMilliseconds(current.end) ||
           !await isOn(workspace, { fresh: true })) return;
         const calendar = await store.calendar(workspace, current.calendar);
         if (!calendar || calendar.owner !== context.actor.id ||
@@ -155,8 +162,8 @@ export function publicBookings({ repository, time, tasks, memberships, addresses
           ? new URL(`/#/meet/${current.meetingCode}`, origin).href : undefined;
         await send({ to: current.email, subject: `${current.title} — appointment reminder`,
           text: ["Appointment reminder", ...details(current), current.description, join, "To change this appointment, use your original confirmation email."].filter(Boolean).join("\n") });
-        // Consume the lead in the same transaction as the sealed outbound message. A worker retry is a no-op.
-        await store.putBooking({ ...current, reminderMinutes: current.reminderMinutes.filter(value => value !== lead) });
+        // Retire earlier leads too. Other workers can claim those stale jobs after this transaction.
+        await store.putBooking({ ...current, reminderMinutes: current.reminderMinutes?.filter(value => value < lead) });
       };
       await repository.atomically(store => memberships?.withTransactionReads
         ? memberships.withTransactionReads(() => deliver(store)) : deliver(store));

@@ -144,6 +144,31 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await search.click();
     await search.fill("grace@example.com");
     await expect(person.locator(".pp-avatar")).toBeInViewport();
+    const suggestions = ada.locator(".ch-search-suggestions");
+    for (const mode of ["light", "dark"] as const) {
+      await ada.evaluate(theme => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      }, mode);
+      await expect(suggestions).toHaveCSS("background-color", mode === "light" ? "rgb(255, 255, 255)" : "rgb(34, 37, 41)");
+      const contrast = await suggestions.evaluate(panel => {
+        function luminance(color: string) {
+          const [r, g, b] = color.match(/\d+/g)!.slice(0, 3).map(Number).map(channel => {
+            const c = channel / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        const background = luminance(getComputedStyle(panel).backgroundColor);
+        return [".pp-name", ".pp-detail", "button"].map(selector => {
+          const text = luminance(getComputedStyle(panel.querySelector(selector)!).color);
+          return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+        });
+      });
+      expect(Math.min(...contrast), mode).toBeGreaterThanOrEqual(4.5);
+      await info.attach("contrast-" + mode, { body: JSON.stringify(contrast), contentType: "application/json" });
+      await info.attach("slack-chat-" + mode, { body: await ada.screenshot(), contentType: "image/png" });
+    }
     await search.press("ArrowDown");
     await expect(person).toHaveAttribute("aria-selected", "true");
     await info.attach("slack-chat-search", { body: await ada.screenshot(), contentType: "image/png" });

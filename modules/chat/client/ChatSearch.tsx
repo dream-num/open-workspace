@@ -69,30 +69,31 @@ export function ChatSearch({ initial, conversations, current, me, onFound, onSea
     onSearch(query);
   }
 
-  return <form className="ch-search-box" role="search" data-open={expanded} aria-busy={busy}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
-    onSubmit={event => { event.preventDefault(); if (!busy) search(); }}>
-    <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={24}/></button>
-    <input ref={input} type="search" autoComplete="off" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")}
-      value={value} readOnly={busy} aria-autocomplete="list" aria-controls={expanded && options.length ? list : undefined}
-      aria-activedescendant={selected} onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
-      onChange={event => edit(event.target.value)} onKeyDown={event => {
-        if (composing(event) || busy) { if (event.key === "Enter") event.preventDefault(); return; }
-        if (event.key === "Escape" && open) { event.preventDefault(); close(); }
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault(); setOpen(true);
-          if (options.length) setActive(event.key === "ArrowDown" ? (active + 1) % options.length : active <= 0 ? options.length - 1 : active - 1);
-        }
-        if (event.key === "Enter" && selected) { event.preventDefault(); void pick(options[active]); }
-      }}/>
-    {value && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => { edit(""); input.current?.focus(); }}><X size={22}/></button>}
+  return <div className="ch-search-wrap" data-open={expanded} aria-busy={busy}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}>
+    <form className="ch-search-box" role="search" onSubmit={event => { event.preventDefault(); if (!busy) search(); }}>
+      <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={24}/></button>
+      <input ref={input} type="search" autoComplete="off" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")}
+        value={value} readOnly={busy} aria-autocomplete="list" aria-controls={expanded && options.length ? list : undefined}
+        aria-activedescendant={selected} onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
+        onChange={event => edit(event.target.value)} onKeyDown={event => {
+          if (composing(event) || busy) { if (event.key === "Enter") event.preventDefault(); return; }
+          if (event.key === "Escape" && open) { event.preventDefault(); close(); }
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault(); setOpen(true);
+            if (options.length) setActive(event.key === "ArrowDown" ? (active + 1) % options.length : active <= 0 ? options.length - 1 : active - 1);
+          }
+          if (event.key === "Enter" && selected) { event.preventDefault(); void pick(options[active]); }
+        }}/>
+      {value && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => { edit(""); input.current?.focus(); }}><X size={22}/></button>}
+    </form>
     {expanded && <div className="ch-search-suggestions">
       {options.length > 0 && <RecipientList id={list} label={t("chat.find.open")} results={options} active={active}
         onActive={setActive} onPick={entry => void pick(entry)}/>}
       {error && <p role="alert" className="ch-error">{error}</p>}
       {failed && <p role="status">{t("workspace.recipients.failed")}</p>}
-      {query && <button type="submit" onMouseDown={event => event.preventDefault()}>
+      {query && <button type="button" disabled={busy} onClick={search} onMouseDown={event => event.preventDefault()}>
         <Search size={18}/>{t("chat.searchAll")}</button>}
     </div>}
-  </form>;
+  </div>;
 }

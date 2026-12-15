@@ -14,6 +14,8 @@ It has the shape of the editors' home pages ([home.md](home.md)) in an older sty
 | Template strip | "Start a new site" in 16px/64px, and "Template gallery" as a button 36px high, radius 4px, `#f0f4f9`, 14px/16px/500 `#444746`, at the right of that row. Thumbnails 171×172, one every 190px, the name under each in 14px/500 `#1f1f1f`: Blank site, then five templates |
 | Recent sites | "Recent sites" in 16px/24px/500, "Owned by anyone" with an arrow in 14px/16px/500 `#444746` at the right. Without sites: "Start your first site" in 18px and a line in 16px `#444746` |
 
+Open Workspace keeps the template strip and recent sites in place. With an available assistant, **Build with AI** opens an editable request for a draft. It preserves unfinished text and leaves sending and publishing to the author. The 48px button sits 24px from the bottom and trailing edge, beside the phone’s create button. It hides while a side panel is open.
+
 ## Measured on 2026-11-23
 
 Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1097 CSS pixels, light theme. A blank site named "Measure site" was created and published inside the organization; nothing else in the account is recorded.

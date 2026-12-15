@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
+import { useOpenPanel } from "@open-workspace/client-core/panels";
+import { focusSecretaryComposer } from "@open-workspace/client-core/surface";
 import { FileAppHome } from "@open-workspace/client-core/home";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Monitor, Pencil, RectangleVertical, Smartphone, X } from "@open-workspace/client-core/ui/icons";
 import { getProject, type Project } from "./api";
 import { RepairNotice } from "./Bindings";
 import { SiteFrame } from "./SiteFrame";
+import { useSiteAssistant } from "./useSiteAssistant";
 import "./sites.css";
 
 /*
@@ -57,6 +61,18 @@ function Published({ site, page }: { site: string; page?: string }) {
   </div>;
 }
 
+function SitesHome(props: AppPageProps) {
+  const t = useT();
+  const ready = useSiteAssistant();
+  const panel = useOpenPanel();
+  return <>
+    <FileAppHome {...props}/>
+    {ready && !panel && <button type="button" className="ss-build" onClick={() => focusSecretaryComposer({ starter: t("sites.buildPrompt") })}>
+      <AgentEntryMark size={24}/>{t("sites.buildWithAi")}
+    </button>}
+  </>;
+}
+
 export default function Sites(props: AppPageProps) {
   const [, , view, site, rest = ""] = props.route.split("/");
   if (view === "view" && site) {
@@ -64,5 +80,5 @@ export default function Sites(props: AppPageProps) {
     return <Published key={props.route} site={decodeURIComponent(site)} page={page || undefined}/>;
   }
   if (view === "preview" && site && Number(rest) > 0) return <Preview key={props.route} site={site} version={Number(rest)}/>;
-  return <FileAppHome {...props}/>;
+  return <SitesHome {...props}/>;
 }

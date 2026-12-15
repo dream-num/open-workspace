@@ -95,6 +95,21 @@ async function budget(request: APIRequestContext, page: Page) {
 }
 const step = (page: Page, capabilityId: string) => panel(page).locator(`.cp-step[data-capability="${capabilityId}"]`);
 
+test("Sites home offers an editable AI starter and keeps an unfinished request", async ({ page }) => {
+  await page.goto("/#/sites");
+  const build = page.getByRole("button", { name: "Build with AI", exact: true });
+  await expect(build).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(build).toBeInViewport();
+  await build.click();
+  await expect(composer(page)).toHaveValue(/Help me build a website/);
+  await expect(composer(page)).toBeFocused();
+  await composer(page).fill("A site for our design workshop");
+  await panel(page).getByRole("button", { name: "Close", exact: true }).click();
+  await build.click();
+  await expect(composer(page)).toHaveValue("A site for our design workshop");
+});
+
 test("sending a selected Site heading revises only that element in the draft", async ({ page, request }) => {
   const html = "<main><h1>Schedule</h1><p>Schedule</p></main>";
   const { id: site, version } = await tool(request, "sites_project_create", { name: "Workshop", files: [{ path: "index.html", content: html }] });

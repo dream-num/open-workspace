@@ -1,10 +1,11 @@
+import { useSiteAssistant } from "./useSiteAssistant";
 import { attribute } from "./html";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CELL_ADDRESS, isPage, siteEventTypes, type SiteNavigationItem } from "@open-workspace/sites-contracts";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import type { FileViewProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { capabilityAvailability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
@@ -14,7 +15,7 @@ import {
   Table, Trash2, UserPlus, EllipsisVertical, ArrowLeft, X, Video,
 } from "@open-workspace/client-core/ui/icons";
 import { appById, returnLabel } from "@open-workspace/client-core/apps";
-import { closePanel, ensurePanelOpen, useOpenPanel, usePanelApps } from "@open-workspace/client-core/panels";
+import { closePanel, ensurePanelOpen, useOpenPanel } from "@open-workspace/client-core/panels";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { focusSecretaryComposer, capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
@@ -91,22 +92,9 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
   const [selection, setSelection] = useState<{ path: string; start: number; version: number; label: string }>();
   const session = useSession();
   const organization = session?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  const assistantInstalled = usePanelApps().some(app => app.id === "copilot");
   const openPanel = useOpenPanel();
-  const [availabilityVersion, refreshAvailability] = useState(0);
-  useLiveEvents(assistantInstalled ? ["models.use.*", "models.connection.*"] : [],
-    () => refreshAvailability(value => value + 1), () => refreshAvailability(value => value + 1));
-  const [ready, setReady] = useState<boolean>();
-  useEffect(() => {
-    if (!assistantInstalled) { setReady(false); return; }
-    let active = true;
-    const refresh = () => void capabilityAvailability("copilot.run.start", { refresh: availabilityVersion > 0 }).then(availability => {
-      if (active) setReady(availability?.state === "ready");
-    }, () => { if (active) setReady(false); });
-    refresh();
-    return () => { active = false; };
-  }, [assistantInstalled, organization, session?.principal?.user.id, availabilityVersion]);
-  const assistantReady = Boolean(assistantInstalled && ready);
+  const ready = useSiteAssistant();
+  const assistantReady = Boolean(ready);
   const showingAssistant = assistantReady && openPanel === "copilot";
   const scope = sessionScope(session);
   const preference = scope ? `sites.copilot.closed:${scope}` : undefined;

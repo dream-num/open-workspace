@@ -38,6 +38,7 @@ function SiteMiniature({ templateId }: MiniatureProps) {
 export const sites: AppManifest = {
   id: "sites",
   name: "Sites",
+  description: "Build a site from a template or with AI, edit it together and preview it before publishing.",
   color: "#5069ca",
   icon: SitesMark,
   startPage: true,

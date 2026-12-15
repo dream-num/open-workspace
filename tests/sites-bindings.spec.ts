@@ -182,6 +182,9 @@ test("the draft uses the full canvas when Copilot is unavailable", async ({ page
     for (const entry of entries) if (entry.id === "copilot.run.start") entry.availability = { state: "not_enabled" };
     await route.fulfill({ response, json: entries });
   });
+  await page.goto("/#/sites");
+  await expect(page.locator(".ph-logo")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Build with AI" })).toHaveCount(0);
   await page.goto(`/#/file/${id}`);
   await expect(page.frameLocator("iframe.ss-frame").getByRole("heading", { name: "Static page" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Select an element" })).toHaveCount(0);

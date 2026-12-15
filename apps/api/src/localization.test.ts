@@ -194,3 +194,26 @@ test("deployment startup refuses invalid settings before they reach a request (G
     await assert.rejects(localServer(context, variables), (error: unknown) => error instanceof Error && error.message.includes(name));
   }
 });
+
+test("Admin settings and AI features ship Chinese labels and descriptions (GLB-021)", async (context) => {
+  const { capability, person } = await accountsServer(context, {}, installed.filter((module) => !module.manifest.id.endsWith("fixture")));
+  const owner = await person("owner", "owner");
+  const settings = await capability("admin.setting.list", { scope: "organization" }, owner);
+  assert.equal(settings.status, 200);
+  assert.ok(settings.body.length);
+  for (const setting of settings.body) {
+    const text = setting.translations?.["zh-CN"];
+    assert.ok(text?.label && text.description, setting.key);
+    for (const option of Object.keys(setting.optionLabels ?? {})) {
+      assert.ok(text.options?.[option], `${setting.key}.${option}`);
+    }
+  }
+
+  const features = await capability("models.feature.list", {}, owner);
+  assert.equal(features.status, 200);
+  assert.ok(features.body.features.length);
+  for (const feature of features.body.features) {
+    const text = feature.translations?.["zh-CN"];
+    assert.ok(text?.name && text.description, feature.id);
+  }
+});

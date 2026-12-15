@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
 import { isSelfHostedProvider, MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
+import { translateSettings } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
@@ -33,6 +34,7 @@ import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { TIME } from "@open-workspace/server-core/time";
 import { OUTSIDE_CONNECTIONS_PORT } from "@open-workspace/server-core/outside-connections";
+import settingsZhCN from "./settings.zh-CN.ts";
 import { createMailAi } from "./ai.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 import { mailKnowledge } from "./knowledge.ts";
@@ -133,7 +135,7 @@ export const mail = {
       { id: "mail.assistant", name: "Mail AI assistant", uses: [MAIL_ASSISTANT_USE], runs: "asked",
         description: "Summarize email threads, propose contextual replies, answer questions about readable mail, and suggest meeting times. The selected model receives readable messages, optional CRM context, and instructions you submit." },
     ], { "zh-CN": featuresZhCN }),
-    configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
+    configuration: translateSettings(mailSettings, { "zh-CN": settingsZhCN }), events: [...mailEvents, vacationChanged, signatureChanged],
     attentionKinds: [
       {
         id: "mail.import.status",

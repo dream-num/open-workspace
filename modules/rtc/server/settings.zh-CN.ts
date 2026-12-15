@@ -88,4 +88,8 @@ export default {
     label: "智能体会话租约",
     description: "持有通话中智能体的工作进程在不续约的情况下保留它的时长（秒），每个租约期内续约三次。租约到期后由另一个工作进程接管，最长为一个租约加一次续约的时间；最大值 7 可确保接管不超过人们等待的 10 秒。",
   },
+  "rtc.meetingParticipants": {
+    label: "每场会议人数上限",
+    description: "同一人使用多台设备参会只占一个名额。请根据媒体服务容量设置上限。",
+  },
 } satisfies Record<string, SettingTranslation>;

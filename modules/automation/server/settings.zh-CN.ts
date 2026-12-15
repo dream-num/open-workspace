@@ -66,4 +66,36 @@ export default {
     label: "允许流程接收外部 Webhook 触发",
     description: "是否允许流程通过无需登录的签名 HTTP Webhook 端点接收外部触发请求。在组织或部门层级关闭后，将立即禁止新建外部 Webhook 并阻止已有 Webhook 触发流程。",
   },
+  "automation.mentionGrantDays": {
+    label: "聊天提及授权有效期（天）",
+    description: "新提及产生的授权请求的有效天数，默认为 7 天。",
+  },
+  "automation.mentionInputHours": {
+    label: "聊天提及任务等待回复的时长（小时）",
+    description: "提及任务等待发起人回答外部智能体问题的时长。等待期间暂停智能体计时。",
+  },
+  "automation.mentionTimeoutMs": {
+    label: "外部智能体任务时限（毫秒）",
+    description: "从派发任务到收到外部智能体最终答复的最长时间，默认为 30 秒。",
+  },
+  "automation.callbackSeconds": {
+    label: "等待回调的最长时间（秒）",
+    description: "流程步骤等待外部服务回调的最长时间。超过时限后进入超时分支。86,400 秒为 24 小时。",
+  },
+  "automation.connectionsPrivateOnly": {
+    label: "流程仅可调用组织自有服务",
+    description: "只允许流程使用标记为在组织自有设备上运行的外部连接，避免将数据发到组织之外。",
+  },
+  "automation.waitDays": {
+    label: "流程单步最长等待天数",
+    description: "单个步骤等待指定时间、事件或审批的最长天数。到期仍未收到事件或审批答复时结束等待。",
+  },
+  "automation.peopleAddServers": {
+    label: "允许成员添加个人 MCP 服务器",
+    description: "允许成员在“设置 › 连接”中添加仅供本人使用的 MCP 服务器。组织的连接政策仍然适用。",
+  },
+  "automation.researchWeb": {
+    label: "允许流程调研时搜索网页",
+    description: "允许调研步骤同时搜索网络和工作区知识。关闭后，仅根据工作区知识编写报告。",
+  },
 } satisfies Record<string, SettingTranslation>;

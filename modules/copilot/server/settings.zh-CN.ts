@@ -192,4 +192,148 @@ export default {
     label: "成员自建技能",
     description: "是否允许成员在智能助手与工作流“询问”步骤中使用自己编写的智能体技能。关闭后，个人技能仍保留在云端硬盘中但不会生效；组织发布的技能不受影响。",
   },
+  "copilot.agentAutonomy": {
+    label: "智能体自主权限",
+    description: "可选择仅提建议、自动执行只影响本人的操作，或按个人规则执行涉及他人的操作。上级可限制选择范围或锁定设置。默认只自动执行影响本人的操作。",
+    options: { suggest: "仅提建议", forMe: "只为我执行", forMeAndOthers: "也可为他人执行" },
+  },
+  "copilot.agentProactive": {
+    label: "智能体主动工作",
+    description: "允许智能体按计划或由事件触发主动工作，也可在智能助手中回答问题。上级未关闭时默认开启。",
+  },
+  "copilot.agentMemory": {
+    label: "智能体记忆",
+    description: "允许智能体记录本人的工作和偏好。本人可查看、更正和清除记录。",
+  },
+  "copilot.agentReadActions": {
+    label: "智能体读取权限",
+    description: "设置智能体能否执行只读取数据的操作。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentWriteActions": {
+    label: "智能体修改权限",
+    description: "设置智能体能否在工作区内更改内容。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentDestructiveActions": {
+    label: "智能体执行不可撤销操作的权限",
+    description: "设置智能体能否永久删除内容等。默认先询问。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentOutsideMail": {
+    label: "智能体发送外部邮件的权限",
+    description: "设置智能体能否向组织外发送邮件。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentSpeaksChat": {
+    label: "智能体代发聊天消息的权限",
+    description: "设置智能体能否代本人发言。涉及他人时仍须遵守自主权限设置。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentSpeaksMail": {
+    label: "智能体代发邮件的权限",
+    description: "设置智能体能否代本人发送邮件。涉及他人时仍须遵守自主权限设置。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentSpeaksInvitations": {
+    label: "智能体代发邀请的权限",
+    description: "设置智能体能否代本人发送邀请。涉及他人时仍须遵守自主权限设置。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentSpeaksComments": {
+    label: "智能体代发评论的权限",
+    description: "设置智能体能否代本人发表评论。涉及他人时仍须遵守自主权限设置。",
+    options: { forbidden: "禁止", ask: "先询问", allowed: "允许" },
+  },
+  "copilot.agentAppDrive": {
+    label: "智能体使用云端硬盘的权限",
+    description: "设置智能体对云端硬盘的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppOffice": {
+    label: "智能体使用文档、表格和幻灯片的权限",
+    description: "设置智能体对文档、表格和幻灯片的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppChat": {
+    label: "智能体使用聊天的权限",
+    description: "设置智能体对聊天的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppMail": {
+    label: "智能体使用邮件的权限",
+    description: "设置智能体对邮件的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppCalendar": {
+    label: "智能体使用日历的权限",
+    description: "设置智能体对日历的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppContacts": {
+    label: "智能体使用联系人的权限",
+    description: "设置智能体对联系人的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppMeet": {
+    label: "智能体使用会议的权限",
+    description: "设置智能体对会议的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppSites": {
+    label: "智能体使用网站的权限",
+    description: "设置智能体对网站的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppAutomation": {
+    label: "智能体使用自动化流程的权限",
+    description: "设置智能体对自动化流程的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppKnowledge": {
+    label: "智能体使用知识库的权限",
+    description: "设置智能体对知识库的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentAppMedia": {
+    label: "智能体使用图片和视频的权限",
+    description: "设置智能体对图片和视频的访问权限。智能体的权限不会超过本人已有的权限。",
+    options: { off: "关闭", read: "只读", change: "允许修改" },
+  },
+  "copilot.agentHosts": {
+    label: "允许智能体主持会议",
+    description: "允许成员指定自己的智能体主持会议。上级未关闭时默认开启。",
+  },
+  "copilot.agentAttends": {
+    label: "允许智能体代为参会",
+    description: "允许成员缺席时由自己的智能体代为参会。上级未关闭时默认开启。",
+  },
+  "copilot.agentManagesSpaces": {
+    label: "允许智能体管理聊天室",
+    description: "允许成员指定自己的智能体管理聊天室。上级未关闭时默认开启。",
+  },
+  "copilot.agentNames": {
+    label: "智能体候选名称",
+    description: "用此列表替代工作区按语言提供的新智能体名称列表。成员姓名不会作为候选名称。",
+  },
+  "copilot.agentDailyBudget": {
+    label: "智能体每日模型调用预算",
+    description: "按成员所在时区限制智能体每天自主调用模型的次数。用尽后暂停自主工作。",
+  },
+  "copilot.prepareMyMeetings": {
+    label: "准备我的会议",
+    description: "在本人组织或参加的会议开始前 30 分钟，生成一份注明来源的私人备会文档。",
+  },
+  "copilot.lightMeetingPreparation": {
+    label: "显示简短的会前预览",
+    description: "会前在私聊中提供最多三条注明来源的要点。仅在本人请求时创建可编辑的备会文档。",
+  },
+  "copilot.allowMeetingPreparation": {
+    label: "允许个人备会",
+    description: "允许员工为自己日历中的会议开启私人备会文档功能。",
+  },
+  "copilot.agentApprovalFlows": {
+    label: "允许智能体代我审批的流程",
+    description: "填写流程 ID，或用 * 表示所有流程。智能体会代为处理分配给您的审批并注明代办身份，组织的智能体规则仍然适用。",
+  },
 } satisfies Record<string, SettingTranslation>;

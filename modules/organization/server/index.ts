@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 import type { User } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -17,6 +18,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import settingsZhCN from "./settings.zh-CN.ts";
 import { invitationDestinations, partnerAccess } from "./destinations.ts";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { memberIntroduction, welcomeSettings } from "./welcome.ts";
@@ -1140,7 +1142,7 @@ export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS, ORGANIZATION_ROLES, MINIMUM_GROUP_SIZE],
     setup: [starterPackStep],
-    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings, ...privacySettings, ...departedSettings],
+    configuration: translateSettings([...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings, ...privacySettings, ...departedSettings], { "zh-CN": settingsZhCN }),
     privileges: [
       // BP51's nine department-scopable privileges join the privilege catalog under organization (ROL-BP-001).
       {

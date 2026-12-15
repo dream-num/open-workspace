@@ -23,4 +23,25 @@ export default {
     label: "录制内容保留天数",
     description: "录制内容最多可保留的天数。组织可以缩短部署设置的期限。留空表示此处不设期限。",
   },
+  "recording.recorderUrl": {
+    label: "录制服务地址",
+    description: "录制服务的内部 HTTP 或 HTTPS 地址。留空时无法录制，通话不受影响。",
+  },
+  "recording.recorderSecret": {
+    label: "录制服务密钥",
+    description: "工作区与录制服务之间验证请求的共享密钥，至少需要 32 字节。",
+  },
+  "recording.recorderTimeoutSeconds": {
+    label: "录制服务超时（秒）",
+    description: "工作区等待录制服务响应单次请求的最长时间。",
+  },
+  "recording.exitAddresses": {
+    label: "允许接收录制媒体流的地址",
+    description: "填写录制服务可以要求媒体服务向其发送媒体流的 IP 地址或 IPv4 网段，例如 10.0.4.0/24。跨主机传输使用 SRTP。",
+  },
+  "recording.transcription": {
+    label: "自动转写录制内容",
+    description: "选择不自动转写、仅在录制完整时转写或也转写部分录制内容。默认不自动转写。",
+    options: { off: "关闭", ready: "仅完整录制", "ready-or-partial": "完整或部分录制" },
+  },
 } satisfies Record<string, SettingTranslation>;

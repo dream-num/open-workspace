@@ -132,3 +132,21 @@ test("runs a quiz template with delayed review, manual grade release & record lo
   );
   expect(missing).toEqual([]);
 });
+
+test("new forms keep the creator's Chinese content when the display language changes", async ({ page, request }) => {
+  await setLanguage(request, "zh-CN");
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /活动报名/ }).click();
+  await expect(page.getByLabel("表单说明")).toHaveValue(/收集参会人信息/);
+  await expect(page.getByLabel("分节标题").first()).toHaveValue("参会人信息");
+  await expect(page.getByLabel("题目标题").first()).toHaveValue("姓名");
+  await setLanguage(request, "en-US");
+  await page.reload();
+  await expect(page.getByLabel("Question title").first()).toHaveValue("姓名");
+  await setLanguage(request, "zh-CN");
+  await page.goto("/#/forms");
+  await page.reload();
+  await page.getByRole("button", { name: /空白表单/ }).click();
+  await expect(page.getByLabel("分节标题").first()).toHaveValue("第 1 节");
+  await expect(page.getByLabel("题目标题").first()).toHaveValue("未命名题目");
+});

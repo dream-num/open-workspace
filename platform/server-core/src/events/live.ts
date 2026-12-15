@@ -106,6 +106,9 @@ const REMEMBERED = 1000;
 const MAX_IDENTITY_AGE_MS = 5_000;
 // At 10,000 readers even 64 undelivered events represent 640,000 pending writes.
 const MAX_PENDING_DELIVERIES = 64;
+// One missing reader can cover the recovery headroom of one stalled peer.
+// With 1,024 reader positions the two limits meet at 512 * 256 references.
+const MAX_RECOVERY_DELIVERIES = 256;
 const BROADCAST_BURST = 4;
 const CREDENTIAL_BATCH = 128;
 // Yield between dense batches so heartbeats, HTTP and database callbacks get a turn.
@@ -627,8 +630,8 @@ export function createLiveHub(options: {
     // A notification behind the same blocked head must not close an
     // otherwise healthy device part-way through a shared recovery.
     if (connection.queue.length >= MAX_PENDING_DELIVERIES) {
-      const reserve = (READ_BATCH - connections.size) * MAX_PENDING_DELIVERIES;
-      if (!connection.recovering || borrowed >= reserve || connection.queue.length >= BROADCAST_BURST * MAX_PENDING_DELIVERIES
+      const reserve = (READ_BATCH - connections.size) * (MAX_RECOVERY_DELIVERIES - MAX_PENDING_DELIVERIES);
+      if (!connection.recovering || borrowed >= reserve || connection.queue.length >= MAX_RECOVERY_DELIVERIES
         || connection.peer.buffered() || connection.focus || connection.peer.queued) {
         return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
       }

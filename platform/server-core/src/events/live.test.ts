@@ -952,6 +952,36 @@ test("RT1: a small shard can drain a shared stall without extending an individua
   assert.deepEqual(revoked.end.events(), []);
 });
 
+test("RT1: two audiences on a half-full shard recover together after a shared primary stall", async t => {
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      await held;
+      return readers.map(context => context.actor.id !== "revoked");
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  const readers = Array.from({ length: 500 }, (_, i) => connect(person(i === 0 ? "revoked" : String(i))));
+  for (const [i, reader] of readers.entries()) reader.say({ type: "subscribe", types: [i % 2 ? "notes.note.added" : "notes.note.changed"] });
+  let delivered = 0;
+  t.after(events.listen(() => { delivered++; }));
+  // A 3.5 second primary read at 50 events per second per audience.
+  const names = Array.from({ length: 175 }, (_, i) => String(i));
+  for (const name of names) {
+    await publish("ada", "notes.note.added", "a" + name, "n1");
+    await publish("ada", "notes.note.changed", "b" + name, "n2");
+  }
+  await t.waitFor(() => assert.equal(delivered, 350));
+  assert.equal(hub.size(), 500);
+  resume();
+  await t.waitFor(() => assert.ok(readers.slice(1).every(reader => reader.end.events().length === names.length)), { timeout: 10_000 });
+  assert.deepEqual(readers[0].end.events(), []);
+  for (const [i, reader] of readers.entries()) {
+    if (i) assert.deepEqual(reader.end.events(), names.map(name => (i % 2 ? "a" : "b") + name));
+  }
+});
+
 test("RT1: the shared reserve returns on drain and cannot displace the normal allowance", async t => {
   let resume!: () => void;
   let held = new Promise<void>(resolve => { resume = resolve; });
@@ -962,20 +992,20 @@ test("RT1: the shared reserve returns on drain and cannot displace the normal al
     },
   });
   t.after(() => { resume(); hub.close(); });
-  // With 896 connections the reserve holds exactly 64 extra entries for
-  // each of the 128 subscribers. The other 768 keep their usual allowance.
-  for (let i = 0; i < 768; i++) connect(person("idle" + i)).say({ type: "subscribe", types: ["notes.inbox.*"] });
-  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  // With 896 connections, the 128 unused positions cover exactly 96
+  // extra entries for each of the 256 subscribers.
+  for (let i = 0; i < 640; i++) connect(person("idle" + i)).say({ type: "subscribe", types: ["notes.inbox.*"] });
+  const readers = Array.from({ length: 256 }, (_, id) => connect(person(String(id))));
   for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
   let delivered = 0;
   t.after(events.listen(() => { delivered++; }));
   for (let round = 1; round <= 2; round++) {
-    for (let i = 0; i < 128; i++) await publish("ada", "notes.note.changed", String(i), "n1");
-    await t.waitFor(() => assert.equal(delivered, round * 128));
+    for (let i = 0; i < 160; i++) await publish("ada", "notes.note.changed", String(i), "n1");
+    await t.waitFor(() => assert.equal(delivered, round * 160));
     assert.equal(hub.size(), 896);
     if (round === 1) {
       resume();
-      await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 128)));
+      await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 160)), { timeout: 10_000 });
       held = new Promise<void>(resolve => { resume = resolve; });
     }
   }

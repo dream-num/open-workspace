@@ -502,6 +502,7 @@ export default {
   "workspace.capability.contacts.contact.duplicates": "Find duplicate contacts",
   "workspace.capability.contacts.contact.duplicates.all": "View all duplicate contacts",
   "workspace.capability.contacts.contact.get": "View contact",
+  "workspace.capability.contacts.contact.hide": "Hide contact",
   "workspace.capability.contacts.contact.list": "List contacts",
   "workspace.capability.contacts.contact.merge": "Merge two contacts",
   "workspace.capability.contacts.contact.trash": "Trash contact",

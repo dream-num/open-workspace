@@ -502,6 +502,7 @@ export default {
   "workspace.capability.contacts.contact.duplicates": "查找重复的联系人",
   "workspace.capability.contacts.contact.duplicates.all": "查看所有重复联系人",
   "workspace.capability.contacts.contact.get": "查看联系人",
+  "workspace.capability.contacts.contact.hide": "隐藏联系人",
   "workspace.capability.contacts.contact.list": "列出联系人",
   "workspace.capability.contacts.contact.merge": "合并两个联系人",
   "workspace.capability.contacts.contact.trash": "将联系人移到回收站",

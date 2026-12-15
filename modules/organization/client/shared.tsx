@@ -12,9 +12,9 @@ export { capability };
 /** What a refusal says to the reader: the server's reason, or, for a refusal of who is asking, the page's own words. */
 export function useRefusal() {
   const t = useT();
-  return (error: unknown) => error instanceof CapabilityRefusal && (error.code === "forbidden" || error.code === "unauthenticated")
+  return useCallback((error: unknown) => error instanceof CapabilityRefusal && (error.code === "forbidden" || error.code === "unauthenticated")
     ? (error.message && error.message !== "Forbidden" ? error.message : t("organization.notAllowed"))
-    : errorText(error);
+    : errorText(error), [t]);
 }
 
 /** A capability's answer, read when the page opens and again on `reload`. Without an id nothing is asked. */

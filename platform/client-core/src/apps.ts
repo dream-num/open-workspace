@@ -41,6 +41,9 @@ export const returnLabel = (target: ReturnTarget) => target.label === "thread" ?
 /** What an app's own page is given. `route` is the address after `#`. */
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
 
+/** A page hosted inside another app's surface. Internal links stay under base, without the leading hash. */
+export interface EmbeddedPageProps { base: string; route: string }
+
 /** Props passed to a module's lazy-loaded step inside Track B Personal Onboarding (`#/onboarding`, `#/welcome/:id`). */
 export interface PersonalOnboardingStepProps {
   modelReady?: boolean;
@@ -205,6 +208,8 @@ export interface AppManifest {
   namedLabel?: string;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /** Lazy content views offered without the app's own product bar or navigation. */
+  embeddedPages?: Readonly<Record<string, ComponentType<EmbeddedPageProps>>>;
   /** A lazy navigation rail a pack may keep beside a related app's own sidebar. */
   companionRail?: ComponentType;
   /** App-owned recent entries for a navigation flyout, loaded only while open. */

@@ -161,6 +161,7 @@ export default {
   "copilot.profile.style": {
     label: "风格",
     description: "助手的写作方式：均衡、简洁、详细、友好或正式。",
+    options: { "balanced": "均衡", "concise": "简洁", "detailed": "详细", "friendly": "友好", "formal": "正式" },
   },
   "copilot.readAloud": {
     label: "朗读 Copilot 的回答",

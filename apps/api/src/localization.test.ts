@@ -204,7 +204,7 @@ test("Admin settings and AI features ship Chinese labels and descriptions (GLB-0
   for (const setting of settings.body) {
     const text = setting.translations?.["zh-CN"];
     assert.ok(text?.label && text.description, setting.key);
-    for (const option of Object.keys(setting.optionLabels ?? {})) {
+    for (const option of setting.options ?? []) {
       assert.ok(text.options?.[option], `${setting.key}.${option}`);
     }
   }

@@ -38,6 +38,7 @@ export default {
   "identity.providerBinding": {
     label: "将账号关联到公司的登录服务",
     description: "address：首次通过公司服务登录时，经验证的地址与某成员的工作区账号相同的身份会成为该账号，保留其文件和成员身份。off：不进行关联，该服务中的人会成为新账号。",
+    options: { "off": "不关联", "address": "按已验证的邮箱地址关联" },
   },
   "identity.recoveryLinkMinutes": {
     label: "邮件中的恢复链接的有效时间",

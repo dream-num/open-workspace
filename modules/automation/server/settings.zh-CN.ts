@@ -45,6 +45,7 @@ export default {
   "automation.personalConnections.policy": {
     label: "谁可以添加个人数据连接",
     description: "控制哪些成员可以在设置中添加个人数据库或 API 连接（没有人、指定部门或群组、所有人）。可按部门配置，默认为所有人（只读）。",
+    options: { "nobody": "任何人都不可以", "selected": "指定成员", "everyone": "所有人" },
   },
   "automation.personalConnections.departmentIds": {
     label: "允许添加个人数据连接的部门",
@@ -57,6 +58,7 @@ export default {
   "automation.personalConnections.outboundWrite": {
     label: "通过个人连接向工作区外写入",
     description: "依据决策 0042 的安全底线：通过个人连接向工作区外部写入必须先经明确审批（ask_first）或直接禁止（forbidden），下级层级不可放宽。",
+    options: { "forbidden": "禁止", "ask_first": "先询问" },
   },
   "automation.runDetailsRetentionDays": {
     label: "流程运行明细保留天数",

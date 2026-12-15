@@ -9,6 +9,7 @@ export default {
   "chat.provider": {
     label: "Chat 存储后端",
     description: "选择 Chat 消息内容和语音录音的存储方式：auto（默认）在配置了 chat.matrix.url 时使用 Matrix，否则使用内置工作区数据库（SQLite/PostgreSQL）；builtin 强制使用内置数据库；matrix 要求外部 Matrix 服务器（Tuwunel）；none 禁用此组织的 Chat。",
+    options: { "auto": "自动选择", "builtin": "内置数据库", "matrix": "Matrix", "none": "停用聊天" },
   },
   "chat.matrix.url": {
     label: "可选 Matrix 消息服务器",
@@ -25,6 +26,7 @@ export default {
   "chat.historyDefault": {
     label: "默认会话历史记录",
     description: "新建聊天室和会话时默认开启还是关闭历史记录。",
+    options: { "on": "开启", "off": "关闭" },
   },
   "chat.historyDefaultLocked": {
     label: "锁定会话历史记录设置",
@@ -33,6 +35,7 @@ export default {
   "chat.historyToggleAllowedBy": {
     label: "允许谁更改会话历史记录",
     description: "当未锁定历史记录时，控制谁可以开启或关闭单个会话的历史记录：participants（聊天室管理员、私聊/群聊参与者或组织管理员）、managers（聊天室管理员或组织管理员）或 admins（仅限组织管理员）。",
+    options: { "participants": "参与者", "managers": "管理者", "admins": "管理员" },
   },
   "chat.historyOffExpiryHours": {
     label: "关闭历史记录后的消息过期时间（小时）",
@@ -57,14 +60,17 @@ export default {
   "chat.externalMessaging": {
     label: "外部消息策略",
     description: "控制与外部成员（组织访客）的私聊和群聊：off 禁止全部外部消息，trusted_domains 仅允许受信任合作伙伴域的访客，anyone 允许所有已准入访客。",
+    options: { "off": "关闭", "trusted_domains": "仅限受信任的网域", "anyone": "任何人" },
   },
   "chat.externalSpaces": {
     label: "外部聊天室策略",
     description: "控制包含外部成员的聊天室：off 禁止创建外部聊天室或添加外部成员，trusted_domains 仅允许受信任合作伙伴域的访客，anyone 允许所有已准入访客。",
+    options: { "off": "关闭", "trusted_domains": "仅限受信任的网域", "anyone": "任何人" },
   },
   "chat.fileSharing": {
     label: "会话中的文件共享限制",
     description: "控制在聊天会话中发送、上传或授权云端硬盘文件：all 允许所有会话，internal_only 禁止在包含外部成员的会话中共享文件，off 在所有聊天会话中禁用文件共享。",
+    options: { "off": "关闭", "internal_only": "仅限内部会话", "all": "所有会话" },
   },
   "chat.externalFileSharing": {
     label: "允许在外部会话中共享文件",
@@ -73,6 +79,7 @@ export default {
   "chat.thirdPartyApps": {
     label: "第三方聊天应用管控",
     description: "控制聊天室和会话中的第三方聊天应用和连接器：allowed 允许已批准应用，trusted_only 仅允许管理员信任的应用，off 禁用第三方聊天应用。",
+    options: { "off": "关闭", "trusted_only": "仅限受信任的应用", "allowed": "允许使用" },
   },
   "chat.thirdPartyApps.allowlist": {
     label: "受信任的第三方聊天应用列表",
@@ -81,6 +88,7 @@ export default {
   "chat.messageTakeBack": {
     label: "消息撤回/删除模式",
     description: "作者收回已发消息的方式：remove（默认）不限时删除消息，recall 在限时内撤回并保留撤回提示。",
+    options: { "remove": "删除消息", "recall": "限时撤回" },
   },
   "chat.recallWindowMinutes": {
     label: "消息撤回时限（分钟）",
@@ -145,6 +153,7 @@ export default {
   "chat.readReceipts": {
     label: "已读回执",
     description: "由个人选择是否发送已读回执，或在整个组织强制开启或关闭。",
+    options: { "personal": "由个人选择", "on": "强制开启", "off": "强制关闭" },
   },
   "chat.linkPreviews.outside": {
     label: "外部链接预览",

@@ -2,8 +2,8 @@ import { routes } from "@open-workspace/core/api";
 
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { PartsRefusal } from "@open-workspace/core/parts";
-import { session, subscribeSession } from "./account";
-import { createAvailabilityCache } from "./availability-cache";
+import { session, subscribeSession } from "./account.ts";
+import { createAvailabilityCache } from "./availability-cache.ts";
 
 /** Keep only the label variant, never a tool's full input, in the conversation history. */
 export function capabilityLabelKey(capability: string, input?: unknown) {

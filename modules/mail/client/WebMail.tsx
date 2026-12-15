@@ -1117,7 +1117,9 @@ export default function WebMail({ app, route }: AppPageProps) {
     </div>,
     barActions: <>
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}
-        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><AgentEntryMark size={20}/></button>}
+        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}>
+        <AgentEntryMark size={20}/><span>{t("mail.ai.panel.title")}</span>
+      </button>}
       {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
         <button type="button" onClick={() => setSettingsDialog({ type: "undo", mailbox: current.address })}><Undo2 size={18}/>{t("mail.undo.title")}</button>
         {current.personalSettings && <>

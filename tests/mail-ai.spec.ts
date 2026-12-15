@@ -83,6 +83,9 @@ test("BP24: Mail AI compose refinement, contextual replies, thread summary, meet
     const summarizeBtn = page.getByRole("button", { name: "Summarize thread", exact: true });
     const suggestTimesBtn = page.getByRole("button", { name: "Suggest meeting times", exact: true });
     const suggestRepliesBtn = page.getByRole("button", { name: "Suggest replies", exact: true });
+    const mailToggle = page.getByRole("banner").getByRole("button", { name: "Mail AI panel" });
+    await expect(mailToggle.getByText("Mail AI", { exact: true })).toBeVisible();
+    await expect(summarizeBtn.locator("img")).toHaveAttribute("src", (await mailToggle.locator("img").getAttribute("src"))!);
     await expect(summarizeBtn).toBeDisabled();
     await expect(suggestTimesBtn).toBeDisabled();
     await expect(suggestRepliesBtn).toBeDisabled();
@@ -91,6 +94,7 @@ test("BP24: Mail AI compose refinement, contextual replies, thread summary, meet
     await page.locator(".ml-ai-zone").getByRole("button", { name: "Mail AI panel", exact: true }).click();
     const aiPanel = page.getByRole("complementary", { name: "Mail AI" });
     await expect(aiPanel).toBeVisible();
+    await expect(mailToggle).toHaveAttribute("aria-pressed", "true");
     await expect(aiPanel.getByRole("region", { name: "CRM context" })).toContainText("No CRM connector is configured");
     await expect(aiPanel.getByRole("link", { name: "Open Copilot Connectors" })).toBeVisible();
 

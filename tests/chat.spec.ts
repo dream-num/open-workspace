@@ -368,6 +368,56 @@ test("CHAT-122: switching back and reloading reuse an authorized timeline until 
   }
 });
 
+test("CHAT-122, CHAT-155: edits and removals during a delayed header survive opening and reloading", async () => {
+  const [, ada, grace] = accounts;
+  const create = (name: string) => call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  const room = await create(`Delayed ${Date.now()}`);
+  const other = await create(`Nearby ${Date.now()}`);
+  const conversation = room.id;
+  const original = await call<Message>(ada, "chat.message.send", { conversation, text: "Before correction" });
+  const withdrawn = await call<Message>(ada, "chat.message.send", { conversation, text: "Withdraw this" });
+  await call(ada, "chat.reaction.add", { conversation, message: original.id, emoji: "👍" });
+  await openConversation(grace, conversation);
+  await expect(message(timeline(grace), original.text)).toBeVisible();
+  const switchTo = (target: Conversation) => chatNav(grace).getByRole("link", { name: target.name }).click();
+  await switchTo(other);
+  await expect(grace.getByRole("heading", { name: other.name })).toBeVisible();
+  const header = api("capabilities/chat.conversation.get");
+  const release = Promise.withResolvers<void>();
+  await grace.route(header, async route => {
+    if (route.request().postDataJSON().conversation !== conversation) return route.continue();
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  const activity = () => grace.waitForResponse(response => {
+    if (response.url() !== api("capabilities/chat.conversation.list")) return false;
+    const filter = response.request().postDataJSON();
+    return filter?.activityOnly && filter.ids?.includes(conversation);
+  });
+  try {
+    const listed = grace.waitForResponse(response => response.url() === api("capabilities/chat.message.list") &&
+      response.request().postDataJSON().conversation === conversation);
+    await switchTo(room);
+    expect((await (await listed).json()).messages).toEqual([]);
+    // Wait for each live event to reach this browser before allowing the stale header through.
+    await Promise.all([activity(), call(ada, "chat.message.edit", { conversation, message: original.id, text: "Corrected entry" })]);
+    await Promise.all([activity(), call(ada, "chat.message.remove", { conversation, message: withdrawn.id })]);
+    release.resolve();
+    const check = async () => {
+      await expect(message(timeline(grace), "Corrected entry")).toBeVisible();
+      await expect(message(timeline(grace), original.text)).toHaveCount(0);
+      await expect(message(timeline(grace), withdrawn.text)).toHaveCount(0);
+    };
+    await check();
+    await grace.reload();
+    await check();
+  } finally {
+    release.resolve();
+    await grace.unroute(header);
+  }
+});
+
 test("CHAT-122, CHAT-155: timeline storage expires, stays bounded across accounts and clears on sign-out", async ({ page }) => {
   const [, ada] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Storage ${Date.now()}`, people: [ids.grace] });

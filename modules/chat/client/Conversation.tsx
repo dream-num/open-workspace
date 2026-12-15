@@ -376,6 +376,7 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
   const summaries = useRef<ReturnType<typeof threadSummaries>>(undefined);
   const loadedRoots = useRef(new Set<string>());
   const pageInvalidations = useRef(new Set<Set<string>>());
+  const openingChanges = useRef<Set<string>>(undefined);
   const displayAcked = useRef(new Set<string>());
   const displayInFlight = useRef(false);
   const activeThread = useRef(openThread);
@@ -442,6 +443,8 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
     const roots = threadSummaries((root) => refreshMessage(root, null));
     summaries.current = roots;
     loadedRoots.current.clear();
+    const changes = new Set<string>();
+    openingChanges.current = changes;
     setLoading(true);
     setUnavailable("");
     setBanner("");
@@ -488,11 +491,20 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
         }
         setOpenThread(threadToOpen);
         setReplyTarget(threadToOpen && target !== threadToOpen ? target : undefined);
-        const restored = first ? undefined : await cached?.restore(found);
+        let restored = first ? undefined : await cached?.restore(found);
         if (!live) return;
-        const page: Page & { gap?: HistoryGap } = restored ?? first ?? (linked
-          ? await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }, signal), threadToOpen ?? target)
-          : await latest());
+        const readPage = () => linked
+          ? linkedPage(around => mainPage({ conversation: id, around, limit: 50 }, signal), threadToOpen ?? target)
+          : latest();
+        let page: Page & { gap?: HistoryGap } = restored ?? first ?? await readPage();
+        // The list may finish before the header. An edit or recall in between cannot be
+        // applied to the still-empty timeline. Reconcile affected rows before showing or caching it.
+        while (live && changes.size && page.messages.some(row => changes.has(row.id) ||
+          (row.quote?.state === "available" && changes.has(row.quote.message)))) {
+          changes.clear();
+          restored = undefined;
+          page = await readPage();
+        }
         if (!live) return;
         if (restored) {
           for (const entry of restored.messages) loadedRoots.current.add(entry.id);
@@ -511,7 +523,10 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
           refuse(failure);
         }
       } finally {
-        if (live) setLoading(false);
+        if (live) {
+          openingChanges.current = undefined;
+          setLoading(false);
+        }
       }
     })();
     return () => {
@@ -691,6 +706,11 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
     }
   }
   async function refreshMessage(messageId: string, inThread: string | null) {
+    if (openingChanges.current) {
+      openingChanges.current.add(messageId);
+      // A deep link can already be showing the thread and its root beside the pending timeline.
+      if (!activeThread.current) return;
+    }
     const fresh = await chatApi.message(id, messageId).catch(() => undefined);
     if (!fresh) {
       if (view?.kind === "ephemeral") setMessages((current) => current.filter((entry) => entry.id !== messageId));
@@ -838,6 +858,7 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
         break;
       case "message.removed":
         if (data.message && data.by === "expiry") {
+          openingChanges.current?.add(data.message);
           setMessages((current) => current.filter((entry) => entry.id !== data.message));
           break;
         }

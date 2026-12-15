@@ -22,6 +22,63 @@ import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, sessionU
  * started here as a process of its own and connected as the local test by the organization's settings, then set off again.
  */
 
+test("Mail search fits the Slack top bar after switching from Drive and keeps Google's full height", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [admin, page] = accounts;
+  const user = await sessionUserId(page);
+  try {
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
+    await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: true });
+    await page.goto(`${PAGE}/?pack=slack#/files`);
+    const bar = page.getByTestId("slack-topbar");
+    const search = bar.getByRole("search");
+    await search.getByRole("searchbox", { name: "Search in Drive" }).focus();
+    await expect(search).toHaveCSS("height", "28px");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("slack-rail").getByRole("link", { name: "Mail", exact: true }).click();
+    await search.getByRole("searchbox", { name: "Search mail" }).fill("budget");
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(bar).toHaveCSS("height", "40px");
+      await expect(search).toHaveCSS("height", "28px");
+      const bounds = (await bar.boundingBox())!;
+      const field = (await search.boundingBox())!;
+      expect(field.y - bounds.y).toBe(6);
+      for (const control of await search.locator("input, button").all()) {
+        const box = (await control.boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(field.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(field.y + field.height);
+      }
+      // Advanced search shares the top bar slot, but must fit its own fields and actions.
+      await search.getByRole("button", { name: "Show search options" }).click();
+      const dialog = page.getByRole("dialog", { name: "Show search options" });
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      await expect(cancel).toBeInViewport();
+      const panel = (await dialog.boundingBox())!;
+      const action = (await cancel.boundingBox())!;
+      expect(panel.y).toBeGreaterThanOrEqual(field.y + field.height);
+      expect(action.y + action.height).toBeLessThanOrEqual(panel.y + panel.height);
+      await expect(search).toHaveCSS("height", "28px");
+      await cancel.click();
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${PAGE}/?pack=google#/mail`);
+    await expect(page.getByRole("search").filter({ has: page.getByRole("searchbox", { name: "Search mail" }) })).toHaveCSS("height", "48px");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Show search options" }).click();
+    const options = page.getByRole("dialog", { name: "Show search options" });
+    await expect(options.getByRole("button", { name: "Cancel" })).toBeInViewport();
+    await options.getByRole("button", { name: "Cancel" }).click();
+  } finally {
+    await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: false }).catch(() => undefined);
+    await setting(admin, "mail.native.mode", "off").catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
 test("MAT-01: an administrator sees Mail not configured in Admin, and a member cannot reach it", async ({ browser }) => {
   const accounts = await prepareAccounts(browser, "Grace Hopper");
   try {

@@ -36,13 +36,14 @@
 /* The bar: Gmail's search field in the middle, the menu of mailboxes before the account at the end. */
 .ph-bar.ml-bar { background: var(--ow-color-page); }
 .ml-search-place { position: relative; min-width: 0; }
-.ml-search { display: flex; align-items: center; height: 48px; padding: 0 4px; border-radius: 24px; background: var(--ow-color-surface-container); }
+.ml-search { display: flex; align-items: center; height: var(--ow-control-height-48); padding: 0 4px; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-container); }
+.ml-search .ml-round { width: var(--ow-control-height-40); height: var(--ow-control-height-40); }
 .ml-search:focus-within { background: var(--ow-color-surface); box-shadow: var(--ow-elevation-search); }
-.ml-search input { flex: 1; min-width: 0; height: 46px; padding: 0 4px; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: 16px var(--ow-font-family-body); }
+.ml-search input { flex: 1; min-width: 0; height: var(--ow-control-height-46); padding: 0 4px; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-size-16) var(--ow-font-family-body); }
 .ml-search input::-webkit-search-cancel-button { display: none; }
-.ml-options { position: absolute; top: 52px; inset-inline: 0; z-index: 30; display: grid; gap: 4px; padding: 16px 24px; border-radius: 0 0 8px 8px; background: var(--ow-color-surface);
+.ml-options { box-sizing: border-box; position: absolute; top: calc(100% + 4px); inset-inline: 0; max-height: calc(100dvh - 60px); overflow-y: auto; color: var(--ow-color-on-surface); z-index: 30; display: grid; gap: 4px; padding: 16px 24px; border-radius: 0 0 8px 8px; background: var(--ow-color-surface);
   box-shadow: var(--ow-elevation-menu); }
-.ml-option { display: grid; grid-template-columns: 120px 1fr; align-items: center; min-height: 40px; color: var(--ow-color-on-surface-variant); }
+.ml-option { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; min-height: 40px; color: var(--ow-color-on-surface-variant); }
 .ml-option input:where(:not([type="checkbox"], [type="radio"])), .ml-option select { height: 34px; border: 0; border-bottom: 1px solid var(--ow-color-divider); border-radius: 0; background-color: transparent; color: var(--ow-color-on-surface); font: inherit; }
 .ml-option input:where(:not([type="checkbox"], [type="radio"])):focus, .ml-option select:focus { border-bottom-color: var(--ow-color-primary); box-shadow: 0 1px 0 0 var(--ow-color-primary); }
 .ml-option input:disabled { color: var(--ow-color-on-surface-disabled); }
@@ -182,7 +183,7 @@
   .ph-bar.ml-bar { z-index: 30; flex: none; height: var(--ml-compact-bar); grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; gap: 4px; padding: 0 8px 8px; }
   .ml-bar .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
   .ml-search-place { grid-column: 1 / -1; grid-row: 2; }
-  .ml-options { max-height: calc(100dvh - var(--ml-compact-bar)); overflow-y: auto; }
+  .ml-options { position: fixed; top: var(--ml-compact-bar, var(--ow-frame-top)); inset-inline: 8px; max-height: calc(100dvh - var(--ml-compact-bar, var(--ow-frame-top))); }
 }
 
 /* On phones the navigation opens over the list and the composer takes the screen's width. */

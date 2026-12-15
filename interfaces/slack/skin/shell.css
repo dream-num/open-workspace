@@ -97,7 +97,8 @@
   --ow-color-state-hover-variant: color-mix(in srgb, var(--ow-color-on-chrome) 16%, transparent);
 }
 .ow-slack-bar-search > * { flex: 1 1 auto; min-width: 0; }
-.ow-slack-bar-search form {
+.ow-slack-bar-search form[role="search"] {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -114,15 +115,15 @@
   --ow-color-on-surface-variant: color-mix(in srgb, var(--ow-color-on-chrome) 84%, transparent);
   --ow-color-surface: color-mix(in srgb, var(--ow-color-on-chrome) 26%, var(--ow-color-chrome));
 }
-.ow-slack-bar-search form:hover {
+.ow-slack-bar-search form[role="search"]:hover {
   background: color-mix(in srgb, var(--ow-color-on-chrome) 24%, transparent);
 }
-.ow-slack-bar-search form:focus-within {
+.ow-slack-bar-search form[role="search"]:focus-within {
   background: color-mix(in srgb, var(--ow-color-on-chrome) 28%, transparent);
   border-color: color-mix(in srgb, var(--ow-color-on-chrome) 45%, transparent);
   box-shadow: none;
 }
-.ow-slack-bar-search form button {
+.ow-slack-bar-search form[role="search"] button {
   display: inline-grid;
   place-items: center;
   width: 24px;
@@ -134,14 +135,14 @@
   background: transparent;
   color: var(--ow-color-on-chrome);
 }
-.ow-slack-bar-search form button svg {
+.ow-slack-bar-search form[role="search"] button svg {
   width: 16px;
   height: var(--ow-control-height-16);
 }
-.ow-slack-bar-search form button:hover {
+.ow-slack-bar-search form[role="search"] button:hover {
   background: color-mix(in srgb, var(--ow-color-on-chrome) 16%, transparent);
 }
-.ow-slack-bar-search form input {
+.ow-slack-bar-search form[role="search"] input {
   flex: 1 1 auto;
   min-width: 0;
   height: var(--ow-control-height-26);
@@ -153,11 +154,11 @@
   color: var(--ow-color-on-chrome);
   font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
 }
-.ow-slack-bar-search form input::placeholder {
+.ow-slack-bar-search form[role="search"] input::placeholder {
   color: color-mix(in srgb, var(--ow-color-on-chrome) 82%, transparent);
   opacity: 1;
 }
-.ow-slack-bar-search form input:focus { border: 0; box-shadow: none; outline: 0; }
+.ow-slack-bar-search form[role="search"] input:focus { border: 0; box-shadow: none; outline: 0; }
 
 /* Inline-end 28x28 top-bar action controls (`panels`, `status`, `help`) */
 .ow-slack-bar-end {
@@ -800,9 +801,9 @@
 @media (max-width: 480px) {
   .ow-slack-bar:has(.ow-slack-bar-search > *) .ow-slack-bar-home { display: none; }
   .ow-slack-bar-end { gap: 2px; }
-  .ow-slack-bar .ow-slack-bar-search form { gap: 2px; padding-inline: 2px; }
-  .ow-slack-bar .ow-slack-bar-search form button { width: 28px; margin: 0; }
-  .ow-slack-bar .ow-slack-bar-search form input { margin: 0; padding: 0; text-overflow: ellipsis; }
+  .ow-slack-bar .ow-slack-bar-search form[role="search"] { gap: 2px; padding-inline: 2px; }
+  .ow-slack-bar .ow-slack-bar-search form[role="search"] button { width: 28px; margin: 0; }
+  .ow-slack-bar .ow-slack-bar-search form[role="search"] input { margin: 0; padding: 0; text-overflow: ellipsis; }
 }
 
 @media print {
@@ -839,7 +840,7 @@
 @media (max-width: 767px) { .ac-drawer-toggle { display: inline-grid; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form, .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile { transition: none; }
+  .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form[role="search"], .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile { transition: none; }
 }
 }
 
@@ -1195,6 +1196,6 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .ow-tooltip { position: fixed; z-index: 1100; pointer-events: none; max-width: 280px; padding: 4px 8px; border-radius: var(--ow-radius-sm); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-control); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form, .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile, .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .popover > .popover-trigger { transition: none; }
+  .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form[role="search"], .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile, .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .popover > .popover-trigger { transition: none; }
 }
 }

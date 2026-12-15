@@ -1,9 +1,7 @@
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { AppManifest } from "@open-workspace/client-core/apps";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { composing } from "@open-workspace/client-core/text";
@@ -40,12 +38,13 @@ const sortKey = (me: string, listId: string) => `ow.calendar.tasks.sort.${me}.${
 type SortMode = "order" | "date" | "starred" | "title";
 interface SnackState { text: string; undo?: () => void }
 
-export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor, passage, calendarHref, onOpenItem }: {
-  app: AppManifest; barNavigation?: ReactNode; footer?: ReactNode; me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; calendarHref: string; onOpenItem: (id?: string) => void;
+// Keep the board data and filter in Calendar while only the active view contributes page regions.
+export function useTasksView({ active, me, zone, item, list, anchor, passage, calendarHref, onOpenItem }: {
+  active: boolean; me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; calendarHref: string; onOpenItem: (id?: string) => void;
 }) {
   const t = useT();
   const headerAction = useSidebarHeaderAction();
-  const [lists, setLists] = useState<TodoList[]>([]);
+  const [loadedLists, setLists] = useState<TodoList[]>();
   const [todos, setTodos] = useState<Todo[]>([]);
   const [view, setView] = useState<TodoView>("all");
   const [listsOpen, setListsOpen] = useState(true);
@@ -58,20 +57,34 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
   const [problem, setProblem] = useState<string>();
   const [snack, setSnack] = useState<SnackState>();
   const boardRef = useRef<HTMLElement>(null);
+  const boardScroll = useRef({ top: 0, left: 0 });
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    if (!board) return;
+    board.scrollTo(boardScroll.current);
+    return () => { boardScroll.current = { top: board.scrollTop, left: board.scrollLeft }; };
+  }, [active]);
+  const requested = useRef(0);
   const load = useCallback(() => {
+    if (!active) return;
+    const request = ++requested.current;
     void Promise.all([todosApi.lists(), todosApi.items({ timeZone: zone })]).then(([foundLists, found]) => {
+      if (request !== requested.current) return;
       setLists(foundLists);
       setTodos(found);
       setProblem(undefined);
-    }, (failure: Error) => setProblem(failure.message));
-  }, [zone]);
+    }, (failure: Error) => { if (request === requested.current) setProblem(failure.message); });
+  }, [active, zone]);
   useEffect(load, [load]);
   const soon = useRef<number>(undefined);
-  useLiveEvents(["todos.*"], () => {
+  useLiveEvents(active ? ["todos.*"] : [], () => {
     if (soon.current !== undefined) return;
     soon.current = window.setTimeout(() => { soon.current = undefined; load(); }, 150);
   }, load);
-  useEffect(() => () => window.clearTimeout(soon.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(soon.current);
+    soon.current = undefined;
+  }, [active]);
   useEffect(() => {
     if (!snack) return;
     const timer = window.setTimeout(() => setSnack(undefined), 5000);
@@ -158,13 +171,15 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
       }
     })();
     return () => { current = false; };
-  }, [item, list, anchor, passage, me, t]);
+  }, [active, item, list, anchor, passage, me, t]);
   useEffect(() => {
     if (!highlightedTask) return;
     const row = boardRef.current?.querySelector<HTMLElement>(`li[data-task-id="${CSS.escape(highlightedTask.taskId)}"]`);
     if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
-  }, [highlightedTask, lists, todos]);
+  }, [highlightedTask, loadedLists, todos]);
 
+  if (!active) return;
+  const lists = loadedLists ?? [];
   const today = time.today(zone);
   const top = todos.filter((todo) => !todo.parent);
   const stepsOf = (todo: Todo) => todos.filter((step) => step.parent === todo.id).sort((left, right) => left.position - right.position);
@@ -209,11 +224,13 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
 
   const sidebar = (
     <aside className="cal-side cal-tasks-side" aria-label={t("calendar.tasks.sidePanel")}>
-      <a href={calendarHref} className="cal-back-link">
-        <ArrowLeft size={18} aria-hidden/>
-        <span>{t("calendar.backToCalendar")}</span>
-      </a>
-      {!headerAction && <button type="button" className="cal-create cal-tasks-create" onClick={() => setPanel({ draft: {} })}><Plus size={24}/>{t("calendar.create")}</button>}
+      <div className="cal-tasks-actions">
+        <a href={calendarHref} className="cal-back-link">
+          <ArrowLeft size={18} aria-hidden/>
+          <span>{t("calendar.backToCalendar")}</span>
+        </a>
+        {!headerAction && <button type="button" className="cal-create cal-tasks-create" onClick={() => setPanel({ draft: {} })}><Plus size={24}/>{t("calendar.create")}</button>}
+      </div>
       <nav aria-label={t("calendar.tasks.filters")}>
         <ul className="cal-tasks-filters">
           {primaryFilters.map((filter) => <li key={filter}>
@@ -263,19 +280,12 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
     </aside>
   );
 
-  return <PageSurface
-    mode="workspace"
-    app={app}
-    title={t("calendar.tasks.title")}
-    className="cal-page"
-    barNavigation={barNavigation}
-    chrome={{ bodyClassName: "cal-body cal-tasks" }}
-    sidebarAction={headerAction ? <IconButton icon={Plus} size="sm" label={t("calendar.create")} onClick={() => setPanel({ draft: {} })}/> : undefined}
-    sidebar={sidebar}
-  >
+  const sidebarAction = headerAction ? <IconButton icon={Plus} size="sm" label={t("calendar.create")} onClick={() => setPanel({ draft: {} })}/> : undefined;
+  const content = <>
     <main ref={boardRef} className={`cal-board ${multiColumn ? "multi-column" : ""}`} aria-label={t("calendar.tasks.title")}>
       {problem && <p className="cal-problem" role="alert" data-anchor-status={anchorUnavailable ? "unavailable" : undefined}>{problem}</p>}
       {anchorNotice && <p className="cal-anchor-notice" role="status" data-anchor-status="moved">{anchorNotice}</p>}
+      {!loadedLists && !problem && <div className="cal-card" role="status">{t("calendar.tasksPanel.loading")}</div>}
       {view === "all" && pending.length > 0 && <section className="cal-card cal-pending" aria-label={t("calendar.tasks.pendingCount", { count: pending.length })}>
         <h2>{t("calendar.tasks.pendingCount", { count: pending.length })}</h2>
         <ul>{pending.map((todo) => <li key={todo.id} className="cal-todo-row" data-task-id={todo.id} data-anchor-highlight={highlightedTask?.taskId === todo.id ? "true" : undefined}>
@@ -288,7 +298,7 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
           <button type="button" className="cal-tonal" onClick={() => void todosApi.confirm(todo.id, { expectedVersion: todo.version }).then(() => changed(t("calendar.tasks.confirmed")), fail)}>{t("calendar.tasks.confirm")}</button>
         </li>)}</ul>
       </section>}
-      <div className={`cal-board-cards ${multiColumn ? "multi-column" : ""}`}>
+      {loadedLists && <div className={`cal-board-cards ${multiColumn ? "multi-column" : ""}`}>
         {view === "all"
           ? shownLists.map((list) => <ListCard key={list.id} list={list} allLists={lists} listNameOf={listName} name={listName(list)}
             todos={top.filter((todo) => todo.list === list.id && matches(todo))} stepsOf={stepsOf}
@@ -297,7 +307,7 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
           : <ListCard allLists={lists} listNameOf={listName} name={t(`calendar.tasks.view.${view}`)} todos={filtered} stepsOf={stepsOf}
             highlightedTaskId={highlightedTask?.taskId} highlightedListId={highlightedTask?.listId}
             zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>}
-      </div>
+      </div>}
     </main>
     {panel && <TodoPanel key={panel.todo?.id ?? "new"} todo={panel.todo} draft={panel.draft} highlighted={panel.highlighted} lists={lists} zone={zone} me={me}
       onClose={() => { setPanel(undefined); onOpenItem(undefined); }} onChanged={(message, keepOpen) => changed(message, keepOpen)}/>}
@@ -308,8 +318,8 @@ export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor
         <button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button>
       </span>
     </div>}
-    {footer}
-  </PageSurface>;
+  </>;
+  return { sidebar, sidebarAction, content };
 }
 
 /** The chips under a to-do's title: when it is due (overdue in red), when it is planned, its repetition, its steps, its people and its source. */

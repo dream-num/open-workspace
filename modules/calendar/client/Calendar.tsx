@@ -1,6 +1,6 @@
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { ManagedBooking } from "@open-workspace/calendar-contracts/booking";
@@ -36,7 +36,7 @@ import {
   onDate, placeOf, routeOf, snapMinutes, step, type AnchorRect, type Place, type View,
 } from "./layout";
 import { QuickCreatePopover } from "./QuickCreatePopover";
-import { Tasks } from "./Tasks";
+import { useTasksView } from "./Tasks";
 import { dueMarks, movedBlock, movedDue, placedBlock, tasksPlace } from "./tasks-layout";
 import { TimeInsightsDialog } from "./TimeInsightsDialog";
 import { DueMark, TodoBlock, type GridMove } from "./TodoMarks";
@@ -128,13 +128,15 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const zone = preferences?.context.timeZone ?? deviceTimeZone();
   const firstDay = (preferences?.context.firstDayOfWeek ?? 7) as WeekDay;
   const today = time.today(zone);
-  const place = placeOf(route, today);
   const tasks = tasksPlace(route);
+  // Task URLs carry no date. Keep the calendar window and its loaded events while the board is open.
+  const lastCalendar = useRef<Place>({ view: "week", date: today });
+  const place = tasks ? lastCalendar.current : placeOf(route, today);
+  if (!tasks) lastCalendar.current = place;
+  const gridScroll = useRef(7 * HOUR - HOUR / 2);
   const searchQuery = route.split("?")[1] ?? "";
   const searchParams = new URLSearchParams(searchQuery);
   const finding = !tasks && searchParams.has("search");
-  const lastCalendar = useRef(routeOf(place));
-  if (!tasks) lastCalendar.current = routeOf(place);
   const findButton = useRef<HTMLButtonElement>(null);
   const calendarHref = routeOf(place);
   const closeSearch = useCallback(() => {
@@ -150,6 +152,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const from = time.dayBounds(days[0], zone).start, to = time.dayBounds(days[days.length - 1], zone).end;
   const windowKey = `${from}|${to}`;
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
+  const [tasksDrawer, setTasksDrawer] = useState(true);
   const [calendars, setCalendars] = useState<CalendarView[]>([]);
   const [calendarsReady, setCalendarsReady] = useState(false);
   const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(hiddenKey(me)) ?? "[]") as string[]));
@@ -561,12 +564,17 @@ function CalendarGrid({ app, route }: AppPageProps) {
     fourDays: t("calendar.view.fourDays"),
   };
 
-  const switcher = <div role="group" className="cal-app-switch" aria-label={t("calendar.find.switch")}>
-    <a href={lastCalendar.current} aria-current={!tasks ? "page" : undefined} aria-label={t("calendar.find.calendar")} title={t("calendar.find.calendar")}><CalendarDays size={20}/></a>
+  const switcher = <div key="switch" role="group" className="cal-app-switch" aria-label={t("calendar.find.switch")}>
+    <a href={calendarHref} aria-current={!tasks ? "page" : undefined} aria-label={t("calendar.find.calendar")} title={t("calendar.find.calendar")}><CalendarDays size={20}/></a>
     {todosOff ? <button disabled title={todosOff} aria-label={t("calendar.tasks.title")}><CircleCheck size={20}/></button>
       : <a href="#/calendar/tasks" aria-current={tasks ? "page" : undefined} aria-label={t("calendar.tasks.title")} title={t("calendar.tasks.title")}><CircleCheck size={20}/></a>}
   </div>;
-  const drawerButton = <button type="button" className="cal-round cal-drawer-button" aria-label={t("calendar.mainMenu")} title={t("calendar.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>;
+  const drawerOpen = tasks ? tasksDrawer : drawer;
+  const toggleDrawer = () => {
+    if (tasks) setTasksDrawer(!tasksDrawer);
+    else setDrawer(!drawer);
+  };
+  const drawerButton = <button type="button" className="cal-round cal-drawer-button" aria-label={t("calendar.mainMenu")} title={t("calendar.mainMenu")} aria-expanded={drawerOpen} onClick={toggleDrawer}><Menu size={24}/></button>;
   const navigation = tasks ? <div className="cal-nav">
     <h1 className="cal-period">{t("calendar.tasks.title")}</h1>{switcher}
   </div> : finding ? <CalendarSearchForm key={searchQuery} query={searchQuery} calendars={calendars} people={directory}
@@ -628,12 +636,13 @@ function CalendarGrid({ app, route }: AppPageProps) {
     setPeopleOpen(false);
   }
 
-  if (tasks) {
-    return <Tasks app={app} barNavigation={navigation} me={me} zone={zone} item={tasks.item} list={tasks.list} anchor={tasks.anchor} passage={tasks.passage} calendarHref={lastCalendar.current} onOpenItem={(id) => {
+  const taskView = useTasksView({
+    active: Boolean(tasks), ...tasks, me, zone, calendarHref,
+    onOpenItem: (id) => {
       // The employee may already have left the task while a confirmation was saving.
       if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
-    }} footer={<TodoMentionNotice onChanged={() => {}}/>}/>;
-  }
+    },
+  });
 
   const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;
 
@@ -660,16 +669,17 @@ function CalendarGrid({ app, route }: AppPageProps) {
     <PageSurface
       mode="workspace"
       app={app}
-      className={`cal-page ${finding ? "cal-finding" : ""} ${drawer ? "with-drawer" : ""}`}
+      title={taskView ? t("calendar.tasks.title") : undefined}
+      className={`cal-page ${finding ? "cal-finding" : ""} ${drawer && !taskView ? "with-drawer" : ""}`}
       barLeading={finding ? <><button type="button" className="cal-round" aria-label={t("calendar.backToCalendar")} onClick={closeSearch}><ArrowLeft size={22}/></button><h1>{t("workspace.search")}</h1></> : drawerButton}
       barNavigation={navigation}
-      chrome={{ bodyClassName: "cal-body" }}
-      sidebarAction={drawer && headerAction ? (
+      chrome={{ bodyClassName: taskView ? "cal-body cal-tasks" : "cal-body" }}
+      sidebarAction={taskView ? taskView.sidebarAction : drawer && headerAction ? (
         <Popover label={t("calendar.create")} align="start" icon={<Plus size={18}/>}>
           {createMenuItems}
         </Popover>
       ) : undefined}
-      sidebar={drawer ? <aside className="cal-side" aria-label={t("calendar.sidePanel")}>
+      sidebar={taskView ? tasksDrawer && taskView.sidebar : drawer ? <aside key="calendar" className="cal-side" aria-label={t("calendar.sidePanel")}>
         {!headerAction && <div className="cal-create-place" ref={createMenuRef}>
           <button type="button" className="cal-create" aria-haspopup="menu" aria-expanded={creating} onClick={() => setCreating(!creating)}>
             <Plus size={24}/>
@@ -762,7 +772,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
           <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "externalCalendars" })}><Globe size={16} aria-hidden/> {t("calendar.coex.title")}</button>
         </section>
       </aside> : undefined}
-      overlays={<>
+      overlays={taskView ? <TodoMentionNotice onChanged={loadTodos}/> : <>
         {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}
         {dialog?.kind === "quickNew" && <QuickCreatePopover
           key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay])}
@@ -784,10 +794,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
         {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog zone={zone} reconnect={dialog.reconnect} result={dialog.result} accountId={dialog.account} onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
         {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
           onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
-        <TodoMentionNotice onChanged={() => loadTodos()}/>
+        <TodoMentionNotice onChanged={loadTodos}/>
       </>}
     >
-      <main className="cal-panel" aria-label={title}>
+      {taskView ? taskView.content : <main className="cal-panel" aria-label={title}>
         {problem && <p className="cal-problem" role="alert">{problem}</p>}
         {anchorProblem && <p className="cal-problem" role="alert" data-anchor-status="unavailable">{anchorProblem}</p>}
         {finding && hasSearchFilters(searchParams) ? <CalendarSearchResults key={searchQuery} revision={calendarRevision} query={searchQuery} date={place.date} zone={zone} locale={locale} unchecked={unchecked}
@@ -812,7 +822,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
               ghost: { kind: "days", start, end },
             })}/>
         ) : (
-          <TimeGrid days={days} today={today} occurrences={shown} highlightedOccurrenceId={highlightedOccurrenceId} todos={shownTodos} locations={myLocations} activeGhost={activeGhost}
+          <TimeGrid scrollPosition={gridScroll} days={days} today={today} occurrences={shown} highlightedOccurrenceId={highlightedOccurrenceId} todos={shownTodos} locations={myLocations} activeGhost={activeGhost}
             onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} todoActions={todoActions}
             busy={busyBlocks} toLocal={toLocal} zone={zone} locale={locale}
             onDay={(day) => go({ view: "day", date: day })}
@@ -831,7 +841,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
               ghost: { kind: "days", start, end },
             })}/>
         )}
-      </main>
+      </main>}
     </PageSurface>
   </div>;
 }
@@ -865,7 +875,8 @@ function useLabel() {
 
 interface TodoActions { open: (todo: Todo) => void; complete: (todo: Todo) => void; schedule: (todo: Todo, move: GridMove) => void; moveDue: (todo: Todo, move: GridMove) => void }
 
-function TimeGrid({ days, today, occurrences, highlightedOccurrenceId, todos, locations, activeGhost, onWorkLocation, todoActions, busy, toLocal, zone, locale, onDay, onOpen, onMoveEvent, onSelectTime, onSelectDays }: {
+function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurrenceId, todos, locations, activeGhost, onWorkLocation, todoActions, busy, toLocal, zone, locale, onDay, onOpen, onMoveEvent, onSelectTime, onSelectDays }: {
+  scrollPosition: RefObject<number>;
   days: PlainDate[]; today: PlainDate; occurrences: Occurrence[]; highlightedOccurrenceId?: string; todos: Todo[]; locations: Map<string, ResolvedWorkLocation>;
   activeGhost?: GhostSelection;
   onWorkLocation: (day: PlainDate) => void;
@@ -892,7 +903,12 @@ function TimeGrid({ days, today, occurrences, highlightedOccurrenceId, todos, lo
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 7 * HOUR - HOUR / 2; }, []);
+  useLayoutEffect(() => {
+    const grid = scroller.current;
+    if (!grid) return;
+    grid.scrollTop = scrollPosition.current;
+    return () => { scrollPosition.current = grid.scrollTop; };
+  }, [scrollPosition]);
 
   // Drag-to-select multi-time state
   const [timeDrag, setTimeDrag] = useState<{ day: PlainDate; anchorMin: number; currentMin: number; moved: boolean }>();

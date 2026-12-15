@@ -32,11 +32,57 @@ const WEEK = "/#/calendar/week/2026-11-26";
 
 test.beforeEach(async ({ request }) => { await clear(request); });
 
-test("Tasks is reached from the sidebar and Apps menu (with Pin toggle), not top-right by default, and follows Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
+for (const pack of ["google", "slack"]) {
+  test(`${pack} Calendar and Tasks keep the header, schedule scroll and task filter across switches (CAL-001)`, async ({ page }) => {
+    const week = WEEK.replace("/#", `/?pack=${pack}#`);
+    await page.goto(week);
+    const modes = page.getByRole("group", { name: "Calendar and Tasks" });
+    const calendar = modes.getByRole("link", { name: "Calendar" });
+    const tasks = modes.getByRole("link", { name: "Tasks" });
+    const grid = page.getByRole("rowgroup", { name: "Schedule grid" });
+    const filters = page.getByRole("navigation", { name: "Filters" });
+    const starred = filters.getByRole("button", { name: "Starred" });
+    await expect(grid).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await grid.evaluate(el => { el.scrollTop = 125; });
+    const switcher = await modes.elementHandle();
+    const position = await modes.boundingBox();
+    await tasks.click();
+    await expect(tasks).toHaveAttribute("aria-current", "page");
+    expect(await switcher.evaluate(el => el.isConnected)).toBe(true);
+    await expect(tasks).toBeFocused();
+    expect(await modes.boundingBox()).toEqual(position);
+    const all = (await filters.getByRole("button", { name: "All tasks" }).boundingBox())!;
+    expect((await starred.boundingBox())!.y - all.y - all.height).toBe(4);
+    await starred.click();
+    await calendar.click();
+    await expect(page).toHaveURL(week);
+    await expect(grid).toHaveJSProperty("scrollTop", 125);
+    await tasks.click();
+    await expect(starred).toHaveAttribute("aria-current", "page");
+    expect(await switcher.evaluate(el => el.isConnected)).toBe(true);
+    for (const width of [1024, 900, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(modes).toBeInViewport({ ratio: 1 });
+      const before = await modes.boundingBox();
+      await calendar.click();
+      await expect(grid).toBeVisible();
+      expect(await modes.boundingBox()).toEqual(before);
+      if (width === 1024) await page.getByRole("button", { name: "Main menu", exact: true }).click();
+      const calendarPosition = await modes.boundingBox();
+      await tasks.click();
+      await expect(tasks).toHaveAttribute("aria-current", "page");
+      expect(await modes.boundingBox()).toEqual(calendarPosition);
+      await expect(starred).toHaveAttribute("aria-current", "page");
+    }
+  });
+}
+
+test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(WEEK);
-  // Tasks does not appear in the top-right bar by default (neither segmented switch nor unpinned icon).
-  await expect(page.getByRole("group", { name: "Calendar or Tasks" })).toHaveCount(0);
+  // The full-page switch and the optional Tasks side panel are independent.
+  await expect(page.getByRole("group", { name: "Calendar and Tasks" })).toBeVisible();
   await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
 
   // Users can open Tasks from the Apps menu or pin/unpin it to the top-right bar.

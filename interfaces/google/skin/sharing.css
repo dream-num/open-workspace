@@ -21,10 +21,10 @@
 .sh-chip { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-32); padding: 0 4px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 .sh-chip button { display: grid; place-items: center; width: 24px; height: var(--ow-control-height-24); border: 0; border-radius: var(--ow-radius-circle); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .sh-chip button:hover { background: var(--ow-color-state-hover); }
-.sh-suggestions { position: absolute; top: 60px; inset-inline-start: 0; inset-inline-end: 0; z-index: 2; margin: 0; padding: 8px 0; list-style: none; border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.sh-suggestions { position: absolute; max-height: min(280px, 34dvh); overflow: auto; top: 60px; inset-inline-start: 0; inset-inline-end: 0; z-index: 2; margin: 0; padding: 8px 0; list-style: none; border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 :root[data-theme="dark"] .sh-suggestions { background: var(--ow-color-surface-tonal); border: 1px solid var(--ow-color-divider-soft); }
 .sh-suggestions li { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.sh-suggestions li:hover { background: var(--ow-color-state-hover); }
+.sh-suggestions li:hover, .sh-suggestions li[aria-selected="true"] { background: var(--ow-color-state-hover); }
 .sh-people { margin: 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; }
 .sh-people li, .sh-general { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-56); padding: 4px 0; }
 .sh-avatar { flex: none; display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/1 var(--ow-font-family-display); }

@@ -278,6 +278,7 @@ export default {
   "workspace.voice.installFailed": "下载未完成。请重试。",
   "workspace.accessRemoved": "你已无权访问此文件",
   "workspace.accessRemovedHint": "文件所有者或管理者更改了可以打开它的用户。如需继续处理，请向他们申请访问权限。",
+  "workspace.localUser": "本地用户",
   "workspace.account": "账号",
   "workspace.actionsForName": "{name} 的操作",
   "workspace.addStar": "加星标",

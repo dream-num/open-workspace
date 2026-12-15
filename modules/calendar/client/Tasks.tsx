@@ -7,7 +7,7 @@ import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import {
-  AlignLeft, ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, Clock3,
+  AlignLeft, CalendarDays, Check, ChevronDown, ChevronRight, Clock3,
   EllipsisVertical, GripVertical, Link, ListChecks, Pencil, Plus, Repeat, Star, StarFilled, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
@@ -39,8 +39,8 @@ type SortMode = "order" | "date" | "starred" | "title";
 interface SnackState { text: string; undo?: () => void }
 
 // Keep the board data and filter in Calendar while only the active view contributes page regions.
-export function useTasksView({ active, me, zone, item, list, anchor, passage, calendarHref, onOpenItem }: {
-  active: boolean; me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; calendarHref: string; onOpenItem: (id?: string) => void;
+export function useTasksView({ active, me, zone, item, list, anchor, passage, onOpenItem }: {
+  active: boolean; me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; onOpenItem: (id?: string) => void;
 }) {
   const t = useT();
   const headerAction = useSidebarHeaderAction();
@@ -221,13 +221,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, ca
 
   const sidebar = (
     <aside className="cal-side cal-tasks-side" aria-label={t("calendar.tasks.sidePanel")}>
-      <div className="cal-tasks-actions">
-        <a href={calendarHref} className="cal-back-link">
-          <ArrowLeft size={18} aria-hidden/>
-          <span>{t("calendar.backToCalendar")}</span>
-        </a>
-        {!headerAction && <button type="button" className="cal-create cal-tasks-create" onClick={() => setPanel({ draft: {} })}><Plus size={24}/>{t("calendar.create")}</button>}
-      </div>
+      {!headerAction && <button type="button" className="cal-create cal-tasks-create" onClick={() => setPanel({ draft: {} })}><Plus size={24}/>{t("calendar.create")}</button>}
       <nav aria-label={t("calendar.tasks.filters")}>
         <ul className="cal-tasks-filters">
           {primaryFilters.map((filter) => <li key={filter}>

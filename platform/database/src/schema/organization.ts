@@ -985,6 +985,31 @@ export const orgRoleConflictRow = (row: OrgRoleConflictRow): OrganizationRoleCon
   createdBy: row.created_by,
 });
 
+/** Active directory candidates need neither private profile fields nor archived snapshots. */
+export const directoryColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading,
+  memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.directory_hidden, memberships.erased_at
+  FROM memberships JOIN users ON users.id = memberships.user_id`;
+
+/** Bound parameters only. Keep rows whose Unicode spelling needs the locale-aware matcher.
+ * Joined readings and initials may not contain the whole word, but must contain its first letter. */
+export function directoryCandidateSql(engine: "sqlite" | "postgres", byEmail: boolean) {
+  const sqlite = engine === "sqlite";
+  const lower = (field: string) => sqlite ? `lower(${field})` : `lower(${field} COLLATE "C")`;
+  const complex = (field: string) => sqlite
+    ? `${field} GLOB '*[^ -~\u4e00-\u9fff]*'`
+    : `${field} COLLATE "C" ~ '[^ -~\u4e00-\u9fff]'`;
+  if (byEmail) {
+    const emails = sqlite ? "IN (SELECT value FROM json_each(?))" : "= ANY($2::text[])";
+    return `(${lower("trim(users.email)")} ${emails} OR ${complex("users.email")})`;
+  }
+  return "(" + ["users.name", "users.email", "memberships.title", "memberships.reading"].map(field => {
+    const value = sqlite ? "?" : "$2";
+    const needle = field === "memberships.reading" ? `substr(${value}, 1, 1)` : value;
+    const includes = sqlite ? "instr" : "strpos";
+    return `${includes}(${lower(field)}, ${needle}) > 0 OR ${complex(field)}`;
+  }).join(" OR ") + ")";
+}
+
 /** UNION visits each member once, even with cycles from an imported directory.
  * Both adapters use the existing workspace/manager index for the recursive step. */
 export const reportIdsSql = (engine: "sqlite" | "postgres") => `

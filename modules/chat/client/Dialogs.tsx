@@ -1,7 +1,8 @@
 import { CHAT_SECTION_MAX_NAME, DEFAULT_NOTIFICATION_PAUSE_MINUTES, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
-import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { composing } from "@open-workspace/client-core/text";
+import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
 import type { Recipient } from "@open-workspace/core/recipient";
 import { FileAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
@@ -13,7 +14,7 @@ import { chatApi, type FileCheck, type Member } from "./api";
 import { ConversationCoverEditor } from "./ConversationCoverEditor";
 import { Avatar, External } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
-import { chatExternalPolicy, findPeople, type ChatPickerEntry } from "./people";
+import { chatExternalPolicy, chatSuggestions, type ChatPickerEntry } from "./people";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
@@ -88,30 +89,20 @@ export function NotificationsDialog({ conversation, pauseDurations = DEFAULT_NOT
 }
 
 /** Choose people through the unified workspace address book, honoring BP33 external Chat policy. */
-export function PeopleField({ chosen, onChange, exclude = [], known = [], label, allowExternal = true }: {
-  chosen: ChatPerson[]; onChange: (people: ChatPerson[]) => void; exclude?: string[]; known?: ChatPerson[]; label: string; allowExternal?: boolean;
+export function PeopleField({ chosen, onChange, exclude = [], label, allowExternal = true }: {
+  chosen: ChatPerson[]; onChange: (people: ChatPerson[]) => void; exclude?: string[]; label: string; allowExternal?: boolean;
 }) {
   const t = useT();
   const listId = useId();
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ChatPickerEntry[]>([]);
   const [active, setActive] = useState(0);
-  const [loading, setLoading] = useState(false);
   const [externalNotice, setExternalNotice] = useState("");
-  const excludeIds = useMemo(() => [...exclude, ...chosen.map((entry) => entry.id)], [exclude, chosen]);
-  const excludeKey = excludeIds.join("\u0000");
-
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    const timer = window.setTimeout(() => {
-      void findPeople(query, { known, allowExternal, exclude: excludeIds }).then((people) => {
-        if (live) { setFound(people); setActive(0); setLoading(false); }
-      });
-    }, 80);
-    return () => { live = false; window.clearTimeout(timer); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, allowExternal, excludeKey]);
+  const { results, loading, failed, more } = usePeopleSearch(query.trim() || undefined, {
+    kinds: ["person"], sources: allowExternal ? ["directory", "contact", "other", "external"] : ["directory"],
+    exclude: [...exclude, ...chosen.map(entry => entry.id)],
+  });
+  const found = chatSuggestions(results, allowExternal, chosen.flatMap(person => person.email ? [person.email] : []));
+  useEffect(() => setActive(0), [results]);
 
   const pick = (entry: PickerEntry) => {
     const candidate = entry as ChatPickerEntry;
@@ -134,6 +125,7 @@ export function PeopleField({ chosen, onChange, exclude = [], known = [], label,
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (composing(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (!found.length) return;
       event.preventDefault();
@@ -153,16 +145,16 @@ export function PeopleField({ chosen, onChange, exclude = [], known = [], label,
       <input aria-label={label} placeholder={label} value={query} onChange={(event) => { setQuery(event.target.value); setExternalNotice(""); }} onKeyDown={onKeyDown} autoFocus/>
     </div>
     {externalNotice && <p className="ch-warning" role="status">{externalNotice}</p>}
-    <PeopleList
+    {query.trim() && <PeopleList
       id={listId}
       label={t("chat.people")}
       results={found}
       active={active}
-      loading={loading}
+      loading={loading} failed={failed} more={more}
       showSourceBadge={allowExternal}
       onPick={pick}
       onActive={setActive}
-    />
+    />}
   </div>;
 }
 

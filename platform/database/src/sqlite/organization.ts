@@ -6,7 +6,7 @@ import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MemberDepartureSnapshot, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  activeOrgRoleIdsSql, reportIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
+  activeOrgRoleIdsSql, directoryCandidateSql, directoryColumns, reportIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
@@ -38,6 +38,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
   const byName = "ORDER BY users.name COLLATE NOCASE, users.id";
   const members = sql(`${workspaceMembers} ${byName}`);
+  const activeDirectory = `SELECT ${directoryColumns} WHERE memberships.workspace_id = ? AND memberships.state = 'active'`;
+  const directory = sql(`${activeDirectory} AND ${directoryCandidateSql("sqlite", false)}`);
+  const byEmail = sql(`${activeDirectory} AND ${directoryCandidateSql("sqlite", true)} ${byName}`);
   const selectedMembers = sql(`${workspaceMembers} AND memberships.user_id IN (SELECT value FROM json_each(?)) ${byName}`);
   const offboardMemberSql = sql(`
     UPDATE memberships SET
@@ -520,7 +523,12 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const row = member.get(workspace, userId) as MemberRow | undefined;
       return row && memberRow(row);
     },
-    members: (workspace, userIds) => {
+    members: (workspace, userIds, candidates) => {
+      if (!userIds && candidates) {
+        const rows = "emails" in candidates ? byEmail.all(workspace, JSON.stringify(candidates.emails))
+          : directory.all(workspace, candidates.text, candidates.text, candidates.text, candidates.text);
+        return (rows as MemberRow[]).map(memberRow);
+      }
       const rows = userIds ? selectedMembers.all(workspace, JSON.stringify(userIds)) : members.all(workspace);
       return (rows as MemberRow[]).map(memberRow);
     },

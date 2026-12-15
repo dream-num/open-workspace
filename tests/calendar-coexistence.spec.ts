@@ -121,8 +121,9 @@ test("Admin › Apps › Calendar setup, personal link + write opt-in, and leak-
     createdProviderId = listed.connections.find((c) => c.displayName === "Contoso M365")?.id;
     expect(createdProviderId).toBeTruthy();
 
-    // 2. Member (Grace) opens Calendar › External calendars, links her Microsoft 365 account, and toggles write-back opt-in.
+    // 2. Member (Grace) opens Calendar › Settings › External calendars, links her Microsoft 365 account, and toggles write-back opt-in.
     await visit(grace, "#/calendar/week/2026-11-20");
+    await grace.getByRole("button", { name: "Settings", exact: true }).click();
     await grace.getByRole("button", { name: "External calendars", exact: true }).click();
     const extDialog = grace.getByRole("dialog", { name: "External calendars", exact: true });
     await expect(extDialog).toBeVisible();
@@ -167,8 +168,8 @@ test("Admin › Apps › Calendar setup, personal link + write opt-in, and leak-
 
     // 3. Colleague (Ada) checks Grace Hopper's scheduling availability in Calendar -> sees busy block with ZERO outside title leaked!
     await visit(ada, "#/calendar/week/2026-11-20");
-    await ada.getByLabel("Search for people").fill("Grace Hopper");
-    await ada.getByLabel("Search for people").press("Enter");
+    await ada.getByRole("combobox", { name: "Search for people" }).fill("Grace Hopper");
+    await ada.getByRole("combobox", { name: "Search for people" }).press("Enter");
     await expect(ada.getByRole("list", { name: "People shown" })).toContainText("Grace Hopper");
     await expect(ada.getByLabel("Grace Hopper is busy").first()).toBeVisible();
     await expect(ada.locator("body")).not.toContainText(graph.secretTitle);
@@ -223,6 +224,7 @@ test("Admin › Apps › Calendar and External calendars render completely in zh
     expect(missingAdmin).toEqual([]);
 
     await page.goto("/#/calendar/week/2026-11-20");
+    await page.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByRole("button", { name: "外部日历", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "外部日历", exact: true });
     await expect(dialog).toBeVisible();
@@ -271,6 +273,7 @@ test("a refresh reports pending Google meetings even when other meetings changed
   await page.route("**/capabilities/calendar.externalAccount.sync", route =>
     route.fulfill({ json: { synced: [{ accountId: account.id, spanCount: 1 }] } }));
   await page.goto("/#/calendar");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "External calendars", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "External calendars" });
   const refresh = dialog.getByRole("button", { name: "Refresh meetings and availability" });

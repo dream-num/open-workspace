@@ -278,6 +278,7 @@ export default {
   "workspace.voice.installFailed": "The download did not finish. Try again.",
   "workspace.accessRemoved": "You no longer have access to this file",
   "workspace.accessRemovedHint": "Its owner or a manager changed who can open it. Ask them for access to keep working on it.",
+  "workspace.localUser": "Local user",
   "workspace.account": "Account",
   "workspace.actionsForName": "Actions for {name}",
   "workspace.addStar": "Add star",

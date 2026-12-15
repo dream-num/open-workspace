@@ -1,4 +1,5 @@
 import { forwardingRules, previewForward, sendForward, setForwardDepartment, type ForwardInput, type ForwardSend, type ThreadListInput } from "@open-workspace/chat-contracts";
+import { chatMessages } from "./summary-messages.ts";
 import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
@@ -363,7 +364,7 @@ const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "aut
 export function chatAvailability(settings: ChatSettings) {
   return async (context: ExecutionContext) => await settings.configured(context.workspace)
     ? { state: "ready" as const }
-    : { state: "not_configured" as const, reason: "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat." };
+    : { state: "not_configured" as const, reason: (await chatMessages(context))("chat.server.notConfigured") };
 }
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;

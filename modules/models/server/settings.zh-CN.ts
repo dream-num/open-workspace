@@ -141,4 +141,16 @@ export default {
     label: "语音输入：浏览器或手机厂商的服务",
     description: "允许使用浏览器或手机厂商的语音服务，它会把音频发送给该公司：这是贵组织未配置的服务，所在区域也无人选定。除非在此开启，否则保持关闭，并且只有在部署的引擎（models.voice.engines）中列出 vendor 时才会提供。端到端加密对话、以及要求语音留在公司内部时，绝不会使用。",
   },
+  "models.live.maxSeconds": {
+    label: "实时语音单次发言时长上限（秒）",
+    description: "整段发送给语音模型的单次发言不得超过此时长。超限时会提前停止读取并拒绝处理。",
+  },
+  "models.budget.ownWorkMonthlyLimit": {
+    label: "每人每月智能体自主工作预算（美元）",
+    description: "限制每人每月智能体自主工作的费用，每日调用上限仍然适用。留空表示不设此项限制。",
+  },
+  "models.budget.conversationMonthlyLimit": {
+    label: "每人每月智能体对话预算（美元）",
+    description: "限制每人每月与智能体对话的费用，包括对话中的工具调用。留空表示不设此项限制。",
+  },
 } satisfies Record<string, SettingTranslation>;

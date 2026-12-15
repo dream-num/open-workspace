@@ -536,6 +536,7 @@ export default {
   "identity.request.approve.once.to": "允许这一次，发给 {recipients}",
   "identity.request.approve.plan": "{count, plural, other {允许这 # 项操作}}",
   "identity.request.approve.access": "{access, select, edit {允许 {who} 编辑} comment {允许 {who} 评论} other {允许 {who} 打开}}",
+  "identity.app.requests.name": "申请",
   "identity.app.platform-task.name": "工作区智能助理任务",
   "identity.app.agents.name": "我的智能体",
   "identity.agents.title": "我的智能体",

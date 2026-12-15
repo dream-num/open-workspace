@@ -3,9 +3,9 @@ import { moduleMessages } from "@open-workspace/server-core/localization";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
-const summaryMessages = moduleMessages(english, { "zh-CN": chinese });
+export const chatMessages = moduleMessages(english, { "zh-CN": chinese });
 
 export async function summaryReason(context: ExecutionContext, id: keyof typeof english) {
-  const t = await summaryMessages(context);
+  const t = await chatMessages(context);
   return t(id);
 }

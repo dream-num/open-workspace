@@ -176,4 +176,20 @@ export default {
     label: "SMTP 中继用户名",
     description: "工作区登录中继时使用的账号，通常是邮件地址。留空则不登录，适用于按服务器地址接收邮件的中继。",
   },
+  "notifications.mail.enabled": {
+    label: "邮件通知",
+    description: "允许日历邀请等应用通知通过邮件送达。关闭后仍可在通知列表和手机上接收。",
+  },
+  "notifications.oemCalls.enabled": {
+    label: "Android 厂商专用来电网关",
+    description: "通过部署的网关将来电邀请及撤回请求发送到华为、荣耀、小米、OPPO 和 vivo 的授权原生通道。",
+  },
+  "notifications.oemCalls.endpoint": {
+    label: "厂商来电网关地址",
+    description: "原生来电适配器的 HTTPS 地址。每次邀请会发送设备令牌、来电人和失效时间。",
+  },
+  "notifications.oemCalls.token": {
+    label: "厂商来电网关访问令牌",
+    description: "此组织访问厂商来电网关的身份验证凭据。",
+  },
 } satisfies Record<string, SettingTranslation>;

@@ -18,10 +18,10 @@
 .sh-chip { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-28); padding: 0 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-sm); background: var(--ow-color-surface-container); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
 .sh-chip button { display: grid; place-items: center; width: 20px; height: var(--ow-control-height-20); border: 0; border-radius: var(--ow-radius-xs); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .sh-chip button:hover { background: var(--ow-color-state-hover); }
-.sh-suggestions { position: absolute; top: 52px; inset-inline: 0; z-index: 2; margin: 0; padding: 6px 0; list-style: none; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.sh-suggestions { position: absolute; max-height: min(280px, 34dvh); overflow: auto; top: 52px; inset-inline: 0; z-index: 2; margin: 0; padding: 6px 0; list-style: none; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 :root[data-theme="dark"] .sh-suggestions { background: var(--ow-color-surface-container-high); }
 .sh-suggestions li { display: flex; align-items: center; gap: 10px; padding: 6px 14px; cursor: pointer; }
-.sh-suggestions li:hover { background: var(--ow-color-state-hover); }
+.sh-suggestions li:hover, .sh-suggestions li[aria-selected="true"] { background: var(--ow-color-state-hover); }
 .sh-people { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; }
 .sh-people li, .sh-general { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-48); padding: 4px 0; }
 .sh-avatar { flex: none; display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-sm); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-bold) var(--ow-font-size-13)/1 var(--ow-font-family-display); }

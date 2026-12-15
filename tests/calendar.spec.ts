@@ -463,6 +463,11 @@ test("on a phone the side column is a drawer over the grid", async ({ page }) =>
   await page.getByRole("button", { name: "Main menu" }).click();
   await expect(side(page).getByRole("button", { name: "Create", exact: true })).toBeVisible();
   await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(1);
+  const settings = ["Working location", "Events from Mail", "External calendars"];
+  for (const name of settings) await expect(side(page).getByRole("button", { name, exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  for (const name of settings) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
 });
 
 test.describe("with accounts", () => {
@@ -485,8 +490,8 @@ test.describe("with accounts", () => {
         await expect(hedy.getByLabel("Grace Hopper is busy")).toBeVisible();
         await expect(hedy.locator("body")).not.toContainText(`Salary review ${stamp}`);
         // Searching for her shows the same, and nothing more.
-        await hedy.getByLabel("Search for people").fill("Grace Hopper");
-        await hedy.getByLabel("Search for people").press("Enter");
+        await hedy.getByRole("combobox", { name: "Search for people" }).fill("Grace Hopper");
+        await hedy.getByRole("combobox", { name: "Search for people" }).press("Enter");
         await expect(side(hedy).getByRole("list", { name: "People shown" })).toContainText("Grace Hopper");
         await expect(hedy.locator("body")).not.toContainText("Numbers");
         const search = { from: "2022-01-01T00:00:00Z", to: "2032-01-01T00:00:00Z", timeZone: "UTC", search: { words: stamp } };
@@ -694,7 +699,9 @@ test.describe("with accounts, default conferencing policy", () => {
       await optOutDialog.getByLabel("Start date").fill("2027-05-06");
       await optOutDialog.getByLabel("Start time").fill("14:00");
       await optOutDialog.getByLabel("End time").fill("15:00");
+      // The first invitation also recorded this colleague in Other contacts. One address must still yield one guest.
       await optOutDialog.getByLabel("Add guests").fill("Hedy Lamarr");
+      await expect(optOutDialog.getByRole("option", { name: /Hedy Lamarr/ })).toHaveCount(1);
       await optOutDialog.getByLabel("Add guests").press("Enter");
       await expect(optOutDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
       await optOutDialog.getByRole("button", { name: "Remove video conferencing", exact: true }).click();

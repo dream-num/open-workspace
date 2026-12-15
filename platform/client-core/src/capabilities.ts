@@ -70,7 +70,11 @@ export async function callCapability<T>(id: string, input: object = {}, options:
   });
   // Without the workspace server, what answers is not the server, and its answer is not one.
   const body = await response.json().catch(() => ({ code: "internal" }));
-  if (!response.ok) throw new CapabilityRefusal(body.code ?? "internal", body.message ?? response.statusText, body);
+  if (!response.ok) {
+    // A module omitted from this installation has no route. The router's JSON 404 carries no workspace error code.
+    const code = body.code ?? (response.status === 404 ? "not_found" : "internal");
+    throw new CapabilityRefusal(code, body.message ?? response.statusText, body);
+  }
   return body as T;
 }
 

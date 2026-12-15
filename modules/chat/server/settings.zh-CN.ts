@@ -9,6 +9,7 @@ export default {
   "chat.provider": {
     label: "Chat 存储后端",
     description: "选择 Chat 消息内容和语音录音的存储方式：auto（默认）在配置了 chat.matrix.url 时使用 Matrix，否则使用内置工作区数据库（SQLite/PostgreSQL）；builtin 强制使用内置数据库；matrix 要求外部 Matrix 服务器（Tuwunel）；none 禁用此组织的 Chat。",
+    options: { "auto": "自动选择", "builtin": "内置数据库", "matrix": "Matrix", "none": "停用聊天" },
   },
   "chat.matrix.url": {
     label: "可选 Matrix 消息服务器",
@@ -25,6 +26,7 @@ export default {
   "chat.historyDefault": {
     label: "默认会话历史记录",
     description: "新建聊天室和会话时默认开启还是关闭历史记录。",
+    options: { "on": "开启", "off": "关闭" },
   },
   "chat.historyDefaultLocked": {
     label: "锁定会话历史记录设置",
@@ -33,6 +35,7 @@ export default {
   "chat.historyToggleAllowedBy": {
     label: "允许谁更改会话历史记录",
     description: "当未锁定历史记录时，控制谁可以开启或关闭单个会话的历史记录：participants（聊天室管理员、私聊/群聊参与者或组织管理员）、managers（聊天室管理员或组织管理员）或 admins（仅限组织管理员）。",
+    options: { "participants": "参与者", "managers": "管理者", "admins": "管理员" },
   },
   "chat.historyOffExpiryHours": {
     label: "关闭历史记录后的消息过期时间（小时）",
@@ -57,14 +60,17 @@ export default {
   "chat.externalMessaging": {
     label: "外部消息策略",
     description: "控制与外部成员（组织访客）的私聊和群聊：off 禁止全部外部消息，trusted_domains 仅允许受信任合作伙伴域的访客，anyone 允许所有已准入访客。",
+    options: { "off": "关闭", "trusted_domains": "仅限受信任的网域", "anyone": "任何人" },
   },
   "chat.externalSpaces": {
     label: "外部聊天室策略",
     description: "控制包含外部成员的聊天室：off 禁止创建外部聊天室或添加外部成员，trusted_domains 仅允许受信任合作伙伴域的访客，anyone 允许所有已准入访客。",
+    options: { "off": "关闭", "trusted_domains": "仅限受信任的网域", "anyone": "任何人" },
   },
   "chat.fileSharing": {
     label: "会话中的文件共享限制",
     description: "控制在聊天会话中发送、上传或授权云端硬盘文件：all 允许所有会话，internal_only 禁止在包含外部成员的会话中共享文件，off 在所有聊天会话中禁用文件共享。",
+    options: { "off": "关闭", "internal_only": "仅限内部会话", "all": "所有会话" },
   },
   "chat.externalFileSharing": {
     label: "允许在外部会话中共享文件",
@@ -73,6 +79,7 @@ export default {
   "chat.thirdPartyApps": {
     label: "第三方聊天应用管控",
     description: "控制聊天室和会话中的第三方聊天应用和连接器：allowed 允许已批准应用，trusted_only 仅允许管理员信任的应用，off 禁用第三方聊天应用。",
+    options: { "off": "关闭", "trusted_only": "仅限受信任的应用", "allowed": "允许使用" },
   },
   "chat.thirdPartyApps.allowlist": {
     label: "受信任的第三方聊天应用列表",
@@ -81,6 +88,7 @@ export default {
   "chat.messageTakeBack": {
     label: "消息撤回/删除模式",
     description: "作者收回已发消息的方式：remove（默认）不限时删除消息，recall 在限时内撤回并保留撤回提示。",
+    options: { "remove": "删除消息", "recall": "限时撤回" },
   },
   "chat.recallWindowMinutes": {
     label: "消息撤回时限（分钟）",
@@ -145,6 +153,7 @@ export default {
   "chat.readReceipts": {
     label: "已读回执",
     description: "由个人选择是否发送已读回执，或在整个组织强制开启或关闭。",
+    options: { "personal": "由个人选择", "on": "强制开启", "off": "强制关闭" },
   },
   "chat.linkPreviews.outside": {
     label: "外部链接预览",
@@ -194,5 +203,170 @@ export default {
   "chat.quickReactions": {
     label: "快捷回应表情",
     description: "消息悬浮工具栏上显示的最近使用的 3 个表情，未满 3 个时由默认表情补足。",
+  },
+  "chat.matrix.jwtKey": {
+    label: "消息服务器密钥",
+    description: "消息服务器用于验证工作区登录的 [global.jwt] 密钥。用户无需直接登录消息服务器。",
+  },
+  "chat.matrix.jwtIssuer": {
+    label: "登录签发者",
+    description: "消息服务器在工作区登录凭据中要求的签发者，对应 [global.jwt] 的 issuer。",
+  },
+  "chat.matrix.jwtAudience": {
+    label: "登录受众",
+    description: "消息服务器在工作区登录凭据中要求的受众，对应 [global.jwt] 的 audience。",
+  },
+  "chat.guests.allowed": {
+    label: "允许访客使用聊天",
+    description: "默认开启。关闭后，所有访客立即失去聊天访问权限，成员仍保留原有会话。",
+  },
+  "chat.guests.whoMayAdd": {
+    label: "谁可以添加访客",
+    description: "在允许访客的聊天室中，可禁止添加访客、仅允许管理员添加或允许所有成员添加。默认允许所有成员添加。",
+    options: { none: "禁止添加", managers: "仅管理员", members: "所有成员" },
+  },
+  "chat.guests.domains": {
+    label: "访客网域",
+    description: "允许添加访客的邮箱网域，例如 partner.example。留空时允许组织认可的所有访客网域。",
+  },
+  "chat.guests.directMessages": {
+    label: "访客发起私聊",
+    description: "允许访客向组织成员发起私聊。",
+  },
+  "chat.guests.createSpaces": {
+    label: "访客创建聊天室",
+    description: "允许访客创建自己的聊天室。默认关闭。",
+  },
+  "chat.guests.fileRole": {
+    label: "访客对共享文件的最高权限",
+    description: "向会话共享文件时，参与会话的访客最多可获得此权限。",
+    options: { viewer: "查看者", commenter: "评论者", editor: "编辑者" },
+  },
+  "chat.history.mode": {
+    label: "新成员可见的历史消息",
+    description: "添加到群聊或聊天室的新成员默认可查看的历史消息范围。添加者可在未锁定时另选范围。",
+    options: { none: "不显示", last: "最近的消息", all: "全部消息" },
+  },
+  "chat.history.count": {
+    label: "向新成员显示的历史消息数",
+    description: "选择显示最近的消息时，默认向新成员提供的历史消息条数。",
+  },
+  "chat.history.maxCount": {
+    label: "新成员可见的历史消息数上限",
+    description: "选择显示最近的消息时，可向新成员提供的历史消息条数上限。",
+  },
+  "chat.history.locked": {
+    label: "锁定新成员的历史消息范围",
+    description: "开启后，添加成员时必须使用此处设定的范围，不能另选。",
+  },
+  "chat.history.guestMode": {
+    label: "访客可见的历史消息",
+    description: "访客加入聊天室后可查看的历史消息范围。默认不显示历史消息。",
+    options: { none: "不显示", last: "最近的消息", all: "全部消息" },
+  },
+  "chat.history.guestCount": {
+    label: "向访客显示的历史消息数",
+    description: "选择显示最近的消息时，默认向访客提供的历史消息条数。",
+  },
+  "chat.history.guestMaxCount": {
+    label: "访客可见的历史消息数上限",
+    description: "添加访客时，最多可向其提供的历史消息条数。",
+  },
+  "chat.history.guestLocked": {
+    label: "锁定访客的历史消息范围",
+    description: "开启后，添加访客时必须使用此处设定的范围，不能另选。",
+  },
+  "chat.retention.directDays": {
+    label: "私聊和群聊消息保留天数",
+    description: "超过保留期限后，所有人的相应消息都会被删除。设为 0 表示永久保留。",
+  },
+  "chat.retention.spaceDays": {
+    label: "聊天室消息保留天数",
+    description: "超过保留期限后，所有人的相应聊天室消息都会被删除。设为 0 表示永久保留。",
+  },
+  "chat.messages.perMinute": {
+    label: "每分钟消息数",
+    description: "每人每分钟可发送的消息数，默认为 60 条。",
+  },
+  "chat.forward.outsideScope": {
+    label: "允许向外部转发的会话",
+    description: "可允许所有会话、仅允许与所选部门明确关联的群聊和聊天室，或禁止全部会话向外部转发。",
+    options: { none: "禁止转发", groups: "指定部门的会话", all: "所有会话" },
+  },
+  "chat.forward.allowedDepartments": {
+    label: "允许向外部转发的部门",
+    description: "填写组织群组 ID。仅允许所选部门时，与这些群组明确关联的会话可以向外部转发。留空表示全部禁止。",
+  },
+  "chat.forward.roomsWithGuests": {
+    label: "允许从有访客的会话向外部转发",
+    description: "关闭后，成员也无法从当前有访客的会话向外部转发。访客始终无法向外部转发。",
+  },
+  "chat.forward.allowedDestinations": {
+    label: "各会话允许转发到的外部目标",
+    description: "每项为包含来源 ID 和目标 ID 两个字符串的 JSON 数组。留空表示全部禁止。星号表示受众政策允许的所有已配置目标。",
+  },
+  "chat.forward.copyTargets": {
+    label: "允许接收文件副本的外部目标",
+    description: "填写允许的工作区目标 ID，或用 * 表示所有已配置目标。留空时只转发受保护的云端硬盘链接。",
+  },
+  "chat.forward.maxCopyBytes": {
+    label: "转发文件副本的大小上限（字节）",
+    description: "设为正数以允许向所选目标转发限额内的文件副本。设为 0 时只转发链接。",
+  },
+  "chat.voiceMessages": {
+    label: "语音消息",
+    description: "允许发送语音消息。录音随消息保存，为此用途选择语音模型后，转写内容会作为消息正文。",
+  },
+  "chat.agents.managedMode": {
+    label: "聊天室智能体托管模式",
+    description: "允许聊天室管理员开启托管模式，让智能体在未被提及时主动回答和执行任务。关闭后需先提及智能体。",
+  },
+  "chat.agents.waitSeconds": {
+    label: "智能体主动回答前的等待时间（秒）",
+    description: "托管模式下，智能体先等待成员回答问题，再主动回复。",
+  },
+  "chat.agents.perHour": {
+    label: "智能体每小时主动发言上限",
+    description: "智能体每小时在同一聊天室中未被提及时可发送的消息数。达到上限后暂停主动发言。",
+  },
+  "chat.agents.perDay": {
+    label: "智能体每天主动发言上限",
+    description: "智能体每天在同一聊天室中未被提及时可发送的消息数。",
+  },
+  "chat.agents.perThread": {
+    label: "智能体在同一话题中的主动回复上限",
+    description: "在有人再次发言前，智能体可在同一话题中主动回复的次数。",
+  },
+  "chat.agents.digestTime": {
+    label: "聊天室摘要生成时间",
+    description: "按组织时区填写每日或每周摘要的生成时间，格式为 HH:MM。",
+  },
+  "chat.agents.digestWeekday": {
+    label: "聊天室周摘要生成日",
+    description: "1 表示周一，7 表示周日。默认为每周的第一个工作日。",
+  },
+  "chat.agents.quietDays": {
+    label: "话题自动结束前的静默天数",
+    description: "长话题连续多少天无人回复后视为结束，由托管模式下的智能体发布结论。",
+  },
+  "chat.agents.quietReplies": {
+    label: "话题自动结束所需的回复数",
+    description: "达到此回复条数的话题才会在长时间无人回复后自动结束。",
+  },
+  "chat.agents.todoWeeklyTime": {
+    label: "聊天室每周待办清单发布时间",
+    description: "按组织时区填写智能体发布每周未完成事项清单的时间，格式为 HH:MM。",
+  },
+  "chat.agents.todoWeeklyWeekday": {
+    label: "聊天室每周待办清单发布日",
+    description: "1 表示周一，7 表示周日。默认为每周的第一个工作日。",
+  },
+  "chat.agents.todoDueDayTime": {
+    label: "待办到期当天的提醒时间",
+    description: "对于只指定到期日期的聊天室待办，按组织时区填写当天的提醒时间，格式为 HH:MM。",
+  },
+  "chat.notifications.text": {
+    label: "在通知中显示消息正文",
+    description: "关闭后只显示发件人和会话。手机推送始终不包含消息正文。",
   },
 } satisfies Record<string, SettingTranslation>;

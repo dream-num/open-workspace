@@ -451,7 +451,6 @@ export default {
   "calendar.tasks.waitsFor": "Waiting for {name} to confirm",
   "calendar.tasks.waitsForYou": "Suggested to you: confirm it to keep it",
   "calendar.tasks.yesterday": "Yesterday",
-  "calendar.toolsHeading": "Calendar tools",
   "calendar.addPeopleOrGroups": "Add people or groups",
   "calendar.admin.resourcesTitle": "Calendar resources",
   "calendar.admin.resourcesSubtitle": "Configure buildings, conference rooms and bookable equipment for automatic conflict-free booking.",

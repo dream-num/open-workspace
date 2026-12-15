@@ -8,6 +8,7 @@ import type { AppManifest } from "./apps";
 import { InsideAccountShell } from "./home/ProductBar";
 import { PageSurface } from "./frames/PageSurface";
 import { useT } from "./i18n";
+import { accountDisplayName } from "./self-identity";
 import { AppDisplayName, appPath, Modal, ProductIcon } from "./shell";
 import { filesPlace } from "./storage";
 import { ArrowLeft, ListChecks, Menu, X } from "./ui/icons";
@@ -38,7 +39,7 @@ export default function AccountShell({ app, children }: { app: AppManifest; chil
 
   const withAccounts = Boolean(who?.methods.some((method) => method.start || method.id === OWN_ACCOUNTS));
   const user: User = who?.principal?.user ?? { id: "local-user", name: "Local user" };
-  const name = withAccounts ? user.name : t(user.name);
+  const name = accountDisplayName(user, withAccounts, t);
   const currentWorkspace = who?.principal?.workspace;
   const groups = groupAccountApps(accountApps);
 

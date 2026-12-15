@@ -7,7 +7,7 @@ import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  activeOrgRoleIdsSql, reportIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
+  activeOrgRoleIdsSql, directoryCandidateSql, directoryColumns, reportIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
@@ -138,7 +138,15 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       const [row] = (await on.query<MemberRow>(`SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = $2`, [workspace, userId])).rows;
       return row && memberRow(row);
     },
-    members: async (on, workspace, userIds) => {
+    members: async (on, workspace, userIds, candidates) => {
+      if (!userIds && candidates) {
+        const byEmail = "emails" in candidates;
+        const filter = directoryCandidateSql("postgres", byEmail);
+        const order = byEmail ? " ORDER BY lower(users.name), users.id" : "";
+        const result = await on.query<MemberRow>(`SELECT ${directoryColumns} WHERE memberships.workspace_id = $1 AND memberships.state = 'active' AND ${filter}${order}`,
+          [workspace, byEmail ? candidates.emails : candidates.text]);
+        return result.rows.map(memberRow);
+      }
       const selected = userIds ? " AND memberships.user_id = ANY($2::text[])" : "";
       const result = await on.query<MemberRow>(`SELECT ${memberColumns} WHERE memberships.workspace_id = $1${selected} ORDER BY lower(users.name), users.id`,
         userIds ? [workspace, userIds] : [workspace]);

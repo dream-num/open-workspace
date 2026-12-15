@@ -45,7 +45,7 @@ export function accountPillName(session: Session | null | undefined): string {
 
 /** Best display name for the signed-in person, falling back cleanly when name is unset. */
 export function accountDisplayName(user: User, withAccounts: boolean, translate: (key: string) => string): string {
-  if (!withAccounts) return translate(user.name);
+  if (!withAccounts && user.id === "local-user" && user.name === "Local user") return translate("workspace.localUser");
   const trimmed = user.name.trim();
   if (trimmed) return trimmed;
   return user.email?.trim() || translate("workspace.account");

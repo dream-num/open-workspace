@@ -44,6 +44,16 @@ export interface MemberSnapshotRecord extends Member {
   departmentPath?: string;
 }
 
+/** A necessary condition only. The directory still applies visibility, locale matching and rank before paging. */
+export type DirectoryCandidates = { text: string } | { emails: string[] };
+
+export function directoryCandidates(query: string): DirectoryCandidates | undefined {
+  // A plain word must occur in one field. More complex spellings stay with the locale-aware matcher.
+  const [local] = query.trim().split("@");
+  const word = local.split(/[\s._-]+/).filter(part => /^[a-z0-9]+$|^[\u4e00-\u9fff]+$/i.test(part)).sort((a, b) => b.length - a.length)[0];
+  return word ? { text: word.toLowerCase() } : undefined;
+}
+
 export interface OrganizationRepository extends AdminRoleRepository {
   /** Lets designated reads join the active database transaction. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
@@ -61,8 +71,8 @@ export interface OrganizationRepository extends AdminRoleRepository {
   /** A person's memberships, in the order they joined. */
   membershipsOf(userId: string): Promise<MembershipOf[]>;
   member(workspace: string, userId: string): Promise<Member | undefined>;
-  /** The organization's members with their names and addresses, by name. */
-  members(workspace: string, userIds?: string[]): Promise<Member[]>;
+  /** All members by name, or a candidate set with only searchable fields and visibility flags for the directory. */
+  members(workspace: string, userIds?: string[], candidates?: DirectoryCandidates): Promise<Member[]>;
   /** Follow active manager edges inside this organization, excluding the starting member. */
   reportIds(workspace: string, manager: string): Promise<string[]>;
   /** Only the active roles of the requested users. Callers look them up by user ID. */

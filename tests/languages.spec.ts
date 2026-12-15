@@ -109,3 +109,17 @@ test("switches between English and Chinese without reloading", async ({ page }) 
   await expect(page.getByRole("menubar").getByRole("menuitem", { name: "文件", exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("combobox", { name: "字体", exact: true })).toContainText("Arial");
 });
+
+test("Chinese site drafts and dynamic flow cards include localized starter text", async ({ page, request }) => {
+  await setLanguage(request, "zh-CN");
+  await page.goto("/#/sites");
+  await page.locator(".ph-template").filter({ hasText: "活动" }).first().click();
+  await expect(page.frameLocator("iframe.ss-frame").getByRole("heading", { name: "活动名称" })).toBeVisible();
+  await page.goto("/#/flows");
+  for (const name of ["将已发布的数据库节点同步到电子表格", "将已发布的 API 节点同步到智能表格"]) {
+    const card = page.locator(".fl-template").filter({ hasText: name });
+    await expect(card).toBeVisible();
+    await expect(card.locator("details li")).toHaveText([/定时启动/, /表结构变化/]);
+  }
+  expect((await missing(page)).filter(entry => entry.id.startsWith("flows.template."))).toEqual([]);
+});

@@ -12,7 +12,8 @@ import { contentLanguage, indexText, searchQuery, type IndexedText } from "@open
 import { intlTextProvider } from "@open-workspace/intl/text";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { AgentSource, DirectoryAgent, SharedPlaces } from "@open-workspace/server-core/directory";
-import type { OrganizationRepository } from "./repository.ts";
+import { isOrgAdmin } from "./admin-scopes.ts";
+import { directoryCandidates, type OrganizationRepository } from "./repository.ts";
 
 /*
  * The directory every app finds people in (PE1; PEO-001 to PEO-003, PEO-008; decision 0030), and the rule of who may
@@ -101,17 +102,27 @@ export function groupSight(repository: OrganizationRepository) {
   };
 }
 
+/** Discovery and membership visibility are distinct. Apply discovery before ranking or returning a card. */
+export async function visibleDirectoryGroups(repository: OrganizationRepository, context: ExecutionContext, departments?: Set<string>, ids?: string[]) {
+  if (!context.role || context.role === "guest" || context.actor.kind === "system") return [];
+  const groups = (await repository.groups(context.workspace, ids)).filter(group =>
+    group.kind !== "department" || !group.departmentId || !departments || departments.has(group.departmentId));
+  if (isOrgAdmin(context) || !groups.length) return groups;
+  const settings = await repository.allGroupSettings(context.workspace);
+  if (!groups.some(group => settings.get(group.id)?.discoverable === false)) return groups;
+  const own = new Set(await repository.groupsOf(context.workspace, context.actor.id));
+  return groups.filter(group => settings.get(group.id)?.discoverable !== false || own.has(group.id));
+}
+
 export function peopleDirectory(repository: OrganizationRepository, sources: DirectorySources) {
   const sightOfGroups = groupSight(repository);
   const findsOrganization = (context: ExecutionContext) =>
     context.role !== undefined && context.role !== "guest" && context.actor.kind !== "system";
 
-  const isDirectoryAdmin = (context: ExecutionContext) => administers(context.role) || context.scopes.includes("admin");
-
   async function sight(context: ExecutionContext): Promise<Sight> {
     if (findsOrganization(context)) {
-      if (!isDirectoryAdmin(context) && sources.directorySettings) {
-        const rules = await sources.directorySettings(context.workspace).catch(() => undefined);
+      if (!isOrgAdmin(context) && sources.directorySettings) {
+        const rules = await sources.directorySettings(context.workspace);
         if (rules?.sharing === "disabled") {
           return { organization: false, people: new Set([context.actor.id]) };
         }
@@ -132,11 +143,11 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
   }
 
   /** The active members the caller may find, with their roles. */
-  async function people(context: ExecutionContext, seen: Sight, ids?: string[]): Promise<Member[]> {
+  async function people(context: ExecutionContext, seen: Sight, ids?: string[], query?: string): Promise<Member[]> {
     const wanted = ids ?? (seen.organization ? undefined : [...seen.people ?? []]);
     if (wanted && !wanted.length) return [];
-    const found = await repository.members(context.workspace, wanted);
-    const adminViewer = isDirectoryAdmin(context);
+    const found = await repository.members(context.workspace, wanted, !wanted && query ? directoryCandidates(query) : undefined);
+    const adminViewer = isOrgAdmin(context);
     return found.filter((member) =>
       member.state === "active"
       && (seen.organization || seen.people?.has(member.userId))
@@ -188,6 +199,8 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const offset = Math.max(0, input.offset ?? 0);
     const end = offset + limit;
     const query = searchQuery(input.query ?? "");
+    // A literal ASCII name prefix is already the best match. Keep locale-specific case folding with Intl.
+    const plainPrefix = /^[a-z0-9]+$/i.test(query.text) && !/^(tr|az)\b/i.test(language) ? query.text.toLowerCase() : undefined;
     const emailPrefix = query.text.includes("@") ? query.text.toLowerCase() : undefined;
     const among = new Set(input.among ?? []);
     const recent = new Map((input.recent ?? []).map((id, index) => [id, index] as const));
@@ -195,6 +208,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     function matched(entry: DirectoryEntry): Field | undefined {
       if (query.empty) return "name";
       if (emailPrefix) return entry.email?.toLowerCase().startsWith(emailPrefix) ? "email" : undefined;
+      if (plainPrefix && /^[\x20-\x7e]+$/.test(entry.name) && entry.name.slice(0, plainPrefix.length).toLowerCase() === plainPrefix) return "name";
       return query.match(textsOf(entry, language))?.field as Field | undefined;
     }
 
@@ -218,15 +232,14 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     }
 
     // Kinds sort before rank, so later kinds cannot change a page that already has a further match.
-    const members = kinds.has("person") ? await people(context, seen, wanted) : [];
+    const members = kinds.has("person") ? await people(context, seen, wanted, query.text) : [];
     if (members.length) {
-      const rules = context.role === "guest" ? await sources.directorySettings?.(context.workspace).catch(() => undefined) : undefined;
+      const rules = context.role === "guest" ? await sources.directorySettings?.(context.workspace) : undefined;
       for (const member of members) consider(personEntry(member, rules?.externalSharing === "none" && member.userId !== context.actor.id));
     }
     if (scored.length <= end && kinds.has("group") && seen.organization) {
       const visibleDepts = await sources.visibleDepartments?.(context);
-      for (const group of await repository.groups(context.workspace, wanted)) {
-        if (group.kind === "department" && group.departmentId && visibleDepts && !visibleDepts.has(group.departmentId)) continue;
+      for (const group of await visibleDirectoryGroups(repository, context, visibleDepts, wanted)) {
         consider(groupEntry(group));
       }
     }
@@ -234,7 +247,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       const choices = await agents(context, seen);
       const selected = wanted ? choices.filter((agent) => wanted.includes(agent.id)) : choices;
       // An agent id may be requested without its owner's id. Apply the same visibility check to the owner.
-      const owners = !wanted && kinds.has("person") ? members : await people(context, seen, [...new Set(selected.map((agent) => agent.of))]);
+      const owners = !wanted && query.empty && kinds.has("person") ? members : await people(context, seen, [...new Set(selected.map((agent) => agent.of))]);
       const active = new Map(owners.map((member) => [member.userId, member]));
       for (const agent of selected) {
         const person = active.get(agent.of);
@@ -311,8 +324,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const found = new Map<string, DirectoryCard>();
     const members = await people(context, seen, asked);
     const visibleDepts = seen.organization ? await sources.visibleDepartments?.(context) : undefined;
-    const rawGroups = seen.organization ? await repository.groups(context.workspace) : [];
-    const groups = rawGroups.filter((group) => group.kind !== "department" || !group.departmentId || !visibleDepts || visibleDepts.has(group.departmentId));
+    const groups = seen.organization ? await visibleDirectoryGroups(repository, context, visibleDepts) : [];
     const groupNames = new Map(groups.map((group) => [group.id, group.name]));
     // Groups are the directory's: a guest sees none of them (decision 0020), and nobody asks what they may see of them.
     const sees = seen.organization ? await sightOfGroups(context) : undefined;
@@ -362,8 +374,8 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     }
 
     const org = members.length > 0 || asked.length > 0 ? await repository.organization(context.workspace) : undefined;
-    const rules = sources.directorySettings ? await sources.directorySettings(context.workspace).catch(() => undefined) : undefined;
-    const adminViewer = isDirectoryAdmin(context);
+    const rules = sources.directorySettings ? await sources.directorySettings(context.workspace) : undefined;
+    const adminViewer = isOrgAdmin(context);
     const visibleFields = new Set<string>(rules?.visibleFields ?? ["title", "department", "manager", "phone", "location", "customAttributes"]);
     const attrDefsByKey = new Map((rules?.customAttributes ?? []).map((attr) => [attr.key, attr]));
     const isGuest = context.role === "guest";
@@ -536,7 +548,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         throw new WorkspaceError("forbidden", "Only the organization's administrators set how someone else's name is read.");
       }
     } else if (own && !administers(context.role) && !context.scopes.includes("admin") && sources.directorySettings) {
-      const rules = await sources.directorySettings(context.workspace).catch(() => undefined);
+      const rules = await sources.directorySettings(context.workspace);
       if (rules && !rules.editableFields.includes("reading")) {
         throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own name reading.");
       }

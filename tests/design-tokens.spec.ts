@@ -47,10 +47,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 }
 
 for (const pack of ["google", "slack"]) {
-  test(`the ${pack} launcher shows the personal agent without a tile`, async ({ page }) => {
+  test(`the ${pack} account menu shows the personal agent without a tile`, async ({ page }) => {
     await page.goto(`/?pack=${pack}#/files`);
     await page.getByRole("button", { name: "Apps", exact: true }).click();
-    const face = page.locator(".apps-card .product-icon .cp-face");
+    const apps = page.getByRole("dialog", { name: "Apps" });
+    await expect(apps).toBeVisible();
+    await expect(apps.locator('a[href="#/copilot"], a[href="#/media"], .cp-face')).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /^Account:/ }).click();
+    const face = page.getByRole("dialog", { name: /^Account:/ }).locator(".cp-face").first();
     await expect(face).toBeVisible();
     await expect(face).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(face).toHaveCSS("box-shadow", "none");

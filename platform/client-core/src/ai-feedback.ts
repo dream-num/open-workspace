@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { routes, type Session } from "@open-workspace/core/api";
+import type { Session } from "@open-workspace/core/api";
 import type { FeedbackOutputKind, ImplicitFeedbackSignal } from "@open-workspace/core/ai-feedback";
-import type { CatalogEntry } from "@open-workspace/core/capability";
 import { session as readSession, useSession } from "./account";
-import { callCapability } from "./capabilities";
+import { callCapability, capabilityAvailability } from "./capabilities";
 export { Flag, ThumbDown, ThumbUp } from "./ui/icons";
 
 /*
@@ -28,22 +27,6 @@ function isEligibleSession(who: Session | null | undefined): boolean {
   return true;
 }
 
-let pendingCatalog: { sessionRef: Session | null | undefined; promise: Promise<CatalogEntry[]> } | undefined;
-
-function fetchCapabilityCatalog(sessionRef: Session | null | undefined): Promise<CatalogEntry[]> {
-  if (pendingCatalog && pendingCatalog.sessionRef === sessionRef) {
-    return pendingCatalog.promise;
-  }
-  const promise = fetch(routes.capabilities, { cache: "no-store" })
-    .then((response) => (response.ok ? (response.json() as Promise<CatalogEntry[]>) : []))
-    .catch(() => [])
-    .finally(() => {
-      if (pendingCatalog?.promise === promise) pendingCatalog = undefined;
-    });
-  pendingCatalog = { sessionRef, promise };
-  return promise;
-}
-
 /** Checks whether a feedback capability is currently `ready` in the active workspace catalog. */
 export async function checkFeedbackCapabilityReady(
   id: string,
@@ -51,9 +34,7 @@ export async function checkFeedbackCapabilityReady(
 ): Promise<boolean> {
   const who = sessionRef !== undefined ? sessionRef : await readSession();
   if (!isEligibleSession(who)) return false;
-  const entries = await fetchCapabilityCatalog(who);
-  const found = entries.find((entry) => entry.id === id);
-  return found?.availability.state === "ready";
+  return (await capabilityAvailability(id).catch(() => undefined))?.state === "ready";
 }
 
 /**

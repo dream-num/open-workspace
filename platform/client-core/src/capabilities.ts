@@ -2,6 +2,8 @@ import { routes } from "@open-workspace/core/api";
 
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { PartsRefusal } from "@open-workspace/core/parts";
+import { session, subscribeSession } from "./account";
+import { createAvailabilityCache } from "./availability-cache";
 
 /** Keep only the label variant, never a tool's full input, in the conversation history. */
 export function capabilityLabelKey(capability: string, input?: unknown) {
@@ -59,11 +61,22 @@ export async function callCapability<T>(id: string, input: object = {}, options:
   return body as T;
 }
 
-/*
- * The catalog, fetched once for everything that asks at the same moment: the panel asks whether Copilot answers and
- * whether a generation is offered as it opens, and both read one answer. A later opening of the panel asks again,
- * since an administrator may have turned a feature on meanwhile.
- */
+const availability = createAvailabilityCache(async ids => {
+  const query = new URLSearchParams({ availability: ids.join(",") });
+  const response = await fetch(`${routes.capabilities}?${query}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(response.statusText);
+  return response.json();
+});
+
+// The cache belongs to one confirmed session. A new workspace, role or sign-in discards even in-flight results.
+subscribeSession(availability.clear);
+
+export async function capabilityAvailability(id: string, options: { refresh?: boolean } = {}) {
+  if (!(await session())?.principal) return undefined;
+  return availability.read(id, options.refresh);
+}
+
+/** Full definitions for catalog browsing only. Use capabilityAvailability for individual controls. */
 let pending: Promise<CatalogEntry[]> | undefined;
 export function capabilityCatalog(): Promise<CatalogEntry[]> {
   pending ??= fetch(routes.capabilities, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<CatalogEntry[]> : [])

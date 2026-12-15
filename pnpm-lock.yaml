@@ -4092,6 +4092,11 @@ packages:
     peerDependencies:
       rxjs: '>=7.0.0'
 
+  '@univerjs-pro/engine-formula-rust-binding-darwin-arm64@1.4.0-insiders.20261214-dc659fd':
+    resolution: {integrity: sha512-IkXCPO4lcj8j4+vr9yTUBf2sEYC4ROmryuo8i2kUQO/QXpcHKCs0M8El9HSKq6jFxJuM1efxo4mFPIyKPsdiKA==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu@1.4.0-insiders.20261214-dc659fd':
     resolution: {integrity: sha512-HDxnKkyDDP86+BwH0kPsPoMkgRicDgS/68NJjWBUy4f8uScpP2C3JI6+Ka/BgUowZETiPepbtpQsMdaEDifLkA==}
     cpu: [x64]
@@ -4126,6 +4131,11 @@ packages:
       react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
       rxjs: '>=7.0.0'
 
+  '@univerjs-pro/exchange-node-binding-darwin-arm64@1.4.0-insiders.20261214-dc659fd':
+    resolution: {integrity: sha512-j/yrKDR8Dl25r/I8nIuorw6zkHkQ1s94gQ5xY3rTVbelgSIRDgcfwMLdA1/UOtgX/B50H+tNPpMqGejixWhakQ==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@univerjs-pro/exchange-node-binding-linux-x64-gnu@1.4.0-insiders.20261214-dc659fd':
     resolution: {integrity: sha512-rZ18q1io+psyr+VMeAAudgMVZHSm9c1/jdW1Ls25fWxYgVgfaBTMwr3NWI5UBzUNrSbHEPbGe+NRImDiv7q8yg==}
     cpu: [x64]
@@ -4147,6 +4157,12 @@ packages:
     peerDependenciesMeta:
       '@univerjs-pro/exchange-pdf-node-binding':
         optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-darwin-arm64@1.4.0-insiders.20261214-dc659fd':
+    resolution: {integrity: sha512-KHzvrdRdWiPconFQk8feLuyKAieV4MjoTGUpno7qP3eyd0jrWaQyFnZwsZrvIRu25wfrGWPfdRpoTL9pGh5Sqg==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [darwin]
 
   '@univerjs-pro/exchange-pdf-node-binding-linux-x64-gnu@1.4.0-insiders.20261214-dc659fd':
     resolution: {integrity: sha512-qNgKyEFGaLxHo8icmHPml7feSJ+4lGhwTnnG2M8v7f6Uil15ern0hAadZXUTkaQ22+ROh8OY5/OkUi7vm6WvsQ==}
@@ -9863,6 +9879,9 @@ snapshots:
     transitivePeerDependencies:
       - react
 
+  '@univerjs-pro/engine-formula-rust-binding-darwin-arm64@1.4.0-insiders.20261214-dc659fd':
+    optional: true
+
   '@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu@1.4.0-insiders.20261214-dc659fd':
     optional: true
 
@@ -9871,6 +9890,7 @@ snapshots:
 
   '@univerjs-pro/engine-formula-rust-binding@1.4.0-insiders.20261214-dc659fd':
     optionalDependencies:
+      '@univerjs-pro/engine-formula-rust-binding-darwin-arm64': 1.4.0-insiders.20261214-dc659fd
       '@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu': 1.4.0-insiders.20261214-dc659fd
       '@univerjs-pro/engine-formula-rust-binding-win32-x64-msvc': 1.4.0-insiders.20261214-dc659fd
 
@@ -9927,6 +9947,9 @@ snapshots:
       - '@univerjs-pro/resources'
       - react-dom
 
+  '@univerjs-pro/exchange-node-binding-darwin-arm64@1.4.0-insiders.20261214-dc659fd':
+    optional: true
+
   '@univerjs-pro/exchange-node-binding-linux-x64-gnu@1.4.0-insiders.20261214-dc659fd':
     optional: true
 
@@ -9935,6 +9958,7 @@ snapshots:
 
   '@univerjs-pro/exchange-node-binding@1.4.0-insiders.20261214-dc659fd':
     optionalDependencies:
+      '@univerjs-pro/exchange-node-binding-darwin-arm64': 1.4.0-insiders.20261214-dc659fd
       '@univerjs-pro/exchange-node-binding-linux-x64-gnu': 1.4.0-insiders.20261214-dc659fd
       '@univerjs-pro/exchange-node-binding-win32-x64-msvc': 1.4.0-insiders.20261214-dc659fd
 
@@ -9954,6 +9978,9 @@ snapshots:
       - react
       - rxjs
 
+  '@univerjs-pro/exchange-pdf-node-binding-darwin-arm64@1.4.0-insiders.20261214-dc659fd':
+    optional: true
+
   '@univerjs-pro/exchange-pdf-node-binding-linux-x64-gnu@1.4.0-insiders.20261214-dc659fd':
     optional: true
 
@@ -9962,6 +9989,7 @@ snapshots:
 
   '@univerjs-pro/exchange-pdf-node-binding@1.4.0-insiders.20261214-dc659fd':
     optionalDependencies:
+      '@univerjs-pro/exchange-pdf-node-binding-darwin-arm64': 1.4.0-insiders.20261214-dc659fd
       '@univerjs-pro/exchange-pdf-node-binding-linux-x64-gnu': 1.4.0-insiders.20261214-dc659fd
       '@univerjs-pro/exchange-pdf-node-binding-win32-x64-gnu': 1.4.0-insiders.20261214-dc659fd
 

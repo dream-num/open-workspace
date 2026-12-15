@@ -38,6 +38,7 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`
 - Sessions, runs, background tasks and their records
 - The global entry and the entries inside applications
+- The 96 px menu picture of each saved agent appearance, kept in the deployment's `agent-faces` store and shared across interface packs
 - The Workspace Agent: its name, persona, picture and memory; its rules at four levels, the strictest winning ([decision 0042](../../docs/decisions/0042-agent-permissions.md)), and its routines; proactive runs, proposals and the activity list ([decision 0032](../../docs/decisions/0032-workspace-agent.md))
 - The agent provider `pi`, the one place that imports pi-agent-core ([decision 0041](../../docs/decisions/0041-agent-runtime-pi.md))
 

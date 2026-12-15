@@ -75,6 +75,7 @@ Needs: C1, W4, W5, W6, W16. Decisions [0032](../../docs/decisions/0032-workspace
 4. The agent and its rules: `server/workspace-agent.ts`, `server/policy.ts`, `server/agent-capabilities.ts`; the gate of `server/runs.ts` reads the rules before every call. Done.
 5. The page: the agent in the panel and on the page, its settings, rules and memory, Admin › Apps › Workspace Agent. Done.
 6. The face by `open-bot-avatar` 0.4.0 (MIT, on the public registry): the dependency in the root `package.json`, pinned, with its license in `docs/licenses.md`, by the owner's leave; the body of `AgentFaceView` is the package's living face and its still twin, loaded apart from the first script (`client/face.tsx`, `client/face-still.ts`, `client/face-live.ts`); the still SVG drawn on the server (`server/face.ts`, `copilot.agent.face`); `validateAvatar` run on every definition before a face is kept or drawn (`contracts/shapes.ts`); the gallery's sixteen shapes with the license's notice (`contracts/gallery.ts`, from the repository at commit 323ce6a, the release of 0.4.0); the package's eleven colors in `agentPalette`; kept stills of every shape and state (`server/face-stills.json`). Done.
+7. Keep one write-once menu PNG per saved appearance in the deployment's blob store. Exercise cold reads, eviction, concurrent saves, storage failures and offline moves in `server/face-image.test.ts`, `apps/api/src/workspace-agent.test.ts` and `scripts/storage-move.test.mjs`. Done.
 
 | Id | Scenario | Held by |
 | --- | --- | --- |

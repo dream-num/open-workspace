@@ -124,7 +124,7 @@ test("a configured translator offers 19 targets and keeps a translation only in 
     const { id } = await call<{ id: string }>(reader, "office.document.create", { kind: "sheet", name: "Readiness", rows: [["Site"]] });
     files.push(id);
     const { commentId, threadId } = await call<Thread>(reader, "office.comment.add", { id, cell: "A1", text: "Le site est prêt." });
-    await reader.route(api("capabilities"), async (route) => {
+    await reader.route("**/workspace-api/capabilities?availability=*office.comment.translate*", async (route) => {
       const response = await route.fetch();
       const catalog = await response.json();
       const action = "office.comment.translate";

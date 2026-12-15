@@ -14,7 +14,7 @@ test("Admin previews, publishes and restores an organization ontology mapping", 
   await editor.getByLabel("Source term").selectOption("Document");
   await editor.getByLabel("Meaning").fill("A reviewed report.");
   await editor.getByRole("button", { name: "Map a field" }).click();
-  await editor.getByLabel("Field name").fill("subject");
+  await editor.getByRole("textbox", { name: "Field name", exact: true }).fill("subject");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
   await expect(editor.getByText("Draft revision 1, published version 0")).toBeVisible();
   await expect(terms.locator('option[value="org.Report"]')).toHaveCount(0);

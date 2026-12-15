@@ -87,8 +87,14 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
     await expectRow([time, add], height);
     for (const width of [1440, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      const first = await box(desktop);
-      expect(await box(urgent)).toMatchObject({ x: first.x, width: first.width, height: first.height });
+      const switches = desktop.or(urgent);
+      await expect(switches).toHaveCount(2);
+      const [first, second] = await switches.evaluateAll(elements => elements.map(el => {
+        const { x, width, height } = el.getBoundingClientRect();
+        return { x, width, height };
+      }));
+      expect(first.height).toBeGreaterThan(0);
+      expect(second).toEqual(first);
       for (const control of [time, add]) {
         const rect = await box(control);
         expect(rect.height).toBe(height);

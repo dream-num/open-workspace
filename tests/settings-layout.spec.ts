@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { cell, menuItem, row } from "./support/workspace";
+import { menuItem } from "./support/workspace";
 
 for (const pack of ["google", "slack"]) {
   test(`${pack} attention switches respond while saving and stay in place through success and failure`, async ({ page }) => {
@@ -179,7 +179,8 @@ for (const pack of ["google", "slack"]) {
     const path = `/workspace-api/files/${(await made.json()).id}`;
     try {
       await page.goto(`/?pack=${pack}#/files`);
-      await cell(page, name).or(row(page, name)).click({ button: "right" });
+      // A one-file grid's outer row inherits the same name. Only the item carries the label.
+      await page.getByLabel(name, { exact: true }).click({ button: "right" });
       await menuItem(page, "Share").hover();
       await page.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
       const dialog = page.getByRole("dialog");

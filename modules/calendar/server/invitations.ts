@@ -88,6 +88,7 @@ export interface InvitedEvent {
   series?: EventSeries;
   organizer?: string;
   attendees?: string[];
+  privateRoster?: boolean;
   description?: string;
   location?: string;
 }
@@ -146,9 +147,10 @@ export function createInvitations(options: {
   const keyOf = (kind: InvitationKind, event: InvitedEvent) =>
     kind === "new" ? `calendar:${event.id}:invited${occurrence(event)}` : kind === "changed" ? `calendar:${event.id}:changed:${event.version}` : `calendar:${event.id}:cancelled${occurrence(event)}`;
 
-  /** The iTIP object every recipient's mail carries: the same for all, in the event's own zone (RFC 5546). */
-  async function itipOf(context: ExecutionContext, kind: InvitationKind, event: InvitedEvent, recipients: string[]): Promise<NotificationMail["calendar"]> {
-    if (!event.series || !options.people) return undefined;
+  /** Resolve the addresses once, even when the invitation needs a separate iTIP object per reader. */
+  async function invitationsFor(context: ExecutionContext, kind: InvitationKind, event: InvitedEvent, recipients: string[]) {
+    const { series } = event;
+    if (!series || !options.people) return undefined;
     const organizer = event.organizer ?? context.actor.id;
     const invited = [...new Set([...event.attendees ?? [], ...recipients])].filter((person) => person !== organizer);
     const known = new Map((await options.people(context.workspace, [organizer, ...invited]).catch(() => [])).map((person) => [person.id, person]));
@@ -159,15 +161,18 @@ export function createInvitations(options: {
     const from = party(organizer);
     if (!from) return undefined;
     const method = kind === "cancelled" ? "CANCEL" : "REQUEST";
-    return {
+    const render = (ids: string[]): NotificationMail["calendar"] => ({
       method,
       content: writeItip({
-        method, productId: "-//Open Workspace//Calendar//EN", stamp: instant(epochMilliseconds(time.now())), series: event.series,
+        method, productId: "-//Open Workspace//Calendar//EN", stamp: instant(epochMilliseconds(time.now())), series,
         ...(event.recurrenceId ? { recurrenceId: event.recurrenceId, time: event.time } : {}), sequence: event.version,
         summary: event.title, ...(event.description ? { description: event.description } : {}), ...(event.location ? { location: event.location } : {}),
-        organizer: from, attendees: invited.flatMap((id) => party(id) ?? []),
+        organizer: from, attendees: ids.flatMap((id) => party(id) ?? []),
       }),
-    };
+    });
+    if (event.privateRoster) return (id: string) => render([id]);
+    const calendar = render(invited);
+    return () => calendar;
   }
 
   return {
@@ -175,22 +180,26 @@ export function createInvitations(options: {
       const people = [...new Set(recipients)].filter((person) => person !== context.actor.id);
       if (!people.length) return async () => {};
       const groups = await zonesOf(context.workspace, people);
-      const calendar = await itipOf(context, kind, event, people);
+      const invitation = await invitationsFor(context, kind, event, people);
       const title = event.recurrenceId ? `calendar.invitation.${kind}Occurrence` : `calendar.invitation.${kind}`;
       // Everyone reads one instant when the event has one; only dates and floating times need a group per zone.
       const shared = event.time.kind === "zoned" || event.time.kind === "instant";
       const requests: NotificationRequest[] = [];
-      for (const [zone, group] of shared ? [[[...groups.keys()][0], people] as const] : [...groups.entries()]) {
+      const batches = shared && !event.privateRoster ? [[[...groups.keys()][0], people] as const] : [...groups.entries()];
+      for (const [zone, group] of batches) {
         const { start, date } = startFor(event.time, zone);
-        requests.push({
-          recipients: [...group], app: "calendar", category: "invitation", key: keyOf(kind, event), actor: context.actor.id,
-          resource: { type: "calendar.event", id: event.id }, link: `/#/calendar/day/${date}`,
-          title: { id: title, params: { actor: { person: context.actor.id }, title: event.title, hasTitle: event.title ? "yes" : "no" } },
-          body: { id: "calendar.invitation.when", params: { start, allDay: event.time.kind === "allDay" ? "yes" : "no", repeats: event.repeats && !event.recurrenceId ? "yes" : "no" } },
-          // Nothing is pushed to a phone about an event that is already over.
-          ...(event.time.kind === "instant" ? { expiresAt: epochMilliseconds(event.time.end) } : {}),
-          mail: calendar ? { calendar } : {},
-        });
+        for (const batch of event.privateRoster ? group.map(id => [id]) : [group]) {
+          const calendar = invitation?.(batch[0]);
+          requests.push({
+            recipients: batch, app: "calendar", category: "invitation", key: keyOf(kind, event), actor: context.actor.id,
+            resource: { type: "calendar.event", id: event.id }, link: `/#/calendar/day/${date}`,
+            title: { id: title, params: { actor: { person: context.actor.id }, title: event.title, hasTitle: event.title ? "yes" : "no" } },
+            body: { id: "calendar.invitation.when", params: { start, allDay: event.time.kind === "allDay" ? "yes" : "no", repeats: event.repeats && !event.recurrenceId ? "yes" : "no" } },
+            // Nothing is pushed to a phone about an event that is already over.
+            ...(event.time.kind === "instant" ? { expiresAt: epochMilliseconds(event.time.end) } : {}),
+            mail: calendar ? { calendar } : {},
+          });
+        }
       }
       return async () => { for (const request of requests) await notifications.notify(context, request); };
     },

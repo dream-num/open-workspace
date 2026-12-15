@@ -101,3 +101,19 @@ test("the invitation texts have Chinese for every English message, with the same
   assert.deepEqual(await compareCatalogs(invitationTexts["en-US"], invitationTexts["zh-CN"]), []);
   for (const [id, text] of Object.entries(invitationTexts["en-US"])) assert.ok((await argumentsOf(text)).size > 0, id);
 });
+
+test("hiding the guest list sends each invitee only their own iTIP attendee", async () => {
+  const { told, invitations } = setup(true);
+  const time = { kind: "allDay" as const, start: "2026-12-03", end: "2026-12-04" };
+  await (await invitations.prepare(ada, "new", {
+    id: "private", title: "Review", time, series: { uid: "private@example.test", time }, organizer: "ada",
+    version: 1, repeats: false, privateRoster: true, attendees: ["bob", "dan"],
+  }, ["bob", "dan"]))();
+  assert.equal(told.length, 2);
+  for (const notice of told) {
+    assert.equal(notice.recipients.length, 1);
+    const content = notice.mail!.calendar!.content.replace(/\r\n /g, "");
+    assert.equal(content.match(/ATTENDEE;/g)?.length, 1);
+    assert.ok(content.includes("mailto:" + notice.recipients[0] + "@example.test"));
+  }
+});

@@ -1,3 +1,4 @@
+import { personInPerson } from "@open-workspace/core/agent-delegation";
 import type { Role, Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -54,9 +55,21 @@ function calendarPlacement(context: ExecutionContext, found: CalendarRecord): Pl
     : { owner: found.owner, parents: [] };
 }
 
+/** A single-occurrence invitation never confers access to change the series or its guests. */
+export function guestActions(context: ExecutionContext, event: EventRecord) {
+  if (!event.guestPermissions || event.googleMeeting || !personInPerson(context) || !event.attendees.includes(context.actor.id)) return;
+  return event.guestPermissions;
+}
+
 function eventPlacement(context: ExecutionContext, event: EventRecord, role?: Role): Placement {
   if (!role && inviteesOf(event).includes(context.actor.id)) role = "viewer";
-  return { owner: "", parents: [], boundary: { id: event.calendar, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false, share: false } } };
+  const guest = guestActions(context, event);
+  const reader = role === "viewer" || role === "commenter";
+  return { owner: "", parents: [], boundary: { id: event.calendar, ...(role ? { role } : {}), actions: {
+    delete: false, trash: false, move: false, share: false,
+    ...(reader && guest && (guest.modify || guest.invite) && { edit: true }),
+    ...(reader && event.guestPermissions?.seeList === false && { list_access: false }),
+  } } };
 }
 
 export interface CalendarAccess {

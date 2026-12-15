@@ -77,6 +77,10 @@ Events, each about `calendar.calendar` with the calendar's id as subject, so the
 
 Who sees what (`server/access.ts`, AUTH-13): three resource types of the authorization service. `calendar.calendar` places the calendar with its owner, and its organization setting `read` as a container's viewer role for members; `calendar.freebusy` takes whatever role the caller has on the calendar, a viewer's for members where the organization sees free and busy, and its own grants; `calendar.event` takes the calendar's role, or a viewer's for whoever the event invites. A linked file is checked as a file, by Drive, so an invitation opens nothing (AT-36).
 
+An event can store a color, formatted description lines alongside the searchable plain text, and guest permissions. Only directly invited people acting in person can exercise those permissions. A guest with permission to modify can change the title, location and description. Inviting adds people to the existing list. Neither action changes calendar membership. When the list is hidden, readers see only their own attendance and reply, and each invitation carries only its recipient as an iTIP attendee. Existing events without these permissions keep their original access.
+
+An automatic decline copies the matching absence's message into the reply at the time of the conflict. The organizer and the respondent can read it in the event details. Other guests receive only the status. Recurring invitations can carry a different reply for each occurrence. Replacing a reply clears its old note. The message stays out of the shared event stream.
+
 The provider sketch below stays a sketch: the workspace's own store is the only provider, and the shape is settled when CalDAV comes.
 
 ```ts

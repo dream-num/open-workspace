@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createTimeService } from "@open-workspace/intl/time";
 import {
   anchoredPopoverPosition, busyWallTimes, daysOf, editableRepeat, layOut, monthDays, movedTimedRange,
-  normalizedDateRange, normalizedMinuteRange, onDate, placeOf, repeatChoices, routeOf, snapMinutes, step,
+  normalizedDateRange, normalizedMinuteRange, onDate, placeOf, quickCreateWidth, repeatChoices, routeOf, snapMinutes, step,
   type Placed,
 } from "./layout.ts";
 
@@ -74,6 +74,18 @@ test("drag-to-select helpers snap 15-minute slots, normalize ranges, move events
   );
 });
 
+test("quick create fits beside a slot on either side of a narrow week", () => {
+  const slot = { left: 412, right: 528, top: 389, bottom: 437, width: 116, height: 48 };
+  assert.equal(quickCreateWidth(slot, 1440, true), 700);
+  assert.equal(quickCreateWidth(slot, 1440, false), 448);
+  for (const anchor of [slot, { ...slot, left: 356, right: 472 }]) {
+    const width = quickCreateWidth(anchor, 884, true);
+    const { left } = anchoredPopoverPosition(anchor, width, 502, { width: 884, height: 658 });
+    assert.equal(width, 384);
+    assert.ok(left + width <= anchor.left || left >= anchor.right);
+  }
+});
+
 test("event details center over the calendar when neither side fits and stay inside the viewport", () => {
   const day = { left: 334, top: 364, right: 2458, bottom: 398, width: 2124, height: 34 };
   const desktop = { width: 2560, height: 1197, panel: { left: 256, right: 2488 } };
@@ -109,6 +121,16 @@ test("overlapping blocks share the day's width, and the ones after them have it 
   ], day, (at) => time.toLocal(at, "UTC"));
   assert.deepEqual(blocks.map((block) => [block.occurrence.id, block.column, block.columns, block.bottom - block.top]),
     [["a", 0, 2, 120], ["b", 1, 2, 30], ["c", 1, 2, 90], ["d", 0, 1, 15]]);
+});
+
+test("overlapping deadline labels share columns with events without changing event times", () => {
+  const day = "2026-11-20";
+  const event = timed("review", "2026-11-20T10:00:00Z", "2026-11-20T11:00:00Z");
+  const { blocks, labels } = layOut([event], [day], at => time.toLocal(at, "UTC"), [
+    { day, top: 587, bottom: 614 }, { day, top: 600, bottom: 627 }, { day, top: 660, bottom: 687 },
+  ]);
+  assert.deepEqual(blocks.map(block => [block.top, block.bottom, block.column, block.columns]), [[600, 660, 1, 3]]);
+  assert.deepEqual(labels.map(label => [label.column, label.columns]), [[0, 3], [2, 3], [0, 1]]);
 });
 
 test("a month's cell lists the all-day events covering it first, then the timed ones starting on it", () => {

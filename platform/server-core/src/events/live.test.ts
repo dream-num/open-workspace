@@ -761,6 +761,68 @@ test("RT1: pressure during a read discards the approval and checks revocation on
   } finally { release(); hub.close(); }
 });
 
+test("RT1: expired socket approvals rerun the final check before later events", async () => {
+  let time = 0;
+  const { hub, publish, readable, questions } = workspace({ now: () => time });
+  const attempts: string[] = [];
+  let finish!: (result: "expired") => void;
+  const first = new Promise<"expired">(resolve => { finish = resolve; });
+  const reader = Object.assign(peer(), { queued: {
+    transitMs: 10,
+    writable() { return undefined; },
+    sendApproved(text: string) {
+      attempts.push(JSON.parse(text).event.data.name);
+      return attempts.length === 1 ? first : Promise.resolve("written" as const);
+    },
+  } });
+  const ada = person("ada");
+  let identified = 0;
+  const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => { identified++; return ada; } })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  try {
+    readable.add("ada:n1");
+    readable.add("ada:n2");
+    await publish("ada", "notes.note.changed", "revoked", "n1");
+    await publish("ada", "notes.note.changed", "later", "n2");
+    await settle();
+    assert.deepEqual(attempts, ["revoked"]);
+    readable.delete("ada:n1");
+    time = 5100;
+    finish("expired");
+    await settle();
+    assert.equal(identified, 1);
+    assert.equal(questions(), 3);
+    assert.deepEqual(attempts, ["revoked", "later"]);
+    assert.equal(reader.state.closed, undefined);
+  } finally { finish("expired"); hub.close(); }
+});
+
+test("RT1: a socket retries only a definite expiry and never an ambiguous write", async () => {
+  const { hub, publish, readable, questions } = workspace();
+  const attempts: string[] = [];
+  let refreshes = 0;
+  const ada = person("ada");
+  const reader = Object.assign(peer(), { queued: {
+    transitMs: 10,
+    writable() { return undefined; },
+    async sendApproved(text: string) {
+      attempts.push(JSON.parse(text).event.data.name);
+      return (["expired", "written", "closed"] as const)[attempts.length - 1];
+    },
+  } });
+  const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => { refreshes++; return ada; } })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  try {
+    readable.add("ada:n1");
+    for (const name of ["retry", "ambiguous", "later"]) await publish("ada", "notes.note.changed", name, "n1");
+    await settle();
+    assert.deepEqual(attempts, ["retry", "retry", "ambiguous"]);
+    assert.equal(questions(), 3);
+    assert.equal(refreshes, 1);
+    assert.equal(reader.state.closed?.code, 1013);
+  } finally { hub.close(); }
+});
+
 test("a connection that falls behind is told to reload and closed", async () => {
   const { publish, readable, connect } = workspace();
   readable.add("grace:n1");
@@ -788,6 +850,39 @@ test("a stalled reader is reset when its pending application deliveries reach th
   } finally { release(); }
   await settle();
   assert.deepEqual(grace.end.events(), []);
+});
+
+test("RT1: a synchronous burst checks each event, respects denials and stops at the next resource", async t => {
+  const queries: string[] = [];
+  let resume!: () => void, finish!: () => void;
+  const head = new Promise<void>(resolve => { resume = resolve; });
+  const burst = new Promise<void>(resolve => { finish = resolve; });
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(resource, readers) {
+      const order = queries.push(resource.id);
+      if (order === 1) await head;
+      if (order === 2) await burst;
+      return readers.map(() => order !== 3);
+    },
+  });
+  t.after(() => { resume(); finish(); hub.close(); });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.changed", "head", "n1");
+  await t.waitFor(() => assert.equal(queries.length, 1));
+  let queued = 0;
+  t.after(events.listen(() => { queued++; }));
+  for (const name of ["a", "denied", "c"]) await publish("ada", "notes.note.changed", name, "n1");
+  await publish("ada", "notes.note.changed", "other", "n2");
+  await t.waitFor(() => assert.equal(queued, 4));
+  resume();
+  await t.waitFor(() => assert.deepEqual(queries, ["n1", "n1", "n1", "n1"]));
+  for (const reader of readers) assert.deepEqual(reader.end.events(), ["head"]);
+  readers[0].say({ type: "unsubscribe", types: ["notes.*"] });
+  finish();
+  await t.waitFor(() => assert.deepEqual(readers.at(-1)!.end.events(), ["head", "a", "c", "other"]));
+  assert.deepEqual(readers[0].end.events(), ["head"]);
+  assert.equal(queries.at(-1), "n2");
 });
 
 test("shared pressure reloads writable subscribers in order and checks access again", async t => {

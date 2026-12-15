@@ -55,6 +55,12 @@ test("Drive distinguishes file types and opens a spreadsheet and a calendar occu
     await expect(dialog.locator('.ws-result-head:has(a[href^="#/calendar/"]) .product-icon').first()).toBeVisible();
     await link.click();
     await expect(page.getByRole("dialog", { name: "Sequoia planning" })).toBeVisible();
+    await page.goto(site.origin + "/#/files");
+    await search.fill("Sequoia");
+    await search.press("Enter");
+    await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
+    // This workspace has indexed sources but no answer model.
+    await expect(page.locator(".dr-overview")).toHaveCount(0);
   } finally { await site.stop(); }
 });
 

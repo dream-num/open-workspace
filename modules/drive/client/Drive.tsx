@@ -1258,7 +1258,7 @@ export function Drive({ app, route, files }: AppPageProps) {
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
 
-      {insideWords && sources.enabled.includes("drive") && <Overview key={JSON.stringify([scope, insideWords, sources.enabled])}
+      {insideWords && sources.answerReady && sources.enabled.includes("drive") && <Overview key={JSON.stringify([scope, insideWords, sources.enabled])}
         question={insideWords} modules={sources.enabled} files={files}/>}
 
       {driveStorage && driveStorage.driveId === project?.id && driveStorage.status !== "ok" && (

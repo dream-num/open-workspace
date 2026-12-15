@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { appById, appName } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PassageLinks } from "@open-workspace/client-core/knowledge";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -14,11 +14,15 @@ const overviewApps = ["drive", "mail", "chat", "calendar"];
 export function useSearchSources(scope?: string) {
   const [available, setAvailable] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [answerReady, setAnswerReady] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    setAvailable([]); setExcluded([]); setFailed(false);
+    setAvailable([]); setExcluded([]); setFailed(false); setAnswerReady(false);
     if (!scope) return;
     let live = true;
+    void capabilityAvailability("knowledge.answer").then(availability => {
+      if (live) setAnswerReady(availability?.state === "ready");
+    }, () => {});
     void Promise.all([
       callCapability<{ sources: { module: string }[] }>("knowledge.source.list"),
       excludedSources(scope).catch(() => { if (live) setFailed(true); return overviewApps.slice(1); }),
@@ -36,7 +40,7 @@ export function useSearchSources(scope?: string) {
     setExcluded(next);
     void excludedSources(scope, next).catch(() => setFailed(true));
   }
-  return { available, enabled: available.filter(id => !excluded.includes(id)), toggle, failed };
+  return { available, answerReady, enabled: available.filter(id => !excluded.includes(id)), toggle, failed };
 }
 
 export function SourceMenu({ sources }: { sources: ReturnType<typeof useSearchSources> }) {
@@ -62,7 +66,7 @@ export function Overview({ question, modules, files }: { question: string; modul
   useEffect(() => () => { active.current = false; }, []);
   async function ask() {
     active.current = true;
-    setBusy(true); setError("");
+    setBusy(true); setAnswer(undefined); setError("");
     try {
       const pages = await Promise.all(modules.map(module => callCapability<KnowledgeSearchPage>("knowledge.search",
         { query: question, ranking: "keyword", module, limit: Math.floor(12 / modules.length) })));

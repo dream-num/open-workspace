@@ -105,6 +105,7 @@ const REMEMBERED = 1000;
 const MAX_IDENTITY_AGE_MS = 5_000;
 // At 10,000 readers even 64 undelivered events represent 640,000 pending writes.
 const MAX_PENDING_DELIVERIES = 64;
+const BROADCAST_BURST = 4;
 const CREDENTIAL_BATCH = 128;
 // Yield between dense batches so heartbeats, HTTP and database callbacks get a turn.
 const READ_BATCH = 1024;
@@ -132,6 +133,7 @@ interface Connection {
   focus?: LiveFocus;
   /** Sending in order: what is resumed goes before what arrives meanwhile. */
   queue: Delivery[];
+  recoveryLimit?: number;
   closed: boolean;
   sent?: LiveRecord["sent"];
 }
@@ -545,7 +547,7 @@ export function createLiveHub(options: {
   async function drainBroadcasts(connection: Connection, first: Broadcast) {
     const { queue } = connection;
     const batch = [first];
-    while (batch.length < 4) {
+    while (batch.length < BROADCAST_BURST) {
       const next = queue[batch.length]?.broadcast;
       if (!next || next.event.type !== first.event.type || next.event.subject !== first.event.subject) break;
       batch.push(next);
@@ -582,6 +584,7 @@ export function createLiveHub(options: {
       }
       catch (error) { log(error); }
       connection.queue.shift();
+      if (connection.recoveryLimit && connection.queue.length < MAX_PENDING_DELIVERIES / 2) connection.recoveryLimit = undefined;
     }
   }
 
@@ -594,9 +597,18 @@ export function createLiveHub(options: {
     for (const connection of ready) void drain(connection);
   }
 
-  function enqueue(connection: Connection, work: Delivery) {
+  function enqueue(connection: Connection, work: Delivery, burstLimit = MAX_PENDING_DELIVERIES) {
     if (connection.closed) return;
-    if (connection.queue.length >= MAX_PENDING_DELIVERIES) {
+    // Additional space is only for a cohort that can drain together.
+    // A socket with a pending write, replay or private view has no reserve.
+    if (burstLimit > MAX_PENDING_DELIVERIES && connection.queue.length >= MAX_PENDING_DELIVERIES / 2
+      && !connection.peer.queued && !connection.focus && connection.queue[0]?.broadcast && !connection.peer.buffered()) {
+      connection.recoveryLimit = burstLimit;
+    }
+    // A notification behind the same blocked head must not close an
+    // otherwise healthy device part-way through a shared recovery.
+    if (connection.queue.length >= MAX_PENDING_DELIVERIES
+      && (!connection.recoveryLimit || connection.queue.length >= connection.recoveryLimit || connection.peer.buffered())) {
       return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
     }
     if (connection.queue.push(work) !== 1) return;
@@ -646,14 +658,22 @@ export function createLiveHub(options: {
     // A backlog shared by a whole audience is server overload. Keep writable sockets open
     // and order a reload after the active delivery, as for missed broker history. A lone
     // stalled connection still follows the slow-reader close policy.
-    const overloaded = dense && interested.filter(c => c.queue.length >= MAX_PENDING_DELIVERIES / 2).length >= READ_BATCH / 2;
+    const behind = dense || work.broadcast ? interested.filter(c => c.queue.length >= MAX_PENDING_DELIVERIES / 2).length : 0;
+    const overloaded = dense && behind >= READ_BATCH / 2;
+    // A short primary stall affects a whole shard. Bound the reserve by the
+    // same number of queue references as one full reader batch. A lone
+    // slow reader and a dense broadcast keep their existing limits.
+    const burstLimit = !dense && behind >= CREDENTIAL_BATCH && behind * 2 >= interested.length
+      ? Math.max(MAX_PENDING_DELIVERIES, Math.min(BROADCAST_BURST * MAX_PENDING_DELIVERIES,
+        Math.floor(READ_BATCH * MAX_PENDING_DELIVERIES / connections.size)))
+      : MAX_PENDING_DELIVERIES;
     for (const connection of interested) {
       if (overloaded && connection.queue.length > 1) {
         // Resume at a common boundary. Independent resets scatter the next authorization
         // across dozens of different events, each with its own database queries.
         connection.queue.length = 1;
         connection.queue.push(reload);
-      } else enqueue(connection, work);
+      } else enqueue(connection, work, burstLimit);
     }
   }
 

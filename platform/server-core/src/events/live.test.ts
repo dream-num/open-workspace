@@ -885,6 +885,59 @@ test("RT1: a synchronous burst checks each event, respects denials and stops at 
   assert.equal(queries.at(-1), "n2");
 });
 
+test("RT1: a small shard can drain a shared stall without extending an individual slow socket", async t => {
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  let started = false;
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      started = true;
+      await held;
+      return readers.map(context => context.actor.id !== "revoked");
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  const revoked = connect(person("revoked"));
+  const stalled = connect(person("stalled"));
+  stalled.end.state.buffered = 1;
+  for (const reader of [...readers, revoked, stalled]) reader.say({ type: "subscribe", types: ["notes.*"] });
+  let delivered = 0;
+  t.after(events.listen(() => { delivered++; }));
+  const names = Array.from({ length: 84 }, (_, i) => String(i));
+  for (const name of names) await publish("ada", "notes.note.changed", name, "n1");
+  await publish("ada", "notes.inbox.changed", "private", "0");
+  await t.waitFor(() => assert.ok(started && delivered === names.length + 1));
+  assert.equal(stalled.end.state.closed?.code, 1013);
+  assert.equal(hub.size(), 129);
+  resume();
+  await t.waitFor(() => assert.equal(readers.at(-1)!.end.events().length, names.length));
+  await t.waitFor(() => assert.deepEqual(readers[0].end.events(), [...names, "private"]));
+  for (const reader of readers.slice(1)) assert.deepEqual(reader.end.events(), names);
+  assert.deepEqual(revoked.end.events(), []);
+});
+
+test("RT1: even a complete shard cannot accumulate unlimited work behind a failed primary", async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { hub, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      await held;
+      return readers.map(() => true);
+    },
+  });
+  t.after(() => { release(); hub.close(); });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.*"] });
+  for (let i = 0; i < 257; i++) await publish("ada", "notes.note.changed", String(i), "n1");
+  await t.waitFor(() => assert.equal(hub.size(), 0));
+  release();
+  for (const reader of readers) {
+    assert.equal(reader.end.state.closed?.code, 1013);
+    assert.deepEqual(reader.end.events(), []);
+  }
+});
+
 test("shared pressure reloads writable subscribers in order and checks access again", async t => {
   let release!: () => void, start!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

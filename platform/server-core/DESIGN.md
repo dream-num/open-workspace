@@ -145,6 +145,8 @@ A subscriber can opt an idempotent enqueue into `waitForCapacity`. If admission 
 
 ## Live delivery (RT1)
 
+During a shared stall, a smaller shard can temporarily borrow unused space in one 1,024-reader batch. At least 128 readers and half the audience must have 32 pending deliveries. Only synchronous devices waiting on an ordinary broadcast with an empty socket buffer and no private view qualify. Divide 65,536 queue slots by the current connection count, capped at four times the normal per-device bound. Intervening inbox changes stay in order. End the allowance below 32 entries. A stalled socket still closes at 64 and a dense broadcast still follows the shared reset policy. No approval deadline changes.
+
 When a synchronous device falls behind a large broadcast, its next four adjacent envelopes of the same type and subject can start independent checks together. Write them in order in one turn and check the queue head, subscription, identity, decision age and buffer for each. Never cross a replay, transport wait or personalized view. Any remaining work returns to ordinary delivery.
 
 An asynchronous transport confirms one outstanding application write per device. Keep the device's position in the queue until confirmation. Only an explicit refusal before any byte was written can restart the identity and resource checks, within the original heartbeat deadline. A lost response closes the stream and uses normal recovery. The hub records the event as delivered only after confirmation. A partial shard can briefly regroup readers returning from different callbacks. Every event starts a new read batch.

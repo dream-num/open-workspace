@@ -1,4 +1,5 @@
 export default {
+  "chat.server.notConfigured": "本组织尚未配置聊天消息服务器。请联系管理员在“管理 › 应用 › 聊天”中配置。",
   "chat.summary.membership": "生成未读摘要期间，你在此聊天室中的权限发生了变化。请重试。",
   "chat.summary.space": "只有未加密且已启用智能体摘要的聊天室才能生成未读摘要。",
   "chat.summary.duty": "此聊天室的智能体尚未启用摘要。管理员可以在聊天室的智能体设置中开启。",

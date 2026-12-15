@@ -9,7 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { GenerateInput, ModelService } from "@open-workspace/server-core/models";
-import { buildPlan, flowTemplates, startDrafts, type PlanCatalog } from "./draft.ts";
+import { buildPlan, chineseFlowTemplates, flowTemplates, startDrafts, type PlanCatalog } from "./draft.ts";
 import { workflowSchemaError } from "./schema.ts";
 
 /*
@@ -146,7 +146,9 @@ test("the templates are plans built for their reader: offered where every step i
   assert.deepEqual(shown.templates.find((template) => template.id === "brief")!.missing, [`${aiSteps.document.id} is not installed or not offered to flows here.`]);
   // Every template is a plan of the schema a drafted one is held to, and builds where its steps exist.
   const everything: PlanCatalog = { functions: new Map(["automation.announcement.review", "automation.connection.read", ...Object.values(aiSteps).map((step) => step.id), "office.document.create", "chat.message.send", "minutes.summary.generate", "office.minutes.create", "minutes.summary.notify", "calendar.event.get", "calendar.event.create", "calendar.scheduling.personal", "calendar.scheduling.reserve", "minutes.summary.get", "minutes.summary.propose", "automation.decision.ask", "automation.datanode.read", "automation.datasync.sync", "mail.mailbox.list", "mail.draft.save", "office.doc.read", "mail.message.send"].map((id) => [id, { id, version: 1 }])), events: new Map([["chat.organizationgoal.addressed", { type: "chat.organizationgoal.addressed" }], ["calendar.event.created", { type: "calendar.event.created" }], ["files.file.created", { type: "files.file.created" }], ["transcription.transcript.ready", { type: "transcription.transcript.ready" }], ["minutes.summary.ready", { type: "minutes.summary.ready" }], ["minutes.actions.available", { type: "minutes.actions.available" }]]), steps: 500 };
-  for (const template of flowTemplates) {
+  const alert = chineseFlowTemplates.find(template => template.id === "new-file")!;
+  assert.match(JSON.stringify(alert.plan), /新建了一个电子表格/);
+  for (const template of [...flowTemplates, ...chineseFlowTemplates]) {
     const functions = new Map(everything.functions);
     for (const id of ["copilot.routine.weekly", "copilot.routine.mail"]) functions.set(id, { id, version: 1 });
     const built = buildPlan(template.plan, { ...everything, functions }, "default");

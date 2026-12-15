@@ -171,7 +171,7 @@ Proves: Drive's answer to both in `apps/api/src/file-sending.test.ts`, on SQLite
 
 ## RT1 Live delivery
 
-Hold the shared authorization lookup while a room exceeds the individual queue limit. Verify ordered recovery including a private update, a denied reader and an isolated buffered socket. Repeat on a second host with one delayed primary query.
+Hold the shared authorization lookup while a room exceeds the individual queue limit with unrelated devices connected. Verify ordered recovery including a private update, a denied reader and an isolated buffered socket. Repeat on a second host with one delayed primary query.
 
 Refuse an expired frame before writing. Require another identity and resource check, verify revocation during that wait and preserve order for a permitted retry. Close on an ambiguous write without a second attempt.
 

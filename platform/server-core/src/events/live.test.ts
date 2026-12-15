@@ -901,20 +901,53 @@ test("RT1: a small shard can drain a shared stall without extending an individua
   const revoked = connect(person("revoked"));
   const stalled = connect(person("stalled"));
   stalled.end.state.buffered = 1;
+  // Unrelated connected users do not need a share of the recovery reserve.
+  for (let i = 0; i < 500; i++) connect(person("idle" + i)).say({ type: "subscribe", types: ["notes.inbox.*"] });
   for (const reader of [...readers, revoked, stalled]) reader.say({ type: "subscribe", types: ["notes.*"] });
   let delivered = 0;
   t.after(events.listen(() => { delivered++; }));
-  const names = Array.from({ length: 84 }, (_, i) => String(i));
+  const names = Array.from({ length: 150 }, (_, i) => String(i));
   for (const name of names) await publish("ada", "notes.note.changed", name, "n1");
   await publish("ada", "notes.inbox.changed", "private", "0");
   await t.waitFor(() => assert.ok(started && delivered === names.length + 1));
   assert.equal(stalled.end.state.closed?.code, 1013);
-  assert.equal(hub.size(), 129);
+  assert.equal(hub.size(), 629);
   resume();
   await t.waitFor(() => assert.equal(readers.at(-1)!.end.events().length, names.length));
   await t.waitFor(() => assert.deepEqual(readers[0].end.events(), [...names, "private"]));
   for (const reader of readers.slice(1)) assert.deepEqual(reader.end.events(), names);
   assert.deepEqual(revoked.end.events(), []);
+});
+
+test("RT1: the shared reserve returns on drain and cannot displace the normal allowance", async t => {
+  let resume!: () => void;
+  let held = new Promise<void>(resolve => { resume = resolve; });
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      await held;
+      return readers.map(() => true);
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  // With 896 connections the reserve holds exactly 64 extra entries for
+  // each of the 128 subscribers. The other 768 keep their usual allowance.
+  for (let i = 0; i < 768; i++) connect(person("idle" + i)).say({ type: "subscribe", types: ["notes.inbox.*"] });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  let delivered = 0;
+  t.after(events.listen(() => { delivered++; }));
+  for (let round = 1; round <= 2; round++) {
+    for (let i = 0; i < 128; i++) await publish("ada", "notes.note.changed", String(i), "n1");
+    await t.waitFor(() => assert.equal(delivered, round * 128));
+    assert.equal(hub.size(), 896);
+    if (round === 1) {
+      resume();
+      await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 128)));
+      held = new Promise<void>(resolve => { resume = resolve; });
+    }
+  }
+  await publish("ada", "notes.note.changed", "over capacity", "n1");
+  await t.waitFor(() => assert.ok(readers.some(reader => reader.end.state.closed?.code === 1013)));
 });
 
 test("RT1: even a complete shard cannot accumulate unlimited work behind a failed primary", async t => {

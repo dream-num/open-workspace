@@ -133,7 +133,7 @@ interface Connection {
   focus?: LiveFocus;
   /** Sending in order: what is resumed goes before what arrives meanwhile. */
   queue: Delivery[];
-  recoveryLimit?: number;
+  recovering?: boolean;
   closed: boolean;
   sent?: LiveRecord["sent"];
 }
@@ -173,6 +173,7 @@ export function createLiveHub(options: {
   const maxReplay = options.maxReplay ?? 1000;
   const log = options.log ?? (() => {});
   const connections = new Set<Connection>();
+  let borrowed = 0;
   // A private inbox update can reach several devices but never needs the entire subscriber list.
   const byRecipient = new Map<string, Set<Connection>>();
   // A bus outage overlaps events already handled here. Keep only routing hints
@@ -519,9 +520,19 @@ export function createLiveHub(options: {
     if (connection.sent.length > REMEMBERED) connection.sent.shift();
   }
 
+  // Only entries above a device's normal allowance occupy shared space.
+  // A draining burst, a reload and a disconnect must all return that space.
+  function discard(connection: Connection, start: number, count: number) {
+    const { queue } = connection;
+    if (queue.length > MAX_PENDING_DELIVERIES) borrowed -= Math.min(count, queue.length - MAX_PENDING_DELIVERIES);
+    if (start + count >= queue.length) queue.length = start;
+    else if (!start && count === 1) queue.shift();
+    else queue.splice(start, count);
+  }
+
   function detach(connection: Connection) {
     connection.closed = true;
-    connection.queue.length = 0;
+    discard(connection, 0, connection.queue.length);
     indexed(index => index.update(connection, new Set()));
     connections.delete(connection);
     removeRecipient(connection);
@@ -568,7 +579,7 @@ export function createLiveHub(options: {
       }
       consumed++;
     }
-    if (consumed > 1) queue.splice(1, consumed - 1);
+    if (consumed > 1 && queue.length > 1) discard(connection, 1, consumed - 1);
     return consumed > 0;
   }
 
@@ -583,8 +594,8 @@ export function createLiveHub(options: {
         if (!together && !connection.closed) await head(connection);
       }
       catch (error) { log(error); }
-      connection.queue.shift();
-      if (connection.recoveryLimit && connection.queue.length < MAX_PENDING_DELIVERIES / 2) connection.recoveryLimit = undefined;
+      discard(connection, 0, 1);
+      if (connection.recovering && connection.queue.length < MAX_PENDING_DELIVERIES / 2) connection.recovering = false;
     }
   }
 
@@ -597,19 +608,23 @@ export function createLiveHub(options: {
     for (const connection of ready) void drain(connection);
   }
 
-  function enqueue(connection: Connection, work: Delivery, burstLimit = MAX_PENDING_DELIVERIES) {
+  function enqueue(connection: Connection, work: Delivery, sharedStall = false) {
     if (connection.closed) return;
     // Additional space is only for a cohort that can drain together.
     // A socket with a pending write, replay or private view has no reserve.
-    if (burstLimit > MAX_PENDING_DELIVERIES && connection.queue.length >= MAX_PENDING_DELIVERIES / 2
+    if (sharedStall && connection.queue.length >= MAX_PENDING_DELIVERIES / 2
       && !connection.peer.queued && !connection.focus && connection.queue[0]?.broadcast && !connection.peer.buffered()) {
-      connection.recoveryLimit = burstLimit;
+      connection.recovering = true;
     }
     // A notification behind the same blocked head must not close an
     // otherwise healthy device part-way through a shared recovery.
-    if (connection.queue.length >= MAX_PENDING_DELIVERIES
-      && (!connection.recoveryLimit || connection.queue.length >= connection.recoveryLimit || connection.peer.buffered())) {
-      return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
+    if (connection.queue.length >= MAX_PENDING_DELIVERIES) {
+      const reserve = (READ_BATCH - connections.size) * MAX_PENDING_DELIVERIES;
+      if (!connection.recovering || borrowed >= reserve || connection.queue.length >= BROADCAST_BURST * MAX_PENDING_DELIVERIES
+        || connection.peer.buffered() || connection.focus || connection.peer.queued) {
+        return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
+      }
+      borrowed++;
     }
     if (connection.queue.push(work) !== 1) return;
     starting.push(connection);
@@ -660,20 +675,16 @@ export function createLiveHub(options: {
     // stalled connection still follows the slow-reader close policy.
     const behind = dense || work.broadcast ? interested.filter(c => c.queue.length >= MAX_PENDING_DELIVERIES / 2).length : 0;
     const overloaded = dense && behind >= READ_BATCH / 2;
-    // A short primary stall affects a whole shard. Bound the reserve by the
-    // same number of queue references as one full reader batch. A lone
-    // slow reader and a dense broadcast keep their existing limits.
-    const burstLimit = !dense && behind >= CREDENTIAL_BATCH && behind * 2 >= interested.length
-      ? Math.max(MAX_PENDING_DELIVERIES, Math.min(BROADCAST_BURST * MAX_PENDING_DELIVERIES,
-        Math.floor(READ_BATCH * MAX_PENDING_DELIVERIES / connections.size)))
-      : MAX_PENDING_DELIVERIES;
+    // One room can stall while another keeps up. Share spare entries only
+    // among blocked readers, with the normal allowance reserved for everyone.
+    const sharedStall = connections.size < READ_BATCH && behind >= CREDENTIAL_BATCH && behind * 2 >= interested.length;
     for (const connection of interested) {
       if (overloaded && connection.queue.length > 1) {
         // Resume at a common boundary. Independent resets scatter the next authorization
         // across dozens of different events, each with its own database queries.
-        connection.queue.length = 1;
+        discard(connection, 1, connection.queue.length - 1);
         connection.queue.push(reload);
-      } else enqueue(connection, work, burstLimit);
+      } else enqueue(connection, work, sharedStall);
     }
   }
 

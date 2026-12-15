@@ -775,7 +775,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
         {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} anchor={dialog.anchor} highlighted={dialog.highlighted} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
           onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}
         {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
-        {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
+        {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules date={place.date} firstDay={firstDay} calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
         {dialog?.kind === "newCalendar" && <NewCalendarDialog onClose={() => setDialog(undefined)} onMade={() => { setDialog(undefined); loadCalendars(); }}/>}
         {dialog?.kind === "discover" && <DiscoverCalendarsDialog onClose={() => setDialog(undefined)} onChanged={() => { loadCalendars(); load(); }}/>}
         {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}

@@ -43,12 +43,39 @@ test("BP50: personal contact selection, recovery, editing and compact navigation
     await dialog.getByRole("button", { name: "My contacts", exact: true }).click();
 
     await alex.getByRole("button", { name: "More actions" }).click();
-    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    const rowMenu = page.getByRole("menu", { name: "Alex Morgan" });
+    await expect(rowMenu.getByRole("menuitem")).toHaveText([
+      "Print", "Export", "Hide from contacts", "Delete",
+    ]);
+    await rowMenu.getByRole("menuitem", { name: "Export", exact: true }).click();
     await expect(dialog.getByLabel("Contacts to export")).toHaveValue("selected");
     const download = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "Export", exact: true }).click();
     expect((await download).suggestedFilename()).toContain("selected");
     await expect(page.locator(".ct-notice")).toContainText("1");
+
+    // Verify contact counts in sidebar and heading, default Frequently contacted list, and Hide from contacts.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.locator(".ct-sidebar .ct-nav-count")).toHaveText("3");
+    await expect(page.locator(".ct-heading-count")).toHaveText("(3)");
+
+    await page.locator(".ct-sidebar").getByRole("button", { name: "Frequently contacted", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Alex Morgan", exact: true })).toBeVisible();
+    await expect(page.getByText("alex@example.net", { exact: true })).toBeVisible();
+
+    await page.locator(".ct-sidebar").getByRole("button", { name: "My contacts", exact: true }).click();
+    await row("Clara Ross").hover();
+    await row("Clara Ross").getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menu", { name: "Clara Ross" }).getByRole("menuitem", { name: "Hide from contacts", exact: true }).click();
+    await expect(page.locator(".ct-notice")).toContainText("Other contacts");
+    await expect(page.locator(".ct-sidebar .ct-nav-count")).toHaveText("2");
+    await expect(page.locator(".ct-heading-count")).toHaveText("(2)");
+    await page.locator(".ct-sidebar").getByRole("button", { name: "Other contacts", exact: true }).click();
+    await expect(page.getByText("Clara Ross")).toBeVisible();
+    await page.locator(".ct-list-row").filter({ hasText: "Clara Ross" }).getByRole("button", { name: "Add to contacts" }).click();
+    await expect(page.locator(".ct-sidebar .ct-nav-count")).toHaveText("3");
+    await page.locator(".ct-sidebar").getByRole("button", { name: "My contacts", exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
 
     await alex.getByRole("button", { name: /Alex Morgan/ }).click();
     await expect(page.getByRole("link", { name: "alex@example.net" })).toHaveAttribute("href", /^mailto:alex(?:@|%40)example\.net$/u);

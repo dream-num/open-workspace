@@ -114,10 +114,10 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await expect(identity.getByRole("heading", { name: /^Mochi · .+'s agent$/ })).toBeVisible();
   await settingsDialog.getByRole("button", { name: "Close" }).click();
   await expect(settingsDialog).toHaveCount(0);
-  // The saved appearance is already being fetched before either menu is opened.
+  // The saved appearance is already being fetched before the account menu is opened.
   const savedPicture = (await picture).url();
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
-  const menuFace = page.getByRole("dialog", { name: "Apps" }).locator(".cp-face img").first();
+  await page.getByRole("button", { name: /^Account:/ }).click();
+  const menuFace = page.getByRole("dialog", { name: /^Account:/ }).locator(".cp-face img").first();
   await expect(menuFace).toHaveJSProperty("src", savedPicture);
   await expect(menuFace).toHaveJSProperty("naturalWidth", 96);
   await page.keyboard.press("Escape");

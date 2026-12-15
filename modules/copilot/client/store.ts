@@ -99,6 +99,8 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 /** A setup conversation and the regular panel follow their own sessions, turns and decisions. */
 export function createConversationStore(mode: "regular" | "setup" | "identity" | "private") {
   const voiceOwner = Symbol(mode);
+  // The panel and full page take turns editing the same unsent question in this tab.
+  const draft: { current?: { scope: string; text: string; dictated: boolean; selected: RunSourceSelection[] } } = {};
   let generation = 0;
   let state: Conversation = { turns: [] };
   // The id of the conversation the first message will begin, once a file was uploaded for it: both go to one place.
@@ -179,6 +181,9 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
    */
   async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[]; attachments?: RunAttachment[] }) {
     const text = prompt.trim();
+    const revision = generation;
+    const sourceSelection = options?.sourceSelection?.length ? options.sourceSelection : undefined;
+    if (sourceSelection && (action || mode === "setup" || mode === "identity")) return;
     if (!text || (mode === "private" && (!state.session || action)) || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
     stopReading();
@@ -186,15 +191,16 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     const how = input === "voice" ? { input } : {};
     try {
       if (current) {
-        if (action || options?.sourceSelection?.length || options?.attachments?.length) return;
+        if (action || sourceSelection || options?.attachments?.length) return;
         await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
         return;
       }
       const setup = setupContext(state.turns[0]?.run.context?.providerId)
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
-      const context = mode === "private" ? undefined : await captureContext(setup);
-      if (action && surfaceGeneration() !== checkedGeneration) return;
+      // A question limited to chosen sources must never include the open app.
+      const context = mode === "private" || sourceSelection ? undefined : await captureContext(setup);
+      if (revision !== generation || (action && surfaceGeneration() !== checkedGeneration)) return;
       if (action === "referenceDocuments" && options?.documents) {
         if (!context) return;
         const [open] = context.resources;
@@ -210,24 +216,24 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const box = action === "reviseSlideText" || action === "bulletSlideText" ? slideTextBox(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
-      const selection = mode === "private" && options?.sourceSelection?.length ? { sourceSelection: options.sourceSelection } : {};
       const attachments = options?.attachments?.length ? options.attachments : undefined;
       const run = await callCapability<RunView>("copilot.run.start", {
         prompt: text,
         ...how,
         ...shortcut,
-        ...selection,
+        ...(sourceSelection && { sourceSelection }),
         ...(attachments ? { attachments: attachments.map((item) => item.id) } : {}),
         ...(state.session ?? upcoming ? { session: state.session ?? upcoming } : {}),
         ...(context ? { context } : {}),
       });
+      if (revision !== generation) return;
       upcoming = undefined;
       const startedRun: RunView = !run.attachments?.length && attachments ? { ...run, attachments } : run;
       if (!state.turns.some(turn => turn.run.id === startedRun.id)) set({ session: startedRun.session, turns: [...state.turns, { run: startedRun, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
       follow(startedRun.id);
       return true;
     } catch (error) {
-      set({ ...state, error: messageOf(error) });
+      if (revision === generation) set({ ...state, error: messageOf(error) });
     }
   }
 
@@ -264,8 +270,10 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
 
   /** A new conversation. A run still going goes on, and stays in the history. */
   function startOver() {
+    generation++;
+    draft.current = undefined;
+    upcoming = undefined;
     if (mode === "private") {
-      generation++;
       checkedAnswers.refresh("hidden");
       for (const stream of following.values()) stream.close();
       following.clear();
@@ -277,15 +285,16 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
   /** Opens a conversation from the history, and follows its turn still going. */
   async function open(session: string) {
     if (mode !== "private") stopReading();
+    if (mode === "regular") { generation++; draft.current = undefined; }
     const revision = generation;
     const before = state.turns;
     try {
-      const kept = await callCapability<SessionView>("copilot.session.read", { id: session, ...(mode === "private" && { deferSourceAnswers: true }) });
+      const kept = await callCapability<SessionView>("copilot.session.read", { id: session, deferSourceAnswers: true });
       if (revision !== generation) return;
       // A turn still going is replayed from its first event, so that its text is not shown twice.
       const turns = kept.turns.map(turn => {
-        const current = mode === "private" ? state.turns.find(each => each.run.id === turn.id) : undefined;
-        if (mode === "private" && turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
+        const current = mode === "private" || turn.sourceSelection?.length ? state.turns.find(each => each.run.id === turn.id) : undefined;
+        if (turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
         if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
         return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
       });
@@ -295,7 +304,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       set({ session: kept.id, turns });
       for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
     } catch (error) {
-      set({ ...state, error: messageOf(error) });
+      if (revision === generation) set({ ...state, error: messageOf(error) });
     }
   }
 
@@ -312,7 +321,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
   }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
+  return { voiceOwner, draft, get generation() { return generation; }, useConversation, say, stop, answer, startOver, open, remove, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
 }
 
 export const conversationStore = createConversationStore("regular");

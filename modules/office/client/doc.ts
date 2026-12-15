@@ -20,6 +20,7 @@ import type { EditorSession, MountEditor } from "./session";
 import { findHeadingOffset } from "./link-target";
 import { shapeTexts } from "./mention-shapes";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
+import { rebindSnapshotUnitId } from "./snapshot-unit";
 
 export { menus, toolbar } from "./doc.menus";
 /** Documents have the switch between editing, suggesting and viewing at the end of the toolbar. */
@@ -75,8 +76,9 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     if (together) await together.prepare(univer, univerAPI, kind, options, file, container);
     const loaded = together && await together.loadUnit(univer, kind, file.id, !options.view) ? univerAPI.getDocument(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this document.");
+    const initial = data ? rebindSnapshotUnitId(data as IDocumentData, file.id) : getDocsEmptySnapshot(file.id, type, file.name, flavor);
     const document = loaded || univerAPI.createDocument({
-      ...(data as IDocumentData | undefined ?? getDocsEmptySnapshot(file.id, type, file.name, flavor)),
+      ...initial,
       id: file.id, title: file.name,
     });
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<DocumentDataModel>(file.id);

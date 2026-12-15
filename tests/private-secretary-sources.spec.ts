@@ -9,7 +9,7 @@ import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
 
 for (const database of ["sqlite", "postgres"]) test(database + ": a member selects sources, authorizes one account and returns to the private secretary (AGT-27, AGT-28)", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
-  const modules = CORE + ",files,drive,office,features,models,copilot,chat,knowledge,automation,rtc,meet,recording,transcription,minutes";
+  const modules = CORE + ",files,drive,office,features,models,copilot,chat,knowledge,automation,rtc,meet,recording,transcription,minutes,decisions";
   const server = await freshServer(modules, "embedded", { WORKSPACE_DATABASE: database, WORKSPACE_TESTING: "1" });
   const model = await startModelStub();
   const sales = await startMcpService();
@@ -71,6 +71,66 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     await mine("copilot.skill.turnon", { id: skill.id });
     await deviceVoices(member, voice);
     await synthesizedMicrophone(member, server.origin);
+    await test.step("Use the same sources in the side panel and full page without sending the open app", async () => {
+      await member.goto(server.origin + "/#/drive");
+      await member.locator('button[data-panel="copilot"]').click();
+      const panel = member.locator(".cp-panel");
+      const picker = member.getByRole("dialog", { name: "Sources", exact: true });
+      const field = panel.getByRole("textbox", { name: "Ask Juniper" });
+      const question = "Find the sales record for op-1.";
+      await field.fill(question);
+      await panel.getByRole("button", { name: "Add to prompt" }).click();
+      await panel.getByRole("menuitem", { name: "Sources" }).click();
+      await expect(picker.getByRole("searchbox")).toBeFocused();
+      for (const name of ["External records", "Decisions", "Goals", "Policies"])
+        await expect(picker.getByRole("checkbox", { name, exact: true })).toBeVisible();
+      await picker.getByRole("checkbox", { name: "Meeting minutes" }).check();
+      await picker.getByRole("searchbox").fill("Sales records");
+      await picker.getByRole("checkbox", { name: /Sales records API/ }).check();
+      await expect(picker.getByRole("status")).toHaveText("Selected for this question (2)");
+      await picker.getByRole("button", { name: "Clear all" }).click();
+      await expect(picker.getByRole("searchbox")).toBeFocused();
+      await picker.getByRole("searchbox").clear();
+      await expect(picker.getByRole("checkbox", { name: "Meeting minutes" })).not.toBeChecked();
+      await picker.getByRole("checkbox", { name: /Sales records API/ }).check();
+      await capture("panel-source-picker");
+      await picker.getByRole("button", { name: "Done" }).click();
+      await expect(field).toBeFocused();
+      await expect(panel.locator(".cp-context")).toContainText("only the selected sources");
+      await capture("panel-limited-question");
+      await script([{ toolCalls: [{ name: "sales_records_api__opportunities", arguments: { id: "op-1" } }] }, { text: "A sales record is available." }]);
+      const started = member.waitForResponse(r => r.url().endsWith("/capabilities/copilot.run.start"));
+      await field.press("Enter");
+      const response = await started;
+      expect(response.ok(), await response.text()).toBe(true);
+      expect(response.request().postDataJSON()).toMatchObject({ prompt: question, sourceSelection: [{ kind: "connection" }] });
+      expect(response.request().postDataJSON()).not.toHaveProperty("context");
+      await expect(panel.getByRole("region", { name: "Sources used" })).toBeVisible();
+      await expect(panel.getByRole("group", { name: "Sources for this question" })).toHaveCount(0);
+      await expect(panel.locator(".cp-context")).not.toContainText("only the selected sources");
+
+      await field.fill("Compare @Meeting minutes");
+      await panel.getByRole("option", { name: /Meeting minutes/ }).click();
+      await panel.getByRole("button", { name: "Open full page" }).click();
+      const full = member.locator(".cp-page");
+      await expect(full.getByRole("textbox", { name: "Ask Juniper" })).toHaveValue("Compare ");
+      await expect(full.getByRole("button", { name: "Remove Meeting minutes" })).toBeVisible();
+      await expect(panel).toHaveCount(0);
+      await expect(member.locator('button[data-panel="copilot"]')).toHaveCount(0);
+      await full.getByRole("button", { name: "New conversation" }).click();
+      await full.getByRole("button", { name: "Sources", exact: true }).click();
+      await picker.getByRole("checkbox", { name: "Meeting minutes" }).check();
+      await picker.getByRole("button", { name: "Done" }).click();
+      await expect(full.getByRole("button", { name: "Remove Meeting minutes" })).toBeVisible();
+      await full.getByRole("button", { name: "New conversation" }).click();
+      await expect(full.getByRole("button", { name: "Remove Meeting minutes" })).toHaveCount(0);
+      await full.locator(".cp-history-open").filter({ hasText: question }).click();
+      await expect(full.getByRole("region", { name: "Sources used" })).toBeVisible();
+      await member.goto(server.origin + "/#/chat");
+      await member.locator('button[data-panel="copilot"]').click();
+      await expect(panel).toBeVisible();
+    });
+
     const threadURL = server.origin + "/#/chat/agent";
     const opening = member.waitForRequest(r => r.url().endsWith("/capabilities/copilot.session.read"));
     await member.goto(threadURL);
@@ -80,6 +140,8 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     const sources = thread.getByRole("button", { name: "Sources", exact: true });
     const picker = member.getByRole("dialog", { name: "Sources", exact: true });
     await expect(field).toBeVisible();
+    await expect(member.locator('button[data-panel="copilot"], .cp-panel')).toHaveCount(0);
+    await expect(member.locator("body")).not.toHaveClass(/panel-open/);
     await expect(thread.getByRole("button", { name: "Record a voice message" })).toBeEnabled();
     await capture("private-composer");
     await field.fill("@Weekly");

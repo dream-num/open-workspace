@@ -3,12 +3,11 @@ import { test } from "node:test";
 import { NAVIGATION_SEPARATOR, navigationGroups, placeNavigation, type NavigationEntry } from "@open-workspace/client-core/navigation";
 import { navigation } from "./navigation.ts";
 
-test("Slack rail puts Workspace Agent first followed by Chat Home, Files, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts (omitting Admin & Office docs)", () => {
+test("Slack rail starts with Chat Home, Files, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts (omitting Admin & Office docs)", () => {
   const entries: NavigationEntry[] = [
     { id: "app:drive", type: "app", home: true, group: "files" },
     { id: "app:doc", type: "app", makesFiles: true, group: "files" },
     { id: "app:chat", type: "app", group: "communication" },
-    { id: "app:copilot", type: "app", group: "workspace" },
     { id: "app:mail", type: "app", group: "communication" },
     { id: "app:calendar", type: "app", group: "communication" },
     { id: "app:meet", type: "app", group: "communication" },
@@ -25,7 +24,7 @@ test("Slack rail puts Workspace Agent first followed by Chat Home, Files, Mail, 
   assert.deepEqual(
     placed.entries.map((entry) => entry === NAVIGATION_SEPARATOR ? NAVIGATION_SEPARATOR : entry.id),
     [
-      "app:copilot", "app:chat", "app:drive", "app:mail", "app:calendar",
+      "app:chat", "app:drive", "app:mail", "app:calendar",
       "app:meet", "app:flows", "app:forms", "app:sites", "app:contacts",
     ],
   );
@@ -33,7 +32,6 @@ test("Slack rail puts Workspace Agent first followed by Chat Home, Files, Mail, 
 
 test("Slack More overflow launcher omits rail-pinned hubs, top-bar Admin, and Office docs, keeping overflow tools and org links", () => {
   const entries: NavigationEntry[] = [
-    { id: "app:copilot", type: "app", group: "workspace" },
     { id: "app:chat", type: "app", group: "communication" },
     { id: "app:drive", type: "app", home: true, group: "files" },
     { id: "app:mail", type: "app", group: "communication" },

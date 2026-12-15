@@ -41,6 +41,9 @@ test("no entry offers a branch of a document, and the server refuses one (AT-10)
   await page.goto("/#/doc");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await saved(page);
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 320, y: 100 } });
+  await page.keyboard.type("Worktree check");
+  await saved(page);
   const menus = await menusOf(page);
   expect(menus).toMatch(/Version history/);
   expect(menus).not.toMatch(BRANCH);

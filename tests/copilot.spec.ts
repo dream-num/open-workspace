@@ -1265,12 +1265,13 @@ test("Option A side panel: calm header Tools menu, resize/expand with Escape col
   await expect(contextChip).toBeVisible();
   await expect(contextChip).not.toContainText("Sees  and");
 
-  // Header Tools menu lists studio tools and the link to full Copilot.
+  // The full page is one click away. Tools can also expand the panel over the current app.
+  await expect(side.getByRole("button", { name: "Open full page" })).toBeVisible();
   const toolsButton = side.getByRole("button", { name: "Tools", exact: true });
   await toolsButton.click();
   const toolsMenu = side.getByRole("menu", { name: "Tools" });
   await expect(toolsMenu).toBeVisible();
-  for (const label of ["Gems", "Research", "Daily briefing", "Connectors", "Open full Copilot"]) {
+  for (const label of ["Gems", "Research", "Daily briefing", "Connectors", "Expand panel in place"]) {
     await expect(toolsMenu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
   }
   await toolsButton.click();
@@ -1280,8 +1281,10 @@ test("Option A side panel: calm header Tools menu, resize/expand with Escape col
   const resizer = side.locator(".side-panel-resizer");
   await expect(resizer).toBeVisible();
   await expect(resizer).toHaveAttribute("role", "separator");
-  await side.getByRole("button", { name: "Expand", exact: true }).click();
+  await toolsButton.click();
+  await toolsMenu.getByRole("menuitem", { name: "Expand panel in place" }).click();
   await expect(side).toHaveAttribute("data-panel-expanded", "true");
+  await expect(side.getByRole("button", { name: "Dock to side" })).toBeVisible();
   await expect(resizer).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(side).toBeVisible();
@@ -1306,6 +1309,27 @@ test("Option A side panel: calm header Tools menu, resize/expand with Escape col
   }
   await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(settingsDialog).toHaveCount(0);
+});
+
+test("a new conversation clears unsent files and an Admin question replaces a saved source draft", async ({ page }) => {
+  await page.goto("/#/admin/files");
+  const setting = page.locator('[data-ask-setting="files.maxUploadMegabytes"]');
+  await expect(setting).toBeVisible();
+  const side = await openPanel(page);
+  await side.locator('input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+  await expect(side.locator('.cp-attachments-tray [data-state="ready"]')).toBeVisible();
+  await side.getByRole("button", { name: "New conversation" }).click();
+  await expect(side.locator(".cp-attachments-tray")).toHaveCount(0);
+
+  await composer(page).fill("Find @Drive files");
+  await side.getByRole("option", { name: /Drive files/ }).click();
+  await expect(side.getByRole("button", { name: "Remove Drive files" })).toBeVisible();
+  await side.locator(".cp-header").getByRole("button", { name: "Close" }).click();
+  await expect(side).toHaveCount(0);
+  await setting.click();
+  await expect(composer(page)).toHaveValue(/Why does setting files\.maxUploadMegabytes not apply/);
+  await expect(side.getByRole("button", { name: "Remove Drive files" })).toHaveCount(0);
+  await expect(side.locator(".cp-context")).toHaveAttribute("data-admin-setting", "files.maxUploadMegabytes");
 });
 
 test("Drive-backed attachments: local PNG upload into Copilot/<conversation>, Drive picker reference, multimodal vision input, and copilot.upload.prepare over HTTP and MCP", async ({ page, request }) => {

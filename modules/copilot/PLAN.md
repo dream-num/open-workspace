@@ -210,7 +210,7 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 
 ## X9: Sources for private questions
 
-The private text and voice paths admit selected connection grants and workspace source types. AGT-27 and AGT-28 cover a CRM record, readable minutes, changed authorization and historical redisplay on both supported databases. The client reuses the Connections settings contribution inside the conversation.
+The panel, full page and private Chat share the per-question picker for connected accounts and workspace source types. Private voice messages use the same choices. AGT-27 and AGT-28 cover a CRM record, readable minutes, changed authorization and historical redisplay on both supported databases. The client reuses the Connections settings contribution inside the conversation.
 
 ## AX2: A run that answers in public
 

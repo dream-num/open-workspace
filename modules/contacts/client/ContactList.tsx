@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { usePreference, writePreference } from "@open-workspace/client-core/home/preferences";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Copy, Download, EllipsisVertical, Pencil, Printer, SlidersHorizontal, Star, Tag, Trash2, X, Merge, Mail } from "@open-workspace/client-core/ui/icons";
+import {
+  Archive, Copy, Download, EllipsisVertical, ExternalLink, Mail, Merge, Pencil, Printer, SlidersHorizontal, Star, Tag, Trash2, Upload, X,
+} from "@open-workspace/client-core/ui/icons";
 import { Modal } from "@open-workspace/client-core/shell";
+import { Popover } from "@open-workspace/client-core/ui/Popover";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Contact, ContactLabel } from "@open-workspace/contacts-contracts";
 
@@ -16,10 +19,11 @@ export function ContactAvatar({ contact }: { contact: Pick<Contact, "name" | "ph
   return <span className="ct-avatar">{contact.photo ? <img alt="" src={contact.photo}/> : Array.from(contact.name.full)[0]}</span>;
 }
 
-export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onEdit, onStar, onAction, onError, hasMore, busy }: {
+export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onEdit, onStar, onHide, onAction, onError, hasMore, busy }: {
   rows: Contact[]; chosen: Contact[]; labels: ContactLabel[]; hasMore: boolean; busy: boolean;
   onSelect(rows: Contact[]): void; onAll(): void; onOpen(row: Contact): void; onEdit(row: Contact): void;
-  onStar(row: Contact): void; onAction(action: "delete" | "export" | "assign" | "combine", row?: Contact): void; onError(): void;
+  onStar(row: Contact): void; onHide(row: Contact): void;
+  onAction(action: "delete" | "export" | "assign" | "combine", row?: Contact): void; onError(): void;
 }) {
   const t = useT();
   const [settings, setSettings] = useState(false);
@@ -29,9 +33,26 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
   const order = (usePreference(key + "-order") ?? "").split(",") as Column[];
   const columns = order.length === defaults.length && defaults.every(column => order.includes(column)) ? order : defaults;
   const setColumns = (next: Column[]) => writePreference(key + "-order", next.join(","));
-  const [menu, setMenu] = useState<Contact>();
+  const [menuRowId, setMenuRowId] = useState<string>();
+  const [printingId, setPrintingId] = useState<string>();
   const ids = new Set(chosen.map(row => row.id));
-  const action = (row: Contact, verb: "export" | "delete") => { onSelect([row]); onAction(verb, row); setMenu(undefined); };
+  const action = (row: Contact, verb: "export" | "delete") => {
+    setMenuRowId(undefined);
+    onSelect([row]);
+    onAction(verb, row);
+  };
+  useEffect(() => {
+    if (!printingId) return;
+    const clear = () => setPrintingId(undefined);
+    window.addEventListener("afterprint", clear, { once: true });
+    const frame = window.requestAnimationFrame(() => window.print());
+    const fallback = window.setTimeout(clear, 1500);
+    return () => {
+      window.removeEventListener("afterprint", clear);
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(fallback);
+    };
+  }, [printingId]);
   function cell(row: Contact, key: Column) {
     if (key === "email") return row.emails[0];
     if (key === "phone") return row.phones[0]?.value;
@@ -39,7 +60,7 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
     return labels.filter(l => row.labelIds?.includes(l.id)).map(l => l.name).join(", ");
   }
   const email = chosen.flatMap(row => row.emails.slice(0, 1)).map(emailAddress).join(",");
-  return <div className={`ct-book${dense ? " ct-dense" : ""}${chosen.length ? " ct-selecting" : ""}`}>
+  return <div className={`ct-book${dense ? " ct-dense" : ""}${chosen.length ? " ct-selecting" : ""}${printingId ? " ct-printing-one" : ""}`}>
     <div className="ct-book-tools">
       <label className="ct-check-target"><input type="checkbox" aria-label={t("contacts.selectAll")} checked={!!rows.length && !hasMore && rows.every(row => ids.has(row.id))}
         ref={element => { if (element) element.indeterminate = !!chosen.length && (hasMore || !rows.every(row => ids.has(row.id))); }}
@@ -60,7 +81,8 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
     {rows.map((row, index) => {
       const group = Array.from(row.name.full)[0]?.toLocaleUpperCase();
       const start = index === 0 || group !== Array.from(rows[index - 1].name.full)[0]?.toLocaleUpperCase();
-      return <div key={row.id} className={ids.has(row.id) ? "ct-chosen" : undefined}>
+      const rowClasses = [ids.has(row.id) ? "ct-chosen" : "", printingId === row.id ? "ct-print-target" : ""].filter(Boolean).join(" ") || undefined;
+      return <div key={row.id} className={rowClasses}>
         {start && <div className="ct-group">{group}</div>}
         <div className="ct-book-row">
           <label className="ct-check-target ct-row-select"><ContactAvatar contact={row}/><input type="checkbox" aria-label={t("contacts.selectPerson", { name: row.name.full })}
@@ -70,18 +92,35 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
             {row.emails[0] && <button title={t("contacts.copyEmail")} aria-label={t("contacts.copyEmail")} onClick={() => void navigator.clipboard.writeText(row.emails[0]).catch(onError)}><Copy/></button>}
             <button title={t("contacts.star")} aria-label={t("contacts.star")} aria-pressed={!!row.starred} onClick={() => onStar(row)}><Star filled={row.starred}/></button>
             <button title={t("contacts.edit")} aria-label={t("contacts.edit")} onClick={() => onEdit(row)}><Pencil/></button>
-            <button title={t("contacts.moreActions")} aria-label={t("contacts.moreActions")} onClick={() => setMenu(row)}><EllipsisVertical/></button>
+            <Popover
+              open={menuRowId === row.id}
+              onOpenChange={open => setMenuRowId(open ? row.id : undefined)}
+              trigger={<EllipsisVertical/>}
+              triggerLabel={t("contacts.moreActions")}
+              triggerClassName="ct-row-more-btn"
+              align="end"
+              sideOffset={4}
+              className="ct-row-menu-popover"
+            >
+              <div className="ct-row-menu" role="menu" aria-label={row.name.full}>
+                <button type="button" role="menuitem" onClick={() => { setMenuRowId(undefined); setPrintingId(row.id); }}>
+                  <Printer size={18}/><span>{t("contacts.print")}</span><ExternalLink size={14} className="ct-row-menu-ext"/>
+                </button>
+                <button type="button" role="menuitem" onClick={() => action(row, "export")}>
+                  <Upload size={18}/><span>{t("contacts.exportDownload")}</span>
+                </button>
+                <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenuRowId(undefined); onHide(row); }}>
+                  <Archive size={18}/><span>{t("contacts.hideFromContacts")}</span>
+                </button>
+                <button type="button" role="menuitem" disabled={busy} onClick={() => action(row, "delete")}>
+                  <Trash2 size={18}/><span>{t("contacts.deleteShort")}</span>
+                </button>
+              </div>
+            </Popover>
           </div>
         </div>
       </div>;
     })}
-    {menu && <Modal className="ct-modal ct-options" labelledBy="ct-row-menu" onClose={() => setMenu(undefined)}>
-      <h2 id="ct-row-menu">{menu.name.full}</h2>
-      <button onClick={() => { onEdit(menu); setMenu(undefined); }}>{t("contacts.edit")}</button>
-      <button onClick={() => { onStar(menu); setMenu(undefined); }}>{t("contacts.star")}</button>
-      <button onClick={() => action(menu, "export")}>{t("contacts.exportDownload")}</button>
-      <button onClick={() => action(menu, "delete")}>{t("contacts.delete")}</button>
-      <button onClick={() => setMenu(undefined)}>{t("contacts.cancel")}</button></Modal>}
     {settings && <Modal className="ct-modal" labelledBy="ct-settings" onClose={() => setSettings(false)}>
       <h2 id="ct-settings">{t("contacts.listSettings")}</h2>
       <label><span><input type="checkbox" checked={dense} onChange={e => writePreference(key + "-density", e.target.checked ? "compact" : null)}/> {t("contacts.compact")}</span></label>

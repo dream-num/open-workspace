@@ -27,7 +27,14 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   let batch: { op: "send"; text: string; to: [number, number][] } | undefined;
   let scheduled = false;
   let capacity: ReturnType<typeof deferred<void>> | undefined;
+  let blockedAt = 0;
+  let waits = 0;
+  let longestWaitMs = 0;
+  let peakPipeBytes = 0;
+  let batches = 0;
+  let targets = 0;
   function drain() {
+    if (capacity) longestWaitMs = Math.max(longestWaitMs, performance.now() - blockedAt);
     capacity?.resolve();
     capacity = undefined;
   }
@@ -35,10 +42,19 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   function write(command: object) {
     if (pipe.destroyed || pipe.writableEnded) return;
     if (pipe.writableLength > 4 * 1024 * 1024) { child.kill(); return; }
-    if (!pipe.write(JSON.stringify(command) + "\n")) capacity ??= deferred<void>();
+    if (!pipe.write(JSON.stringify(command) + "\n") && !capacity) {
+      waits++;
+      blockedAt = performance.now();
+      capacity = deferred<void>();
+    }
+    peakPipeBytes = Math.max(peakPipeBytes, pipe.writableLength);
   }
   function flush() {
-    if (batch) write(batch);
+    if (batch) {
+      batches++;
+      targets += batch.to.length;
+      write(batch);
+    }
     batch = undefined;
   }
   function send(id: number, text: string, until: number) {
@@ -95,6 +111,11 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   void exited.then(disconnected, disconnected);
   return {
     address: await ready.promise, pid: child.pid,
+    sample() {
+      const result = { waits, longestWaitMs, peakPipeBytes, batches, targets };
+      waits = longestWaitMs = peakPipeBytes = batches = targets = 0;
+      return result;
+    },
     async close() {
       flush();
       pipe.end();

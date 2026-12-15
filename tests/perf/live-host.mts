@@ -1,5 +1,6 @@
 // The load generator must never share the API's event loop or resource counters.
 import { once } from "node:events";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { test } from "node:test";
 import { accountsServer, PAGE } from "../../apps/api/src/testing.ts";
 import type { AttachLive } from "../../apps/api/src/live.ts";
@@ -23,10 +24,17 @@ test("isolated Live load server", async context => {
   if (gateway) context.after(() => gateway.close());
   const sessions = [];
   if (!secondary) for (const user of users) sessions.push(await setup.person(user, "member", "default", 3600_000));
+  const delay = monitorEventLoopDelay();
+  delay.enable();
+  context.after(() => { delay.disable(); });
   process.on("message", command => {
     if (command !== "sample") return;
     const { user, system } = process.cpuUsage();
-    process.send!({ micros: user + system, peakKiB: process.resourceUsage().maxRSS, calls: calls?.read() });
+    process.send!({
+      micros: user + system, peakKiB: process.resourceUsage().maxRSS, calls: calls?.read(),
+      loopMaxMs: delay.max / 1e6, loopP95Ms: delay.percentile(95) / 1e6, pipe: gateway?.sample(),
+    });
+    delay.reset();
   });
   process.send!({ sessions, address, live: gateway?.address ?? address, nativePid: gateway?.pid, pid: process.pid });
   if (process.connected) await once(process, "disconnect");

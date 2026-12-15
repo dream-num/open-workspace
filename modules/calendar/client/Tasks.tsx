@@ -59,10 +59,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, ca
   const boardRef = useRef<HTMLElement>(null);
   const boardScroll = useRef({ top: 0, left: 0 });
   useLayoutEffect(() => {
-    const board = boardRef.current;
-    if (!board) return;
-    board.scrollTo(boardScroll.current);
-    return () => { boardScroll.current = { top: board.scrollTop, left: board.scrollLeft }; };
+    if (active) boardRef.current?.scrollTo(boardScroll.current);
   }, [active]);
   const requested = useRef(0);
   const load = useCallback(() => {
@@ -282,7 +279,11 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, ca
 
   const sidebarAction = headerAction ? <IconButton icon={Plus} size="sm" label={t("calendar.create")} onClick={() => setPanel({ draft: {} })}/> : undefined;
   const content = <>
-    <main ref={boardRef} className={`cal-board ${multiColumn ? "multi-column" : ""}`} aria-label={t("calendar.tasks.title")}>
+    <main ref={boardRef} className={`cal-board ${multiColumn ? "multi-column" : ""}`} aria-label={t("calendar.tasks.title")}
+      onScroll={({ currentTarget }) => {
+        // Calendar can reuse this element before the parent layout effect cleans up.
+        boardScroll.current = { top: currentTarget.scrollTop, left: currentTarget.scrollLeft };
+      }}>
       {problem && <p className="cal-problem" role="alert" data-anchor-status={anchorUnavailable ? "unavailable" : undefined}>{problem}</p>}
       {anchorNotice && <p className="cal-anchor-notice" role="status" data-anchor-status="moved">{anchorNotice}</p>}
       {!loadedLists && !problem && <div className="cal-card" role="status">{t("calendar.tasksPanel.loading")}</div>}

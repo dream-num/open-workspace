@@ -33,6 +33,21 @@ const WEEK = "/#/calendar/week/2026-11-26";
 test.beforeEach(async ({ request }) => { await clear(request); });
 
 for (const pack of ["google", "slack"]) {
+  test(`${pack} an overflowing Tasks board keeps its scroll position across a calendar visit`, async ({ page, request }) => {
+    for (let i = 1; i <= 14; i++) await capability(request, "todos.item.create", { title: `Scroll task ${i}` });
+    await page.setViewportSize({ width: 1440, height: 480 });
+    await page.goto(`/?pack=${pack}#/calendar/tasks`);
+    const modes = page.getByRole("group", { name: "Calendar and Tasks" });
+    const board = page.getByRole("main", { name: "Tasks" });
+    await expect(board.getByRole("button", { name: /^Scroll task \d+$/ })).toHaveCount(14);
+    await board.evaluate(el => { el.scrollTop = 150; });
+    await expect(board).toHaveJSProperty("scrollTop", 150);
+    await modes.getByRole("link", { name: "Calendar" }).click();
+    await expect(page.getByRole("rowgroup", { name: "Schedule grid" })).toBeVisible();
+    await modes.getByRole("link", { name: "Tasks" }).click();
+    await expect(board).toHaveJSProperty("scrollTop", 150);
+  });
+
   test(`${pack} Calendar and Tasks keep the header, schedule scroll and task filter across switches (CAL-001)`, async ({ page }) => {
     const week = WEEK.replace("/#", `/?pack=${pack}#`);
     await page.goto(week);

@@ -1035,6 +1035,10 @@ export function eventCapabilities(options: {
           ...details({ ...carried, id, series: following }), ...(changedTime?.defaults.length ? { defaults: changedTime.defaults } : {}),
           ...seriesBounds(following), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
         };
+        // Replies carry over, but a note was addressed only to the original organizer.
+        if (before.createdBy !== later.createdBy && later.responses) {
+          later.responses = later.responses.map(({ declineMessage: _note, ...reply }) => reply);
+        }
         // The following occurrences are a new event: who was invited before hears its time changed, whoever is new is invited.
         const recordFiles = await prepareFiles(context, later);
         const moved = changedTime || recurrence !== undefined ? await tell(context, "changed", later, both(later.attendees, before.attendees)) : async () => {};

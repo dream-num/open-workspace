@@ -44,7 +44,8 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       return expandSeries(time, single, range)[0];
     }
   }
-  const seriesPeople = (row: EventRecord) => [row.createdBy, ...row.attendees];
+  // The shared index has no viewer. Resolve private guest matches through the caller's event view.
+  const seriesPeople = (row: EventRecord) => row.guestPermissions?.seeList === false ? [row.createdBy] : [row.createdBy, ...row.attendees];
   function occurrences(context: ExecutionContext, from: number, to: number) {
     return productRead<{ occurrences: OccurrenceView[] }>(registry, context, "calendar.event.list", {
       from: instant(from), to: instant(to), timeZone: context.localization?.timeZone ?? "UTC",
@@ -98,7 +99,8 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
           // The index already supplies the first occurrence to readers of the series. A one-off invitation
           // must never expose that occurrence to a guest of a different date.
           if (!liveOnly && !mirrors.has(row.calendar) && (level || row.attendees.includes(context.actor.id))) {
-            if (!filtered || !row.series.recurrence && !row.series.rdates?.length && !row.occurrences?.length) return false;
+            const privateMatch = input.person && row.guestPermissions?.seeList === false;
+            if (!filtered || !privateMatch && !row.series.recurrence && !row.series.rdates?.length && !row.occurrences?.length) return false;
             const representative = first(row);
             const start = representative && Date.parse(representative.start);
             if (start !== undefined && start >= from && start < to &&
@@ -155,8 +157,8 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
           const sample = first.find(occurrence => Date.parse(occurrence.start) >= from);
           if (sample) starts.push({ from: Date.parse(sample.start), to: Date.parse(sample.start) + 1, recurrenceId: sample.recurrenceId });
         } else {
-          for (const extra of row.occurrences ?? []) {
-            if ((actorInvitedOnce && !extra.attendees.includes(context.actor.id)) || (!matchesSeries && !party(extra.attendees))) continue;
+          for (const extra of event.occurrences ?? []) {
+            if ((actorInvitedOnce && !extra.attendees.some(p => p.id === context.actor.id)) || (!matchesSeries && !party(extra.attendees.map(p => p.id)))) continue;
             const local = row.series.overrides?.find(item => item.recurrenceId === extra.recurrenceId)?.time?.start ?? extra.recurrenceId;
             const midnight = Date.parse(local.slice(0, 10) + "T00:00:00Z");
             const lower = Math.max(from, midnight - day), upper = Math.min(to, midnight + 2 * day);

@@ -193,7 +193,9 @@ export function insightsCapability(options: {
           }
 
           if (record.eventKind !== "outOfOffice" && record.eventKind !== "focusTime") {
+            const hideGuests = record.guestPermissions?.seeList === false && record.calendar !== myCalendar;
             for (const other of others) {
+              if (hideGuests && other !== record.createdBy) continue;
               const current = collaborators.get(other) ?? { minutes: 0, eventCount: 0 };
               current.minutes += minutes;
               current.eventCount += 1;

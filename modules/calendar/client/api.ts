@@ -236,10 +236,13 @@ export const calendarApi = {
 };
 
 /** The shared client batches these reads and scopes its cache to the signed-in user. */
-export async function eventCapabilities(): Promise<Set<string>> {
-  const ids = ["meet.session.create", "meet.meeting.create", "drive.file.list", "office.document.create", "calendar.ai.schedule"];
-  const ready = await Promise.all(ids.map(id => capabilityAvailability(id, { refresh: true }).catch(() => undefined)));
-  return new Set(ids.filter((_, index) => ready[index]?.state === "ready"));
+export async function eventCapabilities() {
+  const capability = (id: string) => capabilityAvailability(id, { refresh: true }).then(result => result?.state === "ready", () => false);
+  const [meet, createMeeting, drive, docs, suggest] = await Promise.all([
+    capability("meet.session.create"), capability("meet.meeting.create"), capability("drive.file.list"),
+    capability("office.document.create"), capability("calendar.ai.schedule"),
+  ]);
+  return { meet, createMeeting, drive, docs, suggest };
 }
 
 let directory: Promise<Member[]> | undefined;

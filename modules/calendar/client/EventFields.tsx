@@ -11,7 +11,7 @@ import { eventCapabilities, type CalendarView, type EventView, type Visibility }
 
 export function useEventServices(open: boolean) {
   const session = useSession();
-  const [ready, setReady] = useState<Set<string>>();
+  const [ready, setReady] = useState<Awaited<ReturnType<typeof eventCapabilities>>>();
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -24,15 +24,14 @@ export function useEventServices(open: boolean) {
     const app = appById(id);
     return Boolean(app && app.state !== "planned" && !turnedOff(app, session?.servicesOff));
   }
-  const capability = (id: string) => ready?.has(id) ?? false;
-  const meetAvailable = enabled("meet") && !session?.servicesOff?.includes("rtc") && capability("meet.session.create");
-  const drive = enabled("drive") && capability("drive.file.list");
+  const meetAvailable = enabled("meet") && !session?.servicesOff?.includes("rtc") && Boolean(ready?.meet);
+  const drive = enabled("drive") && Boolean(ready?.drive);
   return {
     meetAvailable,
-    canAddMeet: meetAvailable && capability("meet.meeting.create") && session?.principal?.workspace?.role !== "guest",
+    canAddMeet: meetAvailable && Boolean(ready?.createMeeting) && session?.principal?.workspace?.role !== "guest",
     drive,
-    docs: drive && enabled("doc") && capability("office.document.create"),
-    canSuggest: !session?.servicesOff?.includes("models") && capability("calendar.ai.schedule"),
+    docs: drive && enabled("doc") && Boolean(ready?.docs),
+    canSuggest: !session?.servicesOff?.includes("models") && Boolean(ready?.suggest),
   };
 }
 

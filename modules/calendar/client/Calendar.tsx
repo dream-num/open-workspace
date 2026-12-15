@@ -565,9 +565,11 @@ function CalendarGrid({ app, route }: AppPageProps) {
   };
 
   const switcher = <div key="switch" role="group" className="cal-app-switch" aria-label={t("calendar.find.switch")}>
-    <a href={calendarHref} aria-current={!tasks ? "page" : undefined} aria-label={t("calendar.find.calendar")} title={t("calendar.find.calendar")}><CalendarDays size={20}/></a>
+    <a href={calendarHref} aria-current={!tasks ? "page" : undefined} aria-label={t("calendar.find.calendar")} title={t("calendar.find.calendar")}
+      onClick={event => event.currentTarget.focus({ preventScroll: true })}><CalendarDays size={20}/></a>
     {todosOff ? <button disabled title={todosOff} aria-label={t("calendar.tasks.title")}><CircleCheck size={20}/></button>
-      : <a href="#/calendar/tasks" aria-current={tasks ? "page" : undefined} aria-label={t("calendar.tasks.title")} title={t("calendar.tasks.title")}><CircleCheck size={20}/></a>}
+      : <a href="#/calendar/tasks" aria-current={tasks ? "page" : undefined} aria-label={t("calendar.tasks.title")} title={t("calendar.tasks.title")}
+        onClick={event => event.currentTarget.focus({ preventScroll: true })}><CircleCheck size={20}/></a>}
   </div>;
   const drawerOpen = tasks ? tasksDrawer : drawer;
   const toggleDrawer = () => {

@@ -397,7 +397,11 @@ export function AppShell({
               aria-label={t("workspace.interface.workspaceNav")}
               title={t("workspace.interface.workspaceNav")}
               aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((open) => !open)}
+              onClick={event => {
+                // Give the modal a return target even when a pointer click leaves focus on the page.
+                event.currentTarget.focus({ preventScroll: true });
+                setDrawerOpen(open => !open);
+              }}
               data-testid="slack-phone-menu"
             >
               <LayoutGrid size={18}/>

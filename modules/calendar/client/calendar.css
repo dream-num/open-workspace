@@ -752,7 +752,8 @@
   .cal-view-menu { transform-origin: top right; }
 }
 @media (max-width: 600px) {
-  .cal-date { font-size: var(--ow-font-size-20); }
+  /* Leave a pixel on either side when seven fractional tracks fill the clipped header. */
+  .cal-date { max-width: calc(100% - 2px); font-size: var(--ow-font-size-20); }
   .cal-nav { gap: 1px; }
   .cal-app-switch { margin-inline-start: 2px; }
   .cal-app-switch > :is(a, button) { width: 35px; }

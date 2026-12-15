@@ -13,15 +13,13 @@ import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, OutsideLinkPreview, SpaceSettings, StarredMessageView,
 } from "@open-workspace/chat-contracts";
 import type { SendingRole } from "@open-workspace/core/file-sending";
-import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { PlaceMemoryCategory, PlaceMemoryEntry } from "@open-workspace/core/place-memory";
-import type { CatalogEntry } from "@open-workspace/core/capability";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
 import type { AutomaticTranslation, TranslatedMessage, TranslatedMessages, TranslationStatus } from "@open-workspace/core/translation";
-import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { AgentFace } from "@open-workspace/core/agent-face";
 
 /*
@@ -29,7 +27,7 @@ import type { AgentFace } from "@open-workspace/core/agent-face";
  * with its output or throws a `CapabilityRefusal` with its code and reason.
  */
 
-export interface Page { messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage; firstPosition: number }
+export interface Page { timelineRevision?: string; windowToken?: string; reuse?: number[]; messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage; firstPosition: number }
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
 
 export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
@@ -114,7 +112,8 @@ export const chatApi = {
   },
   activity: (ids: string[]) => callCapability<import("./conversation-refresh").Activity[]>("chat.conversation.list", { ids, activityOnly: true }),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean; ids?: string[]; limit?: number } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
-  conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
+  conversation: (conversation: string, options: { checkTimeline?: boolean; omitPreview?: boolean } = {}, signal?: AbortSignal) =>
+    callCapability<ConversationView>("chat.conversation.get", { conversation, ...options }, { signal }),
   findDirect: (user: string) => callCapability<{ conversation?: string }>("chat.direct.find", { user }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
   self: () => callCapability<ConversationView>("chat.conversation.self"),
@@ -217,7 +216,10 @@ export const chatApi = {
     callCapability<{ pausedUntil: number | null; readReceipts: boolean; receiptPolicy: ChatPolicyView["readReceipts"]; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
   previewLink: (url: string, conversation?: string) =>
     callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),
-  messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
+  messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number; deferCards?: boolean; windowToken?: string }, signal?: AbortSignal) =>
+    callCapability<Page>("chat.message.list", input, { signal }),
+  messageCards: (conversation: string, messages: string[], signal: AbortSignal) =>
+    callCapability<Pick<ChatMessage, "id" | "files" | "links">[]>("chat.message.cards", { conversation, messages }, { signal }),
   message: (conversation: string, message: string) => callCapability<ChatMessage>("chat.message.get", { conversation, message }),
   locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
   search: (input: ThreadFilters & { groupBy?: "thread"; limit?: number; query?: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
@@ -246,19 +248,8 @@ export const chatApi = {
   task: (id: string) => callCapability<MentionTaskView>(mentionTaskCapabilities.get, { id }),
   answerTask: (reply: MentionTaskAnswer) => callCapability(mentionTaskCapabilities.answer, reply),
   cancelTask: (id: string) => callCapability(mentionTaskCapabilities.cancel, { id }),
-  async modelAvailability() {
-    const response = await fetch(routes.capabilities, { cache: "no-store" });
-    if (!response.ok) throw new Error(response.statusText);
-    const catalog: CatalogEntry[] = await response.json();
-    return catalog.find((entry) => entry.id === capability("copilot.run.start"))?.availability;
-  },
-  /** Whether a capability can run for this person now, with the reason when not, as the catalog says. */
-  async availabilityOf(id: string) {
-    const response = await fetch(routes.capabilities, { cache: "no-store" });
-    if (!response.ok) throw new Error(response.statusText);
-    const catalog: CatalogEntry[] = await response.json();
-    return catalog.find((entry) => entry.id === capability(id))?.availability;
-  },
+  modelAvailability: () => capabilityAvailability(capability("copilot.run.start")),
+  availabilityOf: capabilityAvailability,
   /** A private catch-up on the caller's unread messages in a space whose agent makes summaries (CA5). */
   catchUp: (conversation: string) => callCapability<CatchUp>("chat.agent.catchup", { conversation }),
   catchUpAvailability: () => chatApi.availabilityOf(capability("chat.agent.catchup")),

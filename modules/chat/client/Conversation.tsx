@@ -29,9 +29,11 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { Children, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useTimelineCards } from "./timeline-cards";
+import { mergeTimeline } from "./timeline-cache";
 import { useNotificationPause } from "./useNotificationPause";
-import { chatApi, type Draft, type VoiceDraft } from "./api";
+import { chatApi, type Draft, type Page, type VoiceDraft } from "./api";
 import { lastReached, linkedPage, threadSummaries, timelineArrivals, type HistoryGap } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
@@ -203,7 +205,8 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+export function Conversation({ storage, initialView, summaryAvail, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+  initialView?: ConversationView; summaryAvail?: Availability;
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   pauseDurations?: readonly number[]; ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
   quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; onQuickReactionUnavailable?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
@@ -211,12 +214,14 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
 }) {
   const t = useT();
   const locale = useLocale();
-  const [view, setView] = useState<ConversationView>();
+  const [view, setView] = useState<ConversationView | undefined>(thread || message ? undefined : initialView);
   const roomPaused = useNotificationPause(view?.conversationPausedUntil);
   const [unavailable, setUnavailable] = useState("");
   const [banner, setBanner] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [older, setOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const olderRequest = useRef<AbortController>(undefined);
   const historyVersion = useRef(0);
   const [mainGap, setMainGap] = useState<HistoryGap>();
   const [replyGap, setReplyGap] = useState<HistoryGap>();
@@ -296,13 +301,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const appPicker = useRef<(() => void) | null>(null);
   const [dialog, setDialog] = useState<"notifications" | "apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup" | "ephemeralTimers" | "endEphemeral">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
-  const [summaryAvail, setSummaryAvail] = useState<Availability | null>();
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
-  useEffect(() => {
-    let live = true;
-    void chatApi.summaryAvailability().then((avail) => { if (live) setSummaryAvail(avail ?? null); }, () => { if (live) setSummaryAvail(null); });
-    return () => { live = false; };
-  }, [id]);
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -357,7 +356,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     if (failure instanceof CapabilityRefusal && (failure.code === "not_found" || failure.code === "forbidden")) setUnavailable(failure.message);
     else setError(errorText(failure));
   };
-  const refreshView = useCallback(() => chatApi.conversation(id).then(setView, refuse), [id]);
+  const refreshView = useCallback(() => chatApi.conversation(id, { omitPreview: true }).then(setView, refuse), [id]);
   async function saveShortcut(key: "pinned" | "starred", selected: boolean) {
     setSavingShortcut(true);
     try {
@@ -382,12 +381,13 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const activeThread = useRef(openThread);
   activeThread.current = openThread;
 
-  async function mainPage(input: Parameters<typeof chatApi.messages>[0]) {
+  async function mainPage(input: Parameters<typeof chatApi.messages>[0], signal?: AbortSignal, previous?: Page) {
     // A reply can arrive after the server read a page but before React has displayed its root.
     const changed = new Set<string>();
     pageInvalidations.current.add(changed);
     try {
-      const page = await chatApi.messages(input);
+      const response = await chatApi.messages(input, signal);
+      const page = mergeTimeline(id, previous, response) ?? await chatApi.messages({ ...input, windowToken: undefined }, signal);
       for (const entry of page.messages) {
         loadedRoots.current.add(entry.id);
         if (changed.has(entry.id)) summaries.current?.changed(entry.id);
@@ -421,6 +421,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   // Opening the conversation, or a link into it.
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     let cursor: number | undefined;
     let release: (() => void) | undefined;
     let channel: Awaited<ReturnType<typeof liveChannel>> | undefined;
@@ -456,7 +458,17 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     setUnreadExplicit(false);
     void (async () => {
       try {
-        const found = await chatApi.conversation(id);
+        const linked = Boolean(thread || message);
+        const cached = linked ? undefined : storage.timelines.lookup(id);
+        // A known change can be reconciled alongside the header, without waiting for a failed revision check.
+        const latest = async () => {
+          const previous = await cached?.pending;
+          return mainPage({ conversation: id, limit: 50, deferCards: true, windowToken: previous?.windowToken ?? "" }, signal, previous);
+        };
+        const [found, first] = await Promise.all([
+          chatApi.conversation(id, { checkTimeline: cached?.checkTimeline, omitPreview: true }, signal),
+          linked || cached?.checkTimeline ? undefined : latest(),
+        ]);
         if (!live) return;
         setView(found);
         if (found.kind === "space") void openedPartnerPlace({ type: "chat.conversation", id });
@@ -476,8 +488,15 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         }
         setOpenThread(threadToOpen);
         setReplyTarget(threadToOpen && target !== threadToOpen ? target : undefined);
-        const page = await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }), threadToOpen ?? target);
+        const restored = first ? undefined : await cached?.restore(found);
         if (!live) return;
+        const page: Page & { gap?: HistoryGap } = restored ?? first ?? (linked
+          ? await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }, signal), threadToOpen ?? target)
+          : await latest());
+        if (!live) return;
+        if (restored) {
+          for (const entry of restored.messages) loadedRoots.current.add(entry.id);
+        } else if (!linked) storage.timelines.keep(found, page);
         setMessages(page.messages);
         setMainGap(page.gap);
         setOlder(page.older);
@@ -486,13 +505,19 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           void liveChannel().then(current => { if (live) { channel = current; focus(); } }).catch(() => {});
         }
       } catch (failure) {
-        if (live) refuse(failure);
+        if (live) {
+          storage.timelines.forget(id);
+          setView(undefined);
+          refuse(failure);
+        }
       } finally {
         if (live) setLoading(false);
       }
     })();
     return () => {
       live = false;
+      controller.abort();
+      olderRequest.current?.abort();
       release?.();
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", focus);
@@ -556,25 +581,40 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   // Where the reader is looking: the message a link names, or the newest.
   const firstScroll = useRef(true);
   const pinnedBottom = useRef(true);
-  useEffect(() => { if (openThread || message) firstScroll.current = true; }, [id, message, openThread]);
+  const lastTop = useRef(0);
+  const restorePosition = useRef<() => void>(undefined);
+  // Measure at response time so scrolling while a request is in flight remains possible.
+  const preservePosition = useCallback(() => {
+    const element = scroller.current;
+    if (!element || restorePosition.current) return;
+    if (element.scrollHeight - element.scrollTop - element.clientHeight <= 1 && element.scrollTop > 0) {
+      restorePosition.current = () => { element.scrollTop = element.scrollHeight; };
+      return;
+    }
+    const top = element.getBoundingClientRect().top;
+    const row = Array.from(element.children).find(child => child.id.startsWith("message-") && child.getBoundingClientRect().bottom > top);
+    if (!row) return;
+    const offset = row.getBoundingClientRect().top - top;
+    restorePosition.current = () => {
+      if (element.contains(row)) element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
+    };
+  }, []);
+  const cards = useTimelineCards(id, scroller, messages, setMessages, preservePosition);
+  useLayoutEffect(() => { if (openThread || message) firstScroll.current = true; }, [id, message, openThread]);
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const onScroll = () => {
-      pinnedBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-    };
-    element.addEventListener("scroll", onScroll, { passive: true });
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
       if (pinnedBottom.current && element.isConnected) element.scrollTop = element.scrollHeight;
     }) : undefined;
     observer?.observe(element);
-    return () => {
-      element.removeEventListener("scroll", onScroll);
-      observer?.disconnect();
-    };
+    return () => observer?.disconnect();
   }, [id, loading, unavailable]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = scroller.current;
+    restorePosition.current?.();
+    restorePosition.current = undefined;
+    if (element) lastTop.current = element.scrollTop;
     if (!element || !messages.length || !firstScroll.current) return;
     firstScroll.current = false;
     const anchor = openThread ?? message;
@@ -582,6 +622,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     if (!target) {
       pinnedBottom.current = true;
       element.scrollTop = element.scrollHeight;
+      lastTop.current = element.scrollTop;
       return;
     }
     pinnedBottom.current = false;
@@ -589,6 +630,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     const box = element.getBoundingClientRect();
     const row = target.getBoundingClientRect();
     if (row.bottom <= box.top || row.top >= box.bottom || !openThread) target.scrollIntoView({ block: "center" });
+    lastTop.current = element.scrollTop;
   }, [messages, message, openThread]);
   const firstThreadScroll = useRef(true);
   useEffect(() => {
@@ -619,14 +661,24 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     (which ? setReplies : setMessages)(current => merge(current, page.messages.filter(row => row.position < gap.before)));
   }
   async function loadOlder() {
-    const element = scroller.current;
     const first = messages[0]?.position;
-    if (first === undefined) return;
-    const before = element?.scrollHeight ?? 0;
-    const page = await mainPage({ conversation: id, before: first, limit: 50 });
-    setMessages((current) => merge(current, page.messages));
-    setOlder(page.older);
-    requestAnimationFrame(() => { if (element) element.scrollTop += element.scrollHeight - before; });
+    if (!older || first === undefined || olderRequest.current || loadingOlder) return;
+    const version = historyVersion.current;
+    const controller = new AbortController();
+    olderRequest.current = controller;
+    setLoadingOlder(true);
+    try {
+      const page = await mainPage({ conversation: id, before: first, limit: 50, deferCards: true }, controller.signal);
+      if (controller.signal.aborted || version !== historyVersion.current) return;
+      preservePosition();
+      setMessages(current => merge(current, page.messages));
+      setOlder(page.older);
+    } catch (failure) {
+      if (!controller.signal.aborted && version === historyVersion.current) refuse(failure);
+    } finally {
+      olderRequest.current = undefined;
+      if (!controller.signal.aborted) setLoadingOlder(false);
+    }
   }
   function applyMessage(fresh: ChatMessage, insert = false) {
     if (fresh.conversation !== id) return;
@@ -819,7 +871,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       default:
         void refreshView();
     }
-  }, () => {
+  }, reason => {
+    // The room is already covered by Chat's subscription. Mounting a new panel is not a reconnect.
+    if (reason === "subscribed") return;
     const cutoff = Date.now();
     setMessages((current) => {
       const next = current.filter((entry) => entry.notice || entry.expiresAt === undefined || entry.expiresAt > cutoff);
@@ -1298,8 +1352,15 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
         {bridgeWarning && <p className="ch-banner ch-bridge-warning" role="status">{bridgeWarning}<button type="button" aria-label={t("chat.bridgeWarning.dismiss")} onClick={() => setBridgeWarning("")}><X size={16}/></button></p>}
         {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
-        <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
-          {older && <Button size="sm" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</Button>}
+        {cards.failure && <p className="ch-error" role="alert">{cards.failure}<button type="button" onClick={cards.retry}>{t("chat.retry")}</button></p>}
+        <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}
+          onScroll={({ currentTarget: element }) => {
+            const upward = element.scrollTop < lastTop.current;
+            lastTop.current = element.scrollTop;
+            pinnedBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+            if (upward && element.scrollTop < 120) void loadOlder();
+          }}>
+          {older && <Button size="sm" className="ch-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "chat.loading" : "chat.loadOlder")}</Button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
             unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
@@ -1416,6 +1477,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "clear" && <ConfirmDialog title={t("chat.clearHistory.title", { name })} text={t("chat.clearHistory.text")} action={t("chat.clearHistory.confirm")} onClose={() => setDialog(undefined)}
       onConfirm={async () => {
         const res = await chatApi.clearHistory(id);
+        storage.timelines.forget(id);
         historyVersion.current++;
         setMainGap(undefined);
         setReplyGap(undefined);

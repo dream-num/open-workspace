@@ -1,7 +1,7 @@
 import type { Mention } from "@open-workspace/chat-contracts";
 import { expect, test, type Locator, type Page, type Request, type WebSocket } from "@playwright/test";
 import { LIVE_ROUTE, readLiveClientMessage } from "../platform/core/src/live.ts";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, signInAs, visit } from "./support/accounts";
 import { openProduct } from "./support/workspace";
 
 /*
@@ -177,6 +177,276 @@ test("CHAT-174: a group reader list, a direct check and organization control ove
     await call(hedy, "chat.policy.update", { readReceipts: "personal" });
     await call(grace, "chat.preference.update", { readReceipts: true });
   }
+});
+
+test("CHAT-004, CHAT-040: a long space shows text and reactions before visible cards and scrolls back one page at a time", async () => {
+  test.setTimeout(120_000);
+  const [hedy, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Long space ${Date.now()}`, people: [ids.hedy, ids.grace] });
+  const name = `Timeline notes ${Date.now()}`;
+  const file = await make(ada, "doc", name);
+  const input = { conversation: room.id };
+  await call(ada, "chat.file.grant", { ...input, files: [file], to: "conversation", role: "viewer" });
+  const rows: Message[] = [];
+  for (let index = 0; index < 54; index++) {
+    const attach = index === 4 || index === 5 || index === 52;
+    // Leave Ada's send allowance for the interaction cases that follow.
+    rows.push(await call<Message>(attach ? ada : hedy, "chat.message.send", {
+      ...input, text: `Timeline row [${index}]`, ...(attach && { files: [file] }),
+    }));
+  }
+  await call(ada, "chat.reaction.add", { ...input, message: rows[53].id, emoji: "👍" });
+  const cards = api("capabilities/chat.message.cards");
+  const list = api("capabilities/chat.message.list");
+  const batches: string[][] = [];
+  const pages: { before?: number; limit: number }[] = [];
+  const preview = Promise.withResolvers<void>();
+  const history = Promise.withResolvers<void>();
+  await grace.route(cards, async route => {
+    batches.push(route.request().postDataJSON().messages);
+    await preview.promise;
+    await route.continue();
+  });
+  await grace.route(list, async route => {
+    const page = route.request().postDataJSON();
+    if (page.conversation === room.id) {
+      pages.push(page);
+      if (page.before) await history.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await openConversation(grace, room.id);
+    const log = timeline(grace);
+    const row = (index: number) => message(log, rows[index].text);
+    await expect(row(53)).toBeInViewport();
+    await expect(row(53).getByRole("button", { name: "👍 1", exact: true })).toBeInViewport();
+    await expect(log.getByRole("article")).toHaveCount(50);
+    await expect(row(3)).toHaveCount(0);
+    await expect(row(52).getByRole("status", { name: "Loading…" })).toBeInViewport();
+    await expect.poll(() => batches).toEqual([[rows[52].id]]);
+    preview.resolve();
+    await expect(row(52).getByRole("group", { name })).toBeVisible();
+    await expect(row(53)).toBeInViewport();
+    expect(pages).toHaveLength(1);
+    await log.evaluate(element => { element.scrollTop = 60; });
+    await expect.poll(() => pages.length).toBe(2);
+    await expect(row(4).getByRole("group", { name })).toBeVisible();
+    await expect(row(5).getByRole("group", { name })).toBeVisible();
+    expect(batches).toEqual([[rows[52].id], [rows[4].id, rows[5].id]]);
+    await log.evaluate(element => { element.scrollTop = 0; });
+    const top = () => row(4).evaluate(element => element.getBoundingClientRect().top);
+    const before = await top();
+    history.resolve();
+    await expect(row(0)).toBeVisible();
+    await expect.poll(async () => Math.abs(await top() - before)).toBeLessThan(2);
+    expect(pages.map(page => page.limit)).toEqual([50, 50]);
+    expect(pages[1].before).toBeTruthy();
+    await expect(log.getByRole("button", { name: "Load earlier messages" })).toHaveCount(0);
+    // Reload from IndexedDB with a new tail. The old first row falls out of the window.
+    await grace.goto("about:blank");
+    const added = await call<Message>(ada, "chat.message.send", { ...input, text: "One new entry" });
+    const next = grace.waitForResponse(response => response.url() === list && response.request().postDataJSON().conversation === room.id);
+    await openConversation(grace, room.id);
+    const delta = await next;
+    expect(delta.request().postDataJSON().windowToken).toHaveLength(43);
+    expect(delta.request().postDataJSON().knownVersions).toBeUndefined();
+    expect((await delta.json()).messages.map((entry: Message) => entry.id)).toEqual([added.id]);
+    await expect(message(log, added.text)).toBeInViewport();
+    await expect(row(4)).toHaveCount(0);
+    await expect(row(53).getByRole("button", { name: "👍 1", exact: true })).toBeVisible();
+    await expect(row(52).getByRole("group", { name })).toBeVisible();
+    await expect(log.getByRole("article")).toHaveCount(50);
+  } finally {
+    preview.resolve();
+    history.resolve();
+    await grace.unroute(cards);
+    await grace.unroute(list);
+    await remove(ada, file);
+  }
+});
+
+test("CHAT-040: a failed card read can be retried without hiding text or restoring a removed attachment", async () => {
+  const [, ada, grace] = accounts;
+  const name = `Delayed file ${Date.now()}`;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  const file = await make(ada, "doc", name);
+  const input = { conversation: room.id };
+  await call(ada, "chat.file.grant", { ...input, files: [file], to: "conversation", role: "viewer" });
+  const post = await call<Message>(ada, "chat.message.send", { ...input, text: "The original note", files: [file] });
+  const cards = api("capabilities/chat.message.cards");
+  const captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let attempts = 0;
+  await grace.route(cards, async route => {
+    if (++attempts === 1) {
+      await route.fulfill({ status: 503, json: { code: "unavailable", message: "Card service unavailable." } });
+      return;
+    }
+    const response = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await openConversation(grace, room.id);
+    await expect(message(timeline(grace), post.text)).toBeInViewport();
+    await grace.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+    await captured.promise;
+    await call(ada, "chat.message.remove", { ...input, message: post.id });
+    await expect(timeline(grace).getByText("Message removed")).toBeVisible();
+    const finished = grace.waitForResponse(cards);
+    release.resolve();
+    await finished;
+    await expect(timeline(grace).getByText("Message removed")).toBeVisible();
+    await expect(timeline(grace).getByRole("group", { name })).toHaveCount(0);
+    expect(attempts).toBe(2);
+  } finally {
+    release.resolve();
+    await grace.unroute(cards);
+    await remove(ada, file);
+  }
+});
+
+test("CHAT-122: switching back and reloading reuse an authorized timeline until an earlier message changes", async () => {
+  const [, ada, grace] = accounts;
+  const first = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `First ${Date.now()}`, people: [ids.grace] });
+  const second = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Second ${Date.now()}`, people: [ids.grace] });
+  const original = await call<Message>(ada, "chat.message.send", { conversation: first.id, text: "Original draft" });
+  await call(ada, "chat.message.send", { conversation: first.id, text: "Keep this preview" });
+  await call(ada, "chat.message.send", { conversation: second.id, text: "Other conversation" });
+  const summary = grace.waitForResponse(response => response.url().startsWith(api("capabilities?availability=")) &&
+    decodeURIComponent(response.url()).includes("chat.summary.create"));
+  await openConversation(grace, first.id);
+  const statuses = await (await summary).json() as { id: string; availability: object }[];
+  expect(statuses.some(entry => entry.id === "chat.summary.create")).toBe(true);
+  for (const status of statuses) expect(Object.keys(status).sort()).toEqual(["availability", "id"]);
+  await expect(message(timeline(grace), original.text)).toBeVisible();
+  const switchTo = (room: Conversation) => chatNav(grace).getByRole("link", { name: room.name }).click();
+  const pendingMentions = api("capabilities/notifications.mention.pending");
+  const secondNotice = grace.waitForResponse(pendingMentions);
+  await switchTo(second);
+  await secondNotice;
+  await expect(message(timeline(grace), "Other conversation")).toBeVisible();
+  const requests: string[] = [];
+  let noticeReads = 0;
+  const watch = (request: Request) => {
+    if (request.url() === pendingMentions) noticeReads++;
+    if (request.url() === api("capabilities/chat.message.list") || request.url() === api("capabilities/chat.conversation.get")) {
+      if (request.postDataJSON().conversation === first.id) requests.push(request.url().split("/").at(-1)!);
+    }
+  };
+  grace.on("request", watch);
+  try {
+    const firstNotice = grace.waitForResponse(pendingMentions);
+    await switchTo(first);
+    await firstNotice;
+    await expect(message(timeline(grace), original.text)).toBeVisible();
+    await expect(message(timeline(grace), "Other conversation")).toHaveCount(0);
+    expect(noticeReads).toBe(1);
+    expect(requests).toEqual(["chat.conversation.get"]);
+    const catalogs = await grace.evaluate(url => performance.getEntriesByType("resource")
+      .map(entry => decodeURIComponent(entry.name)).filter(name => name === url || name.startsWith(url + "?")), api("capabilities"));
+    expect(catalogs).not.toContain(api("capabilities"));
+    expect(catalogs.filter(url => url.includes("chat.summary.create"))).toHaveLength(1);
+    requests.length = 0;
+    // A full page load loses the in-memory copy. IndexedDB still needs the reader's current revision.
+    await grace.reload();
+    await expect(message(timeline(grace), original.text)).toBeVisible();
+    expect(requests).not.toContain("chat.message.list");
+    await grace.goto("about:blank");
+    await call(ada, "chat.message.edit", { conversation: first.id, message: original.id, text: "Revised offline" });
+    const edited = grace.waitForResponse(api("capabilities/chat.message.list"));
+    await openConversation(grace, first.id);
+    expect((await (await edited).json()).messages.map((entry: Message) => entry.id)).toEqual([original.id]);
+    await expect(message(timeline(grace), "Revised offline")).toBeVisible();
+    await expect(message(timeline(grace), "Keep this preview")).toBeVisible();
+    await expect(message(timeline(grace), original.text)).toHaveCount(0);
+    expect(requests).toContain("chat.message.list");
+  } finally {
+    grace.off("request", watch);
+  }
+});
+
+test("CHAT-122, CHAT-155: timeline storage expires, stays bounded across accounts and clears on sign-out", async ({ page }) => {
+  const [, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Storage ${Date.now()}`, people: [ids.grace] });
+  await call(ada, "chat.message.send", { conversation: room.id, text: "Cache this page" });
+  await signInAs(page, "Grace Hopper");
+  await openConversation(page, room.id);
+  const prefix = "open-workspace.chat.timelines.";
+  const owner = JSON.stringify(["default", ids.grace]);
+  const keys = () => page.evaluate(name => sessionStorage.getItem(name), prefix + owner);
+  await expect.poll(keys).toBeTruthy();
+  // Fill the origin with snapshots from another account. Only the keys and ages matter to eviction.
+  const stored = (seed = false) => page.evaluate(async ({ seed, owner, id }) => {
+    const opened = Promise.withResolvers<IDBDatabase>();
+    const request = indexedDB.open("open-workspace-chat");
+    request.onsuccess = () => opened.resolve(request.result);
+    request.onerror = () => opened.reject(request.error);
+    const db = await opened.promise;
+    const done = Promise.withResolvers<IDBValidKey[]>();
+    const tx = db.transaction("timelines", seed ? "readwrite" : "readonly");
+    const store = tx.objectStore("timelines");
+    if (seed) {
+      const now = Date.now();
+      store.put({ saved: now - 86_400_000 }, [owner, "expired"]);
+      for (let i = 0; i < 50; i++) store.put({ saved: now - 60_000 + i }, ["other", String(i)]);
+    }
+    const all = store.getAllKeys();
+    tx.oncomplete = () => done.resolve(all.result);
+    tx.onabort = () => done.reject(tx.error);
+    db.close();
+    const rows = await done.promise;
+    return { count: rows.length, current: rows.some(key => Array.isArray(key) && key[0] === owner && key[1] === id),
+      others: rows.filter(key => Array.isArray(key) && key[0] === "other").length };
+  }, { seed, owner, id: room.id });
+  expect((await stored(true)).count).toBe(52);
+  await page.reload();
+  await expect(message(timeline(page), "Cache this page")).toBeVisible();
+  await expect.poll(() => stored()).toEqual({ count: 50, current: true, others: 49 });
+  await signInAs(page, "Ada Lovelace");
+  await expect.poll(keys).toBeNull();
+  await expect.poll(() => stored()).toEqual({ count: 49, current: false, others: 49 });
+});
+
+test("CHAT-122, CHAT-155: a slow direct conversation cannot replace the next room or restore cleared history", async () => {
+  const [hedy, , grace] = accounts;
+  const direct = await call<Conversation>(hedy, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const room = await call<Conversation>(hedy, "chat.conversation.create", { kind: "space", name: `Destination ${Date.now()}`, people: [ids.grace] });
+  const text = `Private draft ${Date.now()}`;
+  await call(hedy, "chat.message.send", { conversation: direct.id, text });
+  await call(hedy, "chat.message.send", { conversation: room.id, text: "Back here" });
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "Back here")).toBeVisible();
+  const dm = chatNav(grace).locator(`a[href="#/chat/c/${direct.id}"]`);
+  const url = api("capabilities/chat.conversation.get");
+  // Leave the detail request pending until switching away cancels it.
+  await grace.route(url, async route => {
+    if (route.request().postDataJSON().conversation !== direct.id) await route.continue();
+  });
+  try {
+    const page = grace.waitForRequest(request => request.url() === api("capabilities/chat.message.list") &&
+      request.postDataJSON().conversation === direct.id);
+    await dm.click();
+    await page;
+    await expect(grace.getByRole("heading", { name: "Hedy Lamarr" })).toBeVisible();
+    await expect(message(timeline(grace), text)).toHaveCount(0);
+    const canceled = grace.waitForEvent("requestfailed", request => request.url() === url &&
+      request.postDataJSON().conversation === direct.id);
+    await chatNav(grace).getByRole("link", { name: room.name }).click();
+    await canceled;
+    await expect(message(timeline(grace), "Back here")).toBeVisible();
+  } finally {
+    await grace.unroute(url);
+  }
+  await dm.click();
+  await expect(message(timeline(grace), text)).toBeVisible();
+  await grace.goto("about:blank");
+  await call(grace, "chat.conversation.clear", { conversation: direct.id });
+  await openConversation(grace, direct.id);
+  await expect(timeline(grace).getByText("No messages yet")).toBeVisible();
+  await expect(message(timeline(grace), text)).toHaveCount(0);
 });
 
 test("RT1: a focused timeline renders a live text once and fetches richer replies", async () => {
@@ -1072,8 +1342,24 @@ test("Chat's capabilities answer over HTTP and to MCP clients, and its events re
   const sent = await tool(ada, "chat_message_send", { conversation: room.id, text: "From a program", id: `program-${Date.now()}` });
   expect(sent.text).toBe("From a program");
   await expect(message(timeline(grace), "From a program")).toBeVisible();
-  const listed = await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id });
+  const listed = await call<{ messages: Message[]; timelineRevision?: string }>(grace, "chat.message.list", { conversation: room.id });
   expect(listed.messages.map((entry) => entry.text)).toContain("From a program");
+  expect(listed.timelineRevision).toBeTruthy();
+  const validated = await tool(grace, "chat_conversation_get", { conversation: room.id, checkTimeline: true });
+  expect(validated.timelineRevision).toBe(listed.timelineRevision);
+  const sync = { conversation: room.id, deferCards: true, knownVersions: [] };
+  const initial = await call<{ versions: string[] }>(grace, "chat.message.list", sync);
+  const unchanged = await tool(grace, "chat_message_list", { ...sync, knownVersions: initial.versions });
+  expect(unchanged.messages).toEqual([]);
+  expect(unchanged.versions).toEqual(initial.versions);
+  const compact = await tool(grace, "chat_message_list", { conversation: room.id, deferCards: true, windowToken: "" });
+  expect(compact.windowToken).toHaveLength(43);
+  const cached = await call<{ messages: Message[]; reuse: number[] }>(grace, "chat.message.list", {
+    conversation: room.id, deferCards: true, windowToken: compact.windowToken,
+  });
+  expect(cached.messages).toEqual([]);
+  expect(cached.reuse).toEqual(compact.messages.map((_: Message, i: number) => i));
+  expect(await tool(grace, "chat_message_cards", { conversation: room.id, messages: [sent.id] })).toEqual([{ id: sent.id, files: [] }]);
   const names: string[] = [];
   for (let cursor: string | undefined, first = true; first || cursor; first = false) {
     const page = await rpc(ada, "tools/list", cursor ? { cursor } : {}) as { tools: { name: string }[]; nextCursor?: string };

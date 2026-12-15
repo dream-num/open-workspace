@@ -1639,6 +1639,31 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-message.own .ch-cards {
   align-items: flex-end;
 }
+/* Reserve the cover well and its surrounding controls before reading any file metadata. */
+.ch-card-slots { display: grid; gap: 8px; width: 440px; max-width: 100%; }
+.ch-card-slot {
+  height: 440px;
+  padding: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  box-sizing: border-box;
+}
+.ch-card-slot::before, .ch-card-slot::after {
+  content: "";
+  display: block;
+  background: var(--ow-color-surface-container);
+  border-radius: var(--ow-radius-8);
+}
+.ch-card-slot::before { width: 60%; height: 20px; margin-bottom: 16px; }
+.ch-card-slot::after { height: 280px; }
+.ch-card-slot[data-kind="link"] { height: 400px; }
+.ch-card-slot[data-kind="video"] { width: min(400px, 100%); height: auto; }
+.ch-card-slot[data-kind="video"]::after { height: auto; aspect-ratio: 16 / 9; }
+@media (max-width: 600px) {
+  .ch-card-slot[data-kind="file"] { height: 360px; }
+  .ch-card-slot[data-kind="link"] { height: 320px; }
+  .ch-card-slot::after { height: 200px; }
+}
 .ch-rc-wrap {
   display: flex;
   flex-direction: column;

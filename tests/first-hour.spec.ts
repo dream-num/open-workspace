@@ -49,9 +49,10 @@ for (const upload of [true, false]) test(upload
       expect(note[0].input).toMatchObject({ kind: "doc", name: title });
     }
     await proposal.getByRole("link", { name: "Open the request" }).click();
-    const request = page.getByRole("main");
-    await expect(request).toContainText(upload ? "Weekly report.txt" : "My first day with my Workspace Agent");
-    await request.getByRole("button", { name: "Decline", exact: true }).click();
+    // The Agent page also shows the title and a Decline button while the request page loads.
+    const request = page.getByRole("main").filter({ has: page.getByRole("link", { name: "All requests", exact: true }) });
+    await expect(request).toContainText(title);
+    await request.getByRole("region", { name: "Your decision" }).getByRole("button", { name: "Decline", exact: true }).click();
     await expect(request.getByRole("status")).toContainText("Declined");
     await page.goto(server.origin + "/#/agent");
     await expect(proposal).toHaveCount(0);

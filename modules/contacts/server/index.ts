@@ -202,10 +202,14 @@ async function ensureLabelsExist(store: ContactsRepository, workspace: string, o
   }
 }
 
+/** Unique synthetic key prefix stored in `other_contacts.email` when hiding a personal contact that has no email. */
+const HIDDEN_NO_EMAIL_PREFIX = "hidden:";
+const publicOtherEmail = (email: string) => email.startsWith(HIDDEN_NO_EMAIL_PREFIX) ? "" : email;
+
 function stripOtherMeta(row: OtherContact & { dismissed?: boolean }): OtherContact {
   return {
     id: row.id,
-    email: row.email,
+    email: publicOtherEmail(row.email),
     name: row.name,
     ...(row.phone ? { phone: row.phone } : {}),
     source: row.source,
@@ -344,8 +348,9 @@ function createAddressBookService(options: {
       if (requestedSources.has("other") && requestedKinds.has("person")) {
         const others = await repository.listOther(ctx.workspace, ctx.actor.id);
         for (const other of others) {
-          if (personalEmails.has(fold(other.email))) continue;
-          if (direct && !fold(other.name).includes(direct) && !fold(other.email).includes(direct) && !(other.phone && fold(other.phone).includes(direct))) {
+          const email = publicOtherEmail(other.email);
+          if (email && personalEmails.has(fold(email))) continue;
+          if (direct && !fold(other.name).includes(direct) && !(email && fold(email).includes(direct)) && !(other.phone && fold(other.phone).includes(direct))) {
             continue;
           }
           entries.push({
@@ -353,9 +358,8 @@ function createAddressBookService(options: {
             source: "other",
             id: `other:${other.id}`,
             contactId: other.id,
-            name: other.name || other.email,
-            email: other.email,
-            emails: [other.email],
+            name: other.name || email,
+            ...(email ? { email, emails: [email] } : { emails: [] }),
             ...(other.phone ? { phone: other.phone } : {}),
             rank: "other",
           });
@@ -570,17 +574,18 @@ function createAddressBookService(options: {
           if (c.emails.some(e => emailSet.has(fold(e)))) addIfNew(toExternalCard(c));
         }
         for (const o of await repository.listOther(ctx.workspace, ctx.actor.id)) {
-          if (emailSet.has(fold(o.email))) {
+          const email = publicOtherEmail(o.email);
+          if (email && emailSet.has(fold(email))) {
             addIfNew({
               kind: "person",
               source: "other",
               id: `other:${o.id}`,
               contactId: o.id,
-              name: o.name || o.email,
-              email: o.email,
-              emails: [o.email],
+              name: o.name || email,
+              email,
+              emails: [email],
               ...(o.phone ? { phone: o.phone, phones: [{ value: o.phone }] } : {}),
-              inPersonalContacts: personalEmailSet.has(fold(o.email)),
+              inPersonalContacts: personalEmailSet.has(fold(email)),
             });
           }
         }
@@ -731,7 +736,7 @@ function contactCapabilities(options: {
         after: identifier,
         limit: { type: "integer", minimum: 1, maximum: 100 },
       }, []),
-      output: object({ contacts: listOf(contactSchema), next: identifier }, ["contacts"]),
+      output: object({ contacts: listOf(contactSchema), next: identifier, total: { type: "integer", minimum: 0 } }, ["contacts"]),
     }, async (input, ctx) => searchContacts(
       await repository.list(ctx.workspace, ctx.actor.id),
       String(input.query ?? ""),
@@ -808,6 +813,34 @@ function contactCapabilities(options: {
       const before = await existing(store, ctx, String(input.id), Number(input.expectedVersion));
       await archive(store, ctx, before);
       return { id: before.id };
+    })),
+
+    operation({
+      ...write, id: "contacts.contact.hide", effect: "destructive", acts: acts("edit", "delete"),
+      description: "Hide one contact from My contacts and move it into Other contacts at the version you reviewed, returning its identifier and the resulting Other contact record.",
+      input: object({ id: identifier, expectedVersion: version }),
+      output: object({ id: identifier, other: otherContactSchema }, ["id", "other"]),
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
+      const before = await existing(store, ctx, String(input.id), Number(input.expectedVersion));
+      const email = before.emails[0] ? fold(before.emails[0]) : "";
+      if (email) {
+        const prior = await store.getOtherByEmail(ctx.workspace, ctx.actor.id, email);
+        if (prior?.dismissed) await store.removeOther(ctx.workspace, ctx.actor.id, prior.id);
+      }
+      const otherId = randomUUID();
+      const upserted = await store.upsertOther(ctx.workspace, ctx.actor.id, {
+        id: otherId,
+        email: email || `${HIDDEN_NO_EMAIL_PREFIX}${otherId}`,
+        name: before.name.full,
+        ...(before.phones[0]?.value ? { phone: before.phones[0].value } : {}),
+        source: "manual",
+        now: now(),
+      });
+      await store.remove(ctx.workspace, ctx.actor.id, before.id);
+      await bumpSync(store, ctx);
+      await publish(ctx, "deleted", { ...before, version: before.version + 1 });
+      if (upserted.created) await events.publish(ctx, "contacts.other.recorded", { id: upserted.id }, { subject: ctx.actor.id });
+      return { id: before.id, other: stripOtherMeta(upserted) };
     })),
 
     operation({
@@ -1187,19 +1220,76 @@ function contactCapabilities(options: {
     /* ---- Other contacts (auto-captured interactions) ---- */
     operation({
       ...query, id: "contacts.frequent.list", acts: acts("read"),
-      description: "Rank saved and unsaved people by your captured interactions, optionally filtering their names and email addresses.",
+      description: "List frequently contacted people, defaulting to your personal contacts ranked by captured interactions and favorites alongside unsaved people, optionally filtering by name, email, phone, job title or company.",
       input: object({ query: { type: "string", maxLength: 256 } }, []),
-      output: listOf(object({ id: identifier, name: identifier, email: { type: "string" }, saved: { type: "boolean" } })),
+      output: listOf(object({
+        id: identifier,
+        name: identifier,
+        email: { type: "string" },
+        saved: { type: "boolean" },
+        phone: { type: "string" },
+        company: { type: "string" },
+        title: { type: "string" },
+        labelIds: listOf(identifier),
+        starred: { type: "boolean" },
+        photo: { type: "string" },
+      }, ["id", "name", "email", "saved"])),
     }, async (input, ctx) => {
+      const locale = ctx.localization?.uiLocale ?? "en-US";
       const counts = new Map((await repository.frequencies(ctx.workspace, ctx.actor.id)).map(row => [row.id, row.count]));
       const personal = await repository.list(ctx.workspace, ctx.actor.id);
       const emails = new Set(personal.flatMap(c => c.emails.map(fold)));
-      const saved = personal.filter(row => counts.has(row.id)).map(row => ({ id: row.id, name: row.name.full, email: row.emails[0] ?? "", saved: true, count: counts.get(row.id)! }));
-      const other = (await repository.listOther(ctx.workspace, ctx.actor.id)).filter(row => !emails.has(fold(row.email)))
-        .map(row => ({ id: row.id, name: row.name || row.email, email: row.email, saved: false, count: row.interactionCount }));
+      type FrequentRow = {
+        id: string;
+        name: string;
+        email: string;
+        saved: boolean;
+        phone?: string;
+        company?: string;
+        title?: string;
+        labelIds?: string[];
+        starred?: boolean;
+        photo?: string;
+        count: number;
+        starRank: number;
+      };
+      // Default to My Contacts entries even before mail or chat interactions are captured; rank active and starred people first.
+      const saved: FrequentRow[] = personal.map(row => ({
+        id: row.id,
+        name: row.name.full,
+        email: row.emails[0] ?? "",
+        saved: true,
+        ...(row.phones[0]?.value ? { phone: row.phones[0].value } : {}),
+        ...(row.company ? { company: row.company } : {}),
+        ...(row.title ? { title: row.title } : {}),
+        ...(row.labelIds?.length ? { labelIds: row.labelIds } : {}),
+        ...(row.starred ? { starred: true } : {}),
+        ...(row.photo ? { photo: row.photo } : {}),
+        count: counts.get(row.id) ?? 0,
+        starRank: row.starred ? 1 : 0,
+      }));
+      const other: FrequentRow[] = (await repository.listOther(ctx.workspace, ctx.actor.id))
+        .filter(row => {
+          const email = publicOtherEmail(row.email);
+          return !email || !emails.has(fold(email));
+        })
+        .map(row => {
+          const email = publicOtherEmail(row.email);
+          return {
+            id: row.id,
+            name: row.name || email,
+            email,
+            saved: false,
+            ...(row.phone ? { phone: row.phone } : {}),
+            count: row.interactionCount,
+            starRank: 0,
+          };
+        });
       const text = fold(String(input.query ?? ""));
-      return [...saved, ...other].filter(row => fold(row.name + " " + row.email).includes(text))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).map(({ count: _count, ...row }) => row);
+      return [...saved, ...other]
+        .filter(row => !text || fold([row.name, row.email, row.phone ?? "", row.title ?? "", row.company ?? ""].join(" ")).includes(text))
+        .sort((a, b) => b.count - a.count || b.starRank - a.starRank || a.name.localeCompare(b.name, locale) || a.id.localeCompare(b.id))
+        .map(({ count: _count, starRank: _starRank, ...row }) => row);
     }),
 
     operation({
@@ -1211,7 +1301,10 @@ function contactCapabilities(options: {
       const direct = fold(String(input.query ?? ""));
       const limit = Number(input.limit ?? 50);
       const all = await repository.listOther(ctx.workspace, ctx.actor.id);
-      const filtered = all.filter(o => !direct || fold(o.name).includes(direct) || fold(o.email).includes(direct) || (o.phone && fold(o.phone).includes(direct)));
+      const filtered = all.filter(o => {
+        const email = publicOtherEmail(o.email);
+        return !direct || fold(o.name).includes(direct) || (email && fold(email).includes(direct)) || (o.phone && fold(o.phone).includes(direct));
+      });
       const autoCaptureEnabled = configuration
         ? (await configuration.value<boolean>(contactsSettingKeys.autoCaptureOther, { organization: ctx.workspace })) !== false
         : true;
@@ -1261,9 +1354,10 @@ function contactCapabilities(options: {
     }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const other = await store.getOther(ctx.workspace, ctx.actor.id, String(input.id));
       if (!other || other.dismissed) throw new WorkspaceError("not_found", "Other contact not found.");
+      const email = publicOtherEmail(other.email);
       const details = checkedDetails({
-        name: { full: other.name || other.email },
-        emails: [other.email],
+        name: { full: other.name || email },
+        emails: email && EMAIL_RE.test(email) ? [email] : [],
         ...(other.phone ? { phones: [{ value: other.phone }] } : {}),
       });
       const id = randomUUID();

@@ -50,6 +50,7 @@ import { translate } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/client-core/server";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import { phoneFor } from "./phone";
+import { rebindSnapshotUnitId } from "./snapshot-unit";
 
 // Boards uses the same internal document for shapes, standalone text and connector labels.
 const BOARD_TEXT = createInternalEditorID("BOARD_SHAPE_TEXT");
@@ -214,7 +215,8 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     }
     const loaded = together && await together.loadUnit(univer, "board", file.id, !options.view) ? api.getBoard(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this whiteboard.");
-    const board = loaded || api.createBoard({ ...(data as Data | undefined ?? getBoardsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
+    const initial = data ? rebindSnapshotUnitId(data as Data, file.id) : getBoardsEmptySnapshot(file.id, file.name);
+    const board = loaded || api.createBoard({ ...initial, id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),

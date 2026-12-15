@@ -14,6 +14,7 @@ import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 import { resolveLicense } from "./license";
 import { parseSheetRangeTarget } from "./link-target";
+import { rebindSnapshotUnitId } from "./snapshot-unit";
 import { holdsMention } from "./mention-text";
 import { translateText } from "@open-workspace/client-core/i18n";
 import { IMessageService } from "@univerjs/ui";
@@ -63,7 +64,8 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     if (together) await together.prepare(univer, univerAPI, "sheet", options, file, container);
     const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
-    const workbook = loaded || univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
+    const initial = data ? rebindSnapshotUnitId(data as IWorkbookData, file.id) : undefined;
+    const workbook = loaded || univerAPI.createWorkbook({ ...initial, id: file.id, name: file.name });
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<WorkbookModel>(file.id);
     // Register =AI(prompt, [range]) so formulas parse without #NAME? and direct the person to evaluate via the Sheets assistant (BP28; SAI-001).
     const aiFormula = univerAPI.getFormula().registerFunction(

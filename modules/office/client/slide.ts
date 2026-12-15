@@ -56,6 +56,7 @@ import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
 import { shapeTexts } from "./mention-shapes";
 import { phoneFor, registerForPhone } from "./phone";
+import { rebindSnapshotUnitId } from "./snapshot-unit";
 
 export { actions, menus, toolbar } from "./slide.menus";
 
@@ -265,8 +266,9 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     const template = localTemplate(file.templateId, locale);
     const templatePages = !data ? template?.slides?.map(({ title }) =>
       createSlideByLayout({ layoutType: SlidePageLayoutTypeEnum.Blank, name: title })) : undefined;
+    const initial = data ? rebindSnapshotUnitId(data as ISlideData, file.id) : undefined;
     const deck = loaded || api.createPresentation({
-      ...data as ISlideData | undefined,
+      ...initial,
       ...(templatePages && {
         slides: Object.fromEntries(templatePages.map((page) => [page.id, page])),
         slideOrder: templatePages.map((page) => page.id),

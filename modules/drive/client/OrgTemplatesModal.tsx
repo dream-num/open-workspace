@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal, ProductIcon } from "@open-workspace/client-core/shell";
+import { markFreshFile } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
 
 export function OrgTemplatesModal({
@@ -37,6 +38,7 @@ export function OrgTemplatesModal({
         id: tpl.id,
         ...(parentId ? { folder: parentId } : {}),
       });
+      markFreshFile(file.id);
       onCreated(file);
     } catch (err) {
       setError(t(errorText(err)));

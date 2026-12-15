@@ -139,7 +139,7 @@ export function searchContacts(rows: Contact[], query: string, locale: string, a
   const offset = after ? contacts.findIndex(contact => contact.id === after) + 1 : 0;
   if (after && !offset) invalid("This page cursor is no longer in your search. Start from the first page.");
   const page = contacts.slice(offset, offset + limit);
-  return { contacts: page, ...(offset + page.length < contacts.length && { next: page.at(-1)!.id }) };
+  return { contacts: page, total: contacts.length, ...(offset + page.length < contacts.length && { next: page.at(-1)!.id }) };
 }
 
 export function searchExternalContacts(rows: SharedExternalContact[], query: string, locale: string, after: string | undefined, limit: number) {

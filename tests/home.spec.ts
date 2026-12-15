@@ -128,3 +128,50 @@ test("a file's link opens the file, as a shared link or an app would", async ({ 
   await page.goto("/d/no-such-file");
   await expect(page.getByRole("heading", { name: "File unavailable" })).toBeVisible();
 });
+
+test("opening and closing an untouched spreadsheet template does not save duplicates, and Available offline toggles cleanly", async ({ page }) => {
+  await page.goto("/#/sheet");
+  await expect(page.locator(".ph-card-title")).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
+
+  // Opening a template card and returning home without editing leaves no duplicate saved copy.
+  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
+  await page.getByRole("link", { name: "Sheets home" }).click();
+  await expect(page.getByRole("heading", { name: "Recent spreadsheets" })).toBeVisible();
+  await expect(page.locator(".ph-card-title")).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
+
+  // Opening a Blank spreadsheet and returning without editing also leaves no duplicate copy.
+  await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
+  await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
+  await page.getByRole("link", { name: "Sheets home" }).click();
+  await expect(page.locator(".ph-card-title")).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
+
+  // Editing or renaming a newly opened template keeps it in Recent spreadsheets.
+  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
+  const nameInput = page.getByLabel("File name");
+  await nameInput.fill("Q4 Budget");
+  await nameInput.press("Enter");
+  await expect(page).toHaveTitle(/Q4 Budget/);
+  await page.getByRole("link", { name: "Sheets home" }).click();
+  await expect(page.locator(".ph-card-title").first()).toHaveText("Q4 Budget");
+
+  // Switch to list view and verify Available offline starts off, toggles on/off, and persists across reload.
+  await page.getByRole("button", { name: "List view" }).click();
+  const row = page.locator(".ph-list-row").filter({ hasText: "Q4 Budget" });
+  await row.getByRole("button", { name: "Actions for Q4 Budget" }).click();
+  const offline = page.getByRole("menuitemcheckbox", { name: "Available offline" });
+  await expect(offline).toBeEnabled();
+  await expect(offline).toHaveAttribute("aria-checked", "false");
+  await offline.click();
+  await expect(page.getByRole("status")).toContainText("Available offline on this device");
+
+  await page.reload();
+  await row.getByRole("button", { name: "Actions for Q4 Budget" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Available offline" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitemcheckbox", { name: "Available offline" }).click();
+  await expect(page.getByRole("status")).toContainText("Removed from offline access");
+
+  await row.getByRole("button", { name: "Actions for Q4 Budget" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Available offline" })).toHaveAttribute("aria-checked", "false");
+});

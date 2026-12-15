@@ -1,4 +1,5 @@
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
@@ -30,7 +31,6 @@ import {
   Plus,
   RotateCw,
   ShieldCheck,
-  Sparkles,
   Target,
   Trash2,
   X,
@@ -2372,7 +2372,7 @@ function DecisionDetailView({
                             .finally(() => setRationaleDrafting(false));
                         }}
                       >
-                        <Sparkles size={14} aria-hidden />
+                        <AgentEntryMark size={14}/>
                         <span>
                           {rationaleDrafting ? t("decisions.rationale.drafting") : t("decisions.rationale.draftButton")}
                         </span>

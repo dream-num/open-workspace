@@ -1,12 +1,13 @@
 import { CONVERSATION, chatRoute, searchMessageTypes, type ChatMessage, type ChatPerson, type ConversationView, type SearchMessageType, type StarredMessageView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { useOpenPanel, togglePanel } from "@open-workspace/client-core/panels";
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
-import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { errorText } from "@open-workspace/client-core/shell";
 import { Clock3, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChatLoading } from "./ChatLoading";
@@ -61,7 +62,7 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
       </span>
     </a>
     {onUnread && <button type="button" className="ch-icon-button ch-row-summary" aria-label={t("chat.askUnread", { name })} title={t("chat.askUnread", { name })}
-      onClick={onUnread}><ProductIcon kind="agent" size={20}/></button>}
+      onClick={onUnread}><AgentEntryMark size={20}/></button>}
   </li>;
 }
 

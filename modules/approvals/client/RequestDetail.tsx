@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
@@ -6,7 +7,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
-  Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, Sparkles, UserPlus, X,
+  Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, UserPlus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { ApprovalFormField, ApprovalRequestDetail } from "@open-workspace/core/approvals";
 import { hasExplicitAiDisclosureText } from "@open-workspace/core/ai-disclosure";
@@ -382,7 +383,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                   </button>
                 )}
                 <button type="button" className="ap-secondary ap-btn-inline" disabled={busy} onClick={runSummarize}>
-                  <Sparkles size={16} />
+                  <AgentEntryMark size={16}/>
                   {t("approvals.action.summarize")}
                 </button>
               </div>
@@ -469,7 +470,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
             <section className="ap-secretary">
               <div className="ap-row" style={{ justifyContent: "space-between" }}>
                 <h3 className="ap-btn-inline" style={{ margin: 0 }}>
-                  <Sparkles size={16} />
+                  <AgentEntryMark size={16}/>
                   {t("approvals.secretary.title")}
                   <span className="ap-pill" data-testid="approvals-ai-badge">{t("approvals.aiDisclosure.badge")}</span>
                 </h3>

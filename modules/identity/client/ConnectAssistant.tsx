@@ -5,7 +5,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Copy, KeyRound, Keyboard, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { Copy, KeyRound, Keyboard, Link } from "@open-workspace/client-core/ui/icons";
 import "./connect.css";
 import "./agents.css";
 
@@ -46,7 +46,7 @@ export default function ConnectAssistant({ app }: AppPageProps) {
       <p className="ca-lead">{t("identity.connect.lead")}</p>
 
       <section className="ca-card" aria-labelledby="ca-mcp">
-        <header><Sparkles size={24}/><div><h2 id="ca-mcp">{t("identity.connect.mcpTitle")}</h2><p>{t("identity.connect.mcpLead")}</p></div></header>
+        <header><Link size={24}/><div><h2 id="ca-mcp">{t("identity.connect.mcpTitle")}</h2><p>{t("identity.connect.mcpLead")}</p></div></header>
         <div className="ca-row">
           <h3>{t("identity.connect.address")}</h3>
           <Copyable label={t("identity.connect.address")} value={address}/>

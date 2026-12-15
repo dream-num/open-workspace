@@ -176,6 +176,11 @@ test("Admin settings explain their effective layer & lock and open the secretary
     await page.goto("/#/admin/files");
     const settingSection = page.locator('.ad-setting[data-setting-key="files.maxUploadMegabytes"]');
     await expect(settingSection).toBeVisible();
+    const star = await page.locator('button[data-panel="copilot"] img').getAttribute("src");
+    const ask = settingSection.getByRole("button", { name: "Ask the secretary" });
+    await expect(ask.locator("img")).toHaveAttribute("src", star!);
+    await expect(ask.locator("img")).toHaveCSS("width", "16px");
+    await test.info().attach("admin-secretary-setting", { body: await page.locator(".ad-setting").first().screenshot(), contentType: "image/png" });
 
     // Inline "Why?" explanation returns exact source layer & lock reason.
     await settingSection.locator('[data-explain-setting="files.maxUploadMegabytes"]').click();
@@ -185,7 +190,7 @@ test("Admin settings explain their effective layer & lock and open the secretary
     await expect(explainBox).toContainText("Security bandwidth ceiling");
 
     // "Ask the secretary" opens the Copilot side panel with the setting's ContextEnvelope and prompt pre-attached.
-    await settingSection.locator('[data-ask-setting="files.maxUploadMegabytes"]').click();
+    await ask.click();
     const copilotPanel = page.locator('aside.side-panel[data-panel="copilot"]');
     await expect(copilotPanel).toBeVisible();
 

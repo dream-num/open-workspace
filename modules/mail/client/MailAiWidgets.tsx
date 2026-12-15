@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import type { MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTimeSlot, MailMessage } from "@open-workspace/mail-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { CalendarDays, Check, MessageCircleReply, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { Check, X } from "@open-workspace/client-core/ui/icons";
 import { mailApi } from "./api";
 
 /*
@@ -139,26 +140,26 @@ export function ThreadAiTools({
     <div className="ml-ai-bar" role="group" aria-label={t("mail.ai.threadActions")}>
       <button type="button" className="ml-ai-pill" disabled={Boolean(reason) || summaryBusy} title={reason ?? t("mail.ai.summary.action")}
         onClick={() => void runSummarize()}>
-        <Sparkles size={16} aria-hidden="true"/><span>{t(summaryBusy ? "mail.ai.summary.working" : "mail.ai.summary.action")}</span>
+        <AgentEntryMark size={16}/><span>{t(summaryBusy ? "mail.ai.summary.working" : "mail.ai.summary.action")}</span>
       </button>
       <button type="button" className="ml-ai-pill" disabled={Boolean(reason) || timesBusy} title={reason ?? t("mail.ai.times.action")}
         onClick={() => void runSuggestTimes()}>
-        <CalendarDays size={16} aria-hidden="true"/><span>{t(timesBusy ? "mail.ai.times.working" : "mail.ai.times.action")}</span>
+        <AgentEntryMark size={16}/><span>{t(timesBusy ? "mail.ai.times.working" : "mail.ai.times.action")}</span>
       </button>
       <button type="button" className="ml-ai-pill" disabled={Boolean(reason) || !canSend || replyBusy}
         title={reason ?? (!canSend ? t("mail.web.readOnly") : t("mail.ai.reply.action"))}
         onClick={() => void runSuggestReplies()}>
-        <MessageCircleReply size={16} aria-hidden="true"/><span>{t(replyBusy ? "mail.ai.reply.working" : "mail.ai.reply.action")}</span>
+        <AgentEntryMark size={16}/><span>{t(replyBusy ? "mail.ai.reply.working" : "mail.ai.reply.action")}</span>
       </button>
       <button type="button" className={`ml-ai-pill ${panelOpen ? "active" : ""}`} aria-pressed={panelOpen} onClick={onTogglePanel}>
-        <Sparkles size={16} aria-hidden="true"/><span>{t("mail.ai.panel.open")}</span>
+        <AgentEntryMark size={16}/><span>{t("mail.ai.panel.open")}</span>
       </button>
     </div>
     {reason && <p className="ml-why ml-ai-reason">{reason}</p>}
 
     {(summary || summaryProblem) && <section className="ml-ai-card" aria-label={t("mail.ai.summary.title")}>
       <header className="ml-ai-card-head">
-        <Sparkles size={16} aria-hidden="true"/>
+        <AgentEntryMark size={16}/>
         <h3>{t("mail.ai.summary.title")}</h3>
         <button type="button" className="ml-round small" aria-label={t("mail.read.close")} onClick={() => { setSummary(undefined); setSummaryProblem(""); }}><X size={16}/></button>
       </header>
@@ -183,7 +184,7 @@ export function ThreadAiTools({
 
     {(times || timesProblem) && <section className="ml-ai-card" aria-label={t("mail.ai.times.title")}>
       <header className="ml-ai-card-head">
-        <CalendarDays size={16} aria-hidden="true"/>
+        <AgentEntryMark size={16}/>
         <h3>{times?.meetingTitle || t("mail.ai.times.title")}</h3>
         <button type="button" className="ml-round small" aria-label={t("mail.read.close")} onClick={() => { setTimes(undefined); setTimesProblem(""); }}><X size={16}/></button>
       </header>
@@ -217,7 +218,7 @@ export function ThreadAiTools({
 
     {(replies || replyProblem) && <section className="ml-ai-card" aria-label={t("mail.ai.reply.title")}>
       <header className="ml-ai-card-head">
-        <MessageCircleReply size={16} aria-hidden="true"/>
+        <AgentEntryMark size={16}/>
         <h3>{t("mail.ai.reply.title")}</h3>
         {replies?.crmUsed && <span className="ml-ai-badge">{t("mail.ai.crm.enriched")}</span>}
         <button type="button" className="ml-round small" aria-label={t("mail.read.close")} onClick={() => { setReplies(undefined); setReplyProblem(""); }}><X size={16}/></button>

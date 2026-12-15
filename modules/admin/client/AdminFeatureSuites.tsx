@@ -7,12 +7,13 @@ import {
   type ResolvedFeatureSuite,
   type ResolvedFeatureSuitesState,
 } from "@open-workspace/core/feature-suites";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { refreshSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Lock, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { Lock } from "@open-workspace/client-core/ui/icons";
 import "./feature-suites.css";
 
 /*
@@ -124,7 +125,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
       {state && !state.modelsConfigured && (
         <div className="fs-banner" role="status" data-testid="feature-suites-no-model-banner">
           <span>
-            <Sparkles size={15} aria-hidden />{" "}
+            <AgentEntryMark size={15}/>{" "}
             {t("admin.featureSuites.noModelBanner")}
           </span>
           <a className="ad-button" href="#/admin/p/models.ai/connections">
@@ -203,7 +204,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
                       ))}
                       {hiddenByNoModel && (
                         <span className="fs-badge fs-badge-model" data-testid={`feature-suite-requires-model-${suite.id}`}>
-                          <Sparkles size={12} aria-hidden />
+                          <AgentEntryMark size={12}/>
                           {t("admin.featureSuites.badgeRequiresModel")}
                         </span>
                       )}

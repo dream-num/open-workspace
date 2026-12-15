@@ -161,6 +161,7 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     const row = page.getByRole("list", { name: "Home" }).getByRole("listitem").filter({ hasText: "Launch" });
     await row.hover();
     const choose = row.getByRole("button", { name: "Ask about unread messages in Launch" });
+    await expect(choose.locator("img")).toHaveAttribute("src", (await page.locator('button[data-panel="copilot"] img').getAttribute("src"))!);
     const geometry = await choose.boundingBox();
     expect([geometry?.width, geometry?.height]).toEqual([40, 40]);
     await info.attach("desktop-unread-Chat-source", { body: await row.screenshot(), contentType: "image/png" });

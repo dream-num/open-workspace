@@ -5,6 +5,7 @@ import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, S
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { administers, type Group } from "@open-workspace/core/organization";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { isSuiteEnabled, refreshSession, sessionScope, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
@@ -16,7 +17,7 @@ import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frame
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
-import { ArrowLeft, Lock, Menu, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
 import { Navigation, NavigationSection, SectionCard } from "./navigation";
 import { IncidentsSummary } from "./incidents";
@@ -412,7 +413,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
               });
             }}
           >
-            <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+            <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
           </button>}
         </div>
         {explanation && <div className="aiops-explain-box" role="region" aria-label={t("admin.aiops.explainHeading")} data-testid={`explain-setting-${setting.key}`}>

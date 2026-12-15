@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { Sparkles } from "@open-workspace/client-core/ui/icons";
+import { Link } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -10,6 +10,6 @@ registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () 
  * assistant, the scopes it asks for, the command line, and the apps that have access. The page loads when it opens.
  */
 export const connectAssistant: AppManifest = {
-  id: "connect", service: "identity", name: "MCP / CLI settings", messages: "identity", color: "#1a73e8", icon: Sparkles, account: () => true,
+  id: "connect", service: "identity", name: "MCP / CLI settings", messages: "identity", color: "#1a73e8", icon: Link, account: () => true,
   Page: lazy(() => import("./ConnectAssistant")),
 };

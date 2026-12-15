@@ -602,6 +602,7 @@
 
 /* AI Schedule Assistant */
 .cal-ai-toggle-row { display: flex; justify-content: flex-start; }
+.cal-ai-toggle-row .cal-text-button { display: inline-flex; align-items: center; gap: 8px; }
 .cal-ai-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); }
 .cal-ai-head { display: inline-flex; align-items: center; gap: 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .cal-ai-controls { display: flex; flex-direction: column; gap: 8px; }

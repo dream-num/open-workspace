@@ -4,7 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Eye, Globe, History, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { Eye, FactCheck, Globe, History } from "@open-workspace/client-core/ui/icons";
 import { listProposals, listReleases, listVersions, restore, type Project } from "./api";
 
 /*
@@ -80,7 +80,7 @@ export function ProposalsPanel({ project, files, onClose, onChanged }: { project
     return t("sites.proposalBinding", { source });
   };
   return <Modal className="ss-history" labelledBy={title} onClose={onClose}>
-    <div className="ss-dialog-head"><Sparkles size={24}/><h2 id={title}>{t("sites.proposals")}</h2></div>
+    <div className="ss-dialog-head"><FactCheck size={24}/><h2 id={title}>{t("sites.proposals")}</h2></div>
     {failure && <p className="ss-error" role="alert">{failure}</p>}
     <ul className="ss-versions" aria-label={t("sites.proposals")}>
       {proposals.length === 0 && <li className="ss-note">{t("sites.noProposals")}</li>}

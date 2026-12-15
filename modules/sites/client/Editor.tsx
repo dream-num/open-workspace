@@ -1,6 +1,7 @@
 import { attribute } from "./html";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CELL_ADDRESS, isPage, siteEventTypes, type SiteNavigationItem } from "@open-workspace/sites-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import type { FileViewProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { capabilityCatalog, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -9,7 +10,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { updateFile } from "@open-workspace/client-core/storage";
 import {
-  ChevronDown, CloudCheck, Eye, FileCode, History, Image, Link, Plus, Settings, Sparkles,
+  ChevronDown, CloudCheck, Eye, FactCheck, FileCode, History, Image, Link, MousePointer2, Plus, Settings,
   Table, Trash2, UserPlus, EllipsisVertical, ArrowLeft, X, Video,
 } from "@open-workspace/client-core/ui/icons";
 import { appById, returnLabel } from "@open-workspace/client-core/apps";
@@ -297,7 +298,7 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
       <span className="ss-bar-gap"/>
       {returnTo && <Button icon={ArrowLeft} href={`#${returnTo.route}`}>{t(returnLabel(returnTo))}</Button>}
       {assistantReady && <button type="button" className="ss-icon" aria-label={t("sites.assistant")} title={t("sites.assistant")} aria-pressed={showingAssistant}
-        onClick={() => showingAssistant ? closePanel() : ensurePanelOpen("copilot")}><Sparkles size={24}/></button>}
+        onClick={() => showingAssistant ? closePanel() : ensurePanelOpen("copilot")}><AgentEntryMark size={24}/></button>}
       <a className="ss-icon" href={`#/sites/preview/${site}/${project.version}`} aria-label={t("sites.preview")} title={t("sites.preview")}
         aria-disabled={project.version < 1}><Eye size={24}/></a>
       <button type="button" className="ss-icon ss-desktop-action" aria-label={t("sites.copyPublishedLink")} title={project.publishedUrl ? t("sites.copyPublishedLink") : t("sites.notPublishedYet")}
@@ -309,7 +310,7 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
         <button type="button" className="ss-mobile-action" disabled={!access?.canEdit} onClick={() => setDialog("settings")}><Settings size={20}/>{t("sites.settings")}</button>
         <button type="button" className="ss-mobile-action" disabled={!project.publishedUrl} onClick={copyPublishedLink}><Link size={20}/>{t("sites.copyPublishedLink")}</button>
         <button type="button" onClick={() => setDialog("history")}><History size={20}/>{t("sites.versionHistory")}</button>
-        <button type="button" onClick={() => setDialog("proposals")}><Sparkles size={20}/>{t("sites.proposals")}</button>
+        <button type="button" onClick={() => setDialog("proposals")}><FactCheck size={20}/>{t("sites.proposals")}</button>
         <button type="button" onClick={() => setDialog("bindings")}><Table size={20}/>{t("sites.bound.manage")}</button>
       </Popover>
       <span className="ss-publish">
@@ -347,7 +348,7 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
           {!project.linkedSheets && access?.canEdit && pages.length > 0 && <Button variant="outlined" icon={Table} onClick={() => setDialog("bind")}>{t("sites.bound.linkSheet")}</Button>}
           {Boolean(project.linkedSheets) && <Button variant="outlined" icon={Table} onClick={() => setDialog("bindings")}>
             {t("sites.bound.linked", { count: project.linkedSheets! })}</Button>}
-          {access?.canEdit && pages.length > 0 && source === undefined && showingAssistant && <Button ref={pickButton} icon={Sparkles} active={picking}
+          {access?.canEdit && pages.length > 0 && source === undefined && showingAssistant && <Button ref={pickButton} icon={MousePointer2} active={picking}
             onClick={() => { resetPick(); setPicking(!picking); }}>{t(picking ? "sites.part.cancel" : "sites.part.select")}</Button>}
           {showingAssistant && selection && <div className="ss-selection ss-part-chip">
             <span>{selection.label}</span>

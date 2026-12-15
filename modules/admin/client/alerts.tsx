@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
@@ -6,7 +7,6 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
-import { Sparkles } from "@open-workspace/client-core/ui/icons";
 import {
   securityAlertCapabilities, securityAlertKinds, securityAlertSeverities, securityAlertStatuses,
   type AlertEvaluationResult, type SecurityAlert, type SecurityAlertKind,
@@ -213,7 +213,7 @@ export default function AlertCenter() {
                         prompt: t("admin.aiops.askSecretaryAlertPrompt", { title: alert.title }),
                       })}
                     >
-                      <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+                      <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
                     </button>}
                   </div>
                 </td>
@@ -262,7 +262,7 @@ export default function AlertCenter() {
                 prompt: t("admin.aiops.askSecretaryAlertPrompt", { title: selected.title }),
               })}
             >
-              <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+              <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
             </button>}
             <a className="ad-button" href={investigationHref(selected)} onClick={() => setSelected(undefined)}>{t("admin.alerts.openAudit")}</a>
             <button type="button" className="ad-button" onClick={() => setSelected(undefined)}>{t("admin.cancel")}</button>

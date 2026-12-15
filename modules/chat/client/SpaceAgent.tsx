@@ -1,10 +1,11 @@
 import { spaceAgentDutiesBuilt, type ConversationAgent, type ConversationView, type FaqEntry } from "@open-workspace/chat-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appById } from "@open-workspace/client-core/apps";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Assistant, BookOpen, Building, ChevronDown, Contact, FileText, Lock, MessageSquareText, SlidersHorizontal, Users, X } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, Building, ChevronDown, Contact, FileText, Lock, MessageSquareText, SlidersHorizontal, Users, X } from "@open-workspace/client-core/ui/icons";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { SPACE_AGENT_SOURCES_MAX, spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
@@ -361,7 +362,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     <AgentOptions title={t("chat.spaceMemory.title")} icon={<BookOpen size={18} aria-hidden/>}>{memoryList}</AgentOptions>
   </div>;
 
-  return <Dialog title={<><Assistant size={22} aria-hidden/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
+  return <Dialog title={<><AgentEntryMark size={22}/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
     <div className="ch-agent-body">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
     {agent && shown && <>

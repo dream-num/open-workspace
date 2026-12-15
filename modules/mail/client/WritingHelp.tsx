@@ -1,9 +1,9 @@
 import { Fragment, useRef, useState } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import { MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, type MailAiDraftAction, type MailCorrection } from "@open-workspace/mail-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Sparkles } from "@open-workspace/client-core/ui/icons";
 import { mailApi } from "./api";
 
 const REFINEMENTS: Exclude<MailAiDraftAction, "draft">[] = ["formalize", "elaborate", "shorten", "polish"];
@@ -85,7 +85,7 @@ export function WritingHelp({ mailbox, body, subject, recipients, availability, 
 
   return <>
     <button type="button" className="ml-round" disabled={Boolean(reason)} aria-label={t("mail.writing.title")}
-      title={reason ?? t("mail.writing.title")} aria-expanded={Boolean(mode)} onClick={() => mode ? close() : setMode("write")}><Sparkles size={20}/></button>
+      title={reason ?? t("mail.writing.title")} aria-expanded={Boolean(mode)} onClick={() => mode ? close() : setMode("write")}><AgentEntryMark size={20}/></button>
     {mode && !reason && <section className="ml-writing" aria-label={t(mode === "proofread" ? "mail.writing.proofread" : "mail.writing.title")}>
       {mode === "write" ? <label>{t("mail.writing.prompt")}<textarea autoFocus value={prompt} maxLength={MAIL_WRITING_PROMPT_LIMIT} disabled={working}
         onChange={event => { setPrompt(event.target.value); setProposal(undefined); setProblem(""); }}/></label>

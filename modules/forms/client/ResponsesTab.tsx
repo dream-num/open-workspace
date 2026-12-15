@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayMoney, displayNumber } from "@open-workspace/client-core/localization";
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -9,7 +10,6 @@ import {
   Info,
   Lock,
   Paperclip,
-  Sparkles,
   Star,
   Table,
   Trash2,
@@ -522,7 +522,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
               </button>
             ) : null}
             <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleAiSummarize()}>
-              <Sparkles size={14} /> {t("forms.responses.aiSummarize")}
+              <AgentEntryMark size={14}/> {t("forms.responses.aiSummarize")}
             </button>
           </div>
         </div>
@@ -590,7 +590,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
       {aiResult && (
         <div className="fm-card fm-col">
           <h3 style={{ margin: 0, fontSize: 16, display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Sparkles size={16} /> {t("forms.responses.aiSummaryHeading")}
+            <AgentEntryMark size={16}/> {t("forms.responses.aiSummaryHeading")}
           </h3>
           <p style={{ margin: 0, fontSize: 14 }}>{aiResult.overview}</p>
           <div className="fm-ai-themes">

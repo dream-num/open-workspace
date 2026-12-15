@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useId, useState, type ComponentType } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import {
-  Assistant,
   ChevronRight,
   Link,
   Mic,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Users,
   Volume2,
   X,
@@ -32,7 +31,7 @@ export interface PersonalSettingsModalProps {
 interface NavItem {
   id: PersonalSettingsTab;
   label: string;
-  Icon: ComponentType<{ size?: number; filled?: boolean; "aria-hidden"?: boolean }>;
+  Icon: ComponentType<{ size: number; filled?: boolean; "aria-hidden"?: boolean }>;
 }
 
 function VoiceSpeechSettings() {
@@ -183,7 +182,7 @@ function ConnectedAccessSettings({ onClose }: { onClose: () => void }) {
     },
     {
       href: "#/agents",
-      Icon: Assistant,
+      Icon: AgentEntryMark,
       title: t("copilot.settings.connected.agentsTitle"),
       description: t("copilot.settings.connected.agentsDesc"),
     },
@@ -240,9 +239,9 @@ export function PersonalSettingsModal({ open, onClose }: PersonalSettingsModalPr
   if (!open) return null;
 
   const youItems: NavItem[] = [
-    { id: "agent", label: t("copilot.settings.tab.agent"), Icon: Assistant },
+    { id: "agent", label: t("copilot.settings.tab.agent"), Icon: AgentEntryMark },
     { id: "profile", label: t("copilot.settings.tab.profile"), Icon: SlidersHorizontal },
-    ...(modelsConfigured ? [{ id: "skills" as const, label: t("copilot.settings.tab.skills"), Icon: Sparkles }] : []),
+    ...(modelsConfigured ? [{ id: "skills" as const, label: t("copilot.settings.tab.skills"), Icon: AgentEntryMark }] : []),
   ];
 
   const inputAccessItems: NavItem[] = [

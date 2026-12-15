@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useSession } from "@open-workspace/client-core/account";
 import { approvalStarterTemplates } from "@open-workspace/core/approvals";
 import { useId, useMemo, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
+import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Star, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { FlowMarks } from "./FlowMarks";
 import { isTimed, scheduleLine } from "./Chart";
@@ -103,6 +104,7 @@ export function Discover({ compact }: { compact?: boolean }) {
   const suggestions = featured.length ? featured : templates;
   const currentIndex = suggestions.length ? featuredIndex % suggestions.length : 0;
   const current = suggestions[currentIndex];
+  const FeaturedIcon = current?.category === "ai" ? AgentEntryMark : Star;
   const upcoming = [1, 2].filter((offset) => offset < suggestions.length)
     .map((offset) => (currentIndex + offset) % suggestions.length);
   const categoryName = (key: string) => t(`flows.templates.${key === "ai" || key === "files" || key === "approvals" ? key : "other"}`);
@@ -121,7 +123,7 @@ export function Discover({ compact }: { compact?: boolean }) {
         <div className="fl-describe-actions">
           <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? drafts.reason ?? t("flows.describe.unavailable") : t("flows.describe.note")}</p>
           <button type="submit" className="fl-button primary fl-describe-create" disabled={!ready || drafting || !words.trim()}>
-            <Sparkles size={18}/>{drafting ? t("flows.describe.creating") : t("flows.describe.create")}</button>
+            <AgentEntryMark size={18}/>{drafting ? t("flows.describe.creating") : t("flows.describe.create")}</button>
         </div>
         {!compact && ready && !drafting && <div className="fl-prompt-examples">
           {["summary", "meeting", "schedule"].map((example) => <button type="button" className="fl-example" key={example}
@@ -131,7 +133,7 @@ export function Discover({ compact }: { compact?: boolean }) {
       </form>
       {!compact && current && <section className="fl-featured" aria-label={t("flows.studio.featured")}>
         <div className="fl-featured-content">
-          <span className="fl-featured-label"><Sparkles size={18}/>{categoryName(current.category)}</span>
+          <span className="fl-featured-label"><FeaturedIcon size={18}/>{categoryName(current.category)}</span>
           <h2>{nameOf(current)}</h2>
           <p>{templateText(current, "description", current.description)}</p>
           {!current.definition && <p className="fl-field-hint">{current.missing?.[0] ?? t("flows.templates.unavailable")}</p>}

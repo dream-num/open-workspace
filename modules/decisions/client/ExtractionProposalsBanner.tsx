@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useFeatureSuite, useModelsConfigured } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -7,7 +8,6 @@ import {
   ChevronDown,
   ChevronRight,
   Lock,
-  Sparkles,
   X,
 } from "@open-workspace/client-core/ui/icons";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
@@ -114,7 +114,7 @@ export function ExtractionProposalsBanner({
           onClick={() => setExpanded((prev) => !prev)}
         >
           {expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-          <Sparkles size={16} aria-hidden />
+          <AgentEntryMark size={16}/>
           <span className="dc-extraction-title" data-testid="extraction-proposals-count">
             {pendingCount > 0
               ? t("decisions.extraction.bannerTitle", { count: pendingCount })

@@ -1,10 +1,11 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import { MAIL_AI_QUESTION_LIMIT, type MailAiAskResult, type MailAiCrmContextResult } from "@open-workspace/mail-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { RefreshCw, Search, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { RefreshCw, Search, X } from "@open-workspace/client-core/ui/icons";
 import { mailApi } from "./api";
 
 /*
@@ -99,7 +100,7 @@ export function MailAiPanel({
   return <aside className="ml-ai-panel" aria-label={t("mail.ai.panel.title")}>
     <header className="ml-ai-panel-head">
       <div className="ml-ai-panel-title">
-        <Sparkles size={18} aria-hidden="true"/>
+        <AgentEntryMark size={18}/>
         <h2>{t("mail.ai.panel.title")}</h2>
       </div>
       <button type="button" className="ml-round small" aria-label={t("mail.read.close")} title={t("mail.read.close")} onClick={onClose}>

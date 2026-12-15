@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
@@ -7,7 +8,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary } from "@open-workspace/client-core/surface";
-import { Sparkles, TriangleAlert } from "@open-workspace/client-core/ui/icons";
+import { TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds, adminRoleCapabilities, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import {
   aiopsCapabilities, incidentSeverities, incidentStates,
@@ -107,7 +108,7 @@ export function IncidentsSummary() {
                   prompt: t("admin.aiops.askSecretaryIncidentPrompt", { title: incident.title }),
                 })}
               >
-                <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+                <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
               </button>}
               <a className="ad-button" href={`#/admin/p/console.alerts?incident=${encodeURIComponent(incident.id)}`}>{t("admin.aiops.inspect")}</a>
             </div>
@@ -467,7 +468,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
                         prompt: t("admin.aiops.askSecretaryIncidentPrompt", { title: incident.title }),
                       })}
                     >
-                      <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+                      <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
                     </button>}
                   </div>
                 </td>
@@ -631,7 +632,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
               });
             }}
           >
-            <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+            <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
           </button>}
           <button type="button" className="ad-button" onClick={() => { setDetail(undefined); setDiagnosis(undefined); }}>{t("admin.cancel")}</button>
         </div>

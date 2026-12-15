@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { AtSign, Building, FileUp, Import, Search, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Building, FileUp, Import, Search, X } from "@open-workspace/client-core/ui/icons";
 import {
   readSkillMarkdown,
   SKILL_LIMITS,
@@ -328,7 +329,7 @@ export default function SkillPickerModal({
           aria-selected={tab === "create"}
           onClick={() => setTab("create")}
         >
-          <Sparkles size={16} filled={tab === "create"} aria-hidden="true"/>
+          <AgentEntryMark size={16}/>
           <span>{t("copilot.skillPicker.tab.create")}</span>
         </button>}
         <button
@@ -390,7 +391,7 @@ export default function SkillPickerModal({
         <div className="cp-picker-draft-actions">
           <p className="cp-picker-security">{t("copilot.skillPicker.neverWidens")}</p>
           <button type="submit" className="secondary" disabled={!recurringPrompt.trim() || drafting || creating || !personalSkillsAllowed}>
-            <Sparkles size={16} aria-hidden="true"/>
+            <AgentEntryMark size={16}/>
             <span>{t(drafting ? "copilot.skills.drafting" : "copilot.skillPicker.draftAction")}</span>
           </button>
         </div>

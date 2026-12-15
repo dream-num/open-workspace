@@ -1,7 +1,7 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { Sparkles } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { aiScheduleAvailability, calendarApi, type AiScheduleResult, type AiScheduleSuggestion } from "./api";
 
@@ -66,7 +66,7 @@ export function AiScheduleAssistant({ attendees, date, timeZone, durationMinutes
 
   return <div className="cal-ai-box" data-testid="ai-schedule-assistant">
     <div className="cal-ai-head">
-      <Sparkles size={16} aria-hidden/>
+      <AgentEntryMark size={16}/>
       <span>{t("calendar.ai.title")}</span>
     </div>
     <div className="cal-ai-controls">

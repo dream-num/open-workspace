@@ -1,4 +1,5 @@
 import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -24,7 +25,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, AutoAwesome, Bell, BellOff, ChevronRight, Clock3, EllipsisVertical, FolderOpen, LayoutGrid, MessageSquare, Phone, Pin, Search, Settings, Star, Users, X,
+  ArrowLeft, Bell, BellOff, ChevronRight, Clock3, EllipsisVertical, FolderOpen, LayoutGrid, MessageSquare, Phone, Pin, Search, Settings, Star, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -1208,7 +1209,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20}/></button>
           <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.sharedFiles")} title={t("chat.sharedFiles")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><FolderOpen size={20} filled={side === "files"}/></button>
           {!view.encrypted && summaryAvail?.state === "ready" && <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={t("chat.summary.action")}
-            aria-pressed={side === "summary"} onClick={() => setSide(side === "summary" ? undefined : "summary")}><AutoAwesome size={20}/></button>}
+            aria-pressed={side === "summary"} onClick={() => setSide(side === "summary" ? undefined : "summary")}><AgentEntryMark size={20}/></button>}
         </>}
         <Popover className="ch-menu ch-conversation-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
           <div className="ch-menu-shortcuts">

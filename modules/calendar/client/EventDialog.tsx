@@ -1,4 +1,5 @@
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
@@ -519,6 +520,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
               {!allDay && (
                 <div className="cal-ai-toggle-row">
                   <button type="button" className="cal-text-button" onClick={() => setShowAi(!showAi)}>
+                    <AgentEntryMark size={16}/>
                     {showAi ? t("calendar.ai.hideAssistant") : t("calendar.ai.openAssistant")}
                   </button>
                 </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -12,7 +13,6 @@ import {
   Plus,
   Send,
   ShieldCheck,
-  Sparkles,
   TriangleAlert,
 } from "@open-workspace/client-core/ui/icons";
 import { DECISION_SCOPES, type DecisionRecord, type DecisionScope } from "@open-workspace/core/decisions";
@@ -211,7 +211,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                 onClick={() => void handleGenerate()}
                 disabled={busy}
               >
-                <Sparkles size={15} aria-hidden />
+                <AgentEntryMark size={15}/>
                 <span>
                   {activeBrief ? t("decisions.brief.regenerateButton") : t("decisions.brief.generateButton")}
                 </span>
@@ -241,7 +241,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
               <div className="dc-chip-row">
                 {activeBrief.aiLabeled && (
                   <span className="dc-pill dc-ai-mark" data-testid="decision-brief-ai-badge">
-                    <Sparkles size={13} aria-hidden />
+                    <AgentEntryMark size={13}/>
                     <span>{t("decisions.brief.aiGeneratedBadge")}</span>
                   </span>
                 )}

@@ -1,7 +1,8 @@
 import { chatRoute, type CatchUp, type ConversationView } from "@open-workspace/chat-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Lock, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { Lock, X } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import { useEffect, useState } from "react";
 import { chatApi } from "./api";
@@ -54,13 +55,13 @@ export function CatchUpOffer({ conversation, readingSummary }: { conversation: C
   return <div className="ch-catchup">
     {!result && <div className="ch-catchup-offer">
       <button type="button" className="ch-catchup-button" disabled={!ready || busy} aria-describedby={reason ? `catchup-why-${conversation.id}` : undefined}
-        title={reason} onClick={() => void ask()}><Sparkles size={18}/><span>{busy ? t("chat.catchUp.working") : t("chat.catchUp.offer")}</span></button>
+        title={reason} onClick={() => void ask()}><AgentEntryMark size={18}/><span>{busy ? t("chat.catchUp.working") : t("chat.catchUp.offer")}</span></button>
       {reason && <small id={`catchup-why-${conversation.id}`} className="ch-catchup-why">{reason}</small>}
     </div>}
     {error && <p className="ch-catchup-error" role="alert">{error}</p>}
     {result && <section className="ch-catchup-card" aria-label={t("chat.catchUp.title")}>
       <header>
-        <Sparkles size={18}/>
+        <AgentEntryMark size={18}/>
         <h3>{t("chat.catchUp.title")}</h3>
         <span className="ch-catchup-private"><Lock size={14}/>{t("chat.catchUp.private")}</span>
         <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={() => setResult(undefined)}><X size={18}/></button>

@@ -3,12 +3,13 @@ import {
   Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
   FolderOpen, FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, Plus, RotateCcw, Search,
-  Settings, ShieldCheck, Sparkles, Star, Trash2, X,
+  Settings, ShieldCheck, Star, Trash2, X,
   StarFilled,
   ArrowRight, Link, Lock, UserPlus, Users,
 } from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
@@ -1247,7 +1248,7 @@ export function Drive({ app, route, files }: AppPageProps) {
         </nav> : <h1><UserText>{title}</UserText></h1>}
         {/* Words found inside files across the workspace, with answers from them: the reference product's AI overview. */}
         {asked && scope && (asked.words.length > 0 || asked.title.length > 0) && <button type="button" className="dr-ask-pill"
-          onClick={() => setContentQuery(nameWordsOf(asked))}><Sparkles size={18}/>{t("drive.search.workspaceContent")}</button>}
+          onClick={() => setContentQuery(nameWordsOf(asked))}><AgentEntryMark size={18}/>{t("drive.search.workspaceContent")}</button>}
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
 

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
-import { BookOpen, Copy, Plus, Sparkles, UserPlus } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, Copy, Plus, UserPlus } from "@open-workspace/client-core/ui/icons";
 import { administers } from "@open-workspace/core/organization";
 import { SKILL_LIMITS, skillCapabilities as ids, skillTemplateCategories, type SkillTemplate, type SkillTemplateCategory, type SkillText, type SkillView } from "@open-workspace/core/skills";
 import { changeSkill, loadSkills, localizedSkillTemplate, useSkills } from "./skill-store";
@@ -200,7 +201,7 @@ export function Skills({ open: first, create }: { open?: string; create?: boolea
     <div className="cp-skills-new" role="group" aria-label={t("copilot.skills.newTitle")}>
       <button type="button" className="secondary" onClick={() => setEditing({ kind: "new", text: blank })}><Plus size={18}/>{t("copilot.skills.write")}</button>
       <button type="button" className="secondary" onClick={() => setMode("templates")}><BookOpen size={18}/>{t("copilot.skills.fromTemplate")}</button>
-      <button type="button" className="secondary" onClick={() => setMode("describe")}><Sparkles size={18}/>{t("copilot.skills.describe")}</button>
+      <button type="button" className="secondary" onClick={() => setMode("describe")}><AgentEntryMark size={18}/>{t("copilot.skills.describe")}</button>
     </div>
     {error && <p className="cp-error" role="alert">{error}</p>}
     {skills && !skills.length && <p className="cp-help">{t("copilot.skills.none")}</p>}

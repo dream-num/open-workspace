@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { chatRoute, type ConversationSummary } from "@open-workspace/chat-contracts";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { AutoAwesome, File, X } from "@open-workspace/client-core/ui/icons";
+import { File, X } from "@open-workspace/client-core/ui/icons";
 import { chatApi } from "./api";
 
 /*
@@ -32,7 +33,7 @@ export function ConversationSummaryPanel({ conversationId, thread, onClose }: {
 
   return <aside className="ch-side ch-summary-panel" aria-label={t("chat.summary.title")}>
     <header>
-      <h2><AutoAwesome size={18} aria-hidden/> {t("chat.summary.title")}</h2>
+      <h2><AgentEntryMark size={18}/> {t("chat.summary.title")}</h2>
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} title={t("chat.close")} onClick={onClose}><X size={20}/></button>
     </header>
     <div className="ch-summary-body">

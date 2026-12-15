@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
@@ -17,7 +18,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Assistant, BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -65,7 +66,7 @@ interface Props {
 }
 
 const panelIcons = {
-  effects: BackgroundIcon, assistant: Assistant, agenda: ClipboardList, sources: BookOpen,
+  effects: BackgroundIcon, assistant: AgentEntryMark, agenda: ClipboardList, sources: BookOpen,
   people: Users, chat: MessageSquare, activities: ChartColumn, info: Info, host: ShieldCheck, recording: ScreenRecord,
 };
 

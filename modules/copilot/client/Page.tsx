@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
 import { Modal } from "@open-workspace/client-core/shell";
-import { BookOpen, Clock3, FileText, History as HistoryIcon, ListChecks, Menu, MessageSquarePlus, Search, Settings, SlidersHorizontal, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, Clock3, FileText, History as HistoryIcon, ListChecks, Menu, MessageSquarePlus, Search, Settings, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { WorkSummary } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
@@ -87,7 +88,7 @@ export default function Page({ app, route }: AppPageProps) {
     { id: "decks", label: "copilot.bp29.mode.decks" },
     { id: "connectors", label: "copilot.bp29.mode.connectors" },
   ];
-  const tabs: { id: Tab; label: string; Icon: typeof Search }[] = [
+  const tabs: { id: Tab; label: string; Icon: ComponentType<{ size: number }> }[] = [
     { id: "history", label: "copilot.nav.history", Icon: HistoryIcon },
     { id: "search", label: "copilot.search.title", Icon: Search },
     { id: "notebooks", label: "copilot.notebooks.title", Icon: BookOpen },
@@ -96,7 +97,7 @@ export default function Page({ app, route }: AppPageProps) {
     { id: "tasks", label: "copilot.work.title", Icon: ListChecks },
     { id: "scheduled", label: "copilot.scheduled.title", Icon: Clock3 },
   );
-  if (modelsConfigured) tabs.push({ id: "skills", label: "copilot.skills.title", Icon: Sparkles });
+  if (modelsConfigured) tabs.push({ id: "skills", label: "copilot.skills.title", Icon: AgentEntryMark });
   tabs.push(
     { id: "agent", label: "copilot.nav.personalize", Icon: Settings },
     { id: "profile", label: "copilot.settings.tab.profile", Icon: FileText },

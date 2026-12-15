@@ -1,6 +1,6 @@
 import { translateEntry } from "./translation-entry";
 import {
-  Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Sparkles, Square, Type,
+  Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Square, TransitionSlide, Type,
   Underline,
 } from "@open-workspace/client-core/ui/icons";
 import { SLIDE_THEME_PRESETS } from "@univerjs-pro/slides";
@@ -281,7 +281,7 @@ export function toolbar(session: SlideSession): ToolEntry<Context>[] {
       options: SLIDE_THEME_PRESETS.flatMap(({ id, name }) => id ? [{ value: id, label: name ?? id, literal: true }] : []),
       run: ({ session }, id) => session.setTheme(id) },
     "separator",
-    { type: "button", id: "tool.transition", label: "Transition", icon: Sparkles, showLabel: true, run: run(commands.transition) },
+    { type: "button", id: "tool.transition", label: "Transition", icon: TransitionSlide, showLabel: true, run: run(commands.transition) },
   ];
 }
 

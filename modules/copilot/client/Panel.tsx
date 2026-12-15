@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { SidePanelProps } from "@open-workspace/client-core/apps";
 import { watchSecretaryRequests } from "@open-workspace/client-core/surface";
@@ -14,7 +15,6 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Volume2,
   X,
 } from "@open-workspace/client-core/ui/icons";
@@ -111,7 +111,7 @@ export default function Panel({ close, expanded, toggleExpand }: SidePanelProps)
           </button>
           {toolsOpen && <div className="cp-popover-menu" role="menu" aria-label={t("copilot.tools.menu")}>
             <button type="button" role="menuitem" className="cp-menu-item" onClick={() => openView("gems")}>
-              <Sparkles size={16} aria-hidden/>
+              <AgentEntryMark size={16}/>
               <span>{t("copilot.bp29.mode.gems")}</span>
             </button>
             <button type="button" role="menuitem" className="cp-menu-item" onClick={() => openView("research")}>

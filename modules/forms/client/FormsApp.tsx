@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { NewMark, ProductIcon } from "@open-workspace/client-core/shell";
@@ -11,7 +12,6 @@ import {
   Eye,
   Palette,
   Send,
-  Sparkles,
   Trash2,
   UserPlus,
   X,
@@ -228,7 +228,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                 onChange={(e) => setAiPrompt(e.target.value)}
               />
               <button type="submit" className="fm-btn fm-btn-primary" disabled={busy || !aiPrompt.trim()}>
-                <Sparkles size={14} /> {t("forms.home.aiDraftButton")}
+                <AgentEntryMark size={14}/> {t("forms.home.aiDraftButton")}
               </button>
             </form>
           </div>

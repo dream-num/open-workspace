@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
   ArrowDown,
@@ -13,7 +14,6 @@ import {
   Palette,
   Plus,
   SlidersHorizontal,
-  Sparkles,
   Star,
   ThumbUp,
   Trash2,
@@ -528,7 +528,7 @@ export function FormBuilder({
                   </button>
                 )}
                 <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" disabled={busy} onClick={() => void handleAiSuggest()}>
-                  <Sparkles size={14} /> {t("forms.builder.aiSuggest")}
+                  <AgentEntryMark size={14}/> {t("forms.builder.aiSuggest")}
                 </button>
                 <button type="button" className="fm-btn fm-btn-sm fm-btn-primary fm-btn-pill" disabled={busy} onClick={() => void handleSave()}>
                   <Check size={14} /> {t("forms.action.save")}
@@ -1537,7 +1537,7 @@ export function FormBuilder({
             title={t("forms.builder.aiSuggest")}
             onClick={() => void handleAiSuggest()}
           >
-            <Sparkles size={18} />
+            <AgentEntryMark size={18}/>
           </button>
         </aside>
       )}

@@ -1,3 +1,4 @@
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { activityCalendar } from "@open-workspace/client-core/model";
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -23,7 +24,7 @@ import { Select } from "@open-workspace/client-core/ui/Select";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import {
   ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RefreshCw,
-  Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
+  Search, Send, ShieldCheck, SlidersHorizontal, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { Availability } from "@open-workspace/core/capability";
@@ -1116,7 +1117,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     </div>,
     barActions: <>
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}
-        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><Sparkles size={20} filled={aiPanel}/></button>}
+        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><AgentEntryMark size={20}/></button>}
       {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
         <button type="button" onClick={() => setSettingsDialog({ type: "undo", mailbox: current.address })}><Undo2 size={18}/>{t("mail.undo.title")}</button>
         {current.personalSettings && <>

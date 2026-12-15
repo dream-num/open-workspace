@@ -207,6 +207,7 @@
 .cal-quick-time summary small { display: block; color: var(--ow-color-on-surface-variant); }
 .cal-quick-time[open] > .cal-fields { margin-block: 6px; }
 .cal-quick-time-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; }
+.cal-quick-actions .cal-filled { padding-inline: 24px; }
 .cal-quick-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; }
 
 /* The event dialog: 448px wide, radius 28px, the title in 22px, compact inline GM3 rows, sticky footer. */
@@ -550,7 +551,7 @@
 .cal-workloc-month { margin-block: 0 2px; margin-inline: 2px 6px; align-self: flex-start; }
 
 .cal-kind-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 0 8px; margin-inline: 44px 0; }
-.cal-kind-tab { min-height: var(--ow-control-height-36); padding-inline: 10px; border: 1px solid transparent; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); cursor: pointer; }
+.ow-ui-btn.cal-kind-tab { min-height: var(--ow-control-height-36); padding-inline: 10px; border: 1px solid transparent; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); cursor: pointer; }
 .cal-kind-tab:hover { background-color: var(--ow-color-state-hover); }
 .cal-kind-tab.chosen { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .cal-kind-option { margin-block: 0 8px; margin-inline: 44px 0; }
@@ -873,7 +874,7 @@
 .cal-fullscreen .cal-editor-guests { padding: 4px 0; border: 0; }
 .cal-fullscreen .cal-editor-tabs { display: flex; border-bottom: 1px solid var(--ow-color-divider); margin-bottom: 8px; }
 .cal-editor-details .cal-editor-tabs { margin-inline-start: 40px; }
-.cal-editor-tabs button { position: relative; cursor: pointer; min-height: 48px; padding: 0 12px; border: 0; font: inherit; font-weight: var(--ow-font-weight-medium);
+.cal-editor-tabs button { position: relative; border-radius: 0; cursor: pointer; min-height: 48px; padding: 0 12px; border: 0; font: inherit; font-weight: var(--ow-font-weight-medium);
   color: var(--ow-color-on-surface-variant); background: transparent; }
 .cal-editor-tabs button:hover { background: var(--ow-color-state-hover); }
 .cal-editor-tabs button[aria-selected=true] { color: var(--ow-color-primary); }

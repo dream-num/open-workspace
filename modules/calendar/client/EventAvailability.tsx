@@ -75,8 +75,8 @@ export function EventAvailability({ slot, zone, calendar, guests, select }: {
       <IconButton icon={ChevronRight} label={t(`calendar.next.${view}`)} onClick={() => move(1)}/>
       <strong aria-live="polite">{datesText(days[0], days[days.length - 1], locale, { month: "long", day: "numeric", year: "numeric" })}</strong>
       <div className="cal-availability-views">
-        {(["day", "week"] as const).map(key => <button type="button" key={key} className="cal-kind-tab" aria-pressed={view === key}
-          onClick={() => setView(key)}>{t(`calendar.view.${key}`)}</button>)}
+        {(["day", "week"] as const).map(key => <Button key={key} className="cal-kind-tab" aria-pressed={view === key}
+          onClick={() => setView(key)}>{t(`calendar.view.${key}`)}</Button>)}
       </div>
     </header>
     <div className="cs-week" ref={grid} role="region" aria-label={t("calendar.timeGrid")} style={{ "--days": days.length } as CSSProperties}>

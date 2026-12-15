@@ -254,22 +254,22 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
       <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} autoFocus value={title}
         onChange={(ev) => setTitle(ev.target.value)}/>
       {!docked && <div className="cal-kind-tabs" role="tablist" aria-label={t("calendar.eventKind.label")}>
-        <button type="button" role="tab" aria-selected={mode === "event" && eventKind === "default"}
+        <Button role="tab" aria-selected={mode === "event" && eventKind === "default"}
           className={`cal-kind-tab ${mode === "event" && eventKind === "default" ? "chosen" : ""}`}
-          onClick={() => { setMode("event"); setEventKind("default"); }}>{t("calendar.createEvent")}</button>
-        {!todosOff && <button type="button" role="tab" aria-selected={mode === "task"}
+          onClick={() => { setMode("event"); setEventKind("default"); }}>{t("calendar.createEvent")}</Button>
+        {!todosOff && <Button role="tab" aria-selected={mode === "task"}
           className={`cal-kind-tab ${mode === "task" ? "chosen" : ""}`}
-          onClick={() => setMode("task")}>{t("calendar.createTask")}</button>}
-        <button type="button" role="tab" aria-selected={mode === "event" && eventKind === "outOfOffice"}
+          onClick={() => setMode("task")}>{t("calendar.createTask")}</Button>}
+        <Button role="tab" aria-selected={mode === "event" && eventKind === "outOfOffice"}
           className={`cal-kind-tab ${mode === "event" && eventKind === "outOfOffice" ? "chosen" : ""}`}
-          onClick={() => { setMode("event"); setEventKind("outOfOffice"); }}>{t("calendar.eventKind.outOfOffice")}</button>
-        <button type="button" role="tab" aria-selected={mode === "event" && eventKind === "focusTime"}
+          onClick={() => { setMode("event"); setEventKind("outOfOffice"); }}>{t("calendar.eventKind.outOfOffice")}</Button>
+        <Button role="tab" aria-selected={mode === "event" && eventKind === "focusTime"}
           className={`cal-kind-tab ${mode === "event" && eventKind === "focusTime" ? "chosen" : ""}`}
-          onClick={() => { setMode("event"); setEventKind("focusTime"); }}>{t("calendar.eventKind.focusTime")}</button>
-        {onWorkLocation && <button type="button" role="tab" aria-selected={false} className="cal-kind-tab"
-          onClick={() => onWorkLocation(date)}>{t("calendar.workloc.title")}</button>}
-        {onAppointmentSchedule && <button type="button" role="tab" aria-selected={false} className="cal-kind-tab"
-          onClick={() => onAppointmentSchedule(date)}>{t("calendar.schedule.new")}</button>}
+          onClick={() => { setMode("event"); setEventKind("focusTime"); }}>{t("calendar.eventKind.focusTime")}</Button>
+        {onWorkLocation && <Button role="tab" aria-selected={false} className="cal-kind-tab"
+          onClick={() => onWorkLocation(date)}>{t("calendar.workloc.title")}</Button>}
+        {onAppointmentSchedule && <Button role="tab" aria-selected={false} className="cal-kind-tab"
+          onClick={() => onAppointmentSchedule(date)}>{t("calendar.schedule.new")}</Button>}
       </div>}
       {mode === "event" && eventKind !== "default" && <label className="cal-check cal-kind-option">
         <Checkbox checked={autoDecline} onChange={e => setAutoDecline(e.target.checked)}/>{t("calendar.eventKind.autoDecline")}
@@ -367,8 +367,8 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
 
     </div>
     <div className="cal-quick-actions">
-      {mode === "event" && <button type="button" className="cal-text-button" onClick={() => onMoreOptions(buildDraftForFull())}>{t("calendar.moreOptions")}</button>}
-      <button type="submit" className="cal-filled" disabled={saving}>{t("calendar.save")}</button>
+      {mode === "event" && <Button className="cal-text-button" onClick={() => onMoreOptions(buildDraftForFull())}>{t("calendar.moreOptions")}</Button>}
+      <Button type="submit" variant="filled" className="cal-filled" disabled={saving}>{t("calendar.save")}</Button>
     </div>
   </form>;
 

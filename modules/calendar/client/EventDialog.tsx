@@ -357,7 +357,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
     setGuestOpen(false);
   };
 
-  const saveButton = <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>;
+  const saveButton = <Button type="submit" variant="filled" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</Button>;
   return <Modal className={`cal-event-dialog cal-full-editor${fullscreen ? " cal-fullscreen" : ""}`} labelledBy={heading} onClose={onClose} focus={titleField}>
     <form onSubmit={submit}>
       <div className="cal-dialog-head">
@@ -368,11 +368,11 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
       </div>
       {!fullscreen && <div className="cal-kind-tabs" role="radiogroup" aria-label={t("calendar.eventKind.label")}>
         {(["default", "focusTime", "outOfOffice"] as const).map((kind) => (
-          <button key={kind} type="button" role="radio" aria-checked={eventKind === kind}
+          <Button key={kind} role="radio" aria-checked={eventKind === kind}
             className={`cal-kind-tab ${eventKind === kind ? "chosen" : ""}`}
             onClick={() => { setEventKind(kind); if (kind === "outOfOffice") setAutoDecline(true); }}>
             {t(`calendar.eventKind.${kind}`)}
-          </button>
+          </Button>
         ))}
       </div>}
       {eventKind !== "default" && (
@@ -430,8 +430,8 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
       <div className="cal-editor-columns">
         <div className="cal-editor-details">
           {fullscreen && <div className="cal-editor-tabs" role="tablist" aria-label={t("calendar.eventDetails")}>
-            <button type="button" role="tab" aria-selected={!finding} onClick={() => setFinding(false)}>{t("calendar.eventDetails")}</button>
-            <button type="button" role="tab" aria-selected={finding} onClick={() => setFinding(true)}>{t("calendar.findTime")}</button>
+            <Button role="tab" aria-selected={!finding} onClick={() => setFinding(false)}>{t("calendar.eventDetails")}</Button>
+            <Button role="tab" aria-selected={finding} onClick={() => setFinding(true)}>{t("calendar.findTime")}</Button>
           </div>}
           {finding && startDate && endDate && <EventAvailability calendar={calendar} guests={guests} zone={timeZone}
             slot={{ date: startDate, endDate, startTime, endTime, allDay }} select={slot => {
@@ -477,8 +477,8 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
         </div>
         <div className="cal-editor-guests">
           {fullscreen && <div className="cal-editor-tabs" role="tablist" aria-label={t("calendar.guests")}>
-            <button type="button" role="tab" aria-selected={!suggestions} onClick={() => setSuggestions(false)}>{t("calendar.guests")}</button>
-            {canSuggest && <button type="button" role="tab" aria-selected={suggestions} onClick={() => setSuggestions(true)}>{t("calendar.suggestedTimes")}</button>}
+            <Button role="tab" aria-selected={!suggestions} onClick={() => setSuggestions(false)}>{t("calendar.guests")}</Button>
+            {canSuggest && <Button role="tab" aria-selected={suggestions} onClick={() => setSuggestions(true)}>{t("calendar.suggestedTimes")}</Button>}
           </div>}
           <div className="cal-row"><Users size={20} aria-hidden/>
             <div className="cal-fields cal-guests">

@@ -452,8 +452,9 @@ test("the bell keeps its own surface colors and fits the viewport in both interf
   try {
     for (const pack of ["google", "slack"]) {
       await clear(page);
+      // Dismissals tune priority per kind across runs. Keep this label measurement independent of that history.
       await call(page, "notifications.attention.create", {
-        kind: "notifications.notice", title: "Test notification", level: "P1", decision: false,
+        kind: `notifications.layout.${Date.now()}`, title: "Test notification", level: "P1", decision: false,
       });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${PAGE}/?pack=${pack}#/files`);

@@ -446,6 +446,7 @@ export default {
   "chat.searchHint": "Search for words in your conversations",
   "chat.searchIn": "In",
   "chat.searchInChat": "Search in chat",
+  "chat.searchAll": "Search all results",
   "chat.searchResults": "Search results",
   "chat.searchWords": "Words",
   "chat.send": "Send message",

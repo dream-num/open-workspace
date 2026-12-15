@@ -10,7 +10,7 @@ import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { FileAccessCheck } from "@open-workspace/core/file-sending";
 import { ChevronRight, Clock3, X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { chatApi, type FileCheck, type Member } from "./api";
+import { chatApi, openRecipient, type FileCheck, type Member } from "./api";
 import { ConversationCoverEditor } from "./ConversationCoverEditor";
 import { Avatar, External } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
@@ -206,9 +206,8 @@ export function FindChatDialog({ onClose, onFound }: { onClose: () => void; onFo
   const [error, setError] = useState("");
   async function go(recipient: Recipient) {
     try {
-      if (recipient.kind === "me") onFound((await chatApi.self()).id);
-      else if (recipient.kind === "member" && recipient.id) onFound((await chatApi.create({ kind: "direct", people: [recipient.id] })).id);
-      else if (recipient.kind === "conversation" && recipient.id) onFound(recipient.id);
+      const id = await openRecipient(recipient);
+      if (id) onFound(id);
     } catch (failure) {
       setError(errorText(failure));
     }

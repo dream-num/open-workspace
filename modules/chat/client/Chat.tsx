@@ -11,17 +11,18 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import "./chat.css";
 import { ChatLoading } from "./ChatLoading";
 import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { conversationRefresh, type Activity } from "./conversation-refresh";
+import { ChatSearch } from "./ChatSearch";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
 import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
@@ -103,11 +104,6 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [browsingFromDrawer]);
   const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
-  const [search, setSearch] = useState(place.view === "search" ? place.query : "");
-  const routeSearchQuery = place.view === "search" ? place.query : undefined;
-  useEffect(() => {
-    if (routeSearchQuery !== undefined) setSearch(routeSearchQuery);
-  }, [routeSearchQuery]);
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const paused = useNotificationPause(pausedUntil);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
@@ -322,8 +318,14 @@ export default function Chat({ app, route, files }: AppPageProps) {
     };
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  function found(id: string) {
+    setDialog(undefined);
+    setOverlayOpen(false);
+    load();
+    location.hash = `#${chatRoute({ conversation: id })}`;
+  }
+  function submit(search: string) {
+    setOverlayOpen(false);
     const params = new URLSearchParams();
     if (search) params.set("q", search);
     if (place.view === "search" && place.type) params.set("type", place.type);
@@ -351,11 +353,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     app,
     title: appName(app, locale),
     barLeading: <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={hasDrawer ? drawer : false} disabled={!hasDrawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
-    barSearch: ready ? <form className="ch-search-box" role="search" onSubmit={submit}>
-      <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={24}/></button>
-      <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
-      {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={24}/></button>}
-    </form> : undefined,
+    barSearch: ready ? <ChatSearch key={JSON.stringify([storage?.scope, route])} initial={place.view === "search" ? place.query : ""}
+      conversations={conversations} current={current} me={me} onFound={found} onSearch={submit}/> : undefined,
     barActions: ready && <IconButton icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
     accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined,
     accountItems: quietMenu,
@@ -709,7 +708,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {dialog === "ephemeral" && ephemeralPolicy && <NewEphemeralDialog me={me} policy={ephemeralPolicy} initialPerson={ephemeralTarget} onClose={() => { setDialog(undefined); setEphemeralTarget(undefined); }} onMade={(view) => { setDialog(undefined); setEphemeralTarget(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
-      {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={(id) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>}
+      {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={found}/>}
       {dialog === "space" && <NewSpaceDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {sectionDialog && <SectionDialog section={sectionDialog.section} assignConversation={sectionDialog.assignConversation} onClose={() => setSectionDialog(undefined)} onSaved={() => { setSectionDialog(undefined); load(); }}/>}
     </>}

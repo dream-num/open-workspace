@@ -95,6 +95,62 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`BRG-011: Chat search opens people by name or email and spaces by keyboard (${viewport.width}px)`, async ({}, info) => {
+    const [, ada] = accounts;
+    await ada.setViewportSize(viewport);
+    const name = `Projectgarden${Date.now()}`;
+    const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [] });
+    await visit(ada, "#/chat");
+    const search = ada.getByRole("searchbox", { name: "Search in chat" });
+    const list = ada.getByRole("listbox", { name: "Find a person or conversation" });
+    const person = list.getByRole("option").filter({ hasText: "Grace Hopper" });
+    if (viewport.width < 900) await ada.getByRole("button", { name: "Main menu" }).click();
+    await search.click();
+    await search.fill("Grace Hopper");
+    await expect(person).toContainText("grace@example.com");
+    await expect(person.locator(".pp-avatar")).toBeVisible();
+    await expect(person).toBeInViewport();
+    expect(await ada.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+    await info.attach("chat-search", { body: await ada.screenshot(), contentType: "image/png" });
+    await person.click();
+    await expect(ada.getByRole("heading", { name: "Grace Hopper", exact: true })).toBeVisible();
+    const direct = ada.url();
+    await search.click();
+    await expect(person).toBeVisible();
+    await search.press("Escape");
+    await expect(list).toHaveCount(0);
+    await search.fill(name);
+    await expect(list.getByRole("option")).toHaveText(new RegExp(name));
+    await expect(list.getByTestId("conversation-avatar")).toBeVisible();
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await expect(ada).toHaveURL(new RegExp("#/chat/c/" + space.id));
+    await expect(ada.getByRole("heading", { name, exact: true })).toBeVisible();
+    await search.fill("grace@example.com");
+    await person.click();
+    await expect(ada).toHaveURL(direct);
+    await expect(ada.getByRole("heading", { name: "Grace Hopper", exact: true })).toBeVisible();
+    await search.fill("Grace Hopper");
+    await expect(person).toBeVisible();
+    await search.press("Enter");
+    await expect(ada).toHaveURL(/#\/chat\/search\?q=Grace\+Hopper/);
+    await expect(ada.locator(".ch-search-form")).toBeVisible();
+    await ada.goBack();
+    await expect(ada.getByRole("heading", { name: "Grace Hopper", exact: true })).toBeVisible();
+    await expect(search).toHaveValue("");
+
+    await visit(ada, "?pack=slack#/chat");
+    await expect(ada.getByTestId("slack-topbar")).toBeVisible();
+    await search.click();
+    await search.fill("grace@example.com");
+    await expect(person.locator(".pp-avatar")).toBeInViewport();
+    await search.press("ArrowDown");
+    await expect(person).toHaveAttribute("aria-selected", "true");
+    await info.attach("slack-chat-search", { body: await ada.screenshot(), contentType: "image/png" });
+    await search.press("Enter");
+    await expect.poll(() => new URL(ada.url()).hash).toBe(new URL(direct).hash);
+  });
+
   test(`BRG-011: the recipient picker offers Me first, then people and conversations, and Find a chat goes where it is picked (${viewport.width}×${viewport.height})`, async () => {
     test.setTimeout(180_000);
     const [, ada] = accounts;

@@ -7,6 +7,7 @@ import type {
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { RoleSkillSummary } from "@open-workspace/core/skills";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
+import type { Recipient } from "@open-workspace/core/recipient";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
 import type {
@@ -58,6 +59,14 @@ export interface SpaceAgentSettings {
 
 /** An organization agent the caller may ask in one of its spaces, as chat.agent.home answers it. */
 export interface AgentHomeSpace { conversation: string; space: string; address: string; name: string; face: AgentFace }
+
+export async function openRecipient(recipient: Recipient) {
+  if (recipient.unavailable) return;
+  if (recipient.kind === "me") return (await chatApi.self()).id;
+  if (recipient.kind === "member" && recipient.id) return (await chatApi.create({ kind: "direct", people: [recipient.id] })).id;
+  if (recipient.kind === "conversation") return recipient.id;
+}
+
 export const chatApi = {
   /** The organization agents the caller may ask, one entry per agent and space (the drawer's Agents section). */
   agentHome: () => callCapability<{ spaces: AgentHomeSpace[] }>("chat.agent.home"),

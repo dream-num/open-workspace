@@ -449,6 +449,7 @@ export default {
   "chat.searchHint": "在您的对话中搜索字词",
   "chat.searchIn": "位置",
   "chat.searchInChat": "在 Chat 中搜索",
+  "chat.searchAll": "搜索全部结果",
   "chat.searchResults": "搜索结果",
   "chat.searchWords": "字词",
   "chat.send": "发送消息",

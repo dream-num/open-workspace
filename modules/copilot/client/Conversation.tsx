@@ -654,7 +654,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     const take = () => {
       const prompt = consumeSecretaryPrompt();
       if (prompt !== undefined) {
-        if (prompt) resetComposer(prompt);
+        if (typeof prompt === "object") setDraft(current => current || prompt.starter);
+        else if (prompt) resetComposer(prompt);
         requestAnimationFrame(() => field.current?.focus());
       }
     };

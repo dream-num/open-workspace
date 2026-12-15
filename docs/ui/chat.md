@@ -6,6 +6,8 @@ Read from Google Chat on 2026-11-20 at chat.google.com, in a window 2560×1313 C
 
 ## The home page
 
+Home and Browse spaces keep the full name in the title attribute when a long conversation name truncates to one line. On phones, the account and toolbar buttons share one row. Below 384px the Chat home link moves beside the search field to keep the buttons at 40px.
+
 Changing to a narrow window closes the temporary drawer so the Unread switch stays reachable. Returning to desktop restores the previous sidebar preference.
 
 | Part | Google Chat |
@@ -185,7 +187,7 @@ The shared inbox, bell and desktop preferences are documented in [Notifications]
 
 BR1 ([requirements-chat-bridges.md](../requirements-chat-bridges.md), BRG-011, BRG-012). One's own conversation is named "<name> (you)", as Google Chat names a direct message to oneself, sits first among Direct messages once it holds anything, and its header says "Only you can see this conversation" in the place a group conversation's size is shown. Its timeline, composer, threads and search are a direct message's, measured above.
 
-The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) takes the rows, headings and list of the mention picker measured above: rows 44px, a 32px picture or tile, the name 14px/20px and a second line 12px/16px, headings 500 14px/20px `#444746`, the current row `#e1e3e1`, "No more results" in `#747775`. A space is a tile with radius 8px on `#f0f4f9`, as in the drawer. Its field holds the chosen recipients as chips 28px high, radius 14px, on Chat's people field (44px high, radius 8px). In Chat's "Find a chat" dialog the list stands in place under the field.
+The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) takes the rows, headings and list of the mention picker measured above: rows 44px, a 32px picture or tile, the name 14px/20px and a second line 12px/16px, headings 500 14px/20px `#444746`, the current row `#e1e3e1`, "No more results" in `#747775`. Group conversations and spaces use the drawer's cover or member collage, 32px in results and 24px in selected chips. The label truncates before the remove button. The search response supplies up to nine tiles in join order for each visible conversation without a cover. Images use native lazy loading and asynchronous decoding. Its field holds the chosen recipients as chips 28px high, radius 14px, on Chat's people field (44px high, radius 8px). In Chat's "Find a chat" dialog the list stands in place under the field.
 
 **Not compared.** Google Chat's and Slack's conversation with oneself (Slack's "you" row and its "Send to yourself"), Google Chat's "Find people, spaces and apps" and Slack's "Share message" picker were not opened or measured for BR1: the machine it was built on had no access to the products. A later reading should measure the share pickers' row heights and section headings and Slack's own-conversation header, and record them here.
 
@@ -449,7 +451,7 @@ Extends Google Chat's rounded-square space tile (`border-radius = 25%`, `--ow-co
 | Surface | Geometry & tokens | Behavior |
 | --- | --- | --- |
 | Drawer row (`24 × 24 px`) | Rounded square (`6px` radius, `1.5px` padding, `1px` gap, `--ow-color-surface-tonal`) | Default collage caps at `2×2` (max 4 members) for legibility; custom cover fills the rounded square (`object-fit: cover`) |
-| Conversation header (`32 × 32 px`) | Rounded square (`8px` radius, `2px` padding, `1.5px` gap, preserves `.ch-avatar.space` geometry for spaces) | Default collage renders up to `3×3` (9 members) in stable join order (`1:[1]`, `2:[2]`, `3:[1,2]`, `4:[2,2]`, `5:[2,3]`, `6:[3,3]`, `7:[1,3,3]`, `8:[2,3,3]`, `9:[3,3,3]`); clickable button opens **Change cover** when `may.changeAvatar.allowed` is true |
+| Conversation header and shared chats on a person card (`32 × 32 px`) | Rounded square (`8px` radius, `2px` padding, `1.5px` gap, preserves `.ch-avatar.space` geometry for spaces) | Default collage renders up to `3×3` (9 members) in stable join order (`1:[1]`, `2:[2]`, `3:[1,2]`, `4:[2,2]`, `5:[2,3]`, `6:[3,3]`, `7:[1,3,3]`, `8:[2,3,3]`, `9:[3,3,3]`); clickable button opens **Change cover** when `may.changeAvatar.allowed` is true |
 | Home, Starred & Browse Spaces (`40 × 40 px`) | Rounded square (`10px` radius, `2.5px` padding, `2px` gap) | Same 1..9 join-order collage or custom cover; non-members browsing discoverable spaces see the space's cover |
 | Change cover dialog & Space settings (`56 × 56 px`) | `56 × 56 px` preview (`14px` radius) + **Upload cover** / **Replace cover** (M3 tonal pill, `36px` desktop, `>= 44px` on `<= 600px`) and **Restore default collage** (outlined pill) + filled primary **Done** pill (`36px`) | Accepts PNG, JPEG, or WebP up to 2 MB (metadata stripped; SVG/GIF rejected); non-managers see **Change cover** disabled with localized refusal tooltip |
 

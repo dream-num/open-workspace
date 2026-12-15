@@ -20,7 +20,9 @@ At 1440×900 the workspace uses a 272 px rail, a 16 px end inset, a 4 px selecti
 
 ### Reviewing members and events on a phone
 
-The panel width controls the layout when the navigation rail is open. At 680 px of available space or less, the organization actions follow the introduction. At 760 px or less, users, roles, queues and audit entries use stacked records. At a 768 px viewport the department introduction has 416 px available, up from 28 px. Queue names go above the waiting, running and failed counts.
+The panel width controls the layout when the navigation rail is open. At 680 px of available space or less, the organization actions follow the introduction. At 760 px or less, users, groups, direct and expanded group members, organizations, roles, queues and audit entries use stacked records. The title block takes its content height, and user actions wrap within the record. Access review moves the run button below the filters at 760 px and stacks the filters at 600 px. At a 768 px viewport the department introduction has 416 px available, up from 28 px. Queue names go above the waiting, running and failed counts.
+
+In Departments, the tree stays beside the details above 980 px of available panel width. In narrower panels it precedes the details, with the members table switching to records at 760 px. Chrome checks on 2026-12-15 found no horizontal overflow in the panel, details or member table at viewport widths of 320, 390, 768, 1024, 1280, 1366 and 1440 px. At 1440 px the members table measured 745 px wide, at 390 px it measured 322 px.
 
 The report notice uses the minimum group size supplied by the report. App access control checks the capability catalog before requesting clients or service accounts. An unavailable catalog offers a retry. When the service account list is unavailable, the Service accounts heading and an explanation remain visible. Only a deployment that offers the list shows the create action.
 

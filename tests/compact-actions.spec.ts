@@ -16,6 +16,19 @@ for (const pack of ["google", "slack"]) {
     await page.getByRole("link", { name: /^Sheets( home)?$/ }).click({ trial: true });
   });
 
+  test(`${pack} resizing Chat into a drawer leaves the Unread switch reachable`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?pack=${pack}#/chat`);
+    const unread = page.getByRole("switch", { name: "Unread" });
+    await expect(unread).toBeVisible();
+    for (const width of [768, 390, 320, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const checked = await unread.isChecked();
+      await unread.click();
+      await expect(unread).toBeChecked({ checked: !checked });
+    }
+  });
+
   test(`${pack} keeps date headings aligned with the week grid across New Year`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await page.goto("/?pack=" + pack + "#/calendar/week/2026-12-31");

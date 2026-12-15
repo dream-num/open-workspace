@@ -60,14 +60,22 @@ test("U7: shared Select keeps native <select> for progressive base-select stylin
   assert.doesNotMatch(src, /@base-ui\/react\/select/, "standard form Select must not wrap Base UI Select");
 });
 
+test("single-choice fields use the shared native select value and picker", () => {
+  const control = join(root, "platform/client-core/src/ui/Select.tsx");
+  const raw = ["platform/client-core/src", "modules", "apps/web/src", "interfaces"]
+    .flatMap(dir => walkTsx(join(root, dir)))
+    .filter(file => file !== control && /<select[\s>]/.test(readFileSync(file, "utf8")));
+  assert.deepEqual(raw, [], "use Select or SelectControl for a consistent value box and picker");
+});
+
 test("U7: raw HTML control counts stay at or below the post-U7b ceiling in migrated core areas", () => {
   // Lowered from pre-U7b baseline (home: 30/1/0/6, chat: 340/26/10/113, drive: 129/34/2/52, mail: 189/26/9/87, calendar: 210/32/6/88).
   const ceilings = {
     "platform/client-core/src/home": { button: 28, select: 0, textarea: 0, input: 6 },
-    "modules/chat/client": { button: 340, select: 25, textarea: 10, input: 113 },
-    "modules/drive/client": { button: 129, select: 29, textarea: 2, input: 50 },
-    "modules/mail/client": { button: 189, select: 25, textarea: 9, input: 87 },
-    "modules/calendar/client": { button: 210, select: 32, textarea: 6, input: 88 },
+    "modules/chat/client": { button: 340, select: 0, textarea: 10, input: 113 },
+    "modules/drive/client": { button: 129, select: 0, textarea: 2, input: 50 },
+    "modules/mail/client": { button: 189, select: 0, textarea: 9, input: 87 },
+    "modules/calendar/client": { button: 210, select: 0, textarea: 6, input: 88 },
   };
   for (const [dir, max] of Object.entries(ceilings)) {
     const actual = countControls(dir);

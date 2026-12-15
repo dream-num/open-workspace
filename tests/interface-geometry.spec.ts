@@ -1,0 +1,177 @@
+import { expect, test, type Locator } from "@playwright/test";
+
+async function box(control: Locator) {
+  await expect(control).toBeVisible();
+  return (await control.boundingBox())!;
+}
+
+async function expectCenteredIcon(button: Locator) {
+  const target = await box(button);
+  const icon = await box(button.locator("svg"));
+  expect(Math.abs(icon.x + icon.width / 2 - target.x - target.width / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(icon.y + icon.height / 2 - target.y - target.height / 2)).toBeLessThanOrEqual(1);
+  expect(icon.width).toBe(icon.height);
+}
+
+async function expectRow(controls: Locator[], height: number) {
+  const boxes = await Promise.all(controls.map(box));
+  for (const [index, rect] of boxes.entries()) {
+    expect(rect.height).toBe(height);
+    expect(Math.abs(rect.y - boxes[0].y)).toBeLessThanOrEqual(1);
+    if (index > 0) {
+      const previous = boxes[index - 1];
+      expect(rect.x - previous.x - previous.width).toBeGreaterThanOrEqual(7);
+    }
+  }
+  return boxes;
+}
+
+for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
+  test(`${pack} directory tabs keep their bounds when selected and invitation fields share both edges`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?pack=${pack}#/admin/p/organization.users`);
+    const active = page.getByRole("tab", { name: /^Active users/ });
+    const former = page.getByRole("tab", { name: /^Former members/ });
+    await expect(former).toHaveText(/\(\d+\)/);
+    await page.evaluate(() => document.fonts.ready);
+    const initial = await expectRow([active, former], height);
+    await former.click();
+    await expect(former).toHaveAttribute("aria-selected", "true");
+    expect(await expectRow([active, former], height)).toEqual(initial);
+    await active.press("Enter");
+    await expect(active).toHaveAttribute("aria-selected", "true");
+    await expect(active).toBeFocused();
+    expect(await expectRow([active, former], height)).toEqual(initial);
+    await page.getByRole("button", { name: "Invite new user" }).click();
+    const dialog = page.getByRole("dialog");
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const email = await box(dialog.getByRole("textbox", { name: "Email" }));
+      const role = await box(dialog.getByRole("combobox", { name: "Role" }));
+      expect(role).toMatchObject({ x: email.x, width: email.width, height });
+      expect(email.height).toBe(height);
+      expect(role.x).toBeGreaterThanOrEqual(0);
+      expect(role.x + role.width).toBeLessThanOrEqual(width);
+      const [, send] = await expectRow(["Cancel", "Send invitation"].map(name => dialog.getByRole("button", { name })), height);
+      expect(Math.abs(send.x + send.width - role.x - role.width)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test(`${pack} Drive search icons stay centered when the search bar shrinks`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/files`);
+    const search = page.getByRole("search");
+    const advanced = search.getByRole("button", { name: "Advanced search" });
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectCenteredIcon(search.getByRole("button", { name: "Search", exact: true }));
+      await expectCenteredIcon(advanced);
+    }
+    await advanced.click();
+    const dialog = page.getByRole("dialog", { name: "Advanced search" });
+    await expectRow(["Reset", "Search"].map(name => dialog.getByRole("button", { name, exact: true })), height);
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
+
+  test(`${pack} digest controls and notification switches align across cards`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?pack=${pack}#/notifications/settings`);
+    const desktop = page.getByRole("switch", { name: /^Show notifications on the desktop/ });
+    const urgent = page.getByRole("switch", { name: /^Allow P0 interruptions/ });
+    const time = page.getByLabel("Add digest time");
+    const add = page.getByRole("button", { name: "Add time" });
+    await expectRow([time, add], height);
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const first = await box(desktop);
+      expect(await box(urgent)).toMatchObject({ x: first.x, width: first.width, height: first.height });
+      for (const control of [time, add]) {
+        const rect = await box(control);
+        expect(rect.height).toBe(height);
+        expect(rect.x + rect.width).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
+  test(`${pack} group creation keeps fields spaced and stationary when an email replaces the slug`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/groups`);
+    await page.getByRole("button", { name: "Create group" }).click();
+    const dialog = page.getByRole("dialog", { name: "Create group" });
+    const email = dialog.getByLabel("Group email");
+    const slug = dialog.getByLabel("Email slug (optional)");
+    const description = dialog.getByLabel("Description");
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(slug).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const field = await box(email);
+      const next = await box(dialog.locator("label").filter({ has: page.getByLabel("Email slug (optional)") }));
+      expect(next.y - field.y - field.height).toBeGreaterThanOrEqual(12);
+      const before = await box(description);
+      await email.fill("group@example.com");
+      await expect(slug).toBeDisabled();
+      expect(await box(description)).toEqual(before);
+      await email.clear();
+      await expect(slug).toBeEnabled();
+      expect(await box(description)).toEqual(before);
+      await expectRow(["Cancel", "Create"].map(name => dialog.getByRole("button", { name, exact: true })), height);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+  });
+
+  test(`${pack} contact editor keeps icon targets square and aligns phone fields on narrow screens`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?pack=${pack}#/contacts`);
+    const create = { name: "Create contact", exact: true };
+    await page.getByRole("button", create).first().click();
+    const dialog = page.getByRole("dialog");
+    if (pack === "slack") await dialog.getByRole("button", create).click();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const favorite = dialog.getByRole("button", { name: "Favorite" });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const [back, star] = await expectRow([cancel, favorite, save], height);
+      expect(back.width).toBe(height);
+      expect(star.width).toBe(height);
+      await expectCenteredIcon(cancel);
+      await expectCenteredIcon(favorite);
+      await expectRow([dialog.getByRole("combobox", { name: "Calling code" }), dialog.getByLabel("Phone number")], height);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+  });
+
+  test(`${pack} language search spans the dialog and stays put when no choices match`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/settings`);
+    await page.getByLabel("Interface language").click();
+    const dialog = page.getByRole("dialog", { name: "Choose a language" });
+    const search = dialog.getByRole("searchbox", { name: "Search languages" });
+    const save = dialog.getByRole("button", { name: "Save" });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const field = await box(search);
+      const action = await box(save);
+      expect(Math.abs(action.x + action.width - field.x - field.width)).toBeLessThanOrEqual(1);
+      await search.fill("no such language");
+      await expect(dialog.getByRole("status")).toBeVisible();
+      expect(await box(search)).toEqual(field);
+      expect(await box(save)).toEqual(action);
+      await search.clear();
+    }
+  });
+
+  test(`${pack} radio buttons align with the first line of a multi-line option`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/admin/p/organization.account`);
+    const radio = page.getByRole("radio", { name: /^Only invited people/ });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const mark = await box(radio);
+      expect(mark.width).toBe(pack === "google" ? 20 : 18);
+      expect(mark.height).toBe(mark.width);
+      const firstLine = await radio.evaluate(el => {
+        const label = el.closest("label")!.querySelector("strong")!;
+        return label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).lineHeight) / 2;
+      });
+      expect(Math.abs(mark.y + mark.height / 2 - firstLine)).toBeLessThanOrEqual(1);
+    }
+  });
+}

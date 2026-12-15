@@ -281,10 +281,15 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     { id: "insert.image", label: "Image", children: [
       command("insert.image.cell", "Insert image in cell", commands.cellImage),
       command("insert.image.float", "Insert image over cells", commands.floatImage),
-      driveImageEntry<SheetSession>(async (session, part) => {
+      driveImageEntry<SheetSession>(async (session, part, bytes) => {
         const sheet = session.workbook.getActiveSheet();
         const cell = sheet.getActiveCell();
+        // Without dimensions the SDK tries to load the part's hash as an image URL.
+        const bitmap = await createImageBitmap(bytes);
+        const { width, height } = bitmap;
+        bitmap.close();
         const image = await sheet.newOverGridImage().setSource(part, session.api.Enum.ImageSourceType.UUID)
+          .setWidth(width).setHeight(height)
           .setColumn(cell?.getColumn() ?? 0).setRow(cell?.getRow() ?? 0).buildAsync();
         return sheet.insertImages([image]);
       }),

@@ -36,6 +36,8 @@ export const formLayoutBlockKinds = ["section_title", "description", "image", "v
 export type FormLayoutBlockKind = (typeof formLayoutBlockKinds)[number];
 
 export interface FormLayoutBlock {
+  /** Rendered image owned by the form file, independent of the Drive original. */
+  imagePart?: string;
   id: string;
   kind: FormLayoutBlockKind;
   title?: string;
@@ -64,6 +66,8 @@ export interface FormSection {
 }
 
 export interface FormChoiceOption {
+  /** Rendered image owned by the form file, independent of the Drive original. */
+  imagePart?: string;
   id: string;
   label: string;
   /** Optional conditional branch for `multiple_choice` and `dropdown` questions ("go to section based on answer"). */
@@ -109,6 +113,8 @@ export interface FormQuestionQuiz {
 }
 
 export interface FormQuestion {
+  /** Rendered image owned by the form file, independent of the Drive original. */
+  imagePart?: string;
   id: string;
   sectionId: string;
   order: number;
@@ -156,6 +162,7 @@ export interface FormTheme {
   accentColor: string;
   backgroundColor: string;
   headerImageUrl?: string;
+  headerImagePart?: string;
   fontStyle?: "default" | "formal" | "playful";
 }
 
@@ -760,6 +767,12 @@ export function validateFormStructure(
   form: { sections: readonly FormSection[]; questions: readonly FormQuestion[]; theme?: FormTheme },
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  const checkImage = (name: string | undefined, field: string) => {
+    if (name !== undefined && (typeof name !== "string" || !/^[a-f0-9]{64}$/.test(name))) {
+      issues.push({ field, message: "A form picture must name a file part by its SHA-256 hash." });
+    }
+  };
+  checkImage(form.theme?.headerImagePart, "theme.headerImagePart");
   if (form.theme?.headerImageUrl && !isSafeHttpUrl(form.theme.headerImageUrl)) {
     issues.push({ field: "theme.headerImageUrl", message: "Theme header image URL must use http:// or https://." });
   }
@@ -779,6 +792,7 @@ export function validateFormStructure(
     sectionIds.add(section.id);
     if (section.layoutBlocks) {
       for (const blk of section.layoutBlocks) {
+        checkImage(blk.imagePart, "sections");
         if (blk.url && !isSafeHttpUrl(blk.url)) {
           issues.push({ field: "sections", message: `Layout block "${blk.id}" URL must use http:// or https://.` });
         }
@@ -800,6 +814,8 @@ export function validateFormStructure(
       issues.push({ questionId: q.id, message: `Duplicate question id "${q.id}".` });
     }
     questionIds.add(q.id);
+    checkImage(q.imagePart, "questions");
+    if (Array.isArray(q.options)) for (const option of q.options) checkImage(option.imagePart, "questions");
     if (!sectionIds.has(q.sectionId)) {
       issues.push({ questionId: q.id, message: `Question "${q.title}" references unknown section "${q.sectionId}".` });
     }

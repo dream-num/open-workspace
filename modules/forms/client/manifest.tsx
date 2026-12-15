@@ -49,6 +49,7 @@ export const forms: AppManifest = {
   kinds: [
     {
       id: FORM_KIND,
+      delivery: async id => (await import("./delivery")).formDelivery(id),
       label: "Form",
       plural: "Forms",
       title: "Untitled form",

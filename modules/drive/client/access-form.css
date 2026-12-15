@@ -1,0 +1,9 @@
+.dr-ask { width: min(400px, 100%); min-width: 0; }
+.dr-ask > p { margin: 0 0 var(--ow-control-gap-section); line-height: 1.5; text-wrap: balance; }
+.dr-ask [role="alert"] { margin-block: var(--ow-control-gap-field) 0; color: var(--ow-color-error); }
+.dr-access-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ow-control-gap-section); text-align: start; }
+.dr-access-form :is(input, select, button[type="submit"]) { box-sizing: border-box; width: 100%; height: var(--ow-control-height-default); }
+.dr-access-form button[type="submit"] { color: var(--ow-color-on-primary); }
+.dr-ask-quorum { display: grid; gap: 8px; margin-block: 10px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.dr-ask-quorum p { margin: 0; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dr-ask-voters { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }

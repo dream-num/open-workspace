@@ -1,14 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg">
   <symbol id="app-forms" viewBox="0 0 24 24">
-    <g fill="currentColor">
-      <rect x="3.4" y="2" width="17.2" height="20" rx="3"/>
-    </g>
-    <g fill="white">
-      <rect x="6.3" y="5.9" width="8.7" height="1.7" rx="0.7"/>
-      <rect x="11.2" y="11" width="6.5" height="1.6" rx="0.65"/>
-      <rect x="11.2" y="16.1" width="5.0" height="1.6" rx="0.65"/>
-      <circle cx="7.8" cy="11.8" r="1.55"/>
-      <circle cx="7.8" cy="16.9" r="1.25" fill="none" stroke="white" stroke-width="1.1"/>
-    </g>
+    <path fill="currentColor" fill-rule="evenodd" d="
+      M6.4 2h11.2a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H6.4a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3Z
+      M7 5.9h7.3a.7.7 0 0 1 .7.7v.3a.7.7 0 0 1-.7.7H7a.7.7 0 0 1-.7-.7v-.3a.7.7 0 0 1 .7-.7Z
+      M12 11h4.9a.8.8 0 0 1 0 1.6H12a.8.8 0 0 1 0-1.6Z
+      M12 16.1h3.4a.8.8 0 0 1 0 1.6H12a.8.8 0 0 1 0-1.6Z
+      M6.25 11.8a1.55 1.55 0 1 0 3.1 0a1.55 1.55 0 1 0-3.1 0Z
+      M6 16.9a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0Z
+      M7.1 16.9a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/>
   </symbol>
 </svg>

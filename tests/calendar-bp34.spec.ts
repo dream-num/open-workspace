@@ -233,7 +233,7 @@ test("BP34: Member views personal Time Insights meeting breakdown, busiest day, 
 
 test("BP34: Team creates a shared team calendar, shares with writers and readers, and subscribes", async ({ browser }) => {
   test.setTimeout(90_000);
-  const pages = await prepareAccounts(browser, "Grace Hopper");
+  const pages = await prepareAccounts(browser, "Grace Hopper", "Ada Lovelace");
   const [hedy, grace] = pages;
   const stamp = Date.now().toString(36);
   const teamCalName = `Product Launches ${stamp}`;
@@ -284,17 +284,28 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
     await expect(sharing.getByText("second@example.com")).toBeVisible();
     await sharing.getByLabel("Permission").selectOption("manage");
     await sharing.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(search).toBeFocused();
     await search.fill("Grace Hopper");
     await expect(sharing.getByRole("option", { name: /first@example/ })).toHaveCount(0);
     const result = sharing.getByRole("option", { name: /Grace Hopper.*grace@example\.com/ });
     await expect(result.locator(".pp-avatar")).toBeVisible();
     await expect(sharing.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
     await result.click();
+    await search.fill("Ada Lovelace");
+    await sharing.getByRole("option", { name: /Ada Lovelace.*ada@example\.com/ }).click();
+    const heights = await sharing.locator(".cal-setting select, .dialog-actions button").evaluateAll(items =>
+      items.map(item => item.getBoundingClientRect().height));
+    expect(heights).toHaveLength(3);
+    expect(new Set(heights).size).toBe(1);
     expect(fullLists).toEqual([]);
     await expect(sharing.getByLabel("Permission")).toHaveValue("freeBusy");
     await sharing.getByLabel("Permission").selectOption("write");
     await sharing.getByRole("button", { name: "Share", exact: true }).click();
-    await expect(sharing.getByRole("list", { name: "Shared with" })).toContainText("Grace Hopper");
+    const shared = sharing.getByRole("list", { name: "Shared with" });
+    await expect(shared).toContainText("Ada Lovelace");
+    await expect(shared).toContainText("Grace Hopper");
+    await expect(shared.getByRole("combobox")).toHaveCount(2);
+    for (const choice of await shared.getByRole("combobox").all()) await expect(choice).toHaveValue("write");
     await sharing.getByRole("button", { name: "Done" }).click();
 
     // Grace browses shared calendars, subscribes, and creates an event on the shared team calendar.

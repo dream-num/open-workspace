@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { configureMinutes } from "../apps/api/src/minutes.testing.ts";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { finishedRecording } from "../apps/api/src/transcription.testing.ts";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts.ts";
+import { call, closeAccounts, prepareAccounts, sessionUserId, visit } from "./support/accounts.ts";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run.ts";
 import { watchCapture, type Recorded } from "./support/meet-capture.ts";
 import { startModelStub } from "./support/model-stub.mjs";
@@ -436,8 +436,8 @@ test("in-call AI assistant answers questions about the meeting in progress with 
     // Host creates a shared file (readable by Ada) and a private file (Hedy only).
     const sharedDoc = await call<{ id: string }>(host, "office.document.create", { kind: "doc", name: "Launch Checklist" });
     await call(host, "office.doc.write", { id: sharedDoc.id, text: "Launch date confirmed as December 18 with zero-downtime migration." });
-    const memberSession = await (await member.request.get("http://127.0.0.1:4383/workspace-api/session")).json();
-    await call(host, "drive.access.grant", { id: sharedDoc.id, subject: { kind: "user", id: memberSession.principal.user.id }, role: "viewer" });
+    const memberId = await sessionUserId(member);
+    await call(host, "drive.access.grant", { id: sharedDoc.id, subject: { kind: "user", id: memberId }, role: "viewer" });
 
     const privateDoc = await call<{ id: string }>(host, "office.document.create", { kind: "doc", name: "Private Board Note" });
     await call(host, "office.doc.write", { id: privateDoc.id, text: "SECRET-CANARY-7731 private board reserve." });
@@ -459,7 +459,7 @@ test("in-call AI assistant answers questions about the meeting in progress with 
     await call(host, "meet.agenda.update", { call: callId, goal: "Confirm launch", items: [{ title: "Migration", minutes: 10 }] });
     const { agenda } = await call<{ agenda: { items: { id: string }[] } }>(host, "meet.agenda.get", { call: callId });
     await call(host, "meet.agenda.decide", { call: callId, itemId: agenda.items[0].id, kind: "decision", text: "Ship on December 18", confirmed: true });
-    await call(host, "meet.agenda.decide", { call: callId, itemId: agenda.items[0].id, kind: "action", text: "Ada finalizes rollback checklist", owner: memberSession.principal.user.id, confirmed: true });
+    await call(host, "meet.agenda.decide", { call: callId, itemId: agenda.items[0].id, kind: "action", text: "Ada finalizes rollback checklist", owner: memberId, confirmed: true });
     await call(member, "meet.openquestion.add", { call: callId, question: "Is APAC failover tested?" });
 
     // Ada opens the in-call AI assistant panel and uses quick assistance modes + Ask about this meeting!

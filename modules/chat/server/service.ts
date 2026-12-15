@@ -1,12 +1,12 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import {
-  imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
+  imageEmojiUrl, sharedRoles, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type CommonConversations, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadListInput, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
-import type { Role } from "@open-workspace/core/access";
+import { atLeast, type Role } from "@open-workspace/core/access";
 import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import type { Availability } from "@open-workspace/core/capability";
@@ -1540,7 +1540,7 @@ export function createChat(deps: ChatDeps) {
    */
   async function checkShare(sharer: ExecutionContext, files: string[], role: SharedRole) {
     if (!files.length) throw new WorkspaceError("invalid_input", "Name the files to share with the conversation.");
-    if (!["viewer", "editor"].includes(role)) throw new WorkspaceError("invalid_input", "Share as viewer or editor.");
+    if (!sharedRoles.includes(role)) throw new WorkspaceError("invalid_input", "Share as viewer, commenter or editor.");
     if (!authorization || !documents) throw new WorkspaceError("unsupported", "Sharing needs Drive and the authorization service, which this server does not run.");
     const cards = await cardsFor(sharer, files);
     for (const file of files) {
@@ -1578,6 +1578,8 @@ export function createChat(deps: ChatDeps) {
         prior.set(file, direct?.role);
       }
       for (const file of files) {
+        // Delivering a file must not downgrade a room or revoke an existing grant on rollback.
+        if (atLeast(prior.get(file), share)) continue;
         await authorization!.grant(context, { workspace: context.workspace, type: "drive.file", id: file }, subject, share);
         granted.push(file);
       }

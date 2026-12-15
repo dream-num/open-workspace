@@ -164,9 +164,9 @@ interface Answer {
 }
 type Which = { call?: string; meeting?: string };
 type StopInput = Which & { delegation?: string; role?: CallAgentRole };
-type Appoint = Which & { role?: CallAgentRole; update?: string; series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; lists?: DelegationLists; skill?: string; instructions?: string };
+type Appoint = Which & { role?: CallAgentRole; update?: string; series?: boolean; hear?: boolean; notes?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "commenter" | "editor"; lists?: DelegationLists; skill?: string; instructions?: string };
 type AttendeeSetInput = Which & { enabled: boolean; update?: string };
-type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; skill?: string; instructions?: string };
+type Update = { call: string; revision: number; lists?: DelegationLists; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "commenter" | "editor"; skill?: string; instructions?: string };
 type FloorInput = { call: string; delegation?: string; release?: boolean };
 
 export function meetAgent(options: MeetAgentOptions) {

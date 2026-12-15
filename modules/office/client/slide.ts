@@ -171,8 +171,8 @@ export interface SlideSession extends EditorSession {
   addText: () => unknown;
   addShape: (type?: ShapeTypeEnum) => unknown;
   addTable: (rows: number, columns: number) => unknown;
-  /** Inserts an image from a URL or data URL into the active slide. */
-  addImage: (source: string, part?: boolean) => Promise<unknown>;
+  /** With bytes, the source is a Drive part. Otherwise it is a URL or data URL. */
+  addImage: (source: string, part?: Blob) => Promise<unknown>;
   present: () => unknown;
   /** Runs an SDK operation that takes the active slide as its target, such as opening one of its panels. */
   onSlide: (operation: string) => unknown;
@@ -484,7 +484,25 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       },
       addImage: async (source, part) => {
         prepareSave();
-        return await deck.getActiveSlide()?.insertImageAsync(source, part ? { imageSourceType: api.Enum.ImageSourceType.UUID } : undefined) ?? false;
+        const slide = deck.getActiveSlide();
+        if (!slide) return false;
+        if (!part) return slide.insertImageAsync(source);
+        // The SDK's default origin overlaps the title and its default size stretches non-widescreen crops.
+        const page = slide.getPageSize();
+        const data = slide.getData();
+        const title = Object.values(data.elements).find(element => element.type === PageElementTypeEnum.Placeholder &&
+          (element.placeholder.type === PlaceholderTypeEnum.Title || element.placeholder.type === PlaceholderTypeEnum.CenterTitle));
+        const heading = title && slide.getElementById(title.id)?.getTransform();
+        // Inherited placeholders are visible even when the page has no title element of its own.
+        const start = Math.min(page.height / 2, Math.max(page.height * .3, (heading?.top ?? 0) + (heading?.height ?? 0)));
+        const bitmap = await createImageBitmap(part);
+        const scale = Math.min(1, page.width * .8 / bitmap.width, (page.height - start) * .8 / bitmap.height);
+        const width = bitmap.width * scale, height = bitmap.height * scale;
+        bitmap.close();
+        return slide.insertImageAsync(source, {
+          imageSourceType: api.Enum.ImageSourceType.UUID, width, height,
+          left: (page.width - width) / 2, top: start + (page.height - start - height) / 2,
+        });
       },
       addText: () => {
         prepareSave();

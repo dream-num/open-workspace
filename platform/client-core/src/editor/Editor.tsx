@@ -1,5 +1,5 @@
 import { openedPartnerPlace } from "../account";
-import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
+import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, MessageSquareText, Star, StarFilled } from "../ui/icons";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { FileSyncFreshness } from "@open-workspace/core/data-sync";
@@ -12,7 +12,7 @@ import { declareMessages, getLocale, loadLocale, nounParams, translate, translat
 import { chooseInterfaceLocale } from "../localization";
 import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLabel, type FileViewProps } from "../apps";
-import { formFactor, type FormFactor } from "../formFactor";
+import { useFormFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
@@ -34,7 +34,8 @@ import { PageSurface } from "../frames/PageSurface";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import { currentPack, loadSkinPart } from "../interface";
-import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
+import { download, FileDialog, Popover, ProductIcon } from "../shell";
+import { ShareButton, useSharing } from "../sharing";
 import { useOfflineFiles } from "../home/offline";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorDialogProps, EditorModule, EditorSession, SelectionFormat } from "./session";
@@ -123,8 +124,13 @@ export default function EditorShell({ file, back, returnTo }: FileViewProps) {
   const locale = useLocale();
   const closing = useRef(Promise.resolve());
   const access = kindById(file.kind)?.mountCapabilities?.map(key => can(file, key)) ?? [];
-  const reviewOnPhone = formFactor() === "mobile" && hasReviewToolbar(file) && !can(file, "canEdit");
-  return <Editor key={JSON.stringify([locale, reviewOnPhone, ...access])} reviewOnPhone={reviewOnPhone} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
+  const sharing = useSharing(listFiles);
+  const viewport = useFormFactor();
+  // A resize must not discard the pending recipients, active setting or focus in a modal.
+  const [form, setForm] = useState(viewport);
+  if (form !== viewport && !sharing.isOpen && !sharing.busy) setForm(viewport);
+  const reviewOnPhone = form === "mobile" && hasReviewToolbar(file) && !can(file, "canEdit");
+  return <Editor key={JSON.stringify([locale, form, reviewOnPhone, ...access])} sharing={sharing} form={form} reviewOnPhone={reviewOnPhone} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
 }
 
 /** The module that edits a kind of file, as the kind's app declares it. */
@@ -139,10 +145,9 @@ async function loadEditor(kind: Kind, form: FormFactor) {
 }
 
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
-function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { reviewOnPhone: boolean; file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
+function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, sharing, form }: {
+  sharing: ReturnType<typeof useSharing>; form: FormFactor; reviewOnPhone: boolean; file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
   const locale = useLocale();
-  // Read once: the page opens the file again when the form factor changes (workspace.tsx).
-  const [form] = useState(formFactor);
   const t = (text: string) => translate(text, locale);
   const shell = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -215,7 +220,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   const [server, setServer] = useState(false);
   const [busy, setBusy] = useState("");
   // The move and details dialogs read the file catalog when they open.
-  const [panel, setPanel] = useState<{ type: "move" | "details" | "share"; files: WorkspaceFile[] }>();
+  const [panel, setPanel] = useState<{ type: "move" | "details"; files: WorkspaceFile[] }>();
   // A viewer or a commenter opens the file to read it (W5): nothing is saved, and the editor is told when it can be.
   const editable = can(file, "canEdit");
   const permissions = JSON.stringify(file.capabilities);
@@ -732,8 +737,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
-    ...(sharingHere() ? { share: () => { keepFreshFile(file.id); run(async () => setPanel({ type: "share", files: await listFiles() })); } } : {}),
-    copyLink: async () => { keepFreshFile(file.id); await navigator.clipboard.writeText(window.location.href); setNote("workspace.linkCopied"); },
+    ...(sharingHere() ? { share: () => { keepFreshFile(file.id); void sharing.open("manage", file); } } : {}),
+    copyLink: () => { keepFreshFile(file.id); return sharing.open("copy", file); },
     trash: () => { keepFreshFile(file.id); return leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }); },
     download: exportFile,
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
@@ -826,6 +831,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   };
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
+  const parts = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "file.parts") : undefined;
   const comments = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "view.comments") : undefined;
   const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving")
     : saveState === "connecting" ? t("workspace.connecting") : t("workspace.retrySave");
@@ -931,12 +937,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
           title={!action.run && action.reason ? reasonText(action, locale, context) : undefined} onClick={() => run(() => action.run!(context))}>
           <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
         </button>)}
-      <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
-        <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
-        <button type="button" disabled={!sharingHere()} title={sharingHere() ? undefined : t("workspace.availableOnceTheServerIsConnected")}
-          onClick={() => { keepFreshFile(file.id); run(async () => setPanel({ type: "share", files: await listFiles() })); }}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
-        <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
-      </Popover>
+      <ShareButton sharing={sharing} target={file} beforeOpen={open => { keepFreshFile(file.id); open(); }}/>
     </>}
     panels={fileFrameOwnsWorkspacePlaces ? <><AppPanels current={owner?.id ?? kind}/><PanelButtons/></> : <AppPanels current={owner?.id ?? kind}/>}
     account={fileFrameOwnsWorkspacePlaces ? <AccountMenu/> : undefined}
@@ -979,7 +980,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
         onSubmit={async (destination) => { keepFreshFile(file.id); await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
       {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
-      {panel?.type === "share" && <ShareDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
+      {sharing.renderOverlay(parts && context && isAvailable(parts, context) ? () => run(() => parts.run!(context)) : undefined)}
     </>}/>
   </PageSurface>;
 }

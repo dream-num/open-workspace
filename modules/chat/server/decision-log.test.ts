@@ -138,6 +138,22 @@ test("a person shares a post's files with the conversation as they send it, only
   assert.equal((await world.call<Page>("chat.message.list", { conversation: sales.id }, as("bob"))).messages.filter((message) => message.files.length).length, 1);
 });
 
+test("conversation file cards can grant comments without downgrading an editor (CHAT-041)", async () => {
+  const world = chatFor(homeserver.url);
+  const room = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Review", people: ["bob"] }, as("ada"));
+  world.drive.add("proposal", "ada", "Proposal");
+  const send = (share: string) => world.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, text: "Review", files: ["proposal"], share,
+  }, as("ada"));
+  assert.equal((await send("commenter")).files[0].shared, "commenter");
+  const list = await world.call<Page>("chat.message.list", { conversation: room.id }, as("bob"));
+  assert.ok(list.messages.some((message) => message.files.some((card) => card.shared === "commenter")));
+  await send("editor");
+  await send("commenter");
+  assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "proposal", "edit"), true);
+  await assert.rejects(send("manager"));
+});
+
 test("the decision log pointer survives stopping and re-appointing the space agent", async () => {
   const models = standInModels();
   const docs = office();

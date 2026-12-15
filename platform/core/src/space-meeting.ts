@@ -63,7 +63,7 @@ export interface SpaceMeetingView {
   startMessageId?: string;
   minutesMessageId?: string;
   minutesFileId?: string;
-  minutesShare?: "viewer" | "editor";
+  minutesShare?: "viewer" | "commenter" | "editor";
   reviewMinutesFirst?: boolean;
   hostAgentAppointed?: boolean;
   reminderMinutes?: number;

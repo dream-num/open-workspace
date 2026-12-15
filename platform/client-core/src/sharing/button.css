@@ -1,0 +1,36 @@
+.sh-split {
+  display: inline-flex; vertical-align: middle; align-items: stretch; flex: none;
+  --sh-height: var(--ow-control-height-default);
+  --sh-curve: var(--ow-radius-20);
+  --sh-fill: var(--ow-color-secondary-container);
+  --sh-ink: var(--ow-color-on-secondary-container);
+}
+.sh-split .sh-primary, .sh-split .sh-shortcuts > .popover-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--ow-control-gap-inline);
+  background: var(--sh-fill); color: var(--sh-ink); border: 0; cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/1 var(--ow-font-family-display);
+  height: var(--sh-height); min-width: 0; box-sizing: border-box; padding: 0;
+}
+.sh-split .sh-primary { padding-inline: 16px 12px; border-start-start-radius: var(--sh-curve); border-end-start-radius: var(--sh-curve); }
+.sh-split .sh-shortcuts > .popover-trigger {
+  width: 36px; border-radius: 0; border-start-end-radius: var(--sh-curve); border-end-end-radius: var(--sh-curve);
+  border-inline-start: 1px solid color-mix(in srgb, var(--sh-ink) 22%, transparent);
+}
+.sh-split .sh-primary:hover, .sh-split .sh-shortcuts > .popover-trigger:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--sh-ink) 10%, var(--sh-fill));
+}
+.sh-split :is(.sh-primary, .popover-trigger):focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.sh-shortcuts .popover-items { min-width: 208px; }
+.sh-shortcuts .popover-items button:last-child { border-top: 1px solid var(--ow-color-outline-variant); }
+.sh-split.sh-compact { --sh-height: var(--ow-control-height-compact); --sh-curve: var(--ow-radius-8); }
+.sh-compact .sh-primary, .editor-mobile .sh-primary { padding-inline: 10px; }
+.sh-compact .sh-primary span, .editor-mobile .sh-primary span { display: none; }
+.sh-feedback {
+  position: fixed; z-index: 150; bottom: 24px; inset-inline: 0; margin: auto; width: fit-content; max-width: calc(100vw - 40px);
+  padding: 12px 18px; border-radius: var(--ow-radius-8); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/1.5 var(--ow-font-family-display);
+}
+@media (max-width: 780px) {
+  .sh-split .sh-primary span { display: none; }
+  .sh-split .sh-primary { padding-inline: 10px; }
+}

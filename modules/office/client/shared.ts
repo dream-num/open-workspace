@@ -53,10 +53,10 @@ export function commandRun<S extends EditorSession>(session: S, command: Command
  * A Download entry the workspace server converts. It is disabled while the server is not running, and when the
  * product's exchange client has no such format.
  */
-export function driveImageEntry<S extends EditorSession>(insert: (session: S, part: string) => Promise<unknown>): MenuAction<Context<S>> {
+export function driveImageEntry<S extends EditorSession>(insert: (session: S, part: string, bytes: Blob) => Promise<unknown>): MenuAction<Context<S>> {
   return {
     id: "insert.image.drive", label: "Image from Drive", blocked: ({ server }) => server ? false : "offline",
-    run: ({ app, session }) => app.openDialog((props) => createElement(DriveImage, { ...props, insert: (part) => insert(session, part) })),
+    run: ({ app, session }) => app.openDialog((props) => createElement(DriveImage, { ...props, insert: (part, bytes) => insert(session, part, bytes) })),
   };
 }
 

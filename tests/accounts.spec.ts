@@ -7,7 +7,7 @@ import { api, closeAccounts, PAGE, prepareAccounts } from "./support/accounts";
  * and the page in front of that server. The provider knows Ada and Grace, whom the workspace admits, and
  * Mallory, whose address is outside the domains it admits.
  */
-const SERVER = "http://127.0.0.1:3012";
+const SERVER = `http://127.0.0.1:${process.env.PLAYWRIGHT_ACCOUNTS_PORT ?? 3012}`;
 const account = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^Account: ${name}`) });
 
 test.beforeAll(async ({ browser }) => {
@@ -49,7 +49,7 @@ test("serves nobody who has not signed in, and no page from another site", async
   const start = await request.get(`${SERVER}/workspace-api/sign-in/oidc?return=${encodeURIComponent("https://elsewhere.example/")}`, { maxRedirects: 0 });
   expect(start.status()).toBe(302);
   const asked = new URL(start.headers().location);
-  expect(asked.origin).toBe("http://127.0.0.1:3011");
+  expect(asked.origin).toBe(`http://127.0.0.1:${process.env.PLAYWRIGHT_DIRECTORY_PORT ?? 3011}`);
   expect(asked.searchParams.get("redirect_uri")).toBe(`${PAGE}/workspace-api/sign-in/oidc/callback`);
   expect(asked.searchParams.get("code_challenge_method")).toBe("S256");
   expect(asked.searchParams.get("scope")).toBe("openid profile email");

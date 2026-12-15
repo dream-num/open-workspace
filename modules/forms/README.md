@@ -15,10 +15,12 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 - Form definitions, sections, conditional branching rules, themes, quiz answer keys, publishing audiences, and post-submit settings (`forms_definitions`).
 - Response index, anonymous internal keyed HMAC-SHA256 deduplication (`forms_dedup_keys`, `forms_responses`), manual quiz grades, and respondent own-response access.
+- A definition change returns a published form to draft, preserving answers and stopping submissions until republished. Pausing collection alone retains published status.
 - Public unauthenticated link tokens, trusted-proxy rate limits, and single-use local challenges (`forms_public_rate_limits`, `forms_public_challenges`).
+- Header, section, question and choice pictures kept as rendered file parts. Signed-in and public displays check the current form, the audience and the referenced part before streaming the bytes.
 - Form file-upload tracking (`forms_response_uploads`) and linked spreadsheet synchronization state (`forms_sheet_sync_state`).
-- Form thumbnails drawn with native Canvas and served through the shared revision-keyed cover store to Forms and Drive.
-- Built-in template gallery, AI drafting/suggestion/summarization uses (`forms.draft`, `forms.suggest`, `forms.summarize`), 22 capabilities, 9 declared events, and the GM3 Forms client UI.
+- Visible Forms and Drive cards drawn in the browser from permission-checked batches of preview data. Explicit image requests still use the shared cover store.
+- Built-in template gallery, AI drafting/suggestion/summarization uses (`forms.draft`, `forms.suggest`, `forms.summarize`), 23 capabilities, 9 declared events, and the GM3 Forms client UI.
 
 ## Offers to others
 

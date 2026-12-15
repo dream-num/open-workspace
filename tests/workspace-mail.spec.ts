@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { call, closeAccounts, prepareAccounts, sessionUserId, visit } from "./support/accounts";
 
 /*
  * The workspace's own mail and administrators' notices as a person sees them (K3, the owner's decision of 2026-11-25).
@@ -77,9 +77,8 @@ test("Directory › Notices: a notice to a group reaches each member under the b
   const [hedy, ada, grace] = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   type Preferences = { preferences: Record<"uiLocale", { version: number }> };
   try {
-    const id = async (page: Page) => (await (await page.request.get("http://127.0.0.1:4383/workspace-api/session")).json()).principal.user.id as string;
     const group = await call<{ id: string }>(hedy, "organization.group.save", { name: `Engineering ${stamp}` });
-    for (const page of [ada, grace]) await call(hedy, "organization.group.add", { id: group.id, kind: "user", member: await id(page) });
+    for (const page of [ada, grace]) await call(hedy, "organization.group.add", { id: group.id, kind: "user", member: await sessionUserId(page) });
     const before = (await call<Preferences>(grace, "localization.preferences.get", {})).preferences;
     await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: before.uiLocale.version } } });
 

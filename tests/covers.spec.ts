@@ -155,55 +155,64 @@ test("an open Sites list follows the saved home revision", async ({ page, reques
   expect(saved.headers()["x-cover-revision"]).toBe(String(version + 1));
 });
 
-test("Forms and Drive show the same persisted image after a question is edited", async ({ page, context, request }) => {
+test("Forms and Drive show the same client preview after a question is edited", async ({ page, context, request }) => {
   const create = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
     title: "Equipment request cover", templateId: "event-registration",
   } });
   expect(create.ok()).toBe(true);
   const form = await create.json();
-  const url = "/workspace-api/files/" + form.fileId + "/cover";
+  const requests: string[] = [];
+  context.on("request", req => {
+    if (req.url().includes("/files/" + form.fileId + "/cover")) requests.push(req.url());
+  });
   await page.goto("/#/forms");
   const formCard = page.locator(".fm-form-card").filter({ has: page.getByRole("link", { name: form.title, exact: true }) });
   await expect(formCard).toBeVisible();
-  const initial = await request.get(url);
-  if (initial.status() === 503 && process.env.WORKSPACE_TEST_EXPECT_COVERS !== "ready") {
-    await expect(formCard.locator(".fm-form-card-top svg")).toBeVisible();
-    return;
-  }
-  expect(initial.status()).toBe(200);
-  expect(initial.headers()["content-type"]).toBe("image/webp");
-  expect(initial.headers()["x-cover-revision"]).toBe(String(form.version));
-
   const drive = await context.newPage();
   await drive.goto("/");
   const grid = drive.getByRole("button", { name: "Grid layout", exact: true });
   if (await grid.count()) await grid.click();
-  const formImage = formCard.locator("img.file-cover");
-  const driveImage = cell(drive, form.title).locator("img.file-cover");
-  const pixels = (image: typeof formImage) => image.evaluate((img: HTMLImageElement) => {
-    if (!img.complete || img.naturalWidth !== 960 || img.naturalHeight !== 720) return "";
-    const canvas = document.createElement("canvas");
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL();
-  });
-  await expect.poll(() => pixels(formImage)).not.toBe("");
-  const before = await pixels(formImage);
-  await expect.poll(() => pixels(driveImage)).toBe(before);
+  const formImage = formCard.locator("svg.fm-thumbnail");
+  const driveImage = cell(drive, form.title).locator("svg.fm-thumbnail");
+  for (const image of [formImage, driveImage]) {
+    await expect(image).toBeVisible();
+    await expect(image).toContainText(form.questions[0].title);
+  }
 
   const questions = form.questions.map((q: { title: string }, i: number) => i ? q : { ...q, title: "Department and contact" });
   const changed = await request.post("/workspace-api/capabilities/forms.form.update", { data: {
     id: form.id, expectedVersion: form.version, questions,
   } });
   expect(changed.ok()).toBe(true);
-  await expect.poll(async () => {
-    const current = await pixels(formImage);
-    return Boolean(current && current !== before && current === await pixels(driveImage));
-  }, { timeout: 30_000 }).toBe(true);
-  const saved = await request.get(url);
-  expect(saved.headers()["x-cover-revision"]).toBe(String(form.version + 1));
-  expect(await saved.body()).not.toEqual(await initial.body());
-  const after = await pixels(formImage);
+  for (const image of [formImage, driveImage]) await expect(image).toContainText("Department and contact");
   await Promise.all([page.reload(), drive.reload()]);
-  await expect.poll(() => pixels(formImage)).toBe(after);
-  await expect.poll(() => pixels(driveImage)).toBe(after);
+  for (const image of [formImage, driveImage]) await expect(image).toContainText("Department and contact");
+  expect(requests).toEqual([]);
+});
+
+test("Forms batches previews only for cards in view", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (let index = 0; index < 16; index++) {
+    const created = await request.post("/workspace-api/capabilities/forms.form.create", {
+      data: { title: "Registration " + index, templateId: "event-registration" },
+    });
+    expect(created.ok()).toBe(true);
+  }
+  const batches: string[][] = [];
+  page.on("request", req => {
+    if (req.url().endsWith("/forms.form.previews")) batches.push(req.postDataJSON().fileIds);
+  });
+  await page.goto("/#/forms");
+  const cards = page.locator(".fm-form-card");
+  await expect(cards).toHaveCount(16);
+  await expect(cards.first().locator("svg.fm-thumbnail")).toBeVisible();
+  expect(batches.flat().length).toBeLessThan(16);
+  await expect(cards.last().locator("svg.fm-thumbnail")).toHaveCount(0);
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(cards.last().locator("svg.fm-thumbnail")).toBeVisible();
+  expect(batches.length).toBeGreaterThan(1);
+  for (const ids of batches) {
+    expect(ids.length).toBeLessThanOrEqual(12);
+    expect(new Set(ids).size).toBe(ids.length);
+  }
 });

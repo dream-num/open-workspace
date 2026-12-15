@@ -227,11 +227,11 @@ export const covers: ServerModule = {
 
     // Upload events can omit the filename and MIME type. Resolve both from the committed bytes.
     const isRenderableEvent = (data: CoverEventData) =>
-      Boolean(data.id && (!data.kind || data.kind === "upload" || coverTargetFor({ kind: data.kind })));
+      Boolean(data.id && data.kind !== "form" && (!data.kind || data.kind === "upload" || coverTargetFor({ kind: data.kind })));
 
     function moduleSave(type: string) {
-      if (type === "sites.project.created" || type === "forms.form.created") return "immediate";
-      if (type === "sites.project.updated" || type === "forms.form.changed" || type === "forms.form.published" || type === "forms.form.unpublished") return "save";
+      if (type === "sites.project.created") return "immediate";
+      if (type === "sites.project.updated") return "save";
     }
 
     const systemContext = (workspace: string, requestId: string): ExecutionContext => ({
@@ -272,7 +272,9 @@ export const covers: ServerModule = {
             await removeCovers(context.workspace, fileId).catch(() => undefined);
             return { skipped: "unavailable" };
           }
-          if (source.kind !== "site" && source.kind !== "form" && !source.snapshot && !source.blobKey) return { skipped: "empty" };
+          // Cards are drawn in the browser. Ignore jobs queued by older workers.
+          if (source.kind === "form") return { skipped: "client" };
+          if (source.kind !== "site" && !source.snapshot && !source.blobKey) return { skipped: "empty" };
           try {
             const cover = await queue.getOrRender(context.workspace, fileId, source);
             return { revision: cover.revision };
@@ -319,10 +321,6 @@ export const covers: ServerModule = {
       events.subscribe({
         name: "office.covers",
         types: [
-          "forms.form.created",
-          "forms.form.changed",
-          "forms.form.published",
-          "forms.form.unpublished",
           "forms.form.deleted",
           "sites.project.created",
           "sites.project.updated",

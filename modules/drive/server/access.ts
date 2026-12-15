@@ -250,7 +250,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
           (guest && !drive.settings.allowGuests) || (!role && (root || !drive.settings.allowNonMembers)),
         actions: root ? { edit: manages, manage_access: manages, share: false, move: false, trash: manages, restore: manages, delete: manages }
           : { move: organizes, trash: organizes, restore: organizes, delete: manages },
-        floors: drive.settings.allowViewerCopies ? {} : { copy: "editor", take_out: "editor" },
+        floors: drive.settings.allowViewerCopies ? {} : { copy: "editor", take_out: "editor", download: "editor", export: "editor", print: "editor", duplicate: "editor" },
         creators: [file, ...parents].filter((entry) => entry.id !== drive.id)
           .map((entry) => ({ resource: entry.id, user: entry.owner, createdAt: entry.createdAt })),
         creatorsManage: drive.settings.creatorsManage,
@@ -651,7 +651,7 @@ export function accessCapabilities(authorization: Authorization, hooks?: {
     capability<{ id: string; subject: { kind: string; id?: string }; role: Role }>({
       ...write, id: "drive.access.grant",
       acts: [{ act: "share", resource: "drive.file", target: "id", reaches: ["people"] }],
-      description: "Gives a person, a group or everyone in the organization a role on a file or folder, or changes the one they have. Adding people needs the file's setting for adding people; changing someone needs managing; nobody gives more than their own role.",
+      description: "Gives a person, group, department (including descendants by primary membership), conversation or everyone in the organization a role on a file or folder, or changes the one they have. Adding people needs the file's setting for adding people; changing someone needs managing; nobody gives more than their own role.",
       input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: roleSchema } }, output: accessSchema,
     }, async ({ id: file, subject: who, role }, context) => {
       const granted = await authorization.grant(context, at(context, file), subject(who), role);

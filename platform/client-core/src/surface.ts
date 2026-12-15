@@ -138,7 +138,7 @@ export function clearSecretaryFocus(): void {
 export function askSecretary(options: (
   | { adminContext: AdminSurfaceContext; surfaceId?: string }
   | { surface: SurfaceDescription }
-) & { prompt?: string }): void {
+) & { prompt?: SecretaryPrompt }): void {
   if (!hashListenerBound && typeof window !== "undefined") {
     hashListenerBound = true;
     window.addEventListener("hashchange", clearSecretaryFocus);

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import {
   CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
   externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
-  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type CommonConversations, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
+  sharedRoles, transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type CommonConversations, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
@@ -249,7 +249,7 @@ const chatInvitationSchema: JsonSchema = {
 const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
   properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" },
-    shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." },
+    shared: { type: "string", enum: [...sharedRoles], description: "Its posting shared it with the conversation: its members can view, comment on or edit it." },
     preview: { type: "string", description: "Optional thumbnail data URL generated at upload time, exposed only to authorized readers." },
     card: resolvedCardSchema },
 };
@@ -936,7 +936,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         // Posting files shared with the conversation gives its members access through Drive (CHAT-041).
         { act: "share", resource: "drive.file", reaches: ["people"], when: "share" },
       ],
-      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. With share, its files are shared with the conversation through Drive, as viewer or editor, so that access follows its membership, and each card says \"can view\" or \"can edit\"; the caller must be able to share each. An optional quote references a message without copying its content. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
+      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. With share, its files are shared with the conversation through Drive, as viewer, commenter or editor, so that access follows its membership, and each card says \"can view\" or \"can edit\"; the caller must be able to share each. An optional quote references a message without copying its content. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
         conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: threadRoot("The root of the thread to reply in."), quote: string("A readable message in this timeline to quote. Quoting alone does not create a thread."),
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
@@ -944,7 +944,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         links: { type: "array", items: storedResourceLinkSchema, maxItems: 20, description: "Optional workspace resource links to attach as cards (re-parsed and capped at 5 by the server; omitted to auto-extract from text)." },
         meeting, clip,
         linkPreview: { oneOf: [outsideLinkPreviewSchema, { type: "null" }], description: "Optional outside https link preview from chat.link.preview to attach to this message, or null when the sender removed it before sending." },
-        share: { type: "string", enum: ["viewer", "editor"], description: "Shares the files with the conversation as it posts them: its members can view or edit them for as long as they are in it." },
+        share: { type: "string", enum: [...sharedRoles], description: "Shares the files with the conversation as it posts them: its members can view, comment on or edit them for as long as they are in it." },
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
         expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
         expectedUser: string("Refuse if the signed-in person changed since the message was composed."),

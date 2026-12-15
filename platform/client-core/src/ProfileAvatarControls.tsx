@@ -1,6 +1,7 @@
-import { useId, useRef, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { accountCapabilities, type AvatarView } from "@open-workspace/core/accounts";
 import { memberPortraitUrl, portraitCollections, type MemberPortraitId, type PortraitCollection } from "@open-workspace/core/member-portraits";
+import { kindById } from "./apps";
 import { refreshSession } from "./account";
 import { AVATAR_ACCEPT, cropAndEncodeAvatar } from "./avatar";
 import { callCapability } from "./capabilities";
@@ -17,6 +18,8 @@ interface Props {
   onChanged: (avatar: AvatarView) => void;
 }
 
+const PicturePicker = lazy(async () => ({ default: (await import("./files/FilePicker")).PicturePicker }));
+
 const collections: PortraitCollection[] = ["team", "office", "tech"];
 
 export function ProfileAvatarControls({ picture, disabled, onBusyChange, onChanged }: Props) {
@@ -24,6 +27,7 @@ export function ProfileAvatarControls({ picture, disabled, onBusyChange, onChang
   const galleryId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState(false);
   const [collection, setCollection] = useState<PortraitCollection>(() =>
     collections.find(key => portraitCollections[key].some(id => memberPortraitUrl(id) === picture)) ?? "team");
@@ -60,10 +64,15 @@ export function ProfileAvatarControls({ picture, disabled, onBusyChange, onChang
       <button type="button" ref={toggle} aria-expanded={open} aria-controls={galleryId} disabled={disabled || busy}
         onClick={() => { setOpen(!open); setSaved(false); }}>{t("workspace.profile.choosePortrait")}</button>
       <button type="button" disabled={disabled || busy} onClick={() => fileInput.current?.click()}>{t("workspace.profile.uploadPhoto")}</button>
+      {kindById("image")?.PictureEditor && <button type="button" disabled={disabled || busy} onClick={() => setPicking(true)}>{t("workspace.profile.fromDrive")}</button>}
       <input ref={fileInput} type="file" hidden accept={AVATAR_ACCEPT} aria-label={t("workspace.profile.uploadPhoto")}
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void choose(file); }}/>
       {picture && <button type="button" disabled={disabled || busy} onClick={() => void choose(null)}>{t("workspace.profile.organizationDefault")}</button>}
     </div>
+    {picking && <Suspense fallback={null}><PicturePicker ratio={1} onClose={() => setPicking(false)} onPick={async bytes => {
+      await choose(new File([bytes], "avatar", { type: bytes.type }));
+      setPicking(false);
+    }} /></Suspense>}
     {open && <div id={galleryId}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); toggle.current?.focus(); } }}>
       <div className="profile-avatar-collections">{collections.map(key =>

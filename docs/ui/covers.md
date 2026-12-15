@@ -83,7 +83,7 @@ The page's queue handles one file at a time, and the server draws one picture at
 | Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover crops to the top-left 720×540 grid area for sharp table text | Full width from the top |
 | PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`, returning crisp WebP at 960px wide when negotiated), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
 | Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | The configured cover service renders an in-memory Univer import of files up to 50 MiB. The original stays unchanged and no editable copy is created | Same framing as the matching native kind (including adaptive portrait slide framing) |
-| Forms | The native canvas draws the saved title, theme and first two questions | 960 × 720 WebP shared by the Forms list and Drive |
+| Forms | A shared browser component draws the saved title, theme and first two questions | Responsive SVG with a 320 × 240 view box |
 | Sites | Chromium captures the saved home page visible to the viewer | 960 × 720 WebP shared by the Sites list and Drive |
 | Other uploads | Pictures and videos get their thumbnail at upload. Other binaries show their file mark | The file type is in the mark's tooltip |
 
@@ -140,4 +140,6 @@ The Sites home and Drive request the saved `index.html` through the shared `GET 
 
 Chromium captures the top of a 640 × 480 CSS viewport at 1.5× resolution as a 960 × 720 WebP. Sites and PDF share the renderer's browser, serial queue and idle shutdown. Each Site gets an isolated context with scripts disabled and local HTML, styles, images and fonts served from the saved revision. External resources, linked Drive files and live sheet values are omitted.
 
-Forms and Drive load the same persisted WebP from the authorized file-cover endpoint. The worker queues a new form immediately and coalesces definition changes. The renderer draws a 960 × 720 image from its saved title, theme and up to two questions from the first section in display order using a native canvas. This path works without Chromium or the Office render page. It receives no responses, quiz keys or URLs. Reading the cached image requires Forms access and respects preview restrictions on the form and its bound table.
+Forms and Drive draw a shared SVG from the saved title, theme and up to two prompts in first-section order. Visible cards queue one batch at a time through `forms.form.previews` (up to 12 distinct file IDs). Leaving the viewport cancels pending work. Changes and live-channel resets invalidate mounted previews. The server checks Forms access and preview restrictions on the form and bound table. It omits unauthorized items and returns no responses, quiz keys or media URLs.
+
+These lists work with the renderer disabled. Creating, editing or publishing a form no longer schedules a cover job. Explicit file-cover image requests still support the authorized revision-keyed 960 × 720 WebP via native canvas.

@@ -1,6 +1,10 @@
 import type { PlaywrightTestProject } from "@playwright/test";
 import { defineConfig } from "@playwright/test";
 
+const directoryPort = process.env.PLAYWRIGHT_DIRECTORY_PORT ?? "3011";
+const directoryURL = `http://127.0.0.1:${directoryPort}`;
+const testPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "3010";
+const testServer = `http://127.0.0.1:${testPort}`;
 const previewPort = Number(process.env.PLAYWRIGHT_PREVIEW_PORT ?? 4382);
 const accountsPort = Number(process.env.PLAYWRIGHT_ACCOUNTS_PORT ?? 3012);
 const accountsPreviewPort = Number(process.env.PLAYWRIGHT_ACCOUNTS_PREVIEW_PORT ?? 4383);
@@ -97,6 +101,7 @@ export default defineConfig({
   webServer: [
     {
       command: `pnpm preview --host 127.0.0.1 --port ${previewPort} --strictPort`,
+      env: { WORKSPACE_SERVER: testServer },
       url: baseURL,
       reuseExistingServer: !process.env.CI && !process.env.PLAYWRIGHT_PREVIEW_PORT,
     },
@@ -105,17 +110,17 @@ export default defineConfig({
       // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
       // Sites' pages come from an origin apart from the page's (tests/sites.spec.ts): another host name for this server.
-      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_URL: baseURL, WORKSPACE_SITES_ORIGIN: "http://localhost:3010", ...e2ePackEnv },
-      url: "http://127.0.0.1:3010/workspace-api/server",
-      reuseExistingServer: reuseServer,
+      env: { PORT: testPort, WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_URL: baseURL, WORKSPACE_SITES_ORIGIN: `http://localhost:${testPort}`, ...e2ePackEnv },
+      url: `${testServer}/workspace-api/server`,
+      reuseExistingServer: reuseServer && !process.env.PLAYWRIGHT_SERVER_PORT,
     },
     // tests/accounts.spec.ts: a stand-in for a company directory, a second workspace server that signs people
     // in with it and keeps its data apart, and the page in front of that server. That server also keeps accounts
     // of its own beside the directory (tests/own-accounts.spec.ts, K7).
     {
       command: "node tests/support/oidc-provider.mjs",
-      env: { PORT: "3011", CLIENT_ID: "workspace", CLIENT_SECRET: "only-for-tests" },
-      url: "http://127.0.0.1:3011/.well-known/openid-configuration",
+      env: { PORT: directoryPort, CLIENT_ID: "workspace", CLIENT_SECRET: "only-for-tests" },
+      url: `${directoryURL}/.well-known/openid-configuration`,
       reuseExistingServer: !process.env.CI,
     },
     // tests/chat.spec.ts: Chat's homeserver, run apart as Tuwunel is in a deployment: the pinned release where it can be
@@ -138,7 +143,7 @@ export default defineConfig({
         ...e2ePackEnv,
         ...accountsDatabase,
         ...(process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET ? { WORKSPACE_S3_BUCKET: process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET } : {}),
-        WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
+        WORKSPACE_OIDC_ISSUER: directoryURL, WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",
         WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:3013", WORKSPACE_CHAT_MATRIX_JWT_KEY: "only-for-tests-chat-key",
       },

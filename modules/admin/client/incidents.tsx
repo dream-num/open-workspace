@@ -145,6 +145,13 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
   const [diagnosis, setDiagnosis] = useState<IncidentDiagnosisResult>();
   const [remediatingStep, setRemediatingStep] = useState<string>();
   const openedHashIncidentRef = useRef<string | undefined>(undefined);
+  const inspectedIncident = useRef<string | undefined>(undefined);
+
+  function closeIncident() {
+    inspectedIncident.current = undefined;
+    setDetail(undefined);
+    setDiagnosis(undefined);
+  }
 
   const formatDateTime = useCallback(
     (ms: number) => displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" }),
@@ -242,6 +249,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
   }
 
   const openIncidentDetail = useCallback(async (id: string) => {
+    inspectedIncident.current = id;
     setBusy(true);
     setFailure("");
     try {
@@ -249,6 +257,8 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
         capability<IncidentDetailResult>(aiopsCapabilities.incidentGet.id, { id }),
         capability<IncidentDiagnosisResult>(aiopsCapabilities.incidentDiagnose.id, { id }),
       ]);
+      // A refresh finishing after Cancel must not bring the modal back over the incident list.
+      if (inspectedIncident.current !== id) return;
       setDetail(fetched);
       setDiagnosis(diag);
     } catch (error) {
@@ -284,7 +294,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
       await capability<Incident>(aiopsCapabilities.incidentAcknowledge.id, { id });
       setNotice(t("admin.aiops.acknowledgedNotice"));
       await load();
-      if (detail?.incident.id === id) await openIncidentDetail(id);
+      if (inspectedIncident.current === id) await openIncidentDetail(id);
     } catch (error) {
       setFailure(errorText(error));
     } finally {
@@ -300,7 +310,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
       await capability<Incident>(aiopsCapabilities.incidentResolve.id, { id });
       setNotice(t("admin.aiops.resolvedNotice"));
       await load();
-      if (detail?.incident.id === id) setDetail(undefined);
+      if (inspectedIncident.current === id) closeIncident();
     } catch (error) {
       setFailure(errorText(error));
     } finally {
@@ -322,7 +332,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
         ? t("admin.aiops.remediate.verifiedNotice")
         : t("admin.aiops.remediate.failedNotice"));
       await load();
-      await openIncidentDetail(incidentId);
+      if (inspectedIncident.current === incidentId) await openIncidentDetail(incidentId);
     } catch (error) {
       setFailure(errorText(error));
     } finally {
@@ -547,7 +557,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
 
     {/* Incident Detail, Diagnosis & Confirmed Remediation Dialog */}
     {detail && (
-      <Dialog title={detail.incident.title} onClose={() => { setDetail(undefined); setDiagnosis(undefined); }}>
+      <Dialog title={detail.incident.title} onClose={closeIncident}>
         <dl className="al-detail-list">
           <dt>{t("admin.aiops.severity")}</dt><dd><span className={`aiops-severity ${detail.incident.severity}`}>{detail.incident.severity.toUpperCase()}</span></dd>
           <dt>{t("admin.aiops.state")}</dt><dd>{t(`admin.aiops.state.${detail.incident.state}`)}</dd>
@@ -635,7 +645,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
           >
             <AgentEntryMark size={16}/>{t("admin.aiops.askSecretary")}
           </button>}
-          <button type="button" className="ad-button" onClick={() => { setDetail(undefined); setDiagnosis(undefined); }}>{t("admin.cancel")}</button>
+          <button type="button" className="ad-button" onClick={closeIncident}>{t("admin.cancel")}</button>
         </div>
       </Dialog>
     )}

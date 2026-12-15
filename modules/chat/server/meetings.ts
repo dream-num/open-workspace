@@ -40,7 +40,7 @@ import type { SpaceAgents } from "./space-agent.ts";
  *   notification lead (`calendar.defaultReminderMinutes`, default 10 minutes — Google Calendar's default) and a rich
  *   meeting card at start time, using the workspace's injectable clock. Rings nobody.
  * - Minutes back to the thread (AGH-253, AGH-180, HAT-95, HAT-61): posts decisions, action items, and a Drive file
- *   card granting the conversation's members viewer (default) or editor access, once, labeled as the space's agent.
+ *   card granting the conversation's members viewer (default), commenter or editor access, once, labeled as the space's agent.
  *   Triggered automatically when `minutes.summary.ready` fires for the scheduled meeting (unless `reviewMinutesFirst`
  *   was chosen), or explicitly via `chat.meeting.minutes.post` (which MA9 can also invoke).
  */
@@ -648,7 +648,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
       const endMs = epochMilliseconds(chosen.end);
       const title = typeof input.title === "string" && input.title.trim() ? input.title.trim().slice(0, 200) : claimed.title;
       const agenda = typeof input.agenda === "string" && input.agenda.trim() ? input.agenda.trim().slice(0, 4000) : claimed.agenda;
-      const minutesShare: SharedRole = input.minutesShare === "editor" ? "editor" : "viewer";
+      const minutesShare: SharedRole = input.minutesShare === "editor" || input.minutesShare === "commenter" ? input.minutesShare : "viewer";
       const reviewMinutesFirst = Boolean(input.reviewMinutesFirst);
       const appointHostAgent = Boolean(input.appointHostAgent);
       const guests = claimed.invitees.filter((person) => person !== context.actor.id);
@@ -1100,7 +1100,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
         };
       }).filter((item) => item.text).slice(0, 30)
       : [];
-    const share: SharedRole | undefined = input.share === "editor" || input.share === "viewer" ? input.share : undefined;
+    const share: SharedRole | undefined = input.share === "editor" || input.share === "commenter" || input.share === "viewer" ? input.share : undefined;
     const file = typeof input.file === "string" && input.file.trim() ? input.file.trim() : undefined;
     const summary = typeof input.summary === "string" && input.summary.trim() ? input.summary.trim().slice(0, 4000) : undefined;
 
@@ -1275,7 +1275,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
           title: { type: "string", minLength: 1, maxLength: 200, description: "Optional updated meeting title." },
           agenda: { type: "string", maxLength: 4000, description: "Optional updated meeting agenda." },
           appointHostAgent: { type: "boolean", description: "When true, appoints the organizer's Workspace Agent to host the Meet meeting." },
-          minutesShare: { type: "string", enum: [...sharedRoles], description: "Access granted to space members when minutes are posted back: viewer (default) or editor." },
+          minutesShare: { type: "string", enum: [...sharedRoles], description: "Access granted to space members when minutes are posted back: viewer (default), commenter or editor." },
           reviewMinutesFirst: { type: "boolean", description: "When true, waits for the organizer to post minutes instead of posting automatically." },
         },
       },
@@ -1312,7 +1312,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
         { act: "share", resource: "drive.file", reaches: ["people"] },
         { act: "create", resource: "drive.file", unless: "file" },
       ],
-      description: "Posts the decisions, action items, and a shared Drive minutes card back into the originating thread of a scheduled space meeting, labeled as the space's agent, granting the space's members viewer or editor access following membership. Idempotent: calling again for a meeting whose minutes were already posted posts nothing a second time.",
+      description: "Posts the decisions, action items, and a shared Drive minutes card back into the originating thread of a scheduled space meeting, labeled as the space's agent, granting the space's members viewer, commenter or editor access following membership. Idempotent: calling again for a meeting whose minutes were already posted posts nothing a second time.",
       input: {
         type: "object", additionalProperties: false, required: ["conversation", "meeting"],
         properties: {
@@ -1328,7 +1328,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
               properties: { text: { type: "string", minLength: 1, maxLength: 500 }, owner: { type: "string", maxLength: 200 }, dueDate: { type: "string", maxLength: 40 } },
             },
           },
-          share: { type: "string", enum: [...sharedRoles], description: "Access granted to the space's members on the minutes card: viewer (default) or editor." },
+          share: { type: "string", enum: [...sharedRoles], description: "Access granted to the space's members on the minutes card: viewer (default), commenter or editor." },
         },
       },
       output: { type: "object", additionalProperties: false, required: ["meeting", "message"], properties: { meeting: meetingViewSchema, message: idSchema, file: idSchema } },

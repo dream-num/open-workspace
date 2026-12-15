@@ -128,7 +128,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
     ] },
     { id: "insert", label: "Insert", entries: [
       { id: "insert.image", label: "Image", run: insertImage },
-      driveImageEntry<SlideSession>((session, part) => session.addImage(part, true)),
+      driveImageEntry<SlideSession>((session, part, bytes) => session.addImage(part, bytes)),
       { id: "insert.text", label: "Text box", run: ({ session }) => session.addText() },
       { id: "insert.shape", label: "Shape", children: shapes.map(({ type, label }) => (
         { id: `insert.shape.${type}`, label, run: ({ session }) => session.addShape(type) })) },

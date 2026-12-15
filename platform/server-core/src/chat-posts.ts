@@ -76,7 +76,7 @@ export interface MeetingConversationPosts {
   canLink(context: ExecutionContext, conversation: string, thread?: string): Promise<boolean>;
   /**
    * Posts the summary text and Drive file card into `conversation` (or `thread`), labeled as the host's agent,
-   * automatically granting conversation members `share` ("viewer" or "editor") access via Drive sharing. Enforces
+   * automatically granting conversation members `share` ("viewer", "commenter" or "editor") access via Drive sharing. Enforces
    * AX2 audience safety, CHAT-004 thread visibility, CHAT-064 guest restrictions, and idempotency via `id`.
    */
   postMinutes(input: {
@@ -88,9 +88,9 @@ export interface MeetingConversationPosts {
     agent: { id: string; name: string; face?: AgentFace };
     text: string;
     file: string;
-    share: "viewer" | "editor";
+    share: "viewer" | "commenter" | "editor";
     meetId?: string;
-  }): Promise<{ messageId: string; conversation: string; thread?: string; file: string; share: "viewer" | "editor" }>;
+  }): Promise<{ messageId: string; conversation: string; thread?: string; file: string; share: "viewer" | "commenter" | "editor" }>;
 }
 export const MEETING_CONVERSATION_POSTS = token<MeetingConversationPosts>(
   "chat.meeting-conversation-posts", "post meeting minutes cards into linked Chat conversations as the hosting agent", "on-use");

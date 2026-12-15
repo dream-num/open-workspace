@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Role } from "@open-workspace/core/access";
+import { outputSettings, type Role } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Placement } from "@open-workspace/server-core/authorization";
@@ -328,6 +328,27 @@ test("adding people goes no higher than one's own role; changing or removing the
   const list = await authorization.access(as("ada"), file("notes"));
   assert.deepEqual(list.grants.map((grant) => [grant.subject, grant.role]), [[{ kind: "user", id: "grace" }, "editor"]]);
   assert.equal(list.owner, "ada");
+});
+
+test("each output action has its own threshold under the shared floor (AUTH-06)", async () => {
+  for (const action of outputSettings) {
+    const authorization = setup();
+    await authorization.grant(as("ada"), file("plans"), { kind: "user", id: "bob" }, "editor");
+    await authorization.setSetting(as("ada"), file("budget"), action, "manager", 0);
+    for (const other of outputSettings) {
+      if (action === other) assert.equal((await refused(authorization.check(as("bob"), file("budget"), other))).code, "forbidden");
+      else assert.equal((await authorization.check(as("bob"), file("budget"), other)).role, "editor");
+    }
+    await authorization.check(as("bob"), file("budget"), "copy");
+    await authorization.setSetting(as("ada"), file("plans"), "take_out", "manager", 0);
+    for (const other of outputSettings) {
+      assert.equal((await refused(authorization.check(as("bob"), file("budget"), other))).code, "forbidden");
+      assert.equal((await refused(authorization.setSetting(as("ada"), file("budget"), other, "editor", 0))).code, "forbidden");
+    }
+    await authorization.setSetting(as("ada"), file("plans"), "take_out", "viewer", 1);
+    assert.equal((await refused(authorization.check(as("bob"), file("budget"), action))).code, "forbidden");
+    await authorization.check(as("ada"), file("budget"), action);
+  }
 });
 
 test("a setting moves a line, a folder's setting is a ceiling for what is inside, and the policy a floor", async () => {

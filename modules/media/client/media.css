@@ -74,3 +74,12 @@
   .mi-turning { flex-wrap: wrap; justify-content: space-between; gap: 12px; }
   .mi-ruler { order: 3; flex-basis: 100%; }
 }
+
+.app-dialog.mi-picker { width: min(960px, 96vw); height: min(740px, 94dvh); padding: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--ow-color-preview-stage); color: var(--ow-color-on-preview-stage); }
+.mi-picker-bar { display: flex; align-items: center; gap: 16px; padding: 10px 18px; font-size: 14px; }
+.mi-picker-bar span:first-of-type { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; }
+.mi-picker-bar span:last-child { font-size: 12px; color: var(--ow-color-on-preview-stage-variant); }
+.mi-picker-bar button { color: inherit; background: transparent; padding: 8px 14px; border: 1px solid var(--ow-color-preview-outline); border-radius: 20px; cursor: pointer; }
+.mi-picker-bar button:hover { background: var(--ow-color-preview-hover); }
+.mi-picker-body { flex: 1; min-height: 0; }
+.mi-picker [role="alert"] { margin: 0 16px; text-align: center; }

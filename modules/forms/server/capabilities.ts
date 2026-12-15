@@ -2,6 +2,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import { administers } from "@open-workspace/core/organization";
 import {
   FORM_POLICY_RESOURCE_TYPE,
+  FORM_PREVIEW_BATCH_SIZE,
   FORM_RESOURCE_TYPE,
   FORM_RESPONSE_RESOURCE_TYPE,
   formAudienceKinds,
@@ -15,7 +16,7 @@ import { FORMS_DRAFT_USE, FORMS_SUGGEST_USE, FORMS_SUMMARIZE_USE } from "./ai.ts
 import type { FormsService } from "./service.ts";
 
 /*
- * All 22 Forms capabilities (BP56 C.4), served over HTTP, MCP, CLI, and Flows from one implementation.
+ * Forms capabilities (BP56 C.4), served over HTTP, MCP, CLI, and Flows from one implementation.
  */
 
 const allChannels = ["http", "mcp", "cli", "automation"] as const;
@@ -54,6 +55,7 @@ const questionSchema: JsonSchema = {
     order: { type: "integer", description: "Display order within the section." },
     type: { type: "string", enum: [...formQuestionTypes], description: "One of the 19 supported Google Forms and Open Workspace question types." },
     title: { type: "string", description: "Question prompt text." },
+    imagePart: { type: "string", description: "SHA-256 name of a rendered picture on this form file." },
     description: { type: "string", description: "Optional helper description." },
     required: { type: "boolean", description: "Whether respondents must answer this question when its section is reachable." },
     baseFieldId: { type: "string", description: "Bound Univer Bases smart table field id." },
@@ -266,6 +268,48 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
 
     cap({
       ...query,
+      id: "forms.form.previews",
+      acts: [{ act: "preview", resource: FORM_RESOURCE_TYPE }],
+      description: "Returns the theme, title and first two prompts for visible form cards. Omits unavailable files and never includes answers or quiz keys.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["fileIds"],
+        properties: {
+          fileIds: { type: "array", minItems: 1, maxItems: FORM_PREVIEW_BATCH_SIZE, items: { type: "string", minLength: 1 }, description: "Drive file ids from the Forms or Drive list." },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["previews"],
+        properties: {
+          previews: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["fileId", "title", "accentColor", "backgroundColor", "questions"],
+              properties: {
+                fileId: { type: "string" },
+                title: { type: "string" },
+                accentColor: { type: "string" },
+                backgroundColor: { type: "string" },
+                questions: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["title", "type", "required"],
+                    properties: { title: { type: "string" }, type: { type: "string" }, required: { type: "boolean" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }, ({ fileIds }: { fileIds: string[] }, context) => service.previews(context, fileIds)),
+
+    cap({
+      ...query,
       id: "forms.form.list",
       acts: [{ act: "read", resource: FORM_RESOURCE_TYPE }],
       description: "Lists all forms in the caller's organization that the caller can edit, read responses for (via bound smart table permissions), or respond to as a published audience member, along with status, role, and response counts for readers.",
@@ -311,7 +355,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
       ...write,
       id: "forms.form.update",
       acts: [{ act: "edit", resource: FORM_RESOURCE_TYPE, target: "id" }],
-      description: "Updates a form's title, description, theme, sections, conditional branching, questions (syncing 1:1 with the bound smart table fields), quiz answer keys, publishing settings, or post-submit actions. Requires edit permission on the bound smart table.",
+      description: "Updates a form's title, description, theme, sections, conditional branching, questions (syncing 1:1 with the bound smart table fields), quiz answer keys, publishing settings, or post-submit actions. Changes to a published definition return it to draft until republished. Pausing or resuming collection alone keeps it published. Requires edit permission on the bound smart table.",
       input: {
         type: "object",
         required: ["id"],

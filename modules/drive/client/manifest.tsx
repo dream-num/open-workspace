@@ -43,6 +43,7 @@ export const drive: AppManifest = {
   color: "#1a73e8",
   icon: HardDrive,
   Page: Drive,
+  publicPage: { path: "public-files", Page: lazy(() => import("./PublicFile")) },
   home: true,
   resourceLinks: [driveResourceLinks],
   startPage: true,

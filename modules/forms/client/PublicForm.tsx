@@ -25,12 +25,14 @@ export default function PublicForm({ route }: { route: string }) {
 
   if (error) {
     const signInRequired = error.detail?.reason === "sign_in_required";
+    const message = signInRequired ? t("forms.public.signInRequired")
+      : error.code === "not_found" ? t("forms.public.unavailable") : error.message;
     return (
       <div className="fm-shell">
         <div className="fm-canvas">
           <div className="fm-card fm-card-header fm-col">
             <h1 style={{ margin: 0 }}>{signInRequired ? t("forms.public.signInRequiredTitle") : t("forms.public.unavailableTitle")}</h1>
-            <div className="fm-banner fm-banner-error" role="alert">{error.message}</div>
+            <div className="fm-banner fm-banner-error" role="alert">{message}</div>
             {signInRequired && (
               <a className="fm-btn fm-btn-primary" href="#/forms" style={{ width: "fit-content" }}>
                 {t("forms.public.signInAction")}

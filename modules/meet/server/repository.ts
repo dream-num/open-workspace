@@ -69,7 +69,7 @@ export interface MeetingRecord {
   files?: string[];
   /** Linked Chat conversation/thread this meeting belongs to, for posting minutes back (MA9; AGH-180). */
   conversation?: MeetingConversationLink;
-  /** Host settings for posting minutes back: reviewBeforePost ('show me first') and viewer/editor share (MA9). */
+  /** Host settings for posting minutes back: reviewBeforePost ('show me first') and the role on the posted file (MA9). */
   postMinutes?: MeetingPostMinutesSettings;
   /** Whether the organization's guests may ask to join. */
   guests: boolean;

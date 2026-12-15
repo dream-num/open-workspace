@@ -2,6 +2,18 @@
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
 export default {
+  "files.publicLinks": {
+    label: "允许文件公开链接",
+    description: "允许文件管理者公开只读文本，访问者无需登录。关闭后，已有链接也无法访问。",
+  },
+  "files.publicLinkPassword": {
+    label: "公开链接必须设置密码",
+    description: "开启后，未设置密码的公开链接将无法访问，包括已有链接。",
+  },
+  "files.publicLinkDays": {
+    label: "公开链接最长有效天数",
+    description: "有效期超过此上限的链接立即停止访问。",
+  },
   "files.allowSharedDriveCreation": {
     label: "允许创建共享云端硬盘",
     description: "允许组织、部门或群组成员创建共享云端硬盘。现有共享云端硬盘保留其成员和设置。",

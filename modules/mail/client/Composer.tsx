@@ -465,7 +465,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
     </footer>}
     {/* The workspace's one picker (OD3): uploads go to Mail/<mailbox> in the sender's Drive, then in as cards. */}
-    {choosing && <FilePicker title={t("mail.compose.insertFiles")} action={t("mail.compose.insert")} multiple protectedFiles already={cards.map((card) => card.file)}
+    {choosing && <FilePicker editPicture title={t("mail.compose.insertFiles")} action={t("mail.compose.insert")} multiple protectedFiles already={cards.map((card) => card.file)}
       uploadFolder={() => mailApi.uploadFolder(draft.from).then((made) => made.folder)} onClose={() => setChoosing(false)} onPick={({ files: picked }) => {
       setChoosing(false);
       const added = picked.filter((file) => !cards.some((card) => card.file === file.id)).map((file) => ({ file: file.id, name: file.name, kind: file.kind }));

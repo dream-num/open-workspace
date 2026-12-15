@@ -2,7 +2,10 @@ import { useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
-import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { Select } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
+import "./access-form.css";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 
 /*
@@ -49,16 +52,15 @@ export default function AskForAccess({ id }: { id: string }) {
       <p><a href={`#/requests/${encodeURIComponent(asked.id)}`}>{t("drive.askAccess.follow")}</a></p>
     </section>;
   }
-  return <section aria-label={t("drive.askAccess.title")}>
+  return <section className="dr-ask" aria-label={t("drive.askAccess.title")}>
     <p>{t("drive.askAccess.hint")}</p>
-    <form onSubmit={(event) => { event.preventDefault(); void ask(); }}>
-      <p><label>{t("drive.askAccess.role")}{" "}
-        <SelectControl value={role} disabled={busy} onChange={(event) => setRole(event.target.value as (typeof roles)[number])}>
-          {roles.map((value) => <option key={value} value={value}>{t(`drive.askAccess.role.${value}`)}</option>)}
-        </SelectControl></label></p>
-      <p><label>{t("drive.askAccess.message")}{" "}
-        <input value={message} disabled={busy} maxLength={500} autoComplete="off" onChange={(event) => setMessage(event.target.value)}/></label></p>
-      <p><button type="submit" className="primary" disabled={busy}>{t("drive.askAccess.ask")}</button></p>
+    <form className="dr-access-form" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
+      <Select label={t("drive.askAccess.role")} value={role} disabled={busy} onChange={(event) => setRole(event.target.value as (typeof roles)[number])}>
+        {roles.map((value) => <option key={value} value={value}>{t(`drive.askAccess.role.${value}`)}</option>)}
+      </Select>
+      <TextField label={t("drive.askAccess.message")} value={message} disabled={busy} maxLength={500} autoComplete="off"
+        onChange={(event) => setMessage(event.target.value)}/>
+      <Button type="submit" variant="filled" disabled={busy}>{t("drive.askAccess.ask")}</Button>
     </form>
     {error && <p role="alert">{t(error)}</p>}
   </section>;

@@ -1,23 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { NewMark, ProductIcon } from "@open-workspace/client-core/shell";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
-import type { WorkspaceFile } from "@open-workspace/client-core/model";
-import { fileAsNow, listFiles } from "@open-workspace/client-core/storage";
+import { formDelivery } from "./delivery";
 import {
   Check,
   ChevronLeft,
+  CloudCheck,
   Eye,
   Palette,
-  Send,
   Trash2,
-  UserPlus,
   X,
 } from "@open-workspace/client-core/ui/icons";
-
-const ShareDialog = lazy(() => import("@open-workspace/client-core/sharing/ShareDialog"));
+import { ShareButton, useSharing } from "@open-workspace/client-core/sharing";
 import {
   formTemplates,
   type FormDefinition,
@@ -30,10 +27,11 @@ import {
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
 import { formsApi, type FormGetResult } from "./api";
-import { SavedFileCover } from "@open-workspace/client-core/covers";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { FormThumbnail } from "./FormCover";
 import { useFormList } from "./use-form-list";
-import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
+import { ACCENT_SWATCHES, blankQuestion, FormBuilder, type FormBuilderHandle } from "./FormBuilder";
+import { FormPicture } from "./FormPicture";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
 import { ResponsesTab } from "./ResponsesTab";
@@ -137,7 +135,14 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
     setBusy(true);
     setError(null);
     try {
-      const created = await formsApi.create({ title: t("forms.home.untitledTitle") });
+      const [accentColor, backgroundColor] = ACCENT_SWATCHES[0];
+      const created = await formsApi.create({
+        title: t("forms.home.untitledTitle"),
+        postSubmit: { confirmationMessage: t("forms.home.defaultConfirmation") },
+        theme: { accentColor, backgroundColor },
+        sections: [{ id: "sec-1", title: t("forms.builder.defaultSectionTitle", { num: "1" }), order: 0, nextAction: { kind: "submit" } }],
+        questions: [blankQuestion("sec-1", t("forms.builder.defaultQuestionTitle"), t("forms.builder.optionDefault", { num: "1" }))],
+      });
       window.location.hash = `#/forms/${encodeURIComponent(created.id)}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -201,15 +206,8 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
         ? t("forms.status.closed")
         : t("forms.status.draft");
 
-  return (
-    <PageSurface
-      mode="workspace"
-      app={app}
-      className="fm-home"
-      chrome={{ bodyClassName: "fm-content" }}
-      barSearch={<SurfaceSearchBox label={t("forms.home.searchPlaceholder")} value={search} onChange={setSearch}/>}
-    >
-
+  const content = (
+    <div className="fm-content">
       <section className="fm-gallery-band">
         <div className="fm-gallery-inner">
           <div className="fm-gallery-head">
@@ -281,7 +279,10 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
             <h2>{t("forms.home.recentForms")}</h2>
           </div>
           {filtered.length === 0 ? (
-            <p className="fm-q-desc">{t("forms.home.emptyList")}</p>
+            <div className="fm-empty">
+              <h3>{t("forms.home.emptyList")}</h3>
+              <span>{t("forms.home.emptyHint")}</span>
+            </div>
           ) : (
             <div className="fm-grid">
               {filtered.map((item) => {
@@ -293,7 +294,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                   : undefined;
                 return (
                   <div key={item.id} className="fm-form-card" style={cardStyle}>
-                    <a className="fm-form-card-top" href={href} tabIndex={-1} aria-hidden="true"><SavedFileCover module="forms" id={item.fileId}><ProductIcon kind="forms" size={40}/></SavedFileCover></a>
+                    <a className="fm-form-card-top" href={href} tabIndex={-1} aria-hidden="true"><FormThumbnail id={item.fileId}><ProductIcon kind="forms" size={40}/></FormThumbnail></a>
                     <div className="fm-form-card-body">
                       <a className="fm-form-card-title" href={href}>{item.title}</a>
                       <div className="fm-form-card-meta">
@@ -333,6 +334,17 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           )}
         </div>
       </section>
+    </div>
+  );
+
+  return (
+    <PageSurface
+      mode="workspace"
+      app={app}
+      className="fm-home"
+      barSearch={<SurfaceSearchBox label={t("forms.home.searchPlaceholder")} value={search} onChange={setSearch}/>}
+    >
+      {content}
     </PageSurface>
   );
 }
@@ -349,25 +361,19 @@ export function FormWorkspace({
   const t = useT();
   const [result, setResult] = useState<FormGetResult | null>(null);
   const [tab, setTab] = useState<"questions" | "responses" | "settings">(initialTab);
+  const [headerPicker, setHeaderPicker] = useState(false);
   const [liveTheme, setLiveTheme] = useState<FormTheme | null>(null);
   const [liveTitle, setLiveTitle] = useState<string | null>(null);
   const [responseCount, setResponseCount] = useState<number | null>(null);
   const [saveState, setSaveState] = useState<{ dirty: boolean; saving: boolean }>({ dirty: false, saving: false });
-  const [shareTarget, setShareTarget] = useState<{ file: WorkspaceFile; files: WorkspaceFile[] } | null>(null);
+  const builder = useRef<FormBuilderHandle>(null);
+  const sharing = useSharing();
+  const target = { resolve: () => formDelivery(formId) };
 
   const handleDirtyChange = useCallback((dirty: boolean, saving: boolean) => {
     setSaveState({ dirty, saving });
   }, []);
 
-  const openCollaboratorsShare = async (targetBaseFileId: string) => {
-    try {
-      const [file, files] = await Promise.all([fileAsNow(targetBaseFileId), listFiles()]);
-      const resolved = file ?? files.find((f) => f.id === targetBaseFileId) ?? null;
-      if (resolved) setShareTarget({ file: resolved, files });
-    } catch {
-      // Ignore transient storage errors when opening collaborators dialog.
-    }
-  };
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -453,27 +459,45 @@ export function FormWorkspace({
 
   const updateFormState = (updated: FormDefinition) => {
     setResult((prev) => (prev ? { ...prev, form: updated } : prev));
-    setLiveTheme(updated.theme);
-    setLiveTitle(updated.title);
   };
 
+  const afterSave = async (action: () => void) => {
+    const current = builder.current;
+    if (current && !(await current.savePendingChanges())) return;
+    if (current && !builder.current) return;
+    action();
+  };
+
+  const followLink = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!saveState.dirty || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const href = event.currentTarget.href;
+    void afterSave(() => { window.location.href = href; });
+  };
+
+  const canSend = form.status === "published" && form.publishing.acceptingResponses && !saveState.dirty && !saveState.saving
+    && sharing.actions(target).some((action) => action.id === "share.chat");
+  const replyOnly = { resolve: async () => {
+    const item = await formDelivery(formId);
+    // Distribution can never attach the response table, even if the publication has since changed.
+    return { title: item.title, publication: item.publication };
+  } };
   const statusText = form.status === "published"
     ? t("forms.status.published")
     : form.status === "closed"
       ? t("forms.status.closed")
       : t("forms.status.draft");
 
-  return (
-    <PageSurface mode="file" app={appById("forms")} title={liveTitle ?? form.title} className={`fm-shell${fontClass}`} style={style} chrome={{ bar: false }}>
+  const editor = (
+    <div className={`fm-shell fm-editor${fontClass}`} style={style}>
       <header className="fm-topbar">
         <div className="fm-topbar-row">
           <div className="fm-topbar-left">
-            <a className="fm-btn fm-btn-sm fm-btn-ghost" href={backHref}>
-              <ChevronLeft size={15} /> {t("forms.action.allForms")}
+            <a className="fm-btn fm-btn-icon" aria-label={t("forms.action.allForms")} title={t("forms.action.allForms")} href={backHref} onClick={followLink}>
+              <ProductIcon kind="forms" size={36} />
             </a>
-            <ProductIcon kind="forms" size={22}/>
             <strong className="fm-topbar-title">{liveTitle ?? form.title}</strong>
-            <span className={`fm-badge fm-badge-${form.status}`}>{statusText}</span>
+            {(form.status !== "draft" || form.publishedAt) && <span className={`fm-badge fm-badge-${form.status}`}>{statusText}</span>}
             {result.canEdit && tab === "questions" && (
               <span className="fm-topbar-save-state">
                 {saveState.saving
@@ -486,9 +510,20 @@ export function FormWorkspace({
           </div>
           <div className="fm-topbar-actions">
             {result.canEdit && tab === "questions" && (
+              <>
+                <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.action.save")} title={t("forms.action.save")} disabled={saveState.saving} onClick={() => builder.current?.save()}>
+                  <CloudCheck />
+                </button>
+                <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.builder.aiSuggest")} title={t("forms.builder.aiSuggest")} disabled={saveState.saving} onClick={() => builder.current?.suggest()}>
+                  <AgentEntryMark size={18}/>
+                </button>
+              </>
+            )}
+            {result.canEdit && tab === "questions" && (
               <button
                 type="button"
                 className="fm-btn fm-btn-icon"
+                aria-expanded={showThemeDrawer}
                 aria-label={t("forms.builder.themeDrawerTitle")}
                 title={t("forms.builder.themeDrawerTitle")}
                 onClick={() => setShowThemeDrawer((v) => !v)}
@@ -496,26 +531,20 @@ export function FormWorkspace({
                 <Palette size={18} />
               </button>
             )}
-            {result.canEdit && (
-              <button
-                type="button"
-                className="fm-btn fm-btn-icon"
-                aria-label={t("forms.action.shareCollaborators")}
-                title={t("forms.action.shareCollaborators")}
-                onClick={() => void openCollaboratorsShare(form.baseFileId)}
-              >
-                <UserPlus size={18} />
-              </button>
+            <a className="fm-btn fm-btn-icon" aria-label={t("forms.action.smartTable")} title={t("forms.action.smartTable")} href={`#/file/${encodeURIComponent(form.baseFileId)}`} onClick={followLink}>
+              <ProductIcon kind="base" size={22} />
+            </a>
+            <a className="fm-btn fm-btn-icon" aria-label={t("forms.action.preview")} title={t("forms.action.preview")} href={`#/forms/${encodeURIComponent(form.id)}/respond`} onClick={followLink}>
+              <Eye />
+            </a>
+            {result.canEdit && <ShareButton sharing={sharing} target={target} beforeOpen={open => void afterSave(open)}/>}
+            {result.canEdit && canSend && (
+              <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" disabled={sharing.busy}
+                onClick={() => void sharing.open("chat", replyOnly)}>{t("forms.action.sendQuestionnaire")}</button>
             )}
-            <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
-              <ProductIcon kind="base" size={14}/> {t("forms.action.smartTable")}
-            </a>
-            <a className="fm-btn fm-btn-sm" href={`#/forms/${encodeURIComponent(form.id)}/respond`}>
-              <Eye size={14} /> {t("forms.action.preview")}
-            </a>
             {result.canEdit && (
-              <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" onClick={() => setShowPublish(true)}>
-                <Send size={14} /> {t("forms.action.publish")}
+              <button type="button" className={canSend ? "fm-btn fm-btn-pill" : "fm-btn fm-btn-primary fm-btn-pill"} onClick={() => void afterSave(() => setShowPublish(true))}>
+                {t(canSend ? "forms.action.publication" : "forms.action.publish")}
               </button>
             )}
           </div>
@@ -535,7 +564,7 @@ export function FormWorkspace({
             role="tab"
             aria-selected={tab === "responses"}
             className={`fm-tab${tab === "responses" ? " active" : ""}`}
-            onClick={() => setTab("responses")}
+            onClick={() => void afterSave(() => setTab("responses"))}
           >
             <span>{t("forms.tabs.responses")}</span>
             {responseCount !== null && responseCount > 0 && (
@@ -548,7 +577,7 @@ export function FormWorkspace({
               role="tab"
               aria-selected={tab === "settings"}
               className={`fm-tab${tab === "settings" ? " active" : ""}`}
-              onClick={() => setTab("settings")}
+              onClick={() => void afterSave(() => setTab("settings"))}
             >
               {t("forms.tabs.settings")}
             </button>
@@ -557,9 +586,10 @@ export function FormWorkspace({
       </header>
 
       <div className="fm-workspace-body">
-        <div className="fm-workspace-main">
+        <div key={tab} className="fm-workspace-main">
           {tab === "questions" && (
             <FormBuilder
+              ref={builder}
               key={form.id}
               form={form}
               canEdit={result.canEdit}
@@ -567,7 +597,6 @@ export function FormWorkspace({
               onThemeChange={setLiveTheme}
               onTitlePreview={setLiveTitle}
               onDirtyChange={handleDirtyChange}
-              onToggleThemeDrawer={() => setShowThemeDrawer((v) => !v)}
               onSaved={updateFormState}
             />
           )}
@@ -607,6 +636,7 @@ export function FormWorkspace({
                       className={`fm-swatch${selected ? " active" : ""}`}
                       style={{ background: accent }}
                       aria-label={accent}
+                      aria-pressed={selected}
                       onClick={() => setLiveTheme((prev) => ({ ...(prev ?? form.theme), accentColor: accent, backgroundColor: bg }))}
                     >
                       {selected && <Check size={14} />}
@@ -636,6 +666,12 @@ export function FormWorkspace({
             </div>
 
             <div className="fm-field" style={{ flex: "none" }}>
+              <div className="fm-row">
+                <button type="button" className="fm-btn" onClick={() => setHeaderPicker(true)}>
+                  {t(effectiveTheme.headerImagePart ? "forms.picture.replace" : "workspace.picture.choose")}
+                </button>
+                {effectiveTheme.headerImagePart && <button type="button" className="fm-btn" onClick={() => setLiveTheme({ ...effectiveTheme, headerImagePart: "" })}>{t("forms.picture.remove")}</button>}
+              </div>
               <label htmlFor="fm-header-img-url">{t("forms.builder.headerImageLabel")}</label>
               <input
                 id="fm-header-img-url"
@@ -645,7 +681,8 @@ export function FormWorkspace({
                 onChange={(e) =>
                   setLiveTheme((prev) => ({
                     ...(prev ?? form.theme),
-                    headerImageUrl: e.target.value || undefined,
+                    headerImagePart: "",
+                    headerImageUrl: e.target.value,
                   }))
                 }
               />
@@ -654,25 +691,25 @@ export function FormWorkspace({
         )}
       </div>
 
+      {headerPicker && <FormPicture fileId={form.fileId} header onClose={() => setHeaderPicker(false)}
+        onSelect={headerImagePart => setLiveTheme({ ...effectiveTheme, headerImagePart, headerImageUrl: "" })} />}
       {showPublish && (
         <PublishDialog
           key={form.id}
           form={form}
           onUpdated={updateFormState}
-          onOpenCollaborators={result.canEdit ? () => void openCollaboratorsShare(form.baseFileId) : undefined}
+          onOpenCollaborators={result.canEdit ? () => void sharing.open("manage", target) : undefined}
           onClose={() => setShowPublish(false)}
         />
       )}
 
-      {shareTarget && (
-        <Suspense fallback={null}>
-          <ShareDialog
-            file={shareTarget.file}
-            files={shareTarget.files}
-            onClose={() => setShareTarget(null)}
-          />
-        </Suspense>
-      )}
+      {sharing.overlay}
+    </div>
+  );
+
+  return (
+    <PageSurface mode="file" app={appById("forms")} title={liveTitle ?? form.title} chrome={{ bar: false }}>
+      {editor}
     </PageSurface>
   );
 }
@@ -714,14 +751,18 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
   };
 
   return (
-    <div className="fm-canvas">
-      <div className="fm-card fm-col">
-        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.quizHeading")}</h2>
+    <div className="fm-canvas fm-settings">
+      <div className="fm-card">
+        <h2>{t("forms.settings.heading")}</h2>
         <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-make-quiz">{t("forms.settings.makeQuiz")}</label>
+          <label className="fm-setting-label" htmlFor="fm-set-make-quiz">
+            {t("forms.settings.makeQuiz")}
+            <span>{t("forms.settings.quizHint")}</span>
+          </label>
           <input
             id="fm-set-make-quiz"
             type="checkbox"
+            role="switch"
             className="fm-switch-input"
             checked={quiz.enabled}
             onChange={(e) => setQuiz((prev) => ({ ...prev, enabled: e.target.checked }))}
@@ -747,6 +788,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
               <input
                 id="fm-set-pts"
                 type="checkbox"
+                role="switch"
                 className="fm-switch-input"
                 checked={quiz.showPointValues}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, showPointValues: e.target.checked }))}
@@ -757,6 +799,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
               <input
                 id="fm-set-corr"
                 type="checkbox"
+                role="switch"
                 className="fm-switch-input"
                 checked={quiz.showCorrectAnswers}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, showCorrectAnswers: e.target.checked }))}
@@ -764,141 +807,146 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
             </div>
           </div>
         )}
-      </div>
+        <details>
+          <summary>{t("forms.settings.responsesHeading")}<span>{t("forms.settings.responsesHint")}</span></summary>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-identity-mode">{t("forms.settings.collectIdentity")}</label>
+            <SelectControl
+              id="fm-identity-mode"
+              className="fm-select"
+              style={{ maxWidth: 280 }}
+              value={pub.collectIdentity}
+              onChange={(e) => setPub((prev) => ({ ...prev, collectIdentity: e.target.value as IdentityCollectionMode }))}
+            >
+              <option value="verified">{t("forms.settings.identityVerified")}</option>
+              <option value="respondent_input">{t("forms.settings.identityInput")}</option>
+              <option value="do_not_collect">{t("forms.settings.identityNone")}</option>
+            </SelectControl>
+          </div>
 
-      <div className="fm-card fm-col">
-        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.responsesHeading")}</h2>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-identity-mode">{t("forms.settings.collectIdentity")}</label>
-          <SelectControl
-            id="fm-identity-mode"
-            className="fm-select"
-            style={{ maxWidth: 280 }}
-            value={pub.collectIdentity}
-            onChange={(e) => setPub((prev) => ({ ...prev, collectIdentity: e.target.value as IdentityCollectionMode }))}
-          >
-            <option value="verified">{t("forms.settings.identityVerified")}</option>
-            <option value="respondent_input">{t("forms.settings.identityInput")}</option>
-            <option value="do_not_collect">{t("forms.settings.identityNone")}</option>
-          </SelectControl>
-        </div>
-
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-anon">{t("forms.settings.anonymousInternal")}</label>
-          <input
-            id="fm-set-anon"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={pub.anonymousInternal}
-            onChange={(e) => setPub((prev) => ({ ...prev, anonymousInternal: e.target.checked }))}
-          />
-        </div>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-limit1">{t("forms.settings.limitOneResponse")}</label>
-          <input
-            id="fm-set-limit1"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={pub.limitOneResponse}
-            onChange={(e) => setPub((prev) => ({ ...prev, limitOneResponse: e.target.checked }))}
-          />
-        </div>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-edit">{t("forms.settings.allowEditAfterSubmit")}</label>
-          <input
-            id="fm-set-edit"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={pub.allowEditAfterSubmit}
-            onChange={(e) => setPub((prev) => ({ ...prev, allowEditAfterSubmit: e.target.checked }))}
-          />
-        </div>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-shuffle">{t("forms.settings.shuffleQuestions")}</label>
-          <input
-            id="fm-set-shuffle"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={Boolean(pub.shuffleQuestions)}
-            onChange={(e) => setPub((prev) => ({ ...prev, shuffleQuestions: e.target.checked }))}
-          />
-        </div>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-notify">{t("forms.settings.notifyOwners")}</label>
-          <input
-            id="fm-set-notify"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={pub.notifyOwners}
-            onChange={(e) => setPub((prev) => ({ ...prev, notifyOwners: e.target.checked }))}
-          />
-        </div>
-
-        <div className="fm-row" style={{ gap: 16, paddingBlockStart: 8 }}>
-          <div className="fm-field" style={{ maxWidth: 200 }}>
-            <label htmlFor="fm-max-responses">{t("forms.settings.maxResponses")}</label>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-anon">{t("forms.settings.anonymousInternal")}</label>
             <input
-              id="fm-max-responses"
-              type="number"
-              min={1}
-              className="fm-input"
-              value={pub.maxResponses ?? ""}
-              onChange={(e) => setPub((prev) => ({ ...prev, maxResponses: e.target.value ? Number(e.target.value) : null }))}
+              id="fm-set-anon"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={pub.anonymousInternal}
+              onChange={(e) => setPub((prev) => ({ ...prev, anonymousInternal: e.target.checked }))}
             />
           </div>
-          <div className="fm-field" style={{ maxWidth: 260 }}>
-            <label htmlFor="fm-closing-at">{t("forms.settings.closingAt")}</label>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-limit1">{t("forms.settings.limitOneResponse")}</label>
             <input
-              id="fm-closing-at"
-              type="datetime-local"
-              className="fm-input"
-              value={
-                typeof pub.closingAt === "number" && Number.isFinite(pub.closingAt)
-                  ? new Date(pub.closingAt - new Date(pub.closingAt).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-                  : ""
-              }
-              onChange={(e) => {
-                const raw = e.target.value;
-                const parsed = raw ? Date.parse(raw) : Number.NaN;
-                setPub((prev) => ({ ...prev, closingAt: Number.isFinite(parsed) ? parsed : null }));
-              }}
+              id="fm-set-limit1"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={pub.limitOneResponse}
+              onChange={(e) => setPub((prev) => ({ ...prev, limitOneResponse: e.target.checked }))}
             />
           </div>
-        </div>
-      </div>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-edit">{t("forms.settings.allowEditAfterSubmit")}</label>
+            <input
+              id="fm-set-edit"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={pub.allowEditAfterSubmit}
+              onChange={(e) => setPub((prev) => ({ ...prev, allowEditAfterSubmit: e.target.checked }))}
+            />
+          </div>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-shuffle">{t("forms.settings.shuffleQuestions")}</label>
+            <input
+              id="fm-set-shuffle"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={Boolean(pub.shuffleQuestions)}
+              onChange={(e) => setPub((prev) => ({ ...prev, shuffleQuestions: e.target.checked }))}
+            />
+          </div>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-notify">{t("forms.settings.notifyOwners")}</label>
+            <input
+              id="fm-set-notify"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={pub.notifyOwners}
+              onChange={(e) => setPub((prev) => ({ ...prev, notifyOwners: e.target.checked }))}
+            />
+          </div>
 
-      <div className="fm-card fm-col">
-        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.postSubmitHeading")}</h2>
-        <div className="fm-field">
-          <label htmlFor="fm-confirm-msg">{t("forms.settings.confirmationMessage")}</label>
-          <textarea
-            id="fm-confirm-msg"
-            rows={2}
-            className="fm-textarea"
-            value={post.confirmationMessage}
-            onChange={(e) => setPost((prev) => ({ ...prev, confirmationMessage: e.target.value }))}
-          />
-        </div>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-copy">{t("forms.settings.sendResponseCopy")}</label>
-          <input
-            id="fm-set-copy"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={post.sendCopyToRespondent}
-            onChange={(e) => setPost((prev) => ({ ...prev, sendCopyToRespondent: e.target.checked }))}
-          />
-        </div>
-        <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-another">{t("forms.settings.showSubmitAnother")}</label>
-          <input
-            id="fm-set-another"
-            type="checkbox"
-            className="fm-switch-input"
-            checked={post.showSubmitAnother}
-            onChange={(e) => setPost((prev) => ({ ...prev, showSubmitAnother: e.target.checked }))}
-          />
-        </div>
+          <div className="fm-row" style={{ gap: 16, paddingBlockStart: 8 }}>
+            <div className="fm-field" style={{ maxWidth: 200 }}>
+              <label htmlFor="fm-max-responses">{t("forms.settings.maxResponses")}</label>
+              <input
+                id="fm-max-responses"
+                type="number"
+                min={1}
+                className="fm-input"
+                value={pub.maxResponses ?? ""}
+                onChange={(e) => setPub((prev) => ({ ...prev, maxResponses: e.target.value ? Number(e.target.value) : null }))}
+              />
+            </div>
+            <div className="fm-field" style={{ maxWidth: 260 }}>
+              <label htmlFor="fm-closing-at">{t("forms.settings.closingAt")}</label>
+              <input
+                id="fm-closing-at"
+                type="datetime-local"
+                className="fm-input"
+                value={
+                  typeof pub.closingAt === "number" && Number.isFinite(pub.closingAt)
+                    ? new Date(pub.closingAt - new Date(pub.closingAt).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+                    : ""
+                }
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const parsed = raw ? Date.parse(raw) : Number.NaN;
+                  setPub((prev) => ({ ...prev, closingAt: Number.isFinite(parsed) ? parsed : null }));
+                }}
+              />
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary>{t("forms.settings.postSubmitHeading")}<span>{t("forms.settings.postSubmitHint")}</span></summary>
+          <div className="fm-field">
+            <label htmlFor="fm-confirm-msg">{t("forms.settings.confirmationMessage")}</label>
+            <textarea
+              id="fm-confirm-msg"
+              rows={2}
+              className="fm-textarea"
+              value={post.confirmationMessage}
+              onChange={(e) => setPost((prev) => ({ ...prev, confirmationMessage: e.target.value }))}
+            />
+          </div>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-copy">{t("forms.settings.sendResponseCopy")}</label>
+            <input
+              id="fm-set-copy"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={post.sendCopyToRespondent}
+              onChange={(e) => setPost((prev) => ({ ...prev, sendCopyToRespondent: e.target.checked }))}
+            />
+          </div>
+          <div className="fm-setting-row">
+            <label className="fm-setting-label" htmlFor="fm-set-another">{t("forms.settings.showSubmitAnother")}</label>
+            <input
+              id="fm-set-another"
+              type="checkbox"
+              role="switch"
+              className="fm-switch-input"
+              checked={post.showSubmitAnother}
+              onChange={(e) => setPost((prev) => ({ ...prev, showSubmitAnother: e.target.checked }))}
+            />
+          </div>
+        </details>
       </div>
 
       {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}

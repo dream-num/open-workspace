@@ -768,6 +768,7 @@ export default {
   "meet.afterMeeting.reviewHint": "Off posts minutes to the linked conversation automatically when ready. On holds them until you approve.",
   "meet.afterMeeting.shareAccess": "Conversation members' access",
   "meet.afterMeeting.shareViewer": "Can view",
+  "meet.afterMeeting.shareCommenter": "Can comment",
   "meet.afterMeeting.shareEditor": "Can edit",
   "meet.afterMeeting.pendingReview": "Minutes are ready and waiting for your approval to post.",
   "meet.afterMeeting.approveAndPost": "Approve and post minutes",

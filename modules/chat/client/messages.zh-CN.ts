@@ -503,6 +503,7 @@ export default {
   "chat.threads": "话题",
   "chat.unavailable": "此对话不可用。",
   "chat.shared.viewer": "可查看",
+  "chat.shared.commenter": "可评论",
   "chat.shared.editor": "可编辑",
   "chat.digest.title": "摘要",
   "chat.digest.means": "决定、待解决的问题、新文件和待办事项，每项都链接到其讨论串。没有可说的内容时不会生成。",

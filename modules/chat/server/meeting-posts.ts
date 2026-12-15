@@ -17,7 +17,7 @@ const CLAIM_LEASE_MS = 60_000;
  *
  * - Enforces conversation existence, unencrypted space/conversation check, active non-guest host membership (CHAT-064),
  *   and AX2 audience safety (including CHAT-004 thread visibility when posting into a thread).
- * - Uses `chat.sendAsAgent` with `files: [file]` and `share: "viewer" | "editor"`, which grants Drive access to the
+ * - Uses `chat.sendAsAgent` with `files: [file]` and `share: "viewer" | "commenter" | "editor"`, which grants Drive access to the
  *   conversation so membership changes (Mei joins -> can open; Bob leaves -> loses access) apply automatically
  *   (CHAT-041), renders a standard Drive file card whose cover refreshes on entering the conversation (CHAT-040),
  *   and labels the message as the hosting agent (WSA-031).

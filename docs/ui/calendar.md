@@ -219,3 +219,9 @@ The private Google mirror uses Calendar’s existing 496 px event detail popover
 ## Narrow week grids
 
 Both packs keep the 48px time gutter. Below the measured 46px date diameter, each date button shrinks to its day column. The weekday, working location, all-day and hourly rows share the same track sizing and scrollbar allowance. At 320, 360 and 390 CSS pixels, the center of each date lines up with the matching timed column. The drawer starts below the navigation even when the month range needs a separate line. See [the compact browser checks](../../tests/compact-actions.spec.ts).
+
+## Sharing a calendar
+
+The 560 px dialog lets the owner select several people, groups or audiences, then apply one level to the selection. The recipient and permission controls occupy separate rows so a translated free/busy label fits. Existing grants remain editable individually, with an 8 px gap between rows and 12 px when the controls wrap on phones. A partial failure leaves only pending selections in the form.
+
+Calendar sharing uses the shared people picker. Each selected recipient keeps their name and address until the organizer applies a single permission. The permission selector and actions use the same 40 px Google or 36 px Slack height. The [team calendar test](../../tests/calendar-bp34.spec.ts) checks their geometry and both grants.

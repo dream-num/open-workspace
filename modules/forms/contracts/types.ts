@@ -20,6 +20,28 @@ import {
   type LineItemsAnswer,
 } from "@open-workspace/core/forms";
 
+export const FORM_PREVIEW_BATCH_SIZE = 12;
+
+/** Only images used by the form can be read without access to its Drive file. */
+export function formPictureNames(form: FormDefinition) {
+  const names = new Set<string>();
+  if (form.theme.headerImagePart) names.add(form.theme.headerImagePart);
+  for (const section of form.sections) {
+    for (const block of section.layoutBlocks ?? []) {
+      if (block.kind === "image" && block.imagePart) names.add(block.imagePart);
+    }
+  }
+  for (const question of form.questions) {
+    if (question.imagePart) names.add(question.imagePart);
+    if (question.type === "multiple_choice" || question.type === "checkboxes") {
+      for (const option of question.options ?? []) {
+        if (option.imagePart) names.add(option.imagePart);
+      }
+    }
+  }
+  return names;
+}
+
 export {
   formLayoutBlockKinds,
   formQuestionTypes,
@@ -336,4 +358,12 @@ export function evaluateSignInRequirement(form: Pick<FormDefinition, "publishing
   if (form.questions.some((q) => q.type === "file_upload")) reasons.push("file_upload_question");
   if (form.questions.some((q) => q.type === "person" || q.type === "department")) reasons.push("directory_question");
   return { required: reasons.length > 0, reasons };
+}
+
+/** The public runner cannot sign a respondent in, even when a workspace session exists. */
+export function respondentPath(form: Pick<FormDefinition, "id" | "publicToken" | "publishing" | "questions">): string {
+  if (form.publicToken && form.publishing.audience.kind === "public" && !evaluateSignInRequirement(form).required) {
+    return `#/public-forms/${encodeURIComponent(form.publicToken)}`;
+  }
+  return `#/forms/${encodeURIComponent(form.id)}/respond`;
 }

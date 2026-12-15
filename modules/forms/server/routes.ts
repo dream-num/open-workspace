@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { buildPrefillQuery, type FormAnswers, type PublicChallengeSubmission } from "@open-workspace/forms-contracts";
+import { buildPrefillQuery, respondentPath, type FormAnswers, type PublicChallengeSubmission } from "@open-workspace/forms-contracts";
 import { contextFor } from "@open-workspace/server-core/capabilities";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { extractClientIp } from "./challenge.ts";
@@ -51,10 +52,32 @@ export function registerFormsRoutes(options: {
   allow: ServerContext["allow"];
   trustedProxies: readonly string[];
   service: FormsService;
+  blobs?: BlobStorage;
 }) {
   const { app, allow, service } = options;
   const isTrustedProxy = parseTrustedProxies(options.trustedProxies);
   const ipOf = (request: FastifyRequest) => extractClientIp(request.raw, isTrustedProxy);
+
+  // Display the current form's pictures with the same authentication as the form itself.
+  for (const external of [false, true]) {
+    const path = external ? "public/:id" : ":id";
+    app.get<{ Params: { id: string; name: string } }>(`${API}/forms/${path}/pictures/:name`, {
+      ...(!external && { preHandler: allow("read") }),
+      schema: { tags: ["forms"], summary: "Read a picture displayed on a form" },
+    }, async (request, reply) => {
+      try {
+        const { id, name } = request.params;
+        const part = await service.picture(external ? { token: id, ip: ipOf(request) } : {
+          context: contextFor(request.principal!, "http", randomUUID()), id,
+        }, name);
+        if (!part || !options.blobs) throw new WorkspaceError("not_found", "Picture not found.");
+        return reply.header("Cache-Control", "private, no-store").header("X-Content-Type-Options", "nosniff")
+          .type(part.mediaType).send(await options.blobs.read(part.key));
+      } catch (error) {
+        return sendError(request, reply, error);
+      }
+    });
+  }
 
   app.get<{ Params: { token: string } }>(`${API}/forms/public/:token`, {
     schema: {
@@ -199,7 +222,7 @@ export function registerFormsRoutes(options: {
               : {}),
           };
       const query = buildPrefillQuery({ questions: source.questions, publishing }, request.body.values ?? {});
-      const baseHash = info.form?.publicToken ? `#/public-forms/${info.form.publicToken}` : `#/forms/${source.id}/respond`;
+      const baseHash = info.form ? respondentPath(info.form) : `#/forms/${encodeURIComponent(source.id)}/respond`;
       return { query, url: query ? `${baseHash}?${query}` : baseHash };
     } catch (error) {
       return sendError(request, reply, error);

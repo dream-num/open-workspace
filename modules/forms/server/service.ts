@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -11,9 +12,11 @@ import {
   defaultTheme,
   evaluateFormPath,
   evaluateSignInRequirement,
+  respondentPath,
   FORM_KIND,
   FORM_RESPONSE_RESOURCE_TYPE,
   formEvents,
+  formPictureNames,
   formatAnswerForSheet,
   neutralizeSpreadsheetFormula,
   formatAnswerForTable,
@@ -295,6 +298,12 @@ export function createFormsService(options: FormsServiceOptions) {
     return form;
   }
 
+  async function readableCover(context: ExecutionContext, id: string) {
+    const form = await coverableForm(context.workspace, id);
+    if (!form) return;
+    if (await documents.allowed(callerOf(context), form.baseFileId, "read") || await isInPublishedAudience(context, form)) return form;
+  }
+
   function assertPreLookupAllowed(bucket: string, clientHash: string, ts: number, message: string): void {
     const missKey = `public-miss:ip:${clientHash}`;
     if (publicMissRateLimiter.count(missKey, ts) >= PUBLIC_MISS_IP_LIMIT_PER_MINUTE) {
@@ -319,6 +328,36 @@ export function createFormsService(options: FormsServiceOptions) {
   const inflightUnchallenged = new Map<string, number>();
   const uploadFolderLocks = new Map<string, Promise<string>>();
   let lastPrunedAt = 0;
+
+  async function publicView(publicToken: string, clientIp: string) {
+    const ts = now();
+    const clientHash = hashClientIp(signingKey(), clientIp);
+    assertPreLookupAllowed(
+      "public-get",
+      clientHash,
+      ts,
+      "Too many public form requests from your network address. Please wait a minute and try again.",
+    );
+    const form = await repository.getFormByPublicToken(publicToken);
+    if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
+      recordPublicMiss(clientHash, ts);
+      throw new WorkspaceError("not_found", "This public form is unavailable.");
+    }
+    // Evaluate creator's layered policy & BP30 label; return uniform 404 to prevent token/policy/label enumeration.
+    const pol = await effectivePolicy(form.workspaceId, form.createdBy);
+    const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
+    if (!pol.publicAllowed.value || blockedLabel) {
+      recordPublicMiss(clientHash, ts);
+      throw new WorkspaceError("not_found", "This public form is unavailable.");
+    }
+    const signIn = evaluateSignInRequirement(form);
+    if (signIn.required) {
+      throw new WorkspaceError("forbidden", "This form requires signing in to respond.", {
+        detail: { reason: "sign_in_required", reasons: signIn.reasons },
+      });
+    }
+    return { form, pol, ts, clientHash };
+  }
 
   async function maybePrunePublicState(ts: number): Promise<void> {
     if (ts - lastPrunedAt < RATE_WINDOW_MS) return;
@@ -675,9 +714,7 @@ export function createFormsService(options: FormsServiceOptions) {
         return (await coverableForm(workspace, id))?.version;
       },
       async versionFor(context: ExecutionContext, id: string) {
-        const form = await coverableForm(context.workspace, id);
-        if (!form) return;
-        if (await documents.allowed(callerOf(context), form.baseFileId, "read") || await isInPublishedAudience(context, form)) return form.version;
+        return (await readableCover(context, id))?.version;
       },
       async snapshot(workspace: string, id: string, version: number) {
         const form = await coverableForm(workspace, id);
@@ -686,6 +723,23 @@ export function createFormsService(options: FormsServiceOptions) {
       async relatedFiles(workspace: string, baseId: string) {
         return (await repository.listFormsByBaseFile(workspace, baseId)).map(form => form.fileId);
       },
+    },
+    async previews(context: ExecutionContext, fileIds: string[]) {
+      const previews = [];
+      for (const fileId of new Set(fileIds)) {
+        try {
+          const form = await readableCover(context, fileId);
+          if (!form) continue;
+          await documents.protect?.(callerOf(context), fileId, "preview");
+          const file = await documents.entry(context.workspace, fileId);
+          if (!file || file.inTrash || file.protected || await documents.permitsCover?.(context.workspace, fileId) === false) continue;
+          previews.push({ fileId, ...coverOf(form) });
+        } catch (error) {
+          // A restricted file must be indistinguishable from a missing file in a mixed grid.
+          if (!(error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found"))) throw error;
+        }
+      }
+      return { previews };
     },
     effectivePolicy,
     async policyForCaller(context: ExecutionContext): Promise<EffectiveFormsPolicy> {
@@ -977,6 +1031,9 @@ export function createFormsService(options: FormsServiceOptions) {
       };
       const nextQuizConfig: FormQuizConfig = { ...existing.quizConfig, ...(input.quizConfig ?? {}) };
       const nextTheme: FormTheme = { ...existing.theme, ...(input.theme ?? {}) };
+      // Empty strings explicitly remove the previous picture when patching a theme over JSON.
+      if (nextTheme.headerImagePart === "") delete nextTheme.headerImagePart;
+      if (nextTheme.headerImageUrl === "") delete nextTheme.headerImageUrl;
       const nextPostSubmit: FormPostSubmit = { ...existing.postSubmit, ...(input.postSubmit ?? {}) };
 
       const issues = validateFormStructure({ sections: nextSections, questions: nextQuestions, theme: nextTheme });
@@ -1004,6 +1061,15 @@ export function createFormsService(options: FormsServiceOptions) {
         }
       }
 
+      // Never serve an author's in-progress changes through an existing respondent link.
+      // Pausing and resuming collection alone leave the publication intact.
+      const republish = existing.status === "published" && (
+        nextTitle !== existing.title || (input.description !== undefined && input.description !== existing.description)
+        || !isDeepStrictEqual(nextTheme, existing.theme) || !isDeepStrictEqual(nextSections, existing.sections)
+        || !isDeepStrictEqual(nextQuestions, existing.questions) || !isDeepStrictEqual(nextQuizConfig, existing.quizConfig)
+        || !isDeepStrictEqual(nextPostSubmit, existing.postSubmit)
+        || !isDeepStrictEqual(nextPublishing, { ...existing.publishing, acceptingResponses: nextPublishing.acceptingResponses })
+      );
       const synced = input.questions
         ? await syncFormQuestionsToBase(context, existing.baseFileId, existing.tableId, nextQuestions)
         : { tableId: existing.tableId, tableName: existing.tableName, questions: existing.questions };
@@ -1011,6 +1077,7 @@ export function createFormsService(options: FormsServiceOptions) {
       const ts = now();
       const updated: StoredForm = {
         ...existing,
+        status: republish ? "draft" : existing.status,
         title: nextTitle,
         description: input.description !== undefined ? input.description : existing.description,
         theme: nextTheme,
@@ -1019,7 +1086,7 @@ export function createFormsService(options: FormsServiceOptions) {
         tableId: synced.tableId,
         tableName: synced.tableName,
         quizConfig: nextQuizConfig,
-        publishing: nextPublishing,
+        publishing: republish ? { ...nextPublishing, acceptingResponses: false } : nextPublishing,
         postSubmit: nextPostSubmit,
         version: existing.version + 1,
         updatedAt: ts,
@@ -1030,6 +1097,11 @@ export function createFormsService(options: FormsServiceOptions) {
         if (!ok) throw new WorkspaceError("conflict", "Form was modified concurrently. Read it again and retry.");
         if (updated.publishing.anonymousInternal) {
           await ensureDedupKey(context.workspace, updated.id, store);
+        }
+        if (republish) {
+          await events?.publish(context, formEvents.formUnpublished.type, {
+            formId: updated.id, status: "draft", lockedRecords: 0,
+          }, { subject: updated.id });
         }
         await events?.publish(context, formEvents.formChanged.type, {
           formId: updated.id,
@@ -1117,7 +1189,7 @@ export function createFormsService(options: FormsServiceOptions) {
 
       return {
         form: updated,
-        ...(publicToken ? { publicUrl: `#/public-forms/${publicToken}` } : {}),
+        ...(nextPublishing.audience.kind === "public" ? { publicUrl: respondentPath(updated) } : {}),
         requiresSignIn: signIn.required,
         signInReasons: signIn.reasons,
       };
@@ -1325,37 +1397,26 @@ export function createFormsService(options: FormsServiceOptions) {
       });
     },
 
+    // Respondents cannot read arbitrary Drive parts. Only a raster referenced on the current form travels with it.
+    async picture(target: { context: ExecutionContext; id: string } | { token: string; ip: string }, name: string) {
+      const form = "context" in target
+        ? await repository.getForm(target.context.workspace, target.id)
+        : (await publicView(target.token, target.ip)).form;
+      if (!form || !/^[a-f0-9]{64}$/.test(name)) return;
+      if ("context" in target && !await documents.allowed(callerOf(target.context), form.baseFileId, "read")
+        && !await isInPublishedAudience(target.context, form)) return;
+      if (!formPictureNames(form).has(name)) return;
+      const file = await documents.entry(form.workspaceId, form.fileId);
+      if (!file || file.inTrash || file.protected) return;
+      const part = await documents.partEntry?.(form.workspaceId, form.fileId, name);
+      if (part?.sha256 === name && ["image/png", "image/jpeg", "image/webp"].includes(part.mediaType)) return part;
+    },
+
     async getPublicForm(
       publicToken: string,
       clientIp: string,
     ): Promise<RespondentFormView> {
-      const ts = now();
-      const clientHash = hashClientIp(signingKey(), clientIp);
-      assertPreLookupAllowed(
-        "public-get",
-        clientHash,
-        ts,
-        "Too many public form requests from your network address. Please wait a minute and try again.",
-      );
-      const form = await repository.getFormByPublicToken(publicToken);
-      if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
-        recordPublicMiss(clientHash, ts);
-        throw new WorkspaceError("not_found", "This public form is unavailable.");
-      }
-      // Evaluate creator's layered policy & BP30 label; return uniform 404 to prevent token/policy/label enumeration.
-      const pol = await effectivePolicy(form.workspaceId, form.createdBy);
-      const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
-      if (!pol.publicAllowed.value || blockedLabel) {
-        recordPublicMiss(clientHash, ts);
-        throw new WorkspaceError("not_found", "This public form is unavailable.");
-      }
-      const signIn = evaluateSignInRequirement(form);
-      if (signIn.required) {
-        throw new WorkspaceError("forbidden", "This form requires signing in to respond.", {
-          detail: { reason: "sign_in_required", reasons: signIn.reasons },
-        });
-      }
-
+      const { form, pol, ts, clientHash } = await publicView(publicToken, clientIp);
       await maybePrunePublicState(ts);
       const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
       const memIpHits = submitRateLimiter.count(`${form.workspaceId}:${form.id}:ip:${clientHash}`, ts);

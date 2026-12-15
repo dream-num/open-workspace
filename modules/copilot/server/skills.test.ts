@@ -174,6 +174,20 @@ test("organization role skill publishing replaces shipped skills, enforces tenan
   assert.equal(SKILL_KIND, "skill");
 });
 
+test("a member can request a read-only sharing review from the settings panel", () => {
+  const registry = serverSkills("1.0.0");
+  registry.add("copilot", new URL("../skills/", import.meta.url));
+  const member = ctx("org-a", "lee", "member");
+  const review = (prompt: string) => serverSkillsForRun(registry, member, prompt).find((skill) => skill.name === "sharing-permissions");
+  assert.equal(review("Plan tomorrow")?.text, undefined);
+  const skill = review("@sharing-permissions \u89e3\u91ca\u6743\u9650");
+  assert.equal(skill?.how, "named");
+  assert.equal(skill?.audience, "everyone");
+  assert.match(skill?.text ?? "", /drive_access_explain/);
+  assert.match(skill?.text ?? "", /forms_policy_get/);
+  assert.doesNotMatch(skill?.text ?? "", /drive_access_grant|drive_access_settings_update|forms_form_publish/);
+});
+
 test("serverSkillsForRun forwards adminAccess for BP57 specialist admins and enforces delegation.administer (BP63)", () => {
   const registry = serverSkills("1.0.0");
   registry.add("admin", new URL("../../admin/skills/", import.meta.url));

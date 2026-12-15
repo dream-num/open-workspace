@@ -1,14 +1,17 @@
+import { pictureUrl } from "./FormPicture";
 import { displayMoney, displayNumber } from "@open-workspace/client-core/localization";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Check, ChevronLeft, ChevronRight, Heart, Plus, Send, Star, ThumbUp, Trash2, Upload, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
+  isEmptyAnswer,
   isSafeHttpUrl,
   nextSectionFrom,
   orderedSectionsOf,
   parsePrefillQuery,
+  validateQuestionAnswer,
   type CurrencyAnswer,
   type FileUploadAnswerItem,
   type FormAnswers,
@@ -88,6 +91,8 @@ export function FormRunner({
       initialQuery,
     ).answers;
   });
+  const [resetCount, setResetCount] = useState(0);
+  const [showErrors, setShowErrors] = useState(false);
   const [respondentEmail, setRespondentEmail] = useState("");
   const [sectionStack, setSectionStack] = useState<number[]>([0]);
   const [activeResponseId, setActiveResponseId] = useState<string | undefined>(existingResponseId);
@@ -139,7 +144,18 @@ export function FormRunner({
     setError(null);
   };
 
+  const validateSection = () => {
+    const invalid = sectionQuestions.find((q) => validateQuestionAnswer(q, answers[q.id]).issues.length > 0);
+    setShowErrors(Boolean(invalid));
+    if (!invalid) return true;
+    const card = document.getElementById(`fm-card-${invalid.id}`);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: "center" });
+    return false;
+  };
+
   const handleNext = () => {
+    if (!validateSection()) return;
     setError(null);
     if (stepDecision.action === "next" && stepDecision.nextIndex !== undefined) {
       setSectionStack((prev) => [...prev, stepDecision.nextIndex!]);
@@ -147,6 +163,7 @@ export function FormRunner({
   };
 
   const handlePrev = () => {
+    setShowErrors(false);
     setError(null);
     if (sectionStack.length > 1) {
       setSectionStack((prev) => prev.slice(0, -1));
@@ -173,6 +190,7 @@ export function FormRunner({
   };
 
   const handleSubmit = async () => {
+    if (!validateSection()) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -233,7 +251,7 @@ export function FormRunner({
     const showGrade = form.quizEnabled && resp.gradeStatus === "released" && typeof resp.scoreEarned === "number";
     return (
       <div className="fm-shell" style={style}>
-        <div className="fm-canvas">
+        <div className="fm-canvas fm-respondent">
           <div className="fm-card fm-card-header fm-col">
             <h1 style={{ margin: 0, fontSize: 24 }}>{form.title}</h1>
             <div className="fm-banner fm-banner-success" role="status">
@@ -309,9 +327,9 @@ export function FormRunner({
 
   return (
     <div className={`fm-shell${fontClass}`} style={style}>
-      <div className="fm-canvas">
+      <div className="fm-canvas fm-respondent">
         <div className="fm-card fm-card-header fm-col">
-          {form.theme.headerImageUrl && isSafeHttpUrl(form.theme.headerImageUrl) && (
+          {form.theme.headerImagePart ? <img className="fm-header-img" src={pictureUrl(form.id, form.theme.headerImagePart, publicToken)} alt="" /> : form.theme.headerImageUrl && isSafeHttpUrl(form.theme.headerImageUrl) && (
             <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />
           )}
           <div className="fm-row" style={{ justifyContent: "space-between" }}>
@@ -360,7 +378,7 @@ export function FormRunner({
           <div key={blk.id} className="fm-card">
             {blk.title && <h3 style={{ margin: "0 0 4px" }}>{blk.title}</h3>}
             {blk.description && <p className="fm-q-desc">{blk.description}</p>}
-            {blk.kind === "image" && blk.url && isSafeHttpUrl(blk.url) && (
+            {blk.kind === "image" && blk.imagePart ? <img className="fm-content-picture" src={pictureUrl(form.id, blk.imagePart, publicToken)} alt={blk.alt ?? ""} /> : blk.kind === "image" && blk.url && isSafeHttpUrl(blk.url) && (
               <img src={blk.url} alt="" style={{ maxWidth: "100%", borderRadius: 8 }} />
             )}
             {blk.kind === "video" && blk.url && isSafeHttpUrl(blk.url) && (
@@ -371,7 +389,8 @@ export function FormRunner({
 
         {sectionQuestions.map((q) => (
           <QuestionInputCard
-            key={q.id}
+            key={`${resetCount}-${q.id}`}
+            showError={showErrors}
             formId={form.id}
             question={q}
             value={answers[q.id]}
@@ -380,7 +399,7 @@ export function FormRunner({
             onUpload={(files) => void handleUpload(q, files)}
             showPoints={form.showPointValues}
             shuffleSeed={shuffleSeed}
-            isPublic={Boolean(publicToken)}
+            publicToken={publicToken}
             departments={departments}
           />
         ))}
@@ -441,6 +460,8 @@ export function FormRunner({
             className="fm-btn fm-btn-sm fm-btn-ghost"
             onClick={() => {
               setAnswers({});
+              setResetCount((count) => count + 1);
+              setShowErrors(false);
               setRespondentEmail("");
               setSectionStack([0]);
               setError(null);
@@ -455,6 +476,7 @@ export function FormRunner({
 }
 
 function QuestionInputCard({
+  showError,
   formId,
   question: q,
   value,
@@ -463,9 +485,10 @@ function QuestionInputCard({
   onUpload,
   showPoints,
   shuffleSeed,
-  isPublic,
+  publicToken,
   departments,
 }: {
+  showError: boolean;
   formId: string;
   question: FormQuestion;
   value: FormAnswerValue | undefined;
@@ -474,11 +497,13 @@ function QuestionInputCard({
   onUpload: (files: FileList | null) => void;
   showPoints: boolean;
   shuffleSeed: number;
-  isPublic: boolean;
+  publicToken?: string;
   departments: FormDepartmentOption[];
 }) {
   const t = useT();
   const inputId = `fm-q-${q.id}`;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [touched, setTouched] = useState(false);
   const [otherText, setOtherText] = useState("");
   const [otherSelected, setOtherSelected] = useState(false);
   const [personLabel, setPersonLabel] = useState("");
@@ -493,8 +518,21 @@ function QuestionInputCard({
   const isCustomSingle = typeof value === "string" && value.length > 0 && !optionLabels.has(value);
   const effectiveOtherSingleText = otherText || (isCustomSingle ? (value as string) : "");
 
+  const invalid = (showError || touched) && validateQuestionAnswer(q, value).issues.length > 0;
+  const canClear = !q.required && (q.type === "multiple_choice" || q.type === "linear_scale" || q.type === "rating" || q.type === "multiple_choice_grid");
   return (
-    <div className="fm-card fm-card-question" data-question-id={q.id}>
+    <div
+      id={`fm-card-${q.id}`}
+      className="fm-card fm-card-question"
+      data-question-id={q.id}
+      role="group"
+      aria-invalid={invalid}
+      aria-describedby={invalid ? `${inputId}-error` : undefined}
+      tabIndex={-1}
+      onBlur={(e) => {
+        if (e.target !== e.currentTarget && !e.currentTarget.contains(e.relatedTarget)) setTouched(true);
+      }}
+    >
       <div className="fm-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
         <label className="fm-q-title" htmlFor={inputId}>
           {q.title}
@@ -504,22 +542,25 @@ function QuestionInputCard({
           <span className="fm-badge">{t("forms.quiz.pointsBadge", { points: String(q.quiz.points) })}</span>
         )}
       </div>
+      {q.imagePart && <img className="fm-content-picture" src={pictureUrl(formId, q.imagePart, publicToken)} alt="" />}
       {q.description && <p className="fm-q-desc">{q.description}</p>}
 
       {q.type === "short_answer" && (
         <input
           id={inputId}
           type="text"
-          className="fm-input"
+          className="fm-answer fm-answer-short"
+          placeholder={t("forms.runner.answerPlaceholder")}
           value={typeof value === "string" ? value : ""}
           onChange={(e) => onChange(e.target.value)}
         />
       )}
 
       {q.type === "person" && (
-        !isPublic ? (
+        !publicToken ? (
           <div className="fm-col" style={{ gap: 6 }}>
             <PeoplePicker
+              inputId={inputId}
               label={q.title}
               placeholder={t("forms.runner.pickPersonPlaceholder")}
               kinds={["person"]}
@@ -536,7 +577,7 @@ function QuestionInputCard({
                   <button
                     type="button"
                     aria-label={t("forms.builder.removeOption")}
-                    style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "inline-flex" }}
+                    className="fm-btn fm-btn-icon"
                     onClick={() => {
                       setPersonLabel("");
                       onChange(null);
@@ -560,7 +601,7 @@ function QuestionInputCard({
       )}
 
       {q.type === "department" && (
-        !isPublic && departments.length > 0 ? (
+        !publicToken && departments.length > 0 ? (
           <SelectControl
             id={inputId}
             className="fm-select"
@@ -586,8 +627,9 @@ function QuestionInputCard({
       {q.type === "paragraph" && (
         <textarea
           id={inputId}
-          rows={4}
-          className="fm-textarea"
+          rows={1}
+          className="fm-answer"
+          placeholder={t("forms.runner.answerPlaceholder")}
           value={typeof value === "string" ? value : ""}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -679,6 +721,7 @@ function QuestionInputCard({
                   onChange(opt.label);
                 }}
               />
+              {opt.imagePart && <img className="fm-choice-picture" src={pictureUrl(formId, opt.imagePart, publicToken)} alt="" />}
               <span>{opt.label}</span>
             </label>
           ))}
@@ -703,7 +746,6 @@ function QuestionInputCard({
                 aria-label={t("forms.runner.otherOption")}
                 placeholder={t("forms.runner.otherPlaceholder")}
                 value={effectiveOtherSingleText}
-                onFocus={() => setOtherSelected(true)}
                 onChange={(e) => {
                   setOtherSelected(true);
                   setOtherText(e.target.value);
@@ -773,6 +815,7 @@ function QuestionInputCard({
                       onChange(next);
                     }}
                   />
+                  {opt.imagePart && <img className="fm-choice-picture" src={pictureUrl(formId, opt.imagePart, publicToken)} alt="" />}
                   <span>{opt.label}</span>
                 </label>
               );
@@ -804,7 +847,6 @@ function QuestionInputCard({
                   aria-label={t("forms.runner.otherOption")}
                   placeholder={t("forms.runner.otherPlaceholder")}
                   value={boxOtherText}
-                  onFocus={() => setOtherSelected(true)}
                   onChange={(e) => {
                     const nextText = e.target.value;
                     setOtherSelected(true);
@@ -823,14 +865,10 @@ function QuestionInputCard({
         <div className="fm-scale-row">
           {q.scaleMinLabel && <span className="fm-q-desc" style={{ margin: 0 }}>{q.scaleMinLabel}</span>}
           {Array.from({ length: (q.scaleMax ?? 5) - (q.scaleMin ?? 1) + 1 }, (_, i) => (q.scaleMin ?? 1) + i).map((n) => (
-            <button
-              key={n}
-              type="button"
-              className={`fm-scale-btn${value === n ? " active" : ""}`}
-              onClick={() => onChange(n)}
-            >
+            <label className="fm-scale-option" key={n}>
               {n}
-            </button>
+              <input type="radio" name={inputId} checked={value === n} onChange={() => onChange(n)} />
+            </label>
           ))}
           {q.scaleMaxLabel && <span className="fm-q-desc" style={{ margin: 0 }}>{q.scaleMaxLabel}</span>}
         </div>
@@ -846,6 +884,7 @@ function QuestionInputCard({
                 <button
                   type="button"
                   className={`fm-rating-btn${active ? " active" : ""}`}
+                  aria-pressed={value === n}
                   aria-label={t("forms.runner.rateValue", { value: String(n) })}
                   onClick={() => onChange(n)}
                 >
@@ -881,6 +920,7 @@ function QuestionInputCard({
                     <td key={c.id} style={{ textAlign: "center" }}>
                       <input
                         type="radio"
+                        aria-label={`${r.label}, ${c.label}`}
                         name={`${inputId}-${r.id}`}
                         checked={map[r.label] === c.label}
                         onChange={() => onChange({ ...map, [r.label]: c.label })}
@@ -915,6 +955,7 @@ function QuestionInputCard({
                       <td key={c.id} style={{ textAlign: "center" }}>
                         <input
                           type="checkbox"
+                          aria-label={`${r.label}, ${c.label}`}
                           checked={checked}
                           onChange={() => {
                             const nextRow = checked ? rowList.filter((x) => x !== c.label) : [...rowList, c.label];
@@ -933,15 +974,25 @@ function QuestionInputCard({
 
       {q.type === "file_upload" && (
         <div className="fm-col">
-          <label className="fm-btn" style={{ width: "fit-content" }}>
+          <button type="button" className="fm-btn" style={{ width: "fit-content" }} disabled={uploading} onClick={() => fileInput.current?.click()}>
             <Upload size={16} /> {uploading ? t("forms.runner.uploading") : t("forms.runner.uploadFile")}
-            <input type="file" hidden disabled={uploading} onChange={(e) => onUpload(e.target.files)} />
-          </label>
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            hidden
+            disabled={uploading}
+            onChange={(e) => {
+              onUpload(e.target.files);
+              e.target.value = "";
+            }}
+          />
           {Array.isArray(value) && (value as FileUploadAnswerItem[]).map((item) => (
             <div key={item.uploadId} className="fm-row" style={{ fontSize: 13 }}>
               <span>{item.fileName}</span>
               <button
                 type="button"
+                aria-label={t("forms.action.delete")}
                 className="fm-btn fm-btn-sm fm-btn-danger"
                 onClick={() => onChange((value as FileUploadAnswerItem[]).filter((x) => x.uploadId !== item.uploadId))}
               >
@@ -954,6 +1005,24 @@ function QuestionInputCard({
 
       {q.type === "line_items" && (
         <LineItemsEditor question={q} value={value as LineItemsAnswer | undefined} onChange={onChange} />
+      )}
+      {canClear && (!isEmptyAnswer(value) || otherSelected) && (
+        <button
+          type="button"
+          className="fm-btn fm-btn-ghost fm-clear-choice"
+          onClick={() => {
+            setOtherSelected(false);
+            setOtherText("");
+            onChange(null);
+          }}
+        >
+          {t("forms.runner.clearSelection")}
+        </button>
+      )}
+      {invalid && (
+        <div className="fm-answer-error" id={`${inputId}-error`} role="alert">
+          {isEmptyAnswer(value) ? t("forms.runner.required") : t("forms.runner.invalid")}
+        </div>
       )}
     </div>
   );
@@ -1012,6 +1081,7 @@ function LineItemsEditor({
                 <td key={c.id}>
                   <input
                     className="fm-input"
+                    aria-label={`${c.label} ${idx + 1}`}
                     type={c.type === "text" ? "text" : "number"}
                     value={row[c.id] ?? ""}
                     onChange={(e) => {

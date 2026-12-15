@@ -66,6 +66,20 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     withdrawFirstDay(workspace, user) {
       database.prepare("INSERT INTO drive_first_day_withdrawals (workspace_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(workspace, user);
     },
+    publicLink(workspace, file) {
+      const row = database.prepare("SELECT details FROM drive_public_links WHERE workspace_id=? AND file_id=?").get(workspace, file) as { details: string } | undefined;
+      return row && JSON.parse(row.details);
+    },
+    publicLinkByHash(hash) {
+      const row = database.prepare("SELECT details FROM drive_public_links WHERE token_hash=?").get(hash) as { details: string } | undefined;
+      return row && JSON.parse(row.details);
+    },
+    savePublicLink(link) {
+      database.prepare("INSERT INTO drive_public_links (workspace_id,file_id,token_hash,details) VALUES (?,?,?,?) ON CONFLICT (workspace_id,file_id) DO UPDATE SET token_hash=excluded.token_hash, details=excluded.details").run(link.workspace, link.file, link.hash, JSON.stringify(link));
+    },
+    removePublicLink(workspace, file) {
+      database.prepare("DELETE FROM drive_public_links WHERE workspace_id=? AND file_id=?").run(workspace, file);
+    },
     minutesDocument(workspace, user, summary, revision) {
       const row = database.prepare("SELECT file_id FROM drive_minutes_documents WHERE workspace_id=? AND user_id=? AND summary_id=? AND revision=?")
         .get(workspace, user, summary, revision) as { file_id: string } | undefined;
@@ -586,7 +600,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
   }, { joinMethods: ["recordSent"], readJoins: [
     "catalog", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
-    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels", "fileLabelRules",
+    "publicLink", "publicLinkByHash", "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels", "fileLabelRules",
     "fileVersions", "latestFileVersion", "latestFileEditors", "fileLock", "allLockedFiles",
     "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
   ] });

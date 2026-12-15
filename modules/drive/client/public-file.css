@@ -1,0 +1,9 @@
+.dr-public { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); box-sizing: border-box; height: 100dvh; padding: clamp(12px, 6vw, 72px) 16px; overflow: auto; }
+.dr-public article { max-width: 720px; margin: auto; padding: clamp(18px, 4vw, 40px); background: var(--ow-color-surface); border-radius: var(--ow-radius-16); overflow-wrap: anywhere; }
+.dr-public article:has(form) { max-width: 400px; }
+.dr-public strong { font-size: 14px; color: var(--ow-color-primary); }
+.dr-public h1 { font-size: 24px; font-weight: 500; line-height: 1.35; }
+.dr-public p { white-space: pre-wrap; line-height: 1.6; }
+.dr-public [role="alert"] { color: var(--ow-color-error); }
+.dr-public form :is(h1, p) { margin: 0; }
+.dr-public form { margin-block-start: var(--ow-control-gap-section); }

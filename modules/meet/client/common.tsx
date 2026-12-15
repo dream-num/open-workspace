@@ -47,7 +47,7 @@ export interface MeetingView {
   languages?: { caption?: string; transcription?: string };
   /** MA9: linked Chat conversation/thread and minutes post-back settings. */
   conversation?: { id: string; thread?: string };
-  postMinutes?: { reviewBeforePost?: boolean; share?: "viewer" | "editor" };
+  postMinutes?: { reviewBeforePost?: boolean; share?: "viewer" | "commenter" | "editor" };
 }
 
 /** Google's avatar colors for an initial, chosen by the name so a person keeps theirs. */

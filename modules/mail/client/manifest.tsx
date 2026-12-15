@@ -25,6 +25,7 @@ registerPersonAction({
  */
 export const mail: AppManifest = {
   id: "mail",
+  composeShared: async draft => (await import("./sharedMail")).composeShared(draft),
   name: "Mail",
   color: "#d93025",
   icon: Mail,

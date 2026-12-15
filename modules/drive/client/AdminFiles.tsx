@@ -26,6 +26,8 @@ interface Group { id: string; name: string }
 
 const settingNames: Record<AccessSetting, string> = {
   "collaborators.view": "drive.adminFiles.setting.collaborators_view", "collaborators.invite": "drive.adminFiles.setting.collaborators_invite",
+  download: "drive.adminFiles.setting.download", export: "drive.adminFiles.setting.export",
+  print: "drive.adminFiles.setting.print", duplicate: "drive.adminFiles.setting.duplicate",
   copy: "drive.adminFiles.setting.copy", take_out: "drive.adminFiles.setting.take_out", comment: "drive.adminFiles.setting.comment",
 };
 
@@ -144,6 +146,8 @@ function FileDetails({ file, access, busy, failure, who, nameOf, members, date, 
         <td>{t(settingNames[setting.key])}</td>
         <td><SelectControl className="ad-input" aria-label={t(settingNames[setting.key])} value={setting.value} disabled={busy}
           onChange={(event) => void onSetting(setting.key, event.target.value as Role, setting.version)}>
+          {!setting.choices.some((choice) => choice.value === setting.value) &&
+            <option disabled value={setting.value}>{t(`drive.adminFiles.atLeast.${setting.value}`)}</option>}
           {setting.choices.map((choice) => <option key={choice.value} value={choice.value} disabled={!choice.available}>
             {t(`drive.adminFiles.atLeast.${choice.value}`)}{choice.excludedBy ? ` (${t(`drive.adminFiles.excludedBy.${choice.excludedBy}`)})` : ""}</option>)}
         </SelectControl></td>

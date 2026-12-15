@@ -41,7 +41,7 @@ Two things to say before anything else. Protected content is refused to every pr
 
 ### The organization's floors for sharing
 
-Beside protection, an organization sets the lowest role a file's managers may allow for each thing, which files set lower are held to: `setting:authorization.minimum.collaborators_view` (seeing who has access), `setting:authorization.minimum.collaborators_invite` (adding people), `setting:authorization.minimum.copy`, `setting:authorization.minimum.take_out` (downloading, printing, exporting, making copies) and `setting:authorization.minimum.comment`, each `viewer`, `commenter`, `editor` or `manager`. `setting:authorization.shareWithMembers` says whether a file may be shared with every member at once. Raising a floor takes that ability from people who have it today: ask first.
+Beside protection, an organization sets the lowest role a file's managers may allow for each thing, which files set lower are held to: `setting:authorization.minimum.collaborators_view` (seeing who has access), `setting:authorization.minimum.collaborators_invite` (adding people), `setting:authorization.minimum.copy`, `setting:authorization.minimum.take_out` (the common floor), `setting:authorization.minimum.download`, `setting:authorization.minimum.export`, `setting:authorization.minimum.print`, `setting:authorization.minimum.duplicate` and `setting:authorization.minimum.comment`, each `viewer`, `commenter`, `editor` or `manager`. `setting:authorization.shareWithMembers` says whether a file may be shared with every member at once. Raising a floor takes that ability from people who have it today: ask first.
 
 ### What an agent may use where others hear or read
 

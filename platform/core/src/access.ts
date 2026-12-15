@@ -26,11 +26,17 @@ export type Action = (typeof actions)[number];
  * The P0 settings of a file or folder: the lowest role that may do what each governs. On a folder a setting is a
  * ceiling for everything inside it.
  */
+export const outputSettings = ["download", "export", "print", "duplicate"] as const;
 export const accessSettings = {
   "collaborators.view": { governs: ["list_access"], choices: ["viewer", "editor", "manager"], default: "viewer" },
   "collaborators.invite": { governs: ["share"], choices: ["viewer", "editor", "manager"], default: "editor" },
   copy: { governs: ["copy"], choices: ["viewer", "editor", "manager"], default: "viewer" },
-  take_out: { governs: ["duplicate", "print", "download", "export"], choices: ["viewer", "editor", "manager"], default: "viewer" },
+  // Existing take_out settings remain a floor on all four operations, including inherited restrictions.
+  take_out: { governs: [], choices: ["viewer", "editor", "manager"], default: "viewer" },
+  download: { governs: ["download"], choices: ["viewer", "editor", "manager"], default: "viewer" },
+  export: { governs: ["export"], choices: ["viewer", "editor", "manager"], default: "viewer" },
+  print: { governs: ["print"], choices: ["viewer", "editor", "manager"], default: "viewer" },
+  duplicate: { governs: ["duplicate"], choices: ["viewer", "editor", "manager"], default: "viewer" },
   comment: { governs: ["comment"], choices: ["viewer", "commenter", "editor"], default: "commenter" },
 } as const satisfies Record<string, { governs: readonly Action[]; choices: readonly Role[]; default: Role }>;
 export type AccessSetting = keyof typeof accessSettings;
@@ -54,6 +60,8 @@ export const settingOf = (action: Action): AccessSetting | undefined =>
 export type Subject = { kind: "user"; id: string } | { kind: "group"; id: string } | { kind: "members" } | { kind: ModuleSubjectKind; id: string };
 /** The kind of a subject a module provides: `<module>.<type>`. */
 export type ModuleSubjectKind = `${string}.${string}`;
+/** A primary department and its descendants, independent of any chat room. */
+export const DEPARTMENT_SUBJECT = "organization.department" as const;
 /** Organization functional role subject kind (`organization.role:<id>`, BP57 Step B, decision 0076). */
 export const ORGANIZATION_ROLE_SUBJECT = "organization.role" as const;
 export const isModuleSubject = (subject: Subject): subject is { kind: ModuleSubjectKind; id: string } => subject.kind.includes(".");
@@ -121,7 +129,7 @@ export interface SettingInEffect {
   /** A lock an administrator put on the setting: the file's managers cannot change it until it is lifted (W13). */
   locked?: { reason: string; by: string; at: number };
   version: number;
-  choices: { value: Role; available: boolean; excludedBy?: "folder" | "drive" | "policy" }[];
+  choices: { value: Role; available: boolean; excludedBy?: "folder" | "drive" | "policy" | "take_out" }[];
 }
 
 /** One app-specific role mapped onto the four core workspace roles (`viewer`, `commenter`, `editor`, `manager`) (BP57 Step D, A.3.4). */

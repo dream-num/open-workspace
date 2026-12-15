@@ -58,7 +58,16 @@ test("Hedy locks a setting of Ada's file from Admin, removes Grace's access and 
   await visit(ada, "#/files");
   const dialog = await shareSettings(ada, name);
   await expect(dialog.getByText("Locked by your organization's administrator: Pay data stays in the workspace")).toBeVisible();
-  await expect(dialog.getByRole("checkbox", { name: "Editors", exact: true })).toBeDisabled();
+  const limit = dialog.getByRole("combobox", { name: "Who can download, export, print or make a copy" });
+  await expect(limit).toBeDisabled();
+  await expect(limit).toHaveValue("manager");
+  await dialog.getByText("Set limits for individual actions").click();
+  await expect(dialog.locator("details[open] select")).toHaveCount(4);
+  for (const select of await dialog.locator("details[open] select").all()) {
+    await expect(select).toHaveValue("manager");
+    await expect(select.locator("option[value=viewer]")).toHaveJSProperty("disabled", true);
+    await expect(select.locator("option[value=editor]")).toHaveJSProperty("disabled", true);
+  }
   const own = (await call<{ settings: { key: string; version: number }[] }>(ada, "drive.access.get", { id: file })).settings.find((setting) => setting.key === "take_out")!;
   const refused = await ada.request.post(api("capabilities/drive.access.settings.update"), { data: { id: file, key: "take_out", value: "viewer", expectedVersion: own.version } });
   expect(refused.status()).toBe(403);

@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
+// The recurrence assertions below compare the entered wall times to UTC instants.
+test.use({ timezoneId: "UTC" });
+
 test("a Calendar user chooses a repeat interval and changes their private reminder from the event", async ({ page }, info) => {
   test.setTimeout(100_000);
   const server = await freshServer(CORE + ",calendar,notifications", "embedded");

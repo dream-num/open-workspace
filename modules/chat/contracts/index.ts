@@ -129,7 +129,7 @@ export interface FileCard {
 }
 
 /** What posting a file gives the conversation's members on it, through Drive. */
-export const sharedRoles = ["viewer", "editor"] as const;
+export const sharedRoles = ["viewer", "commenter", "editor"] as const;
 export type SharedRole = (typeof sharedRoles)[number];
 
 /** A meeting in a message (CHAT-073, AGH-252): it starts or joins a meeting where Meet provides one. */

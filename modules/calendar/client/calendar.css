@@ -299,8 +299,10 @@
 .cal-sharing .pp-option { height: var(--ow-control-height-56); }
 .cal-sharing .pp-end:last-child:not(:only-child) { padding-block: 4px; }
 .cal-sharing .sh-who small { white-space: nowrap; }
-.cal-sharing .sh-people select { max-width: 42%; }
-.cal-sharing .cal-setting { margin-block-start: 16px; }
+.cal-sharing .sh-people select { max-width: 62%; }
+.cal-sharing .cal-setting { margin-block-start: var(--ow-control-gap-section); }
+.cal-sharing .cal-setting select { box-sizing: border-box; width: 100%; height: var(--ow-control-height-default); padding-block: 0; }
+.cal-sharing .dialog-actions :is(.sh-filled, .sh-text) { height: var(--ow-control-height-default); }
 @media (max-width: 480px) {
   .cal-sharing .sh-people li:has(select) { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; row-gap: 0; }
   .cal-sharing .sh-people select { grid-area: 2 / 2 / 3 / 4; justify-self: start; max-width: 100%; margin-inline-start: -12px; }

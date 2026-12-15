@@ -32,7 +32,7 @@ import { MEETING_ORIGIN } from "./service.ts";
  * HAT-61 to HAT-64):
  *
  * - Minutes posted back to the meeting's linked Chat conversation once (idempotent), as a standard Drive file card
- *   granting conversation members viewer (default) or editor access following membership (AGH-180, CHAT-040,
+ *   granting conversation members viewer (default), commenter or editor access following membership (AGH-180, CHAT-040,
  *   CHAT-041), directly by default or held for host review when "show me first" (`reviewBeforePost`) is set.
  * - Uses the ONE set of minutes from `modules/minutes` (WSA-056) and never includes private MA6 answers (AGH-154).
  * - Proposes action items with a clear owner as pending to-dos via `MEETING_TODOS`, preserving `acceptedInMeeting`

@@ -500,6 +500,7 @@ export default {
   "chat.threads": "Threads",
   "chat.unavailable": "This conversation isn't available.",
   "chat.shared.viewer": "Can view",
+  "chat.shared.commenter": "Can comment",
   "chat.shared.editor": "Can edit",
   "chat.digest.title": "Digest",
   "chat.digest.means": "Decisions, open questions, new files and action items, each linked to its thread. With nothing to say, none is made.",

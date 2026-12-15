@@ -193,7 +193,8 @@ test("Silent mentions follow the author across Office files and keep the choice 
     await visit(author, `#/file/${doc.id}`);
     await saved(author, 90_000);
     await author.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
-    await author.keyboard.type("Reviewed by @gra");
+    // Other suites invite Grace Eng. Keyboard confirmation should target the intended account.
+    await author.keyboard.type("Reviewed by @hop");
     await expect(person(author, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
     await expect(toggle).not.toBeChecked();
     await toggle.click();
@@ -236,7 +237,7 @@ test("Silent mentions follow the author across Office files and keep the choice 
     await expect(send).toBeEnabled();
     await thread.locator("canvas:visible").last().click();
     await author.keyboard.press("ControlOrMeta+a");
-    await author.keyboard.type("Please confirm @gra");
+    await author.keyboard.type("Please confirm @hop");
     await expect(person(author, /Grace Hopper/)).toBeVisible();
     await expect(toggle).not.toBeChecked();
     // Keep typing while the real access check is in flight.
@@ -367,9 +368,10 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
   await adaPage.keyboard.type("@ada");
   await expect(person(adaPage, /Ada Lovelace/)).toBeVisible();
   const pending = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const query = "hop";
   const search = api("capabilities/organization.people.search");
   await adaPage.route(search, async route => {
-    if (route.request().postDataJSON()?.query === "gra") {
+    if (route.request().postDataJSON()?.query === query) {
       pending.resolve();
       await release.promise;
     }
@@ -377,7 +379,7 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
   });
   try {
     for (const key of "ada") await adaPage.keyboard.press("Backspace");
-    await adaPage.keyboard.type("gra");
+    await adaPage.keyboard.type(query);
     await pending.promise;
     await adaPage.keyboard.press("Enter");
     await expect(person(adaPage, /Ada Lovelace/)).toHaveCount(0);
@@ -418,7 +420,7 @@ test("an edited comment tells only whom it newly names; the SDK's own Reply butt
   await thread.getByRole("button", { name: "More options", exact: true }).first().click();
   await adaPage.getByRole("button", { name: "Edit", exact: true }).filter({ visible: true }).first().click();
   await adaPage.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
-  await adaPage.keyboard.type(" @gra");
+  await adaPage.keyboard.type(" @hop");
   await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
   await adaPage.keyboard.press("Enter");
   await adaPage.getByRole("button", { name: "Save", exact: true }).click();
@@ -470,7 +472,7 @@ test("Slides, boards and smart tables: @ works in their comments too, and Escape
     await adaPage.keyboard.press("Escape");
     await expect(panel(adaPage)).toHaveCount(0);
     for (const _ of "@gra") await adaPage.keyboard.press("Backspace");
-    await adaPage.keyboard.type("@grace");
+    await adaPage.keyboard.type("@hopper");
     await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
     await adaPage.keyboard.press("Enter");
     await expect(panel(adaPage)).toHaveCount(0);

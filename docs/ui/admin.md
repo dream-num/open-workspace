@@ -10,6 +10,8 @@ All Admin pages span the full available width of `.ad-main` (no `1040px` / `828p
 
 The Knowledge search connection uses the same two-column setting row and actions as the other service settings: 20 × 24 px padding, a 24 px column gap, a 14/20 px heading, 12/16 px supporting text and 36 px outlined action buttons. Its connection result is announced in place. Local search health uses the same supporting text and a polite live region. Rebuild uses the same 36 px action and is unavailable while the index catches up. These local controls are specific to Open Workspace. `tests/knowledge-opensearch.spec.ts` captures the production view after a successful connection check.
 
+The organization sharing switch and its Cancel and Save actions use the same control height (40 px in Google and 36 px in Slack). The actions stay together at the end of the row. At phone widths the title and explanation sit above the editable row. The [organization sharing test](../../tests/public-links.spec.ts) checks both packs at 1440, 960 and 390 px, including button contrast, keyboard activation and cancellation.
+
 ## Navigation and search, 2026-12-12
 
 For ADM-01 and ADM-02 (carry out and review), the organization console shows Home and the registered sections. The current page opens its section and subgroup, including on a direct visit. Apps groups related services together. Security separates sign-in, access policies and data protection. Unmatched entries stay at the top of their section. Search uses the same visible pages and localized names as the menu, alongside the existing setting matches. A delegated administrator starts with their shorter list expanded.

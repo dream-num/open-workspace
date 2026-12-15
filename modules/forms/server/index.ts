@@ -15,6 +15,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { DOCUMENTS, FORM_COVER_PAGES } from "@open-workspace/server-core/documents";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MALWARE_SCANNER } from "@open-workspace/server-core/malware";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -43,7 +44,7 @@ import settingsZhCN from "./settings.zh-CN.ts";
  * - Organization, department, and group configuration layers for governance policy
  * - Administrative privilege `forms.policy.manage` registered in the workspace privilege catalog
  * - Authorization resolvers for `forms.form` and `forms.response`
- * - All 22 capabilities, 9 declared events, 3 AI model uses, notifications catalog, and admin runbook skill
+ * - All 23 capabilities, 9 declared events, 3 AI model uses, notifications catalog, and admin runbook skill
  */
 
 const layeredScopes: ServerConfigDefinition["scopes"] = ["organization", "department", "group"];
@@ -159,6 +160,7 @@ export const forms: ServerModule = {
     provides: [BASE_RECORD_LOCKS, FORMS_RETENTION_SWEEP, FORM_COVER_PAGES],
     requires: [FORMS_REPOSITORY, DOCUMENTS, OFFICE_FORMS_PORT, CONFIGURATION],
     optional: [
+      BLOB_STORAGE,
       AUTHORIZATION,
       EVENTS,
       MEMBERSHIPS,
@@ -428,6 +430,7 @@ export const forms: ServerModule = {
 
     registerFormsRoutes({
       app: context.app,
+      blobs: services.find(BLOB_STORAGE)?.area("blobs"),
       allow: context.allow,
       trustedProxies: context.config.trustedProxies ?? [],
       service,

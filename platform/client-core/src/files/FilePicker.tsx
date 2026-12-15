@@ -1,4 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { kindById } from "../apps";
+import { isPicture, readPicture } from "../pictures";
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { FilePickerOptions, FilePickerResult } from "@open-workspace/core/file-sending";
 import { useLocale, useT } from "../i18n";
 import { formatWhen, isMine, type WorkspaceFile } from "../model";
@@ -37,6 +39,9 @@ export interface FilePickerProps extends FilePickerOptions {
    * upload preparation. Without it there is no Upload tab.
    */
   uploadFolder?: () => Promise<string | null>;
+  /** Offer to attach an edited copy when just one picture is selected. */
+  editPicture?: boolean;
+  alternate?: { label: string; run(): void };
   /** The tab it opens on. Recent by default. */
   initialTab?: PickerTab;
   onPick(result: FilePickerResult<WorkspaceFile>): void;
@@ -46,7 +51,7 @@ export interface FilePickerProps extends FilePickerOptions {
 interface Uploading { key: string; name: string; file: File; state: "uploading" | "done" | "failed"; error?: string; id?: string }
 
 export function FilePicker(props: FilePickerProps) {
-  const { title, action, acceptsFile, uploadFolder, initialTab = "recent", onPick, onClose, ...options } = props;
+  const { title, action, editPicture, alternate, acceptsFile, uploadFolder, initialTab = "recent", onPick, onClose, ...options } = props;
   const t = useT();
   const locale = useLocale();
   const titleId = useId();
@@ -58,6 +63,7 @@ export function FilePicker(props: FilePickerProps) {
   const [folder, setFolder] = useState<string>();
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  const [editing, setEditing] = useState<WorkspaceFile>();
   const [sent, setSent] = useState<Uploading[]>([]);
   const [dragging, setDragging] = useState(false);
   const [over, setOver] = useState("");
@@ -254,6 +260,17 @@ export function FilePicker(props: FilePickerProps) {
     </li>;
   };
 
+  const selected = editPicture && chosen.length === 1 ? byId.get(chosen[0]) : undefined;
+  const Editor = kindById("image")?.PictureEditor;
+  if (editing && Editor && uploadFolder) return <Suspense fallback={null}>
+    <Editor file={editing} onClose={() => setEditing(undefined)} onApply={async bytes => {
+      const stem = editing.name.replace(/\.[^.]+$/, "");
+      const name = t("workspace.picture.edited", { name: stem }) + (bytes.type === "image/jpeg" ? ".jpg" : ".png");
+      const preview = await import("../thumbnails").then(thumbs => thumbs.imageThumbnail(bytes)).catch(() => undefined);
+      const copy = await createFile("upload", await uploadFolder(), { name, blob: new File([bytes], name, { type: bytes.type }), preview });
+      onPick({ files: [copy], uploaded: [copy.id] });
+    }} />
+  </Suspense>;
   return <Modal labelledBy={titleId} className="fp-dialog" focus={search} onClose={onClose}>
     <header className="fp-head">
       <h2 id={titleId}>{title ?? t("workspace.picker.title")}</h2>
@@ -294,8 +311,36 @@ export function FilePicker(props: FilePickerProps) {
     </div>
     <footer className="fp-foot">
       <span className="fp-count" role="status">{[chosen.length ? t("workspace.picker.chosen", { count: chosen.length }) : "", left !== undefined ? t("workspace.picker.left", { count: left }) : ""].filter(Boolean).join(" · ")}</span>
+      {alternate && <button type="button" className="fp-text" onClick={alternate.run}>{alternate.label}</button>}
+      {Editor && selected && uploadFolder && isPicture(selected) && !selected.protected && !sent.some(e => e.state === "uploading") &&
+        <button type="button" className="fp-text" onClick={() => setEditing(selected)}>{t("workspace.picture.edit")}</button>}
       <button type="button" className="fp-text" onClick={onClose}>{t("workspace.cancel")}</button>
       <button type="button" className="fp-primary" disabled={!chosen.length || sent.some((entry) => entry.state === "uploading")} onClick={() => finish()}>{action ?? t("workspace.picker.select")}</button>
     </footer>
   </Modal>;
+}
+
+/** A single result from Drive or the device. The media module supplies the same transform controls as Drive's Edit. */
+export function PicturePicker({ title, ratio, alternate, onPick, onClose }: {
+  title?: string;
+  ratio?: number;
+  alternate?: FilePickerProps["alternate"];
+  onPick(bytes: Blob): Promise<void>;
+  onClose(): void;
+}) {
+  const t = useT();
+  const [file, setFile] = useState<WorkspaceFile>();
+  const [error, setError] = useState("");
+  const Editor = kindById("image")?.PictureEditor;
+  async function select(source: WorkspaceFile) {
+    if (Editor) return setFile(source);
+    try {
+      const bytes = await readPicture(source);
+      if (!bytes || !["image/jpeg", "image/png", "image/webp"].includes(bytes.type)) throw new Error(t("workspace.picker.unreached"));
+      await onPick(bytes);
+    } catch (e) { setError(errorText(e)); }
+  }
+  if (file && Editor) return <Suspense fallback={null}><Editor file={file} ratio={ratio} onApply={onPick} onClose={() => setFile(undefined)} /></Suspense>;
+  return <FilePicker alternate={alternate} title={error || title || t("workspace.picture.choose")} kinds={["upload", "image"]} acceptsFile={isPicture}
+    mediaTypes={["image/*"]} uploadFolder={async () => null} onPick={({ files }) => void select(files[0])} onClose={onClose} />;
 }

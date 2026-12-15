@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
-import { composing } from "@open-workspace/client-core/text";
+import { Modal } from "@open-workspace/client-core/shell";
 import { Check, Copy, Info, Link, Lock, UserPlus, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   evaluateSignInRequirement,
+  respondentPath,
   type EffectiveFormsPolicy,
   type FormAudience,
   type FormAudienceKind,
@@ -44,20 +45,13 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const backdropDown = useRef(false);
+  const titleId = useId();
+  const audience = useRef<HTMLSelectElement>(null);
 
   useEffect(() => {
     void formsApi.policy().then(setPolicy).catch(() => undefined);
     void formsApi.listDepartments().then(setDepartments).catch(() => undefined);
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !composing(e)) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const selectedTokens = idList.split(",").map((s) => s.trim()).filter(Boolean);
   const addTargetId = (id: string, label?: string) => {
@@ -144,34 +138,25 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
     }
   };
 
-  const handleCopy = (which: "main" | "prefill", text: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-    setCopiedKey(which);
-    window.setTimeout(() => setCopiedKey((cur) => (cur === which ? null : cur)), 1800);
+  const handleCopy = async (which: "main" | "prefill", text: string) => {
+    setError(null);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(which);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === which ? null : cur)), 1800);
+    } catch {
+      setCopiedKey(null);
+      setError(t("workspace.yourBrowserBlockedAccessToThe"));
+    }
   };
 
-  const respondLink = form.publicToken && form.publishing.audience.kind === "public"
-    ? `${window.location.origin}/#/public-forms/${form.publicToken}`
-    : `${window.location.origin}/#/forms/${form.id}/respond`;
+  const respondLink = `${window.location.origin}/${respondentPath(form)}`;
 
   return (
-    <div
-      className="fm-dialog-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("forms.publish.title")}
-      onMouseDown={(e) => {
-        backdropDown.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        const shouldClose = backdropDown.current && e.target === e.currentTarget;
-        backdropDown.current = false;
-        if (shouldClose) onClose();
-      }}
-    >
+    <Modal className="fm-publish" labelledBy={titleId} focus={audience} onClose={onClose}>
       <div className="fm-dialog">
         <div className="fm-dialog-head">
-          <h2>{t("forms.publish.title")}</h2>
+          <h2 id={titleId}>{t("forms.publish.title")}</h2>
           <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.action.close")} onClick={onClose}>
             <X size={18} />
           </button>
@@ -181,6 +166,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
           <div className="fm-field">
             <label htmlFor="fm-audience-kind">{t("forms.publish.audienceLabel")}</label>
             <SelectControl
+              ref={audience}
               id="fm-audience-kind"
               className="fm-select"
               value={kind}
@@ -207,8 +193,9 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
             <div className="fm-col">
               {(kind === "users" || kind === "groups") && (
                 <div className="fm-field">
-                  <label>{kind === "users" ? t("forms.publish.pickUsers") : t("forms.publish.pickGroups")}</label>
+                  <label htmlFor="fm-audience-picker">{kind === "users" ? t("forms.publish.pickUsers") : t("forms.publish.pickGroups")}</label>
                   <PeoplePicker
+                    inputId="fm-audience-picker"
                     label={kind === "users" ? t("forms.publish.pickUsers") : t("forms.publish.pickGroups")}
                     placeholder={kind === "users" ? t("forms.publish.pickUsersPlaceholder") : t("forms.publish.pickGroupsPlaceholder")}
                     kinds={kind === "users" ? ["person"] : ["group"]}
@@ -271,6 +258,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
                 <label className="fm-switch">
                   <input
                     type="checkbox"
+                    role="switch"
                     className="fm-switch-input"
                     checked={includeDescendants}
                     onChange={(e) => setIncludeDescendants(e.target.checked)}
@@ -296,6 +284,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
                 <label className="fm-switch">
                   <input
                     type="checkbox"
+                    role="switch"
                     className="fm-switch-input"
                     aria-label={t("forms.responses.acceptingLabel")}
                     disabled={busy}
@@ -311,7 +300,7 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
                   <button
                     type="button"
                     className="fm-btn"
-                    onClick={() => handleCopy("main", respondLink)}
+                    onClick={() => void handleCopy("main", respondLink)}
                   >
                     {copiedKey === "main" ? <Check size={14} /> : <Copy size={14} />}
                     {copiedKey === "main" ? t("forms.action.copied") : t("forms.action.copy")}
@@ -347,8 +336,9 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
             <div className="fm-col" style={{ marginTop: 10 }}>
               {form.questions.filter((q) => q.type !== "file_upload" && q.type !== "line_items").slice(0, 6).map((q) => (
                 <div key={q.id} className="fm-field">
-                  <label>{q.title}</label>
+                  <label htmlFor={`fm-prefill-${q.id}`}>{q.title}</label>
                   <input
+                    id={`fm-prefill-${q.id}`}
                     className="fm-input"
                     value={prefillValues[q.id] ?? ""}
                     onChange={(e) => setPrefillValues((prev) => ({ ...prev, [q.id]: e.target.value }))}
@@ -362,11 +352,11 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
               </div>
               {prefillUrl && (
                 <div className="fm-copy-row">
-                  <input className="fm-input" readOnly value={prefillUrl} />
+                  <input className="fm-input" aria-label={t("forms.publish.prefillHeading")} readOnly value={prefillUrl} />
                   <button
                     type="button"
                     className="fm-btn fm-btn-sm"
-                    onClick={() => handleCopy("prefill", prefillUrl)}
+                    onClick={() => void handleCopy("prefill", prefillUrl)}
                   >
                     {copiedKey === "prefill" ? <Check size={14} /> : <Copy size={14} />}
                     {copiedKey === "prefill" ? t("forms.action.copied") : t("forms.action.copy")}
@@ -394,6 +384,6 @@ export function PublishDialog({ form, onUpdated, onOpenCollaborators, onClose }:
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

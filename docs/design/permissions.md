@@ -1,6 +1,6 @@
 # Permissions on files and documents
 
-Status: accepted as the target of work package W5 on 2026-11-20. Steps W5a and W5b are built (2026-11-21): roles, grants on users, groups and members, inheritance, the P0 settings with folder ceilings and organization floors, explanation, capabilities on every file, every Drive route, capability and documents call checked, the Share dialog and "Shared with me" ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)). W5c is built with W8 (2026-11-21), where the editors and conversions run through the collaboration service: the editors follow the person's role through the SDK's permission points, the service checks every way into it, and exports are refused by the document's settings. Links, expiry, access requests, transfer and leaving as capabilities of their own are P1; leaving is removing one's own grant today.
+Status: accepted as the target of work package W5 on 2026-11-20. Steps W5a and W5b are built (2026-11-21): roles, grants on users, groups and members, inheritance, the P0 settings with folder ceilings and organization floors, explanation, capabilities on every file, every Drive route, capability and documents call checked, the Share dialog and "Shared with me" ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)). W5c is built with W8 (2026-11-21), where the editors and conversions run through the collaboration service: the editors follow the person's role through the SDK's permission points, the service checks every way into it, and exports are refused by the document's settings. Read-only public links have an expiry and optional password. Expiring individual grants, general access requests, transfer and leaving as capabilities of their own are P1. Leaving removes one’s own grant today.
 
 This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
 
@@ -58,7 +58,7 @@ A module with a different meaning of access (mail, chat, calendar) registers its
 | `move`, `trash`, `restore` | no | no | no | yes, where source and target allow | role |
 | `delete` | no | no | no | owner, or a manager of the team Drive | role |
 | `copy` | setting | setting | setting | yes | setting `copy` |
-| `duplicate`, `print`, `download`, `export` | setting | setting | setting | yes | setting `take_out` |
+| `duplicate`, `print`, `download`, `export` | setting | setting | setting | yes | common `take_out` limit and the individual setting for that action |
 | `read_activity` | no | no | setting | yes | setting `activity.view` |
 
 This is the requirements' default table with its three open rows filled: "managing access" stays with managers, "move and delete" stays with managers, and "download and export, decided by policy" becomes a setting that policy can cap. Everyone can remove their own access.
@@ -78,12 +78,14 @@ The panel a manager opens from the Share dialog. A setting's value is the lowest
 | `collaborators.view` | Who can see who has access | `list_access` | viewer, editor, manager | viewer | P0 |
 | `collaborators.invite` | Who can add people | `share` | viewer, editor, manager | editor | P0 |
 | `copy` | Who can copy content | `copy` | viewer, editor, manager | viewer | P0 |
-| `take_out` | Who can duplicate, print, download and export | `duplicate`, `print`, `download`, `export` | viewer, editor, manager | viewer | P0 |
+| `take_out` | Common minimum for copying whole files out | `duplicate`, `print`, `download`, `export` | viewer, editor, manager | viewer | P0 |
+| `duplicate`, `print`, `download`, `export` | Each may require a higher role than the common minimum | Only the named action | viewer, editor, manager | viewer | P0 |
 | `comment` | Who can comment | `comment` | viewer, commenter, editor | commenter | P0 |
-| `link.password` | Secure link: a password on the link | Opening through a link | off, on with a password | off | P1 |
+| `files.publicLinkPassword` | Require a password even on previously issued links | Opening a public view | off, on | on | built |
 | `external` | Who can invite people from outside the organization | Whether a grant may name a guest | no one, manager | manager where the organization admits guests | P0 |
 | `general` | General access | A grant to all members of the workspace | restricted; members, as viewer, commenter or editor | restricted | P0 |
-| `link` | Anyone with the link | A grant to a link | off; viewer or commenter, with an expiry | off | P1 |
+| `files.publicLinks` | Public text views of Office files | Create and open | off or read only | off | built |
+| `files.publicLinkDays` | Maximum lifetime in whole days | Create and open | 1 to 365 | 7 | built |
 | `requests` | Who can ask for access | Access requests | off, members | members | P1 |
 | `mentions.request` | Asking for access to files this document mentions | Requests started from a mention | anyone who can read this document, manager | readers | P1 |
 | `activity.view` | Who can see who opened the file | `read_activity` | editor, manager | editor | P1 |
@@ -276,7 +278,7 @@ In the workspace database, in both of its forms ([decision 0004](../decisions/00
 | --- | --- |
 | `grants` | Resource, subject (user, group, members or link), role, who gave it and when, optional expiry. One row per subject and resource |
 | `resource_settings` | Resource, setting key, value, who changed it and when, whether as a manager or as an administrator, whether it is locked and why, a version for conditional writes. A missing row means the default |
-| `share_links` | Resource, the hash of the link's secret, audience, role, optional password hash and expiry, who made it, when it was revoked |
+| `drive_public_links` | One row per workspace and file, a token digest, optional salted password hash, expiry, creator, owner, revision and digest. Revocation deletes the row. |
 | `access_requests` | Resource, requester, role asked for, message, the document it was asked from, state, who decided |
 
 Policy is configuration, not a table here. Every change to a grant, a setting or a link writes an audit record with who acted and for whom.
@@ -295,7 +297,7 @@ Defined once and served to the page, MCP and the CLI alike:
 | `drive.access.leave` | Any role |
 | `drive.access.settings.update`, with the expected version | `manage_access` |
 | `drive.access.transfer` | Owner |
-| `drive.link.create`, `drive.link.update`, `drive.link.revoke` | `manage_access`, and policy |
+| `drive.publiclink.get`, `drive.publiclink.create`, `drive.publiclink.revoke` | A person with `manage_access`. Creating replaces the old URL. Organization policy also applies to every anonymous read. |
 | `drive.access.request`, `drive.access.decide` | A member; `manage_access` |
 | `drive.admin.files.list`, `drive.admin.files.get` | The organization's action to see files in Admin: administrators, Drive administrators, auditors |
 | `drive.admin.settings.update`, with lock and unlock; `drive.admin.access.grant`, `drive.admin.access.revoke`; `drive.admin.owner.transfer` | The organization's action to administer files: administrators, Drive administrators |
@@ -320,6 +322,6 @@ The Share dialog follows Google's: people with their roles, and general access b
 | W5c, built with W8 | The editors follow the capabilities through the SDK's permission points; download, export and duplicate refused on the server | AT-05 |
 | W8, built | The collaboration service checks each participant on reading and on every change | AT-08, AT-09 |
 | W13, after W5 and W6 | The files page in Admin: finding a document, its settings in effect with their sources, changing and locking a setting, removing access, handing a file over. An administrator who is not a collaborator cannot open the content | A scenario of its own for ADM-03 and AUTH-01: an administrator changes and locks a setting of a file they cannot open |
-| P1 | Links for anyone with password and expiry, expiry on grants, access requests, activity, watermark, protected parts, classification and approval policy, taking over, organization roles from directory groups | |
+| P1 | Expiry on grants, access requests, activity, watermark, protected parts, classification and approval policy, taking over, organization roles from directory groups | |
 
 W5 needs W4 (workspaces and members): without members there is nobody to share with.

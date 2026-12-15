@@ -1359,7 +1359,10 @@ test("RTC-014: a call started from a direct message shows one card to both, and 
   await expect(timeline(ada).locator(`[id="message-call-${callId}"]`)).toContainText("Call declined");
   // On a phone's width the card stays inside the page.
   await grace.setViewportSize({ width: 390, height: 844 });
+  await expect(grace.locator(".ch-scrim")).toBeHidden();
   await expect(card).toBeInViewport();
+  await expect(card).toBeVisible();
+  await grace.screenshot({ path: test.info().outputPath("phone-call.png") });
   expect(await grace.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await grace.setViewportSize({ width: 1440, height: 900 });
 });

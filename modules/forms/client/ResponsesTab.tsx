@@ -1,10 +1,13 @@
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayMoney, displayNumber } from "@open-workspace/client-core/localization";
 import { useEffect, useState } from "react";
+import { readCard } from "@open-workspace/client-core/people/directory";
+import { Menu } from "@open-workspace/client-core/ui/Menu";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
   ChartColumn,
   Check,
+  EllipsisVertical,
   ExternalLink,
   FileSpreadsheet,
   Info,
@@ -232,6 +235,9 @@ const PIE_COLORS = [
 
 function SummaryPieChart({ items, ariaLabel }: { items: { label: string; count: number; percent: number }[]; ariaLabel: string }) {
   const [hovered, setHovered] = useState<number | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const highlighted = hovered ?? focused ?? selected;
   const nonZero = items
     .map((item, idx) => ({ ...item, color: PIE_COLORS[idx % PIE_COLORS.length], origIdx: idx }))
     .filter((item) => item.count > 0);
@@ -284,7 +290,7 @@ function SummaryPieChart({ items, ariaLabel }: { items: { label: string; count: 
             <g
               key={s.label}
               style={{
-                opacity: hovered !== null && hovered !== s.origIdx ? 0.55 : 1,
+                opacity: highlighted !== null && highlighted !== s.origIdx ? 0.55 : 1,
                 transition: "opacity 140ms ease",
                 cursor: "default",
               }}
@@ -315,16 +321,21 @@ function SummaryPieChart({ items, ariaLabel }: { items: { label: string; count: 
         {items.map((item, idx) => {
           const color = PIE_COLORS[idx % PIE_COLORS.length];
           return (
-            <div
+            <button
+              type="button"
               key={item.label}
-              className={`fm-pie-legend-row fm-bar-row${hovered === idx ? " active" : ""}`}
+              className={`fm-pie-legend-row fm-bar-row${highlighted === idx ? " active" : ""}`}
+              aria-pressed={selected === idx}
+              onClick={() => setSelected(selected === idx ? null : idx)}
+              onFocus={() => setFocused(idx)}
+              onBlur={() => setFocused(null)}
               onMouseEnter={() => setHovered(idx)}
               onMouseLeave={() => setHovered(null)}
             >
               <span className="fm-pie-dot" style={{ background: color }} aria-hidden />
               <span className="fm-pie-label" title={item.label}>{item.label}</span>
               <span className="fm-bar-val">{item.count} ({item.percent}%)</span>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -345,6 +356,36 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [people, setPeople] = useState<Map<string, string>>();
+  const [departments, setDepartments] = useState<Map<string, string>>();
+
+  useEffect(() => {
+    let active = true;
+    if (summary?.questions.some(q => q.type === "department" && q.answeredCount)) {
+      void formsApi.listDepartments().then(items => {
+        if (active) setDepartments(new Map(items.map(item => [item.id, item.name])));
+      });
+    }
+    const ids = new Set(summary?.questions.filter(q => q.type === "person").flatMap(q => q.distribution?.map(item => item.label) ?? []));
+    if (ids.size) {
+      void Promise.all([...ids].map(id => readCard(id))).then(cards => {
+        if (active) setPeople(new Map(cards.flatMap(card => card ? [[card.id, card.name] as const] : [])));
+      });
+    }
+    return () => { active = false; };
+  }, [summary]);
+
+  function answerLabel(type: string, value: string) {
+    if (type === "person") return people?.get(value) ?? value;
+    if (type === "department") return departments?.get(value) ?? value;
+    return value;
+  }
+
+  function answerFor(response: FormResponseView, question: FormQuestion) {
+    const value = response.answers[question.id];
+    return typeof value === "string" ? answerLabel(question.type, value) : value;
+  }
+
   const loadData = async () => {
     setError(null);
     try {
@@ -354,6 +395,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
       ]);
       setSummary(sumRes);
       setResponses(listRes.responses);
+      if (!sumRes.totalResponses) setView("summary");
       onCountChange?.(sumRes.totalResponses);
       if (selectedIdx >= listRes.responses.length) setSelectedIdx(0);
     } catch (err) {
@@ -494,13 +536,14 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
   };
 
   const totalCount = summary?.totalResponses ?? responses.length;
+  const empty = totalCount === 0;
 
   return (
     <div className="fm-canvas">
       <div className="fm-card fm-col">
         <div className="fm-row" style={{ justifyContent: "space-between" }}>
           <div className="fm-row">
-            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 500 }}>
+            <h2 className="fm-responses-heading">
               {t("forms.responses.countHeading", { count: totalCount })}
             </h2>
             {form.quizConfig.enabled && summary?.quizSummary && (
@@ -509,10 +552,10 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
               </span>
             )}
           </div>
-          <div className="fm-row">
-            <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
+          <div className="fm-row fm-responses-actions">
+            {!empty && <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
               <Table size={14} /> {t("forms.responses.openSmartTable")}
-            </a>
+            </a>}
             {form.linkedSheetFileId ? (
               <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.linkedSheetFileId)}`}>
                 <ExternalLink size={14} /> {t("forms.responses.openSheet")}
@@ -522,67 +565,96 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                 <FileSpreadsheet size={14} /> {t("forms.responses.linkSheet")}
               </button>
             ) : null}
-            <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleAiSummarize()}>
-              <AgentEntryMark size={14}/> {t("forms.responses.aiSummarize")}
-            </button>
-          </div>
-        </div>
-
-        <div className="fm-row" style={{ justifyContent: "space-between", paddingBlockStart: 6, borderBlockStart: "1px solid var(--ow-color-divider-soft)" }}>
-          <div className="fm-row" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "summary"}
-              className={`fm-btn fm-btn-sm${view === "summary" ? " fm-btn-primary" : " fm-btn-ghost"}`}
-              onClick={() => setView("summary")}
-            >
-              <ChartColumn size={14} /> {t("forms.responses.tabSummary")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "question"}
-              className={`fm-btn fm-btn-sm${view === "question" ? " fm-btn-primary" : " fm-btn-ghost"}`}
-              onClick={() => setView("question")}
-            >
-              {t("forms.responses.tabQuestion")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "individual"}
-              className={`fm-btn fm-btn-sm${view === "individual" ? " fm-btn-primary" : " fm-btn-ghost"}`}
-              onClick={() => setView("individual")}
-            >
-              {t("forms.responses.tabIndividual")}
-            </button>
-          </div>
-
-          <div className="fm-row">
-            {canEdit && form.quizConfig.enabled && responses.length > 0 && (
-              <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleReleaseAll()}>
-                <Check size={14} /> {t("forms.quiz.releaseAll")}
+            {empty ? (
+              <Menu
+                className="fm-action-menu"
+                trigger={<EllipsisVertical size={24} />}
+                triggerClassName="fm-btn fm-btn-icon"
+                triggerLabel={t("forms.builder.more")}
+                entries={[
+                  {
+                    id: "table",
+                    label: t("forms.responses.openSmartTable"),
+                    icon: Table,
+                    onSelect: () => { window.location.hash = `#/file/${encodeURIComponent(form.baseFileId)}`; },
+                  },
+                  ...(canEdit ? [{
+                    id: "accept",
+                    label: t("forms.responses.acceptingLabel"),
+                    icon: form.status === "published" && form.publishing.acceptingResponses ? Check : undefined,
+                    disabled: busy || form.status !== "published",
+                    onSelect: () => void handleToggleAccepting(),
+                  }] : []),
+                ]}
+              />
+            ) : (
+              <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleAiSummarize()}>
+                <AgentEntryMark size={14} /> {t("forms.responses.aiSummarize")}
               </button>
             )}
-            {canEdit && (
-              <label className="fm-switch">
-                <span>{t("forms.responses.acceptingLabel")}</span>
-                <input
-                  type="checkbox"
-                  className="fm-switch-input"
-                  checked={form.publishing.acceptingResponses}
-                  disabled={busy}
-                  onChange={() => void handleToggleAccepting()}
-                />
-              </label>
-            )}
           </div>
         </div>
 
-        <div className="fm-banner fm-banner-muted" style={{ paddingBlock: 8, paddingInline: 12, fontSize: 12 }}>
-          <Info size={14} /> <span>{t("forms.responses.smartTableOneWayHint")}</span>
-        </div>
+        {!empty && (
+          <>
+            <div className="fm-row" style={{ justifyContent: "space-between", paddingBlockStart: 6, borderBlockStart: "1px solid var(--ow-color-divider-soft)" }}>
+              <div className="fm-row" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === "summary"}
+                  className={`fm-btn fm-btn-sm${view === "summary" ? " fm-btn-primary" : " fm-btn-ghost"}`}
+                  onClick={() => setView("summary")}
+                >
+                  <ChartColumn size={14} /> {t("forms.responses.tabSummary")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === "question"}
+                  className={`fm-btn fm-btn-sm${view === "question" ? " fm-btn-primary" : " fm-btn-ghost"}`}
+                  onClick={() => setView("question")}
+                >
+                  {t("forms.responses.tabQuestion")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === "individual"}
+                  className={`fm-btn fm-btn-sm${view === "individual" ? " fm-btn-primary" : " fm-btn-ghost"}`}
+                  onClick={() => setView("individual")}
+                >
+                  {t("forms.responses.tabIndividual")}
+                </button>
+              </div>
+
+              <div className="fm-row">
+                {canEdit && form.quizConfig.enabled && responses.length > 0 && (
+                  <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleReleaseAll()}>
+                    <Check size={14} /> {t("forms.quiz.releaseAll")}
+                  </button>
+                )}
+                {canEdit && (
+                  <label className="fm-switch">
+                    <span>{t("forms.responses.acceptingLabel")}</span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="fm-switch-input"
+                      checked={form.status === "published" && form.publishing.acceptingResponses}
+                      disabled={busy || form.status !== "published"}
+                      onChange={() => void handleToggleAccepting()}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="fm-banner fm-banner-muted" style={{ paddingBlock: 8, paddingInline: 12, fontSize: 12 }}>
+              <Info size={14} /> <span>{t("forms.responses.smartTableOneWayHint")}</span>
+            </div>
+          </>
+        )}
 
         {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
         {error && <div className="fm-banner fm-banner-error" role="alert">{error}</div>}
@@ -616,9 +688,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
 
       {view === "summary" && summary && (
         summary.totalResponses === 0 ? (
-          <div className="fm-card">
-            <p className="fm-q-desc" style={{ margin: 0 }}>{t("forms.responses.empty")}</p>
-          </div>
+          <div className="fm-card fm-responses-empty">{t("forms.responses.empty")}</div>
         ) : (
           summary.questions.map((qs) => {
             const qDef = form.questions.find((q) => q.id === qs.questionId);
@@ -640,7 +710,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                     <div>
                       {qs.distribution.map((item) => (
                         <div key={item.label} className="fm-bar-row">
-                          <span className="fm-bar-label" title={item.label}>{item.label}</span>
+                          <span className="fm-bar-label" title={answerLabel(qs.type, item.label)}>{answerLabel(qs.type, item.label)}</span>
                           <div className="fm-bar-track">
                             <div className="fm-bar-fill" style={{ width: `${Math.min(100, item.percent)}%` }} />
                           </div>
@@ -770,7 +840,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                 </div>
                 <FormattedAnswer
                   question={currentQuestion}
-                  value={resp.answers[currentQuestion.id]}
+                  value={answerFor(resp, currentQuestion)}
                   openFileLabel={t("forms.responses.openFile")}
                   lineAmountLabel={t("forms.lineItems.amount")}
                   lineTotalFormat={(total) => t("forms.lineItems.total", { total })}
@@ -842,7 +912,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                   <strong style={{ fontSize: 15 }}>{q.title}</strong>
                   <FormattedAnswer
                     question={q}
-                    value={current.answers[q.id]}
+                    value={answerFor(current, q)}
                     openFileLabel={t("forms.responses.openFile")}
                     lineAmountLabel={t("forms.lineItems.amount")}
                     lineTotalFormat={(total) => t("forms.lineItems.total", { total })}

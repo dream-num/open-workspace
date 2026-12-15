@@ -42,7 +42,8 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "@open-workspace/client-core/navigation";
 import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
-import { appPath, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
+import { appPath, download, errorText, FileDialog, filePath, ProductIcon, type Action, NewMark } from "@open-workspace/client-core/shell";
+import { ShareButton, useSharing } from "@open-workspace/client-core/sharing";
 import { createFile, deleteFile, duplicateFile, filesChanged, filesPlace, markFreshFile, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { editUpload } from "./edit-upload";
@@ -527,8 +528,7 @@ export function Drive({ app, route, files }: AppPageProps) {
     : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
   const notAllowed = t("drive.askForAccess");
-  const [sharing, setSharing] = useState<string>();
-  const copyLink = (file: WorkspaceFile) => perform(async () => { await navigator.clipboard.writeText(`${window.location.origin}/d/${file.id}`); }, t("drive.linkCopied"));
+  const sharing = useSharing(files);
 
   /* ---- operations ---- */
   function create(kind: Kind) {
@@ -717,7 +717,6 @@ export function Drive({ app, route, files }: AppPageProps) {
     ];
     const editors = one && file.kind === "upload" ? editorsFor(file) : [];
     const movable = targets.filter((target) => target.kind !== "project" && can(target, "canMove"));
-    const server = sharingHere();
     return [
       ...(one ? [isContainer(file.kind)
         ? { id: "open", label: t("drive.open"), icon: <Folder size={20}/>, run: () => open(file) }
@@ -747,11 +746,10 @@ export function Drive({ app, route, files }: AppPageProps) {
       ...(one && mayManageDrive(file) ? [{ id: "manage-drive", label: t("drive.teamDrives.manage"), icon: <Users size={20}/>,
         run: () => setManagedDrive(file) }] : []),
       // A project root has Drive members; individual files and folders still have file sharing.
-      ...(one ? [{ id: "share", label: t("drive.share"), icon: <UserPlus size={20}/>, children: [
-        ...(!isTeamDrive(file) ? [{ id: "share.people", label: t("drive.share"), icon: <UserPlus size={20}/>,
-          ...(server ? {} : { disabled: true, title: t("drive.sharingNeedsTheServer") }), run: () => setSharing(file.id) }] : []),
-        { id: "share.link", label: t("drive.copyLink"), icon: <Link size={20}/>, run: () => copyLink(file) },
-      ] satisfies Entry[] }] : []),
+      ...(one ? [{ id: "share", label: t("drive.share"), icon: <UserPlus size={20}/>,
+        children: sharing.actions(file)
+          .filter(action => !isTeamDrive(file) || action.id === "share.copy")
+          .map(action => action.id === "share.manage" ? { ...action, label: t("drive.share") } : action) satisfies Entry[] }] : []),
       { id: "organize", label: t("drive.organize"), icon: <FolderInput size={20}/>, children: [
         { id: "move", label: t("drive.move"), icon: <FolderInput size={20}/>, disabled: !movable.length,
           title: movable.length ? undefined : targets.some((target) => target.kind !== "project") ? notAllowed : t("drive.aProjectStaysAtTheTop"), run: () => startMove(movable) },
@@ -973,7 +971,7 @@ export function Drive({ app, route, files }: AppPageProps) {
           <td>{file.kind === "upload" ? formatSize(file.size ?? 0) : "—"}</td></>}
     <td className="dr-row-actions">
       {!trashedView && !driveList && <>{sharingHere() && <button type="button" className="dr-quick" aria-label={t("drive.share")} title={t("drive.share")}
-        onClick={() => setSharing(file.id)}><UserPlus size={18}/></button>}
+        onClick={() => void sharing.open("manage", file)}><UserPlus size={18}/></button>}
         <button type="button" className="dr-quick" aria-label={t("drive.rename")} title={can(file, "canEdit") ? t("drive.rename") : notAllowed}
           disabled={!can(file, "canEdit")} onClick={() => setAction({ type: "name", file })}><Pencil size={18}/></button>
         <button type="button" className="dr-quick" aria-label={t(file.starred ? "drive.removeFromStarred" : "drive.addToStarred")}
@@ -1300,7 +1298,7 @@ export function Drive({ app, route, files }: AppPageProps) {
           <button type="button" aria-label={t("drive.restore")} title={t("drive.restore")} onClick={() => void restore(picked)}><RotateCcw size={20}/></button>
           <button type="button" aria-label={t("drive.deleteForever")} title={t("drive.deleteForever")} onClick={() => setAction({ type: "purge", files: picked })}><Trash2 size={20}/></button>
         </> : <>
-          {picked.length === 1 && sharingHere() && !isTeamDrive(picked[0]) && <button type="button" aria-label={t("drive.share")} title={t("drive.share")} onClick={() => setSharing(picked[0].id)}><UserPlus size={20}/></button>}
+          {picked.length === 1 && sharingHere() && !isTeamDrive(picked[0]) && <ShareButton sharing={sharing} target={picked[0]} compact/>}
           {picked.length === 1 && mayManageDrive(picked[0]) && <button type="button" aria-label={t("drive.teamDrives.manage")} title={t("drive.teamDrives.manage")}
             onClick={() => setManagedDrive(picked[0])}><Users size={20}/></button>}
           {picked.length === 1 && !isContainer(picked[0].kind) && <button type="button" aria-label={t("drive.download")} title={can(picked[0], "canDownload") ? t("drive.download") : notAllowed}
@@ -1498,7 +1496,7 @@ export function Drive({ app, route, files }: AppPageProps) {
         <button type="button" className="text-button" onClick={() => setImportOpen(false)}>{t("drive.close")}</button>
       </div>
     </Dialog>}
-    {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
+    {sharing.overlay}
     {managedDrive && files.some((file) => file.id === managedDrive.id && (mayManageDrive(file) || memberLabel(file) !== undefined)) && <Suspense fallback={null}>
       <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => setManagedDrive(undefined)}/>
     </Suspense>}

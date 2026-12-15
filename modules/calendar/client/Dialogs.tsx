@@ -457,7 +457,8 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
   const [current, setCurrent] = useState(calendar);
   const [audiences, setAudiences] = useState<ShareAudience[]>();
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<{ entry: PickerEntry; subject: CalendarShareSubject }>();
+  const pickerId = useId();
+  const [picked, setPicked] = useState<{ entry: PickerEntry; subject: CalendarShareSubject }[]>([]);
   const [level, setLevel] = useState<AccessLevel>("freeBusy");
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -471,7 +472,7 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
     if (searching && !audiences) void shareAudiences().then(setAudiences);
   }, [searching, audiences]);
   const additional: PickerEntry[] = (audiences ?? [])
-    .filter(audience => audience.name.toLowerCase().includes(query.trim().toLowerCase()) && !list?.entries.some(({ subject }) => subject.kind === TARGET_AUDIENCE_SUBJECT && subject.id === audience.id))
+    .filter(audience => !picked.some(item => item.subject.id === audience.id) && audience.name.toLowerCase().includes(query.trim().toLowerCase()) && !list?.entries.some(({ subject }) => subject.kind === TARGET_AUDIENCE_SUBJECT && subject.id === audience.id))
     .map(({ id, name }) => ({ id, name, kind: "group", detail: t("workspace.share.anyoneInAudience", { name }) }));
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -480,10 +481,13 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
     finally { setBusy(false); }
   };
   const add = () => {
-    if (!picked || busy) return;
+    if (!picked.length || busy || query.trim()) return;
     void act(async () => {
-      setList(await calendarApi.share(calendar.id, picked.subject, level));
-      setPicked(undefined);
+      // Remove each successful recipient so a retry only applies to the remaining selection.
+      for (const item of picked) {
+        setList(await calendarApi.share(calendar.id, item.subject, level));
+        setPicked(current => current.filter(other => other !== item));
+      }
     });
   };
   const identity = (entry: PickerEntry) => <>
@@ -491,34 +495,43 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
     <span className="sh-who"><strong>{entry.name}</strong><small>{entry.detail ?? entry.email ?? (entry.kind === "group" ? t("calendar.team.groupTag") : "")}</small></span>
   </>;
   const options = levels.map(choice => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>);
-  return <Modal className="sh-dialog cal-sharing" labelledBy={heading} onClose={onClose}>
+  return <Modal className="sh-dialog cal-sharing" labelledBy={heading} onClose={() => { if (!busy) onClose(); }}>
     <div className="sh-head">
       <h2 id={heading}>{t("calendar.sharingOf", { name: calendar.name })}</h2>
-      <button type="button" className="sh-icon" aria-label={t("calendar.close")} onClick={onClose}><X size={20}/></button>
+      <button type="button" className="sh-icon" disabled={busy} aria-label={t("calendar.close")} onClick={onClose}><X size={20}/></button>
     </div>
     {problem && <p className="sh-error" role="alert">{problem}</p>}
-    {picked ? <>
-      <div className="sh-general">{identity(picked.entry)}
-        <button type="button" className="sh-icon" disabled={busy} aria-label={t("workspace.share.removeName", { name: picked.entry.name })} onClick={() => setPicked(undefined)}><X size={18}/></button>
-      </div>
+    <div className="sh-field">
+      <PeoplePicker inputId={pickerId} label={t("calendar.addPeople")} placeholder={t("calendar.addPeopleOrGroups")} disabled={!list || busy}
+        sources={["directory", "group"]} kinds={["person", "group"]} showSourceBadge={false} searchOnFocus={false}
+        exclude={[...ids, ...picked.map(item => item.subject.id)]} additional={additional} value={query} onValueChange={setQuery}
+        onPick={entry => {
+          const kind = additional.includes(entry) ? TARGET_AUDIENCE_SUBJECT : entry.kind === "person" ? "user" : "group";
+          if (!picked.length) setLevel("freeBusy");
+          setPicked([...picked, { entry, subject: { kind, id: entry.id } }]);
+          setQuery("");
+        }}/>
+    </div>
+    {picked.length > 0 ? <>
+      <ul className="sh-people" aria-label={t("calendar.addPeople")}>
+        {picked.map(item => <li key={item.subject.kind + ":" + item.subject.id}>
+          {identity(item.entry)}
+          <button type="button" className="sh-icon" disabled={busy} aria-label={t("workspace.share.removeName", { name: item.entry.name })}
+            onClick={() => setPicked(picked.filter(other => other !== item))}><X size={18}/></button>
+        </li>)}
+      </ul>
       <label className="cal-setting">{t("calendar.permission")}
         <SelectControl aria-label={t("calendar.permission")} disabled={busy} value={level} onChange={change => setLevel(change.target.value as AccessLevel)}>{options}</SelectControl>
       </label>
       <div className="dialog-actions">
-        <button type="button" className="sh-text" disabled={busy} onClick={() => setPicked(undefined)}>{t("calendar.cancel")}</button>
-        <button type="button" className="sh-filled" disabled={busy} onClick={add}>{t("calendar.share")}</button>
+        <button type="button" className="sh-text" disabled={busy} onClick={() => {
+          document.getElementById(pickerId)?.focus();
+          setPicked([]);
+          setQuery("");
+        }}>{t("calendar.cancel")}</button>
+        <button type="button" className="sh-filled" disabled={busy || !!query.trim()} onClick={add}>{t("calendar.share")}</button>
       </div>
     </> : <>
-      <div className="sh-field">
-        <PeoplePicker label={t("calendar.addPeople")} placeholder={t("calendar.addPeopleOrGroups")} disabled={!list || busy}
-          sources={["directory", "group"]} kinds={["person", "group"]} showSourceBadge={false} searchOnFocus={false} exclude={ids} additional={additional} value={query} onValueChange={setQuery}
-          onPick={entry => {
-            const kind = additional.includes(entry) ? TARGET_AUDIENCE_SUBJECT : entry.kind === "person" ? "user" : "group";
-            setLevel("freeBusy");
-            setPicked({ entry, subject: { kind, id: entry.id } });
-            setQuery("");
-          }}/>
-      </div>
       <h3>{t("workspace.share.peopleWithAccess")}</h3>
       <ul className="sh-people" aria-label={t("calendar.sharedWith")}>
         {list && <li>

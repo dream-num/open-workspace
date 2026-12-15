@@ -5,7 +5,7 @@ import {
   type DrivePublishSubmission, type TeamDrive, type TeamDriveGovernance, type TeamDriveMember,
 } from "@open-workspace/core/team-drives";
 import type {
-  FileMark, FilesRepository, FreedPart, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
+  FileMark, FilesRepository, FreedPart, PublicFileLink, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
   StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredSentPlace, StoredUpload,
 } from "./repository.ts";
 
@@ -26,6 +26,7 @@ const byAge = (left: { createdAt: number; name: string }, right: { createdAt: nu
 
 export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let firstDayWithdrawals = new Set<string>();
+  let publicLinks = new Map<string, PublicFileLink>();
   let minutesDocuments = new Map<string, string>();
   let firstDayPairs = new Map<string, { guide: string; checklist: string }>();
   const pairKey = (workspace: string, user: string) => JSON.stringify([workspace, user]);
@@ -69,6 +70,21 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   };
   const store: FilesRepository = {
     readOnly: options.readOnly,
+    async publicLink(workspace, file) {
+      return publicLinks.get(wsKey(workspace, file));
+    },
+    async publicLinkByHash(hash) {
+      return [...publicLinks.values()].find(link => link.hash === hash);
+    },
+    async savePublicLink(link) {
+      writing();
+      if ([...publicLinks.values()].some(item => item.hash === link.hash)) throw new Error("Link hash already in use.");
+      publicLinks.set(wsKey(link.workspace, link.file), link);
+    },
+    async removePublicLink(workspace, file) {
+      writing();
+      publicLinks.delete(wsKey(workspace, file));
+    },
     async firstDayOwners(workspace, after, limit) {
       return [...firstDayPairs.keys()].filter(key => !firstDayWithdrawals.has(key))
         .map(key => JSON.parse(key) as [string, string]).filter(([org, user]) => org === workspace && user > after)
@@ -273,6 +289,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         for (const [key, draft] of drafts) if (draft.workspace === workspace && draft.fileId === id) drafts.delete(key);
         for (const [key, assigned] of fileLabelMap) if (assigned.workspace === workspace && assigned.fileId === id) fileLabelMap.delete(key);
         for (const [key, version] of fileVersionsMap) if (version.workspace === workspace && version.fileId === id) fileVersionsMap.delete(key);
+        publicLinks.delete(wsKey(workspace, id));
         fileLocksMap.delete(wsKey(workspace, id));
         const removedApprovals = new Set<string>();
         for (const [key, approval] of fileApprovalsMap) {
@@ -772,7 +789,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
       const before = {
-        minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
+        publicLinks: new Map(publicLinks), minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
         files: new Map(files), contents: new Map(contents), parts: new Map(parts), uploadFolders: new Map(uploadFolders), sentPlaces: new Map(sentPlaces), freed: new Map(freed), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
         publishSubmissionsMap: new Map(publishSubmissionsMap),
         uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
@@ -784,6 +801,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         return await change(store);
       } catch (error) {
         firstDayWithdrawals = before.firstDayWithdrawals;
+        publicLinks = before.publicLinks;
         minutesDocuments = before.minutesDocuments;
         firstDayPairs = before.firstDayPairs;
         files = before.files;

@@ -1,6 +1,6 @@
 import type { IconComponent } from "./ui/symbol";
 import type { ComponentType, ReactNode } from "react";
-import type { FileCapabilities } from "@open-workspace/core/access";
+import type { FileCapabilities, Role } from "@open-workspace/core/access";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { FeatureSuiteId } from "@open-workspace/core/feature-suites";
@@ -145,6 +145,10 @@ export interface FileKind {
    * read under the person's own access. Pickers and editors that place pictures ask for it (pictures.ts).
    */
   picture?: (file: WorkspaceFile) => Promise<Blob | undefined>;
+  /** A temporary crop of a Drive picture. The caller stores only the resulting pixels. */
+  PictureEditor?: ComponentType<PictureEditorProps>;
+  /** A published item may have a reply link distinct from the file holding its responses. */
+  delivery?: (id: string) => Promise<DeliveryItem>;
   /** The ones among them that become a file of this kind as they arrive, when the person asks for that. */
   convertsOnUpload?: string[];
 }
@@ -187,7 +191,37 @@ export interface SidePanel {
   Panel: ComponentType<SidePanelProps>;
 }
 
+export interface DeliveryItem {
+  title: string;
+  file?: WorkspaceFile;
+  /** Apps may narrow the standard roles and describe their effect with localized message IDs. */
+  access?: {
+    roles: readonly Role[];
+    labels: Partial<Record<Role, string>>;
+    hints?: Partial<Record<Role, string>>;
+    initialRole?: "viewer" | "editor";
+  };
+  publication?: { reply?: string; manage: string };
+}
+
+export interface SharedMail {
+  user: string;
+  workspace: string;
+  subject: string;
+  text: string;
+  file?: Pick<WorkspaceFile, "id" | "name" | "kind">;
+}
+
+export interface PictureEditorProps {
+  file: WorkspaceFile;
+  ratio?: number;
+  onApply(bytes: Blob): Promise<void>;
+  onClose(): void;
+}
+
 export interface AppManifest {
+  /** Hand a file or a link to a new, unsent message without putting its contents into the URL. */
+  composeShared?: (mail: SharedMail) => Promise<void>;
   /** The first part of the app's addresses: `#/<id>` and everything under it. */
   id: string;
   /**

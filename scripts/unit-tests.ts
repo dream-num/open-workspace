@@ -9,5 +9,6 @@ export const unitTestPatterns = [
 ];
 
 if (import.meta.main) {
-  runNode("--experimental-strip-types", "--test", ...process.argv.slice(2), ...unitTestPatterns);
+  const concurrency = process.env.WORKSPACE_TEST_CONCURRENCY;
+  runNode("--experimental-strip-types", "--test", ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), ...process.argv.slice(2), ...unitTestPatterns);
 }

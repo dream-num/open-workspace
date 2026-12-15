@@ -378,7 +378,7 @@ test("Site covers follow the authorized draft or release and recheck grants befo
   assert.equal((await image(reader)).statusCode, 404);
 });
 
-test("the Forms worker persists each saved cover before it is opened and rechecks audience on cache hits", async (context) => {
+test("Forms returns restricted previews without rendering and checks audience on explicit image requests", async (context) => {
   const provider = fastify();
   const titles: string[] = [];
   const webp = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
@@ -411,31 +411,51 @@ test("the Forms worker persists each saved cover before it is opened and recheck
     assert.fail(version === undefined ? "The worker did not purge the form cover" : "The worker did not persist form version " + version);
   };
   const read = (headers: Record<string, string>) => site.server.app.inject({ method: "GET", url: routes.fileCover(form.fileId), headers });
+  const previews = async (headers: Record<string, string>) => {
+    const result = await site.capability("forms.form.previews", { fileIds: [form.fileId, "missing", form.fileId] }, headers);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body.previews;
+  };
+  assert.deepEqual(await previews(viewer), []);
+  const oversized = await site.capability("forms.form.previews", { fileIds: Array(13).fill(form.fileId) }, owner);
+  assert.equal(oversized.status, 400);
+  const [preview] = await previews(owner);
+  assert.deepEqual(Object.keys(preview).sort(), ["accentColor", "backgroundColor", "fileId", "questions", "title"]);
+  assert.deepEqual(Object.keys(preview.questions[0]).sort(), ["required", "title", "type"]);
+  assert.equal(preview.questions.length, 2);
+  const batch = await site.mcp("tools/call", { name: "forms_form_previews", arguments: { fileIds: [form.fileId] } }, owner);
+  assert.equal(batch.body.result?.isError ?? false, false);
+  assert.ok(JSON.stringify(batch.body.result).includes(form.fileId));
+  assert.deepEqual(titles, []);
+  assert.equal((await read(owner)).statusCode, 200);
   await waitForStored(form.version);
   assert.equal((await read(viewer)).statusCode, 404);
   const questions = form.questions.map((q: { title: string }, index: number) => index ? q : { ...q, title: "Department and contact" });
   const updated = await site.capability("forms.form.update", { id: form.id, expectedVersion: form.version, questions }, owner);
   assert.equal(updated.status, 200);
-  await waitForStored(updated.body.version);
+  assert.equal((await previews(owner))[0].questions[0].title, "Department and contact");
+  assert.deepEqual(titles, [form.questions[0].title]);
   assert.equal((await read(owner)).headers["x-cover-revision"], String(updated.body.version));
   const tool = await site.mcp("tools/call", { name: "office_file_cover", arguments: { id: form.fileId } }, owner);
   assert.equal(tool.body.result?.content?.[0]?.mimeType, "image/webp", JSON.stringify(tool.body));
   assert.deepEqual(titles, [form.questions[0].title, "Department and contact"]);
   const published = await site.capability("forms.form.publish", { id: form.id, audience: { kind: "organization" } }, owner);
   assert.equal(published.status, 200);
-  await waitForStored(published.body.form.version);
+  assert.equal((await previews(viewer)).length, 1);
   assert.equal((await read(viewer)).statusCode, 200);
   const label = await site.capability("drive.label.definition.create", { name: "Private responses", rules: { noDownload: true } }, owner);
   assert.equal(label.status, 200);
   const onBase = { id: form.baseFileId, labelId: label.body.id };
   assert.equal((await site.capability("drive.file.label.set", { ...onBase, values: {} }, owner)).status, 200);
   assert.equal((await read(viewer)).statusCode, 404);
+  assert.deepEqual(await previews(viewer), []);
   await waitForStored();
   assert.equal((await site.capability("drive.file.label.remove", onBase, owner)).status, 200);
   assert.equal((await read(owner)).statusCode, 200);
   const closed = await site.capability("forms.form.unpublish", { id: form.id }, owner);
   assert.equal(closed.status, 200);
   assert.equal((await read(viewer)).statusCode, 404);
+  assert.deepEqual(await previews(viewer), []);
   const removed = await site.capability("forms.form.delete", { id: form.id }, owner);
   assert.equal(removed.status, 200);
   assert.equal((await read(owner)).statusCode, 404);

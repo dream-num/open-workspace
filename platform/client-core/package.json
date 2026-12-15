@@ -122,6 +122,7 @@
     "./ResourceCard": "./src/ResourceCard.tsx",
     "./PartsRefused": "./src/PartsRefused.tsx",
     "./kept": "./src/kept.tsx",
+    "./sharing": "./src/sharing/index.tsx",
     "./sharing/ShareDialog": "./src/sharing/ShareDialog.tsx"
   },
   "dependencies": {

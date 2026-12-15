@@ -95,6 +95,15 @@ const sharedDriveGovernanceAndPublish = (ts: "INTEGER" | "BIGINT") => `
   CREATE INDEX drive_publish_submissions_request ON drive_publish_submissions (workspace_id, request_id);
 `;
 
+const publicLinks = `CREATE TABLE drive_public_links (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  details TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, file_id),
+  FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+);`;
+
 export const driveMigrations: Migration[] = [
   { id: 16, name: "team drives and their members", sqlite: teamDrives, postgres: teamDrives },
   { id: 282, name: "personal first-day file pairs", sqlite: firstDayFiles, postgres: firstDayFiles },
@@ -107,6 +116,7 @@ export const driveMigrations: Migration[] = [
     sqlite: sharedDriveGovernanceAndPublish("INTEGER"),
     postgres: sharedDriveGovernanceAndPublish("BIGINT"),
   },
+  { id: 856, name: "revocable read-only Drive public links", sqlite: publicLinks, postgres: publicLinks },
 ];
 
 export interface TeamDriveRow {

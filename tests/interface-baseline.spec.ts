@@ -159,6 +159,9 @@ test.describe("U5: Google interface pack baseline", () => {
     // 3. Launcher open (1440x900)
     await page.getByRole("button", { name: "Apps", exact: true }).click();
     await expect(page.locator(".apps-card")).toBeVisible();
+    // Images are edited in Drive. The launcher no longer has a separate Images entry.
+    await expect(page.locator(".apps-card").getByRole("link", { name: "Images", exact: true })).toHaveCount(0);
+    await page.locator(".popover.apps .popover-items").screenshot({ path: test.info().outputPath("launcher.png") });
     measured["launcher-open"] = await probeElements(page, {
       popup: ".popover.apps .popover-items",
       card: ".apps-card",

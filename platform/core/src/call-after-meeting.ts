@@ -14,7 +14,7 @@ import type { EventDefinition } from "./event.ts";
  * - All capability inputs are flat objects with no top-level oneOf/anyOf/allOf so MCP tools stay portable.
  */
 
-export const minutesShareRoles = ["viewer", "editor"] as const;
+export const minutesShareRoles = ["viewer", "commenter", "editor"] as const;
 export type MinutesShareRole = (typeof minutesShareRoles)[number];
 
 export const meetingMinutesPostStates = ["pending_review", "posted", "failed", "skipped"] as const;
@@ -41,7 +41,7 @@ export interface MeetingConversationLink {
 export interface MeetingPostMinutesSettings {
   /** When true ("show me first"), holds minutes for the host's in-person approval before posting. Default false. */
   reviewBeforePost?: boolean;
-  /** Access granted to conversation members on the posted minutes Drive card: "viewer" (default) or "editor". */
+  /** Access granted to conversation members on the posted minutes Drive card: "viewer" (default), "commenter" or "editor". */
   share?: MinutesShareRole;
 }
 
@@ -114,7 +114,7 @@ export const meetingPostMinutesSettingsSchema = {
   description: "How meeting minutes are posted back to the meeting's linked conversation (AGH-180).",
   properties: {
     reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for the host's review before posting. False posts automatically (default)." },
-    share: { type: "string", enum: [...minutesShareRoles], description: "Access granted to conversation members on the minutes card: 'viewer' (default) or 'editor'." },
+    share: { type: "string", enum: [...minutesShareRoles], description: "Access granted to conversation members on the minutes card: 'viewer' (default), 'commenter' or 'editor'." },
   },
 } as const satisfies JsonSchema;
 
@@ -227,7 +227,7 @@ export const callAfterMeetingCapabilities = {
       { act: "share", resource: "drive.file", reaches: ["people"] },
       { act: "export", resource: "minutes.summary", target: "summary", when: "summary" },
     ],
-    description: "Posts or approves posting a meeting's minutes back to its linked Chat conversation as a Drive file card labeled as the host's agent, granting conversation members viewer (default) or editor access following membership. Idempotent: repeating after posting returns the existing post without duplicating. When 'show me first' held the post for review, only the host in person may approve and post it.",
+    description: "Posts or approves posting a meeting's minutes back to its linked Chat conversation as a Drive file card labeled as the host's agent, granting conversation members viewer (default), commenter or editor access following membership. Idempotent: repeating after posting returns the existing post without duplicating. When 'show me first' held the post for review, only the host in person may approve and post it.",
     input: {
       type: "object",
       additionalProperties: false,
@@ -237,7 +237,7 @@ export const callAfterMeetingCapabilities = {
         summary: { ...id, description: "The minutes summary id to post." },
         conversation: { ...id, description: "Optional Chat conversation id overriding or supplying the meeting's linked conversation." },
         thread: { ...id, description: "Optional thread root message id inside the conversation." },
-        share: { type: "string", enum: [...minutesShareRoles], description: "Access granted to conversation members on the minutes card: 'viewer' (default) or 'editor'." },
+        share: { type: "string", enum: [...minutesShareRoles], description: "Access granted to conversation members on the minutes card: 'viewer' (default), 'commenter' or 'editor'." },
       },
     },
     output: {

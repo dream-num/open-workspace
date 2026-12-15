@@ -56,6 +56,20 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async withdrawFirstDay(on, workspace, user) {
       await on.query("INSERT INTO drive_first_day_withdrawals (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [workspace, user]);
     },
+    async publicLink(on, workspace, file) {
+      const row = (await on.query<{ details: string }>("SELECT details FROM drive_public_links WHERE workspace_id=$1 AND file_id=$2", [workspace, file])).rows[0];
+      return row && JSON.parse(row.details);
+    },
+    async publicLinkByHash(on, hash) {
+      const row = (await on.query<{ details: string }>("SELECT details FROM drive_public_links WHERE token_hash=$1", [hash])).rows[0];
+      return row && JSON.parse(row.details);
+    },
+    async savePublicLink(on, link) {
+      (await on.query("INSERT INTO drive_public_links (workspace_id,file_id,token_hash,details) VALUES ($1,$2,$3,$4) ON CONFLICT (workspace_id,file_id) DO UPDATE SET token_hash=excluded.token_hash, details=excluded.details", [link.workspace, link.file, link.hash, JSON.stringify(link)]));
+    },
+    async removePublicLink(on, workspace, file) {
+      (await on.query("DELETE FROM drive_public_links WHERE workspace_id=$1 AND file_id=$2", [workspace, file]));
+    },
     async minutesDocument(on, workspace, user, summary, revision) {
       return (await on.query<{ file_id: string }>("SELECT file_id FROM drive_minutes_documents WHERE workspace_id=$1 AND user_id=$2 AND summary_id=$3 AND revision=$4",
         [workspace, user, summary, revision])).rows[0]?.file_id;

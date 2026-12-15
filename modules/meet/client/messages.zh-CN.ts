@@ -773,6 +773,7 @@ export default {
   "meet.afterMeeting.reviewHint": "关闭时，会议纪要就绪后自动发布到关联会话；开启时，需由您确认后再发布。",
   "meet.afterMeeting.shareAccess": "会话成员访问权限",
   "meet.afterMeeting.shareViewer": "可查看",
+  "meet.afterMeeting.shareCommenter": "可评论",
   "meet.afterMeeting.shareEditor": "可编辑",
   "meet.afterMeeting.pendingReview": "会议纪要已就绪，等待您审核后发布。",
   "meet.afterMeeting.approveAndPost": "审核并发布纪要",

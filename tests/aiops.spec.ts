@@ -104,6 +104,7 @@ test("correlated incidents appear on Admin Home and Alert Center with diagnosis,
     await expect(row).toContainText("P0");
     await row.getByRole("button", { name: "Resolve" }).click();
     await expect(section).toContainText("Incident resolved.");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   } finally {
     await clearOpenIncidents();
   }

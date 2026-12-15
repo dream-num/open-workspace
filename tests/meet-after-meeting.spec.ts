@@ -145,7 +145,13 @@ test("MA9: minutes post-back review & Drive card, absent recap access control, a
     await ada.getByTestId("after-meeting-review-toggle").click();
     await expect(ada.getByTestId("after-meeting-review-toggle")).toBeChecked({ timeout: 15_000 });
     await expect(ada.getByTestId("after-meeting-share-select")).toBeEnabled({ timeout: 15_000 });
-    await ada.getByTestId("after-meeting-share-select").selectOption("editor");
+    const share = ada.getByTestId("after-meeting-share-select");
+    await share.selectOption("commenter");
+    await expect.poll(async () => {
+      const state = await call<{ meeting: { postMinutes?: { share?: string } } }>(ada, server.origin, "meet.meeting.get", { meeting: meeting.id });
+      return state.meeting.postMinutes?.share;
+    }).toBe("commenter");
+    await share.selectOption("editor");
 
     // Verify meeting settings persisted on server.
     await expect.poll(async () => {
@@ -216,7 +222,14 @@ test("MA9: minutes post-back review & Drive card, absent recap access control, a
     await expect(ada.getByTestId("minutes-pending-review")).toBeVisible({ timeout: 30_000 });
     await expect(controls).toBeHidden();
     await info.attach("lobby-review-pending", { body: await ada.screenshot({ fullPage: true }), contentType: "image/png" });
-    await ada.getByTestId("approve-post-minutes").click();
+    const approve = ada.getByTestId("approve-post-minutes");
+    await approve.scrollIntoViewIfNeeded();
+    await expect.poll(() => approve.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return [0.1, 0.5, 0.9].every(x => [0.1, 0.5, 0.9].every(y =>
+        button.contains(document.elementFromPoint(box.left + x * box.width, box.top + y * box.height))));
+    })).toBe(true);
+    await approve.click();
     await expect(ada.getByTestId("minutes-posted")).toBeVisible({ timeout: 30_000 });
 
     await info.attach("lobby-review-posted", { body: await ada.screenshot({ fullPage: true }), contentType: "image/png" });

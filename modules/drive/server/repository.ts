@@ -221,7 +221,24 @@ export interface StoredFileApprovalHistory {
   createdAt: number;
 }
 
+export interface PublicFileLink {
+  workspace: string;
+  file: string;
+  owner: string;
+  creator: string;
+  hash: string;
+  passwordHash?: string;
+  createdAt: number;
+  expiresAt: number;
+  revision: number;
+  digest: string;
+}
+
 export interface FilesRepository {
+  publicLink(workspace: string, file: string): Promise<PublicFileLink | undefined>;
+  publicLinkByHash(hash: string): Promise<PublicFileLink | undefined>;
+  savePublicLink(link: PublicFileLink): Promise<void>;
+  removePublicLink(workspace: string, file: string): Promise<void>;
   firstDayOwners(workspace: string, after: string, limit: number): Promise<string[]>;
   firstDayWithdrawn(workspace: string, user: string): Promise<boolean>;
   withdrawFirstDay(workspace: string, user: string): Promise<void>;

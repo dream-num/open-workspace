@@ -17,6 +17,8 @@ import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frame
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { ArrowLeft, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
@@ -134,7 +136,7 @@ function Field({ setting, value, disabled, onChange }: { setting: Setting; value
   const name = label(setting, locale);
   if (setting.repeatInterval) return <RepeatIntervalField value={value} disabled={disabled} onChange={onChange}/>;
   if (setting.type === "boolean") {
-    return <label className="ad-switch"><input type="checkbox" disabled={disabled} checked={value === "true"} onChange={(event) => onChange(String(event.target.checked))}/>
+    return <label className="ad-switch"><Checkbox aria-label={name} disabled={disabled} checked={value === "true"} onChange={(event) => onChange(String(event.target.checked))}/>
       <span>{value === "true" ? t("admin.on") : t("admin.off")}</span></label>;
   }
   if (setting.type === "enum") {
@@ -365,6 +367,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
     }
   }
 
+  const inline = !canLock && !departmentId && !groupId && !setting.repeatInterval && setting.type !== "secret";
   return <section className="ad-setting" aria-labelledby={`${setting.key}-label`} data-setting-key={setting.key} onClick={() => onSelect?.(setting)}>
     <div className="ad-setting-head">
       <h3 id={`${setting.key}-label`}>{label(setting, locale)}</h3>
@@ -440,7 +443,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           {change.lock && <span> · {change.lock}</span>}
         </li>)}</ol> : <p>{t("admin.noGroupHistory")}</p>)}
       </>}
-      {editing && <form className="ad-edit" onSubmit={submit}>
+      {editing && <form className={inline ? "ad-edit ad-edit-inline" : "ad-edit"} onSubmit={submit}>
         <Field setting={setting} value={text} disabled={busy} onChange={(value) => { setText(value); setPreview(undefined); }}/>
         {canLock && <label className="ad-hint">{t("admin.settingLockReason")}
           <input className="ad-input" disabled={busy} value={lock} onChange={(event) => { setLock(event.target.value); setPreview(undefined); }}/>
@@ -449,8 +452,8 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
         {preview && <p role="status">{t("admin.previewValue", { value: shown(setting, preview.value, locale, t) })}</p>}
         <div className="ad-actions">
           {(departmentId || groupId) && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
-          <button type="button" className="ad-button" disabled={busy} onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
-          <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>
+          <Button type="button" variant="outlined" disabled={busy} onClick={() => setEditing(false)}>{t("admin.cancel")}</Button>
+          <Button type="submit" variant="filled" disabled={busy}>{t("admin.save")}</Button>
         </div>
       </form>}
       {error && <div className="ad-error" role="alert">

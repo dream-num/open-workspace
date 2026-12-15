@@ -1,4 +1,4 @@
-import { accessSettingKeys, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
+import { accessSettingKeys, DEPARTMENT_SUBJECT, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
@@ -116,6 +116,7 @@ export function createPolicyCache<T>(
 
 const floorNames: Record<AccessSetting, string> = {
   "collaborators.view": "Seeing who has access", "collaborators.invite": "Adding people", copy: "Copying content",
+  download: "Downloading", export: "Exporting", print: "Printing", duplicate: "Making copies",
   take_out: "Downloading, printing, exporting and making copies", comment: "Commenting",
 };
 const floorKey = (setting: AccessSetting) => `authorization.minimum.${setting.replace(".", "_")}`;
@@ -251,7 +252,7 @@ export const authorization: ServerModule = {
     const serviceAccounts = services.find(SERVICE_ACCOUNTS);
     // And the accounts of people's agents, which a call names on the person it acts for (decision 0032).
     const agentAccounts = services.find(AGENT_ACCOUNTS);
-    // Organization access policy (6 settings) is read on every authorization check; cache per workspace with
+    // Organization access policy is read on every authorization check; cache per workspace with
     // epoch-guarded invalidation when any authorization setting changes and a short safety TTL for multi-node deployments.
     const policyCache = createPolicyCache<AccessPolicy>(async (workspace) => {
       const place = placesOf(workspace);
@@ -309,7 +310,7 @@ export const authorization: ServerModule = {
       // Organization departments (BP51 / ADR 0076 / ADR 0117): dynamic subject matching a member's department & ancestor chain.
       if (memberships.departmentChain && memberships.departmentExists) {
         service.registerSubjects?.({
-          kind: "organization.department",
+          kind: DEPARTMENT_SUBJECT,
           async of(workspace, user) {
             const ids = await memberships.departmentChain!(workspace, { user });
             return ids.map((id) => ({ id }));

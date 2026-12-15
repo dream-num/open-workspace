@@ -186,6 +186,7 @@ export function MeetingProposalCard({ proposal: initial, conversation, me, peopl
         <span>{t("chat.meeting.minutesAccess")}</span>
         <SelectControl value={minutesShare} disabled={busy} onChange={(event) => setMinutesShare(event.target.value as SharedRole)}>
           <option value="viewer">{t("chat.shared.viewer")}</option>
+          <option value="commenter">{t("chat.shared.commenter")}</option>
           <option value="editor">{t("chat.shared.editor")}</option>
         </SelectControl>
       </label>

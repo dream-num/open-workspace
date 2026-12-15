@@ -76,14 +76,14 @@ function asked(start: ImageTransform, size: ImageSize, grip: Grip, dx: number, d
   return { cx: centre.x, cy: centre.y, width: right - left, height: bottom - top };
 }
 
-export function ImageEditor({ store, name }: { store: ImageStore; name: string }) {
+export function ImageEditor({ store, name, initialRatio, done }: { store: ImageStore; name: string; initialRatio?: number; done?: () => void }) {
   const t = useT();
   useSyncExternalStore(store.subscribe, store.version);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState<ImageSize>({ width: 0, height: 0 });
   /** The proportion the frame is held to, when it is. It belongs to this visit and is not kept with the file. */
-  const [ratio, setRatio] = useState<number>();
+  const [ratio, setRatio] = useState<number | undefined>(initialRatio);
   const [more, setMore] = useState(false);
   /** The transform a turn of the ruler started from, until the hand lets go. */
   const turning = useRef<ImageTransform | null>(null);
@@ -205,6 +205,7 @@ export function ImageEditor({ store, name }: { store: ImageStore; name: string }
       <h2>{t("images.transform.title")}</h2>
       <p>{t("images.transform.subtitle")}</p>
       <div className="mi-ratios" role="group" aria-label={t("images.transform.ratios")}>
+        {initialRatio === 4 && chip(["4:1", 4])}
         {RATIOS.map(chip)}
         <button type="button" className="mi-round" aria-expanded={more} aria-label={t("images.transform.moreRatios")} title={t("images.transform.moreRatios")}
           onClick={() => setMore(!more)}><EllipsisVertical size={20}/></button>
@@ -236,7 +237,7 @@ export function ImageEditor({ store, name }: { store: ImageStore; name: string }
     {mode === "transform" && <footer className="mi-foot">
       <div className="mi-turning">
         <button type="button" className="mi-round mi-outlined" aria-label={t("images.transform.turn")} title={t("images.transform.turn")} data-testid="image-turn"
-          onClick={() => store.turn()}><Rotate90Ccw size={20}/></button>
+          onClick={() => { store.turn(); setRatio(ratio && 1 / ratio); }}><Rotate90Ccw size={20}/></button>
         <div className="mi-ruler">
           <output aria-hidden="true">{signed(transform.angle)}</output>
           <input type="range" min={-ANGLE_LIMIT} max={ANGLE_LIMIT} step={1} value={Math.round(transform.angle)} aria-label={t("images.transform.angle")}
@@ -247,7 +248,7 @@ export function ImageEditor({ store, name }: { store: ImageStore; name: string }
         <button type="button" className="mi-pill mi-outlined" disabled={store.untouched} data-testid="image-reset" onClick={() => { setRatio(undefined); store.reset(); }}>
           {t("images.transform.reset")}</button>
       </div>
-      <button type="button" className="mi-pill mi-done" data-testid="image-done" onClick={() => store.setMode("view")}>{t("images.transform.done")}</button>
+      <button type="button" className="mi-pill mi-done" data-testid="image-done" onClick={done ?? (() => store.setMode("view"))}>{t("images.transform.done")}</button>
     </footer>}
     {mode === "view" && <ChangeBar store={store}/>}
   </div>;

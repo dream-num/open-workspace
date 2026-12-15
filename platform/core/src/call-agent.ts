@@ -621,7 +621,7 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
  * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
  * are followed by the agent's hearing and voice once those exist (MA2, MA3).
  */
-export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "editor"; skill?: string; instructions?: string }
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean; admitRule?: CallAgentAdmitRule; attendance?: boolean; reviewBeforePost?: boolean; minutesShare?: "viewer" | "commenter" | "editor"; skill?: string; instructions?: string }
 export const callAgentSettingsSchema = {
   type: "object", description: "What the host chose for the agent beside its lists.",
   properties: {
@@ -630,7 +630,7 @@ export const callAgentSettingsSchema = {
     admitRule: callAgentAdmitRuleSchema,
     attendance: { type: "boolean", description: "True to have the agent enable attendance tracking when the call starts (AGH-174)." },
     reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation (AGH-180)." },
-    minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
+    minutesShare: { type: "string", enum: ["viewer", "commenter", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default), 'commenter' or 'editor'." },
     skill: { type: "string", description: "Chosen organization hosting skill id; omitted inherits the organization default or shipped skill." },
     instructions: { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra hosting instructions added by the host for this meeting (instructions only; never widens permissions)." },
   },
@@ -909,7 +909,7 @@ export const callAgentCapabilities = {
         admitRule: callAgentAdmitRuleSchema,
         attendance: { type: "boolean", description: "True to turn attendance tracking on for this call when the agent joins (AGH-174)." },
         reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation." },
-        minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
+        minutesShare: { type: "string", enum: ["viewer", "commenter", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default), 'commenter' or 'editor'." },
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
         skill: { type: "string", maxLength: 100, description: "Optional hosting skill id published by this organization; leave out or pass empty string to use the organization default or shipped Host a meeting skill." },
         instructions: { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Optional extra hosting instructions for this meeting (instructions only; never widens what the agent may do)." },
@@ -949,7 +949,7 @@ export const callAgentCapabilities = {
         admitRule: callAgentAdmitRuleSchema,
         attendance: { type: "boolean", description: "True to have the agent enable attendance tracking for the call (AGH-174)." },
         reviewBeforePost: { type: "boolean", description: "When true ('show me first'), hold minutes for host review before posting to the meeting's conversation." },
-        minutesShare: { type: "string", enum: ["viewer", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default) or 'editor'." },
+        minutesShare: { type: "string", enum: ["viewer", "commenter", "editor"], description: "Access granted to conversation members when minutes are posted: 'viewer' (default), 'commenter' or 'editor'." },
         skill: { type: "string", maxLength: 100, description: "Chosen organization hosting skill id, or empty string to inherit the organization default." },
         instructions: { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra hosting instructions for this meeting, or empty string to clear (instructions only; never widens permissions)." },
       },

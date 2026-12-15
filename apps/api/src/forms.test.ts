@@ -20,6 +20,7 @@ interface FormDefinition {
   baseFileId: string;
   tableId: string;
   publicToken?: string | null;
+  publishing: { acceptingResponses: boolean; audience: { userIds?: string[] } };
   questions: { id: string; baseFieldId?: string; [key: string]: unknown }[];
   [key: string]: unknown;
 }
@@ -420,7 +421,7 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   }, ipHeaders2);
   assert.equal(replay.status, 412);
 
-  // Adding a file_upload question makes the form REQUIRE SIGN-IN immediately!
+  // Editing stops collection. A republished form with an upload question requires sign-in.
   const withUpload = await ok<FormDefinition>("forms.form.update", {
     id: form.id,
     questions: [
@@ -428,6 +429,13 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
       { id: "q-file", sectionId: "s1", order: 1, type: "file_upload", title: "Receipt", required: false },
     ],
   }, ada);
+  assert.equal(withUpload.status, "draft");
+  assert.equal(withUpload.publishing.acceptingResponses, false);
+  assert.equal((await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`)).status, 404);
+  assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, {
+    answers: { q1: "While editing" },
+  }, { "x-forwarded-for": "198.51.100.89" })).status, 404);
+  await ok("forms.form.publish", { id: form.id }, ada);
   const pubGetBlockedUpload = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
   assert.equal(pubGetBlockedUpload.status, 403);
   assert.equal(pubGetBlockedUpload.body.detail?.reason, "sign_in_required");
@@ -443,6 +451,7 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
     questions: [withUpload.questions[0]],
     publishing: { limitOneResponse: true },
   }, ada);
+  await ok("forms.form.publish", { id: form.id }, ada);
   const pubGetBlockedLimit = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
   assert.equal(pubGetBlockedLimit.status, 403);
   assert.equal(pubGetBlockedLimit.body.detail?.reason, "sign_in_required");
@@ -1130,7 +1139,7 @@ copilotScenario("BP56 Security A: anonymous envelope hygiene (#1), guest/service
   assert.equal(carolGet.mode, "reader");
   assert.equal(carolGet.form.publicToken, null, "reader view redacts publicToken");
   assert.equal(carolGet.form.uploadFolderId, null, "reader view redacts uploadFolderId");
-  assert.equal((carolGet.form.publishing as { audience: { userIds?: unknown } }).audience.userIds, undefined, "reader view redacts audience userIds");
+  assert.equal(carolGet.form.publishing.audience.userIds, undefined, "reader view redacts audience userIds");
   assert.equal((carolGet.form.questions[0].quiz as { correctAnswers?: unknown } | undefined)?.correctAnswers, undefined, "reader view strips quiz answer keys");
 
   const carolList = await ok<{ forms: { id: string; role: string; publicToken?: string | null }[] }>("forms.form.list", {}, carol);
@@ -1766,4 +1775,39 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
   );
   const respListAfterSweep = await ok<{ responses: { id: string }[] }>("forms.response.list", { formId: expiredQuizForm.id }, ada);
   assert.equal(respListAfterSweep.responses.some((r) => r.id === expSub.response.id), false, "purged response removed from Forms DB");
+});
+
+copilotScenario("BP56 F.7: a published picture is readable only through the current form audience", async (context, db) => {
+  const { ada, bob, ok, call, setSetting, capability } = await setupWorkspace(context, db);
+  const form = await ok<FormDefinition>("forms.form.create", {
+    title: "Design poll",
+    publishing: { collectIdentity: "do_not_collect" },
+    sections: [{ id: "s", title: "", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q", order: 0, sectionId: "s", type: "short_answer", title: "Caption", required: true }],
+  }, ada);
+  const picture = await ok<{ name: string }>("drive.file.part.put", {
+    id: form.fileId, mediaType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGO4IyeHFTEMLQkAid1GAXiz9RcAAAAASUVORK5CYII=",
+  }, ada);
+  const other = await ok<{ name: string }>("drive.file.part.put", {
+    id: form.fileId, mediaType: "image/png", data: Buffer.from("unreferenced").toString("base64"),
+  }, ada);
+  const change = (name: string) => ({ id: form.id, questions: [{ ...form.questions[0], imagePart: name }] });
+  assert.equal((await capability("forms.form.update", change("../other"), ada)).status, 400);
+  await ok("forms.form.update", change(picture.name), ada);
+  const internal = `/workspace-api/forms/${form.id}/pictures/${picture.name}`;
+  assert.equal((await call("GET", internal, undefined, bob)).status, 404);
+  await ok("forms.form.publish", { id: form.id, audience: { kind: "organization" } }, ada);
+  assert.equal((await call("GET", internal, undefined, bob)).status, 200);
+  assert.equal((await call("GET", internal)).status, 401);
+  await setSetting("forms.public.allowed", true);
+  const published = await ok<{ form: FormDefinition }>("forms.form.publish", { id: form.id, audience: { kind: "public" } }, ada);
+  const base = `/workspace-api/forms/public/${published.form.publicToken}/pictures/`;
+  const shown = await call("GET", base + picture.name);
+  assert.equal(shown.status, 200);
+  assert.equal(shown.headers["content-type"], "image/png");
+  assert.match(String(shown.headers["cache-control"]), /no-store/);
+  assert.equal((await call("GET", base + other.name)).status, 404);
+  await ok("forms.form.unpublish", { id: form.id }, ada);
+  assert.equal((await call("GET", base + picture.name)).status, 404);
 });

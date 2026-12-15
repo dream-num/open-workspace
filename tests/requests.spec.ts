@@ -116,3 +116,45 @@ for (const viewport of chatViewports) {
     }
   });
 }
+
+test("AGP-AT-05 access fields and submit action share both edges in each pack", async ({ browser }, info) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [, owner, reader] = pages;
+  const id = await make(owner, "sheet", "Private budget");
+  try {
+    for (const pack of ["google", "slack"]) {
+      await visit(reader, `?pack=${pack}#/open/${id}`);
+      const form = section(reader);
+      const role = form.getByRole("combobox", { name: "Access" });
+      const message = form.getByRole("textbox", { name: "Message (optional)" });
+      await role.selectOption("commenter");
+      await message.fill("For review");
+      for (const width of [1440, 390, 320]) {
+        await reader.setViewportSize({ width, height: 844 });
+        for (const control of [role, message, form.getByRole("button", { name: "Ask for access" })]) {
+          await control.hover();
+          await control.focus();
+          await expect(control).toBeFocused();
+          await control.blur();
+        }
+        const fields = await form.locator("select, input, button[type=submit]").evaluateAll(items => items.map(item => {
+          const { x, width, height } = item.getBoundingClientRect();
+          return { x, width, height };
+        }));
+        expect(fields).toHaveLength(3);
+        const [first, second, submit] = fields;
+        expect(first.height).toBe(pack === "google" ? 40 : 36);
+        expect(second).toEqual(first);
+        expect(submit).toEqual(first);
+        expect(first.x).toBeGreaterThan(0);
+        expect(first.x + first.width).toBeLessThan(width);
+        await expect(role).toHaveValue("commenter");
+        await expect(message).toHaveValue("For review");
+        await info.attach(`access-${pack}-${width}`, { body: await card(reader).screenshot(), contentType: "image/png" });
+      }
+    }
+  } finally {
+    await remove(owner, id).catch(() => undefined);
+    await closeAccounts(pages);
+  }
+});

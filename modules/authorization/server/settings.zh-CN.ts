@@ -34,6 +34,22 @@ export default {
     description: "文件管理者允许复制内容的最低角色。设置得更低的文件以此为准。",
     options: { "viewer": "查看者", "commenter": "评论者", "editor": "编辑者", "manager": "管理者" },
   },
+  "authorization.minimum.download": {
+    label: "下载文件：至少",
+    description: "允许下载文件的最低角色，同时受下载、打印、导出和创建副本的统一限制。",
+  },
+  "authorization.minimum.export": {
+    label: "导出文件：至少",
+    description: "允许导出文件的最低角色，同时受下载、打印、导出和创建副本的统一限制。",
+  },
+  "authorization.minimum.print": {
+    label: "打印：至少",
+    description: "允许打印文件的最低角色，同时受下载、打印、导出和创建副本的统一限制。",
+  },
+  "authorization.minimum.duplicate": {
+    label: "创建副本：至少",
+    description: "允许创建文件副本的最低角色，同时受下载、打印、导出和创建副本的统一限制。",
+  },
   "authorization.minimum.take_out": {
     label: "下载、打印、导出和创建副本：至少",
     description: "文件管理者允许下载、打印、导出和创建副本的最低角色。设置得更低的文件以此为准。",

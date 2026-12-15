@@ -173,6 +173,34 @@ test("the phone Sites editor docks Copilot, selects a cell by its address and re
   await expect(pick).toBeVisible();
 });
 
+test("sharing opens a read-only permission review as an unsent draft", async ({ page, request }) => {
+  const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Review access", text: "Private notes" });
+  await page.goto(`/#/file/${id}`);
+  const ask = async () => {
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Settings", exact: true }).click();
+    await dialog.getByRole("button", { name: "Ask Copilot about access" }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await ask();
+  await expect(composer(page)).toHaveValue(/^@sharing-permissions /);
+  await expect(panel(page).locator(".cp-context")).toContainText("Review access");
+  const draft = await composer(page).inputValue();
+  await composer(page).fill("Keep this draft");
+  await ask();
+  await expect(composer(page)).toHaveValue("Keep this draft");
+  await script([{ text: "Review recorded." }]);
+  await composer(page).fill(draft);
+  await composer(page).press("Enter");
+  await expect(panel(page).getByText("Review recorded.", { exact: true })).toBeVisible();
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: unknown[] }[];
+  const sent = JSON.stringify(requests.map((entry) => entry.messages));
+  expect(sent).toContain("This is a read-only review");
+  expect(sent).toContain(id);
+  expect(sent).not.toContain("Private notes");
+});
+
 test("desktop Docs uses the measured Gemini panel and a narrow window keeps the full-width panel", async ({ page, request }) => {
   const doc = await tool(request, "office_document_create", { kind: "doc", name: "Meeting notes", text: "Plan the agenda." });
   await page.setViewportSize({ width: 1868, height: 1041 });

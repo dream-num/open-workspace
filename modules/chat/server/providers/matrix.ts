@@ -353,7 +353,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     // Sharing roles on file cards travel signed so background sync projects them immediately without trusting other clients.
     if (!target && record?.shared && typeof record.shared === "object" && !Array.isArray(record.shared) && typeof record.sharedProof === "string") {
       const entries = Object.entries(record.shared as Record<string, unknown>);
-      if (entries.length && entries.every(([file, role]) => message.files.includes(file) && (role === "viewer" || role === "editor"))) {
+      if (entries.length && entries.every(([file, role]) => message.files.includes(file) && (role === "viewer" || role === "commenter" || role === "editor"))) {
         const verified = Object.fromEntries(entries) as Record<string, SharedRole>;
         const expected = sharedProof((await settings(workspace)).jwtKey, workspace, roomId, event.sender, message.id, verified);
         const supplied = Buffer.from(record.sharedProof);

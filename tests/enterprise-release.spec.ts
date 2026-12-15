@@ -33,7 +33,7 @@ import { securityKey, useSecurityKey, type Device } from "./support/authenticato
 // One step that cannot happen fails the run where it is, instead of waiting out the whole scenario's time.
 test.use({ actionTimeout: 60_000 });
 
-const PROVIDER = { issuer: "http://127.0.0.1:3011", id: "workspace", secret: "only-for-tests", name: "Company directory" };
+const PROVIDER = { issuer: `http://127.0.0.1:${process.env.PLAYWRIGHT_DIRECTORY_PORT ?? 3011}`, id: "workspace", secret: "only-for-tests", name: "Company directory" };
 
 async function freePort() {
   const probe = createServer();

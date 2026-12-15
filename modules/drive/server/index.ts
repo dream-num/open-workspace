@@ -1,4 +1,5 @@
 import { filePartSchema as copiedPartSchema } from "@open-workspace/core/file-parts";
+import { publicLinks } from "./public-links.ts";
 import { minutesDocuments } from "./minutes-documents.ts";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { PASSAGE_SOURCES, PDF_PASSAGES, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
@@ -140,6 +141,7 @@ const fileEvent = (type: string, description: string, properties: Record<string,
  * whoever needs the content reads it with their own permission.
  */
 const fileEvents = [
+  fileEvent("files.publiclink.changed", "A public file link was created, replaced or revoked.", { id: { type: "string" }, enabled: { type: "boolean" } }),
   fileEvent("files.file.created", "A file, folder or shared drive was made: new, copied, uploaded or opened with an editor.",
     { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
   fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back, or the small picture lists show of it was drawn again (`preview`). `fields` names what changed.",
@@ -166,6 +168,18 @@ const PRIVATE = "private, no-store";
 export const DOWNLOAD = "drive.file.download";
 
 const settings: ServerConfigDefinition[] = [{
+  key: "files.publicLinks", version: 1, type: "boolean", label: "Allow public file links",
+  description: "Allow file managers to publish read-only text without sign-in. Turning this off also blocks existing links.",
+  default: false, scopes: ["organization"], effect: "live",
+}, {
+  key: "files.publicLinkPassword", version: 1, type: "boolean", label: "Require a public link password",
+  description: "Block passwordless public links, including links already issued.",
+  default: true, scopes: ["organization"], effect: "live",
+}, {
+  key: "files.publicLinkDays", version: 1, type: "integer", label: "Maximum public link lifetime in days",
+  description: "Links issued for longer than this limit stop working immediately.",
+  default: 7, minimum: 1, maximum: 365, scopes: ["organization"], effect: "live",
+}, {
   key: "files.allowSharedDriveCreation", version: 1, type: "boolean", label: "Allow shared drive creation",
   description: "Allow people in this organization, department or group to create shared drives. Existing drives keep their members and settings.",
   default: true, scopes: ["organization", "department", "group"], effect: "live",
@@ -712,7 +726,19 @@ export const files: ServerModule = {
       }
     }
 
+    const links = publicLinks({ repository, access, announce, sources: passages, configuration, authorization, memberships });
     await app.register(async (scope) => {
+      // Anonymous access has its own credential and never inherits a browser session.
+      scope.post<{ Body: { token: string; password?: string } }>(`${API}/drive/public/open`, {
+        bodyLimit: 2048,
+        schema: { summary: "Read a published text view with a public link", tags, body: {
+          type: "object", required: ["token"], additionalProperties: false,
+          properties: { token: { type: "string", maxLength: 64 }, password: { type: "string", maxLength: 128 } },
+        } },
+      }, async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        return links.open(request.ip, request.body.token, request.body.password);
+      });
       // A change the catalog refuses is the caller's to fix, and says how.
       // A refusal of the authorization service answers as the capabilities do.
       scope.setErrorHandler((error, _request, reply) =>
@@ -1604,7 +1630,7 @@ export const files: ServerModule = {
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     const requests = services.find(REQUESTS);
     if (authorization) {
-      capabilities.push(...accessCapabilities(authorization, {
+      capabilities.push(...links.capabilities, ...accessCapabilities(authorization, {
         addressBook: () => services.find(ADDRESS_BOOK),
         directory: () => services.find(ADDRESS_BOOK_DIRECTORY),
       }), ...adminFileCapabilities({

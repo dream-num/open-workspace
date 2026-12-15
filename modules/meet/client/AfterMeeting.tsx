@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -136,7 +137,7 @@ export function AfterMeetingControls({
           value={share}
           disabled={busy}
           onChange={(event) => {
-            const nextShare = event.target.value === "editor" ? "editor" : "viewer";
+            const nextShare = event.target.value === "editor" || event.target.value === "commenter" ? event.target.value : "viewer";
             void updateMeeting(
               { postMinutes: { reviewBeforePost, share: nextShare } },
               { reviewBeforePost, minutesShare: nextShare },
@@ -144,6 +145,7 @@ export function AfterMeetingControls({
           }}
         >
           <option value="viewer">{t("meet.afterMeeting.shareViewer")}</option>
+          <option value="commenter">{t("meet.afterMeeting.shareCommenter")}</option>
           <option value="editor">{t("meet.afterMeeting.shareEditor")}</option>
         </SelectControl>
       </label>
@@ -222,6 +224,7 @@ export function MinutesPosts({ meeting, call }: { meeting: MeetingView; call?: s
       </div>
     ))}
 
+    {pendingPosts.length > 0 && <div ref={attentionCardHost} className="mam-attention"/>}
     {postedPosts.map((post) => (
       <div key={`${post.call}:${post.summary}`} className="mam-card mam-posted" data-testid="minutes-posted" role="status">
         <p className="mam-card-title">{t("meet.afterMeeting.posted")}</p>

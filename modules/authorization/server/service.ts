@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, ORGANIZATION_ROLE_SUBJECT, rank, settingOf,
+  accessSettings, accessSettingKeys, outputSettings, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, ORGANIZATION_ROLE_SUBJECT, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
 } from "@open-workspace/core/access";
 import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
@@ -355,6 +355,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   /** Where the line of a setting is drawn on a resource, and what draws it. */
   function settingInEffect(key: AccessSetting, id: string, placement: Placement, data: Loaded): SettingInEffect {
     const definition = accessSettings[key];
+    const common = outputSettings.some((action) => action === key)
+      ? settingInEffect("take_out", id, placement, data) : undefined;
     const own = data.settings.get(id)?.find((setting) => setting.key === key);
     let value: Role = own?.value ?? definition.default;
     let from: SettingInEffect["from"] = own ? "document" : "default";
@@ -370,13 +372,20 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (driveFloor && rank(driveFloor) > rank(value)) { value = driveFloor; from = "drive"; where = placement.boundary!.id; }
     const floor = data.policy.floors[key];
     if (floor && rank(floor) > rank(value)) { value = floor; from = "policy"; where = undefined; }
+    // The group limit is also evaluated on parent folders, shared drives and organization policy.
+    if (common && rank(common.value) > rank(value)) {
+      value = common.value;
+      from = common.from;
+      where = common.where;
+    }
     return {
       key, value, from, ...(where ? { where } : {}), ...(own ? { own: own.value } : {}), version: own?.version ?? 0,
       ...(own?.byAdministrator ? { byAdministrator: { id: own.changedBy, at: own.changedAt } } : {}), ...(own?.lock ? { locked: own.lock } : {}),
       choices: definition.choices.map((choice) => {
         const excludedBy = rank(choice) < rank(floor) ? "policy"
           : rank(choice) < rank(driveFloor) ? "drive"
-          : rank(choice) < rank(ceiling) ? "folder" : undefined;
+          : rank(choice) < rank(ceiling) ? "folder"
+          : common && rank(choice) < rank(common.value) ? "take_out" : undefined;
         return { value: choice, available: !excludedBy, ...(excludedBy ? { excludedBy } : {}) };
       }),
     };
@@ -431,6 +440,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const choice = line.choices.find((entry) => entry.value === value);
     if (!choice) throw new WorkspaceError("invalid_input", `${key} is one of ${definition.choices.join(", ")}.`);
     if (!choice.available) {
+      if (choice.excludedBy === "take_out") throw new WorkspaceError("forbidden", "The common limit on downloading, exporting, printing and copying does not allow that.");
       if (choice.excludedBy === "policy") throw new WorkspaceError("forbidden", "Your organization's policy does not allow that here.");
       if (choice.excludedBy === "drive") throw new WorkspaceError("forbidden", "The project's policy does not allow that.");
       throw new WorkspaceError("forbidden", "The folder this is in does not allow that.");

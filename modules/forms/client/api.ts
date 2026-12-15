@@ -1,4 +1,4 @@
-import { API } from "@open-workspace/core/api";
+import { API, type FormCoverContent } from "@open-workspace/core/api";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
   EffectiveFormsPolicy,
@@ -74,6 +74,7 @@ export const formsApi = {
       return [];
     }
   },
+  previews: (fileIds: string[]) => callCapability<{ previews: (FormCoverContent & { fileId: string })[] }>("forms.form.previews", { fileIds }),
   list: (status?: string) => callCapability<{ forms: FormListItem[] }>("forms.form.list", status ? { status } : {}),
   get: (id: string) => callCapability<FormGetResult>("forms.form.get", { id }),
   create: (input: {

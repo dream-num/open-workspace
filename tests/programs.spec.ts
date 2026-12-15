@@ -16,7 +16,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
 
   // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
   // Every toolset, so that the list is every tool (the address without it lists the core ones, AGF-017).
-  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp?toolsets=all";
+  const endpoint = `${SERVER}/workspace-api/mcp?toolsets=all`;
   const call = async (method: string, params: object) => (await request.post(endpoint, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
@@ -260,7 +260,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_try", "sites_binding_mutate", "sites_binding_export",
     "sites_binding_cell_read", "sites_binding_cell_write",
     // BP56: Forms bound 1:1 to smart tables (AI draft/suggest/summarize tools appear once a model is connected).
-    "forms_form_create", "forms_form_get", "forms_form_list", "forms_form_update", "forms_form_delete", "forms_form_publish", "forms_form_unpublish", "forms_sheet_link", "forms_templates_list",
+    "forms_form_create", "forms_form_get", "forms_form_list", "forms_form_previews", "forms_form_update", "forms_form_delete", "forms_form_publish", "forms_form_unpublish", "forms_sheet_link", "forms_templates_list",
     "forms_response_submit", "forms_response_list", "forms_response_get", "forms_response_mine", "forms_response_update", "forms_response_delete", "forms_response_summary",
     "forms_quiz_grade", "forms_quiz_release", "forms_policy_get",
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",

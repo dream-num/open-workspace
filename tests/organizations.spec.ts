@@ -39,6 +39,9 @@ test("Admin organization records, directory settings and access review fit the a
     await expect(admin.locator(selector).first()).toBeVisible();
     for (const width of [1024, 768, 320]) {
       await admin.setViewportSize({ width, height: 844 });
+      // The desktop sidebar moves into a drawer on the media query change after resizing.
+      await expect(admin.locator("html")).toHaveAttribute("data-form-factor", width === 320 ? "mobile" : "desktop");
+      if (width === 320) await expect(admin.locator(".ad-body .ad-nav")).toHaveCount(0);
       const content = admin.locator(".ad-main, .og-table-wrap, .ad-setting, .og-orgchart-controls").filter({ visible: true });
       expect(await content.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), `${route} at ${width}px`).toBe(true);
     }

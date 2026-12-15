@@ -8,7 +8,7 @@ import { actions, cell, menuItem, SERVER, startEmpty } from "./support/workspace
  * is read from the server's test hook (/workspace-api/testing/live, with WORKSPACE_TESTING).
  */
 
-const LOCAL = "http://127.0.0.1:4382";
+const LOCAL = `http://127.0.0.1:${process.env.PLAYWRIGHT_PREVIEW_PORT ?? 4382}`;
 interface Record { id: string; types: string[]; sent: { type: string; event?: { id: string; type: string; subject?: string } }[] }
 const records = async (request: APIRequestContext, at: string) => (await (await request.get(at)).json()) as Record[];
 /** The caller's connections now, to tell the ones a page opens next from those still open. */

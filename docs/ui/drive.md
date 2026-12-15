@@ -6,6 +6,8 @@ The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive
 
 ## Layout
 
+On narrow screens the file filters wrap as whole buttons, keeping the Modified menu within the viewport.
+
 Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, the page was measured at the same width and positions agree within 1px (Google's page sits 1px higher as a whole).
 
 | Part | Google | This application |
@@ -180,7 +182,7 @@ Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.
 | People with access | A heading in 16px/24px/500. A row per person: picture 32px round, name in 14px/20px/500 `#1f1f1f`, address in 12px/16px `#444746`, the role at the right: "Owner" greyed, or a menu for the others | Files in shared drives label the action “Remove direct access” and explain that members keep the access they have through the shared drive. Other files use “Remove access”. A person may remove their own grant. Folder grants name their source and are changed there. Groups have a group icon. A caller who cannot view the list sees the reason. |
 | General access | A heading in 16px/24px/500. A round icon, a menu "Restricted" or "Anyone with the link" in 14px/24px/500, a line saying what it means in 12px/16px `#444746`, and a role menu ("Viewer") at the right | "Restricted" or the organization's name: everyone who is a member, never guests. Links for anyone are P1 |
 | Buttons | "Copy link": outlined, 40px high, radius 20px, border `#747775`, a link icon and 14px/500 `#0b57d0`, padding 0 24px 0 16px. "Done": filled `#0b57d0`, white 14px/500, 40px high, radius 20px, padding 0 24px | The same. The link is the file's `/d/<id>` address |
-| Settings | The gear turns the dialog to `Settings for "<name>"` with a back arrow: under "Access" (12px/16px/500) "Allow editors to change permissions and share", and under "People who can download, copy, print, and access via Gemini" the boxes Editors and Commenters and viewers, in 14px/20px with 48px checkbox targets | The same two parts, the second named "People who can download, copy and print"; its boxes set both settings that govern taking content out, copying and taking a whole copy. Below, "More settings" has what Google does not: who can see who has access and who can comment, each a menu of roles. A choice a folder or the organization's policy excludes is disabled with the reason, and only managers change any of them |
+| Settings | The gear turns the dialog to `Settings for "<name>"` with a back arrow: under "Access" (12px/16px/500) "Allow editors to change permissions and share", and under "People who can download, copy, print, and access via Gemini" the boxes Editors and Commenters and viewers, in 14px/20px with 48px checkbox targets | The same two parts, the second named "People who can download, copy and print"; its boxes set both settings that govern taking content out, copying and taking a whole copy. Under "More settings", two 224×40px menus control who can see who has access and who can comment. On phones the menus move below their labels to keep the selected roles on one line. A choice a folder or the organization's policy excludes is disabled with the reason, and only managers change any of them |
 
 ## Not there yet
 

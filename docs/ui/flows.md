@@ -190,6 +190,8 @@ What differs from Studio and why:
 
 ## Connections
 
+In Admin, the data connections, published nodes and personal oversight tabs can occupy separate rows when their labels would exceed the available space.
+
 Built with X6 on 2026-11-24: Admin › Apps › Connections for flows, the connection and operation of a step, and what a run that waits says. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's connectors (Asana, Jira, HubSpot, Salesforce, Slack) are fixed ones an administrator allows, and their settings were "Not read" above; its Approvals page is a person's own list, read above only while empty. No capture was made for this package: the agent that built it had no browser access to Google's products. What is built takes measures already recorded here and in [admin.md](admin.md), and the comparison is left to whoever reviews it with access.
 
 | Part | Built as | From |

@@ -6,6 +6,8 @@ Read from Google Chat on 2026-11-20 at chat.google.com, in a window 2560×1313 C
 
 ## The home page
 
+Changing to a narrow window closes the temporary drawer so the Unread switch stays reachable. Returning to desktop restores the previous sidebar preference.
+
 | Part | Google Chat |
 | --- | --- |
 | Page | `#f8fafd`, as Gmail |

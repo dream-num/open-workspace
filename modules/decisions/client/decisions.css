@@ -370,7 +370,7 @@
   .dc-metric > strong { font-size: var(--ow-font-size-20); }
   .dc-metric > svg { display: none; }
   .dc-detail-tabs { border-radius: var(--ow-radius-16); }
-  .dc-nav .dc-create { margin: 0; height: var(--ow-control-height-40); }
+  .dc-nav .dc-create, .dc-nav .dc-goal-cta { align-self: center; margin: 0; height: var(--ow-control-height-44); }
   .dc-detail-grid { grid-template-columns: 1fr; }
 }
 

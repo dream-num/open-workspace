@@ -8,6 +8,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Lock, Plus, UserMinus, Users } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   groupArchiveVisibilities, groupJoinPolicies, groupModerationPolicies, groupPostPolicies, groupRoles, groupTopicStatuses,
   type ExpandedGroupMember, type GroupArchiveVisibility, type GroupDetail, type GroupJoinPolicy, type GroupJoinRequest,
@@ -176,30 +177,30 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
   };
 
   return <Modal className="og-dialog" labelledBy={titleId} onClose={onClose}>
-    <form onSubmit={(e) => void submit(e)}>
+    <form className="grp-create" onSubmit={(e) => void submit(e)}>
       <h2 id={titleId}>{t("organization.groups.create")}</h2>
       {error && <p className="grp-alert" role="alert">{error}</p>}
       <label className="grp-field">{t("organization.name")}<input value={name} onChange={(e) => setName(e.target.value)} autoFocus required/></label>
       <label className="grp-field">{t("organization.groups.address")}<input type="email" placeholder={t("organization.groups.app.emailPlaceholder")} value={email} onChange={(e) => setEmail(e.target.value)}/></label>
-      {!email.trim() && <label className="grp-field">{t("organization.groups.app.slug")}<input placeholder={t("organization.groups.app.slugPlaceholder")} value={slug} onChange={(e) => setSlug(e.target.value)}/></label>}
+      <label className="grp-field">{t("organization.groups.app.slug")}<input disabled={Boolean(email.trim())} placeholder={t("organization.groups.app.slugPlaceholder")} value={slug} onChange={(e) => setSlug(e.target.value)}/></label>
       <label className="grp-field">{t("organization.description")}<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)}/></label>
       <div className="grp-form-grid">
         <label className="grp-field">{t("organization.groups.settings.joinPolicy")}
-          <select value={joinPolicy} onChange={(e) => setJoinPolicy(e.target.value as GroupJoinPolicy)}>
+          <SelectControl value={joinPolicy} onChange={(e) => setJoinPolicy(e.target.value as GroupJoinPolicy)}>
             {groupJoinPolicies.map((p) => <option key={p} value={p}>{t(`organization.groups.joinPolicy.${p}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
         <label className="grp-field">{t("organization.groups.settings.moderationPolicy")}
-          <select value={moderationPolicy} onChange={(e) => setModerationPolicy(e.target.value as GroupModerationPolicy)}>
+          <SelectControl value={moderationPolicy} onChange={(e) => setModerationPolicy(e.target.value as GroupModerationPolicy)}>
             {groupModerationPolicies.map((p) => <option key={p} value={p}>{t(`organization.groups.moderationPolicy.${p}`)}</option>)}
-          </select>
+          </SelectControl>
         </label>
       </div>
-      <label className="grp-check" style={{ marginBlockStart: 12 }}>
+      <label className="grp-check">
         <input type="checkbox" checked={collaborativeInbox} onChange={(e) => setCollaborativeInbox(e.target.checked)}/>
         <span>{t("organization.groups.settings.collaborativeInbox")}</span>
       </label>
-      <div className="grp-row-end" style={{ marginBlockStart: 16 }}>
+      <div className="grp-row-end">
         <button type="button" className="grp-btn" onClick={onClose} disabled={busy}>{t("organization.cancel")}</button>
         <button type="submit" className="grp-btn primary" disabled={busy || !name.trim()}>{t("organization.create")}</button>
       </div>
@@ -471,15 +472,15 @@ function ConversationsTab({ group, refreshKey, onChanged }: { group: GroupDetail
 
           {group.settings.collaborativeInbox && <div className="grp-inbox-controls">
             <label className="grp-field">{t("organization.groups.app.topicStatus")}
-              <select value={thread.topic.status} disabled={busy} onChange={(e) => void updateInbox({ status: e.target.value as GroupTopicStatus })}>
+              <SelectControl value={thread.topic.status} disabled={busy} onChange={(e) => void updateInbox({ status: e.target.value as GroupTopicStatus })}>
                 {groupTopicStatuses.map((st) => <option key={st} value={st}>{t(`organization.groups.status.${st}`)}</option>)}
-              </select>
+              </SelectControl>
             </label>
             <label className="grp-field">{t("organization.groups.app.assignee")}
-              <select value={thread.topic.assigneeId ?? ""} disabled={busy} onChange={(e) => void updateInbox({ assigneeId: e.target.value || null })}>
+              <SelectControl value={thread.topic.assigneeId ?? ""} disabled={busy} onChange={(e) => void updateInbox({ assigneeId: e.target.value || null })}>
                 <option value="">{t("organization.groups.app.unassigned")}</option>
                 {expandedMembers.map((m) => <option key={m.userId} value={m.userId}>{m.name}</option>)}
-              </select>
+              </SelectControl>
             </label>
             <label className="grp-field">{t("organization.groups.app.resolutionNote")}
               <div style={{ display: "flex", gap: 6 }}>
@@ -628,9 +629,9 @@ function MembersTab({
       />
       <label className="grp-field" style={{ maxWidth: 160 }}>
         {t("organization.role")}
-        <select value={addRole} onChange={(e) => setAddRole(e.target.value as GroupRole)}>
+        <SelectControl value={addRole} onChange={(e) => setAddRole(e.target.value as GroupRole)}>
           {groupRoles.filter((r) => r !== "owner" || owns).map((r) => <option key={r} value={r}>{t(`organization.groups.role.${r}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
     </div>}
 
@@ -663,10 +664,10 @@ function MembersTab({
             <td>{t(`organization.groups.kind.${member.kind}`)}</td>
             <td>
               {member.kind === "user" && owns ? (
-                <select aria-label={t("organization.roleOf", { name: member.name })} value={member.role ?? "member"}
+                <SelectControl aria-label={t("organization.roleOf", { name: member.name })} value={member.role ?? "member"}
                   onChange={(e) => void act(callCapability("organization.group.member.role.set", { id: group.id, userId: member.id, role: e.target.value as GroupRole }))}>
                   {groupRoles.map((r) => <option key={r} value={r}>{t(`organization.groups.role.${r}`)}</option>)}
-                </select>
+                </SelectControl>
               ) : member.kind === "user" ? t(`organization.groups.role.${member.role ?? "member"}`) : "—"}
             </td>
             {manages && <td>
@@ -771,26 +772,26 @@ function SettingsTab({ group, isOrgAdmin, onSaved }: { group: GroupDetail; isOrg
     <label className="grp-field">{t("organization.description")}<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)}/></label>
     <div className="grp-form-grid">
       <label className="grp-field">{t("organization.groups.settings.joinPolicy")}
-        <select value={joinPolicy} onChange={(e) => setJoinPolicy(e.target.value as GroupJoinPolicy)}>
+        <SelectControl value={joinPolicy} onChange={(e) => setJoinPolicy(e.target.value as GroupJoinPolicy)}>
           {groupJoinPolicies.map((p) => <option key={p} value={p} disabled={p === "open" && group.membershipLocked && !isOrgAdmin}>
             {t(`organization.groups.joinPolicy.${p}`)}
           </option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="grp-field">{t("organization.groups.settings.postPolicy")}
-        <select value={postPolicy} onChange={(e) => setPostPolicy(e.target.value as GroupPostPolicy)}>
+        <SelectControl value={postPolicy} onChange={(e) => setPostPolicy(e.target.value as GroupPostPolicy)}>
           {groupPostPolicies.map((p) => <option key={p} value={p}>{t(`organization.groups.postPolicy.${p}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="grp-field">{t("organization.groups.settings.archiveVisibility")}
-        <select value={archiveVisibility} onChange={(e) => setArchiveVisibility(e.target.value as GroupArchiveVisibility)}>
+        <SelectControl value={archiveVisibility} onChange={(e) => setArchiveVisibility(e.target.value as GroupArchiveVisibility)}>
           {groupArchiveVisibilities.map((p) => <option key={p} value={p}>{t(`organization.groups.archiveVisibility.${p}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
       <label className="grp-field">{t("organization.groups.settings.moderationPolicy")}
-        <select value={moderationPolicy} onChange={(e) => setModerationPolicy(e.target.value as GroupModerationPolicy)}>
+        <SelectControl value={moderationPolicy} onChange={(e) => setModerationPolicy(e.target.value as GroupModerationPolicy)}>
           {groupModerationPolicies.map((p) => <option key={p} value={p}>{t(`organization.groups.moderationPolicy.${p}`)}</option>)}
-        </select>
+        </SelectControl>
       </label>
     </div>
     <label className="grp-check"><input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)}/><span>{t("organization.groups.settings.discoverable")}</span></label>

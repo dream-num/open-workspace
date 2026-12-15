@@ -19,7 +19,7 @@
 .ad-brand-sample.link { padding: 0; color: var(--ow-color-primary); text-decoration: underline; font-family: var(--ow-font-family-body); }
 /* The rows of the form. */
 .ad-brand-color { display: flex; align-items: center; gap: 12px; }
-.ad-brand-color input[type="color"] { flex: none; width: 40px; height: var(--ow-control-height-40); padding: 2px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); cursor: pointer; }
+.ad-brand-color input[type="color"] { flex: none; width: var(--ow-control-height-default); height: var(--ow-control-height-default); padding: 2px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); cursor: pointer; }
 .ad-brand-color .ad-input { width: 128px; }
 .ad-brand-measure { min-height: 20px; flex-wrap: wrap; }
 .ad-brand-picture { display: block; align-self: flex-start; max-width: 320px; max-height: 132px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); object-fit: contain; }

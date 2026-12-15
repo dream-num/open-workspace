@@ -3,6 +3,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import {
   DECISION_GOAL_CAPABILITIES,
@@ -675,7 +676,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
         </label>
         <label className="dr-field">
           <span>{t("admin.decisionRights.filterScope")}</span>
-          <select
+          <SelectControl
             className="ad-input"
             aria-label={t("admin.decisionRights.filterScope")}
             value={deptFilter}
@@ -690,7 +691,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                 {d.displayPath || d.name}
               </option>
             ))}
-          </select>
+          </SelectControl>
         </label>
       </div>
 
@@ -726,25 +727,25 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                   </td>
                   <td>{formatConditionSummary(rule)}</td>
                   <td>
-                    <div className="dr-chips">
+                    <div className="ad-rights-chips">
                       {rule.deciders.map((subj, idx) => (
-                        <span key={idx} className="dr-chip">
+                        <span key={idx} className="ad-rights-chip">
                           {formatSubjectChip(subj, lookupMaps, t)}
                         </span>
                       ))}
                     </div>
                   </td>
                   <td>
-                    <div className="dr-chips">
+                    <div className="ad-rights-chips">
                       {rule.consulted.map((subj, idx) => (
-                        <span key={`c-${idx}`} className="dr-chip">
+                        <span key={`c-${idx}`} className="ad-rights-chip">
                           {t("admin.decisionRights.consultedPrefix", {
                             name: formatSubjectChip(subj, lookupMaps, t),
                           })}
                         </span>
                       ))}
                       {rule.informed.map((subj, idx) => (
-                        <span key={`i-${idx}`} className="dr-chip">
+                        <span key={`i-${idx}`} className="ad-rights-chip">
                           {t("admin.decisionRights.informedPrefix", {
                             name: formatSubjectChip(subj, lookupMaps, t),
                           })}
@@ -756,7 +757,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                     </div>
                   </td>
                   <td>
-                    <span className={`dr-chip mode-${rule.agentDecision}`}>
+                    <span className={`ad-rights-chip mode-${rule.agentDecision}`}>
                       {t(`admin.decisionRights.agentMode.${rule.agentDecision}`)}
                     </span>
                     {rule.agentDecision === "without_review" && rule.agentWithoutReviewLimits && (
@@ -769,7 +770,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                     )}
                   </td>
                   <td>
-                    <div className="dr-row-actions">
+                    <div className="ad-rights-row-actions">
                       <button
                         type="button"
                         className="ad-button"
@@ -803,7 +804,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
         <h2>{t("admin.decisionRights.tester.title")}</h2>
         <p className="ad-hint">{t("admin.decisionRights.tester.lead")}</p>
         <form onSubmit={(e) => void handleRunTester(e)} className="dr-modal-form">
-          <div className="dr-grid">
+          <div className="ad-rights-grid">
             <label className="dr-field">
               <span>{t("admin.decisionRights.tester.type")}</span>
               <input
@@ -818,7 +819,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
             </label>
             <label className="dr-field">
               <span>{t("admin.decisionRights.tester.department")}</span>
-              <select
+              <SelectControl
                 className="ad-input"
                 value={testDept}
                 onChange={(e) => setTestDept(e.target.value)}
@@ -830,7 +831,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                     {d.displayPath || d.name}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             <label className="dr-field">
               <span>{t("admin.decisionRights.tester.amount")}</span>
@@ -866,7 +867,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
             </label>
             <label className="dr-field">
               <span>{t("admin.decisionRights.tester.reversibility")}</span>
-              <select
+              <SelectControl
                 className="ad-input"
                 value={testReversibility}
                 onChange={(e) => setTestReversibility(e.target.value as "" | DecisionReversibility)}
@@ -878,7 +879,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                     {t(`admin.decisionRights.reversibility.${rv}`)}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
             </label>
             <label className="dr-field">
               <span>{t("admin.decisionRights.tester.fieldName")}</span>
@@ -928,12 +929,12 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
             >
               {testResult.explanation}
             </p>
-            <div className="dr-chips">
-              <span className={`dr-chip mode-${testResult.agentDecision}`} data-testid="dr-test-agent-mode">
+            <div className="ad-rights-chips">
+              <span className={`ad-rights-chip mode-${testResult.agentDecision}`} data-testid="dr-test-agent-mode">
                 {t(`admin.decisionRights.agentMode.${testResult.agentDecision}`)}
               </span>
               {testResult.deciders.map((d) => (
-                <span key={d.userId} className={`dr-chip${d.delegatedFromUserId ? " ooo" : ""}`} data-testid={`dr-test-decider-${d.userId}`}>
+                <span key={d.userId} className={`ad-rights-chip${d.delegatedFromUserId ? " ooo" : ""}`} data-testid={`dr-test-decider-${d.userId}`}>
                   {d.delegatedFromUserId
                     ? t("admin.decisionRights.tester.oooDelegate", {
                         delegate: d.name ?? d.userId,
@@ -943,12 +944,12 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
                 </span>
               ))}
               {testResult.consulted.map((c) => (
-                <span key={`c-${c.userId}`} className="dr-chip">
+                <span key={`c-${c.userId}`} className="ad-rights-chip">
                   {t("admin.decisionRights.consultedPrefix", { name: c.name ?? c.userId })}
                 </span>
               ))}
               {testResult.informed.map((i) => (
-                <span key={`i-${i.userId}`} className="dr-chip">
+                <span key={`i-${i.userId}`} className="ad-rights-chip">
                   {t("admin.decisionRights.informedPrefix", { name: i.name ?? i.userId })}
                 </span>
               ))}
@@ -1090,7 +1091,7 @@ function RuleEditorDialog({
     }
     if (subj.kind === "user" && members.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           value={subj.id}
           onChange={(e) => onChangeId(e.target.value)}
@@ -1102,12 +1103,12 @@ function RuleEditorDialog({
               {m.name} ({m.email ?? m.id})
             </option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     if (subj.kind === "organization_role" && orgRoles.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           value={subj.id}
           onChange={(e) => onChangeId(e.target.value)}
@@ -1119,12 +1120,12 @@ function RuleEditorDialog({
               {r.name}
             </option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     if (subj.kind === "group" && groups.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           value={subj.id}
           onChange={(e) => onChangeId(e.target.value)}
@@ -1136,12 +1137,12 @@ function RuleEditorDialog({
               {g.name}
             </option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     if (subj.kind === "department_head" && departments.length > 0) {
       return (
-        <select
+        <SelectControl
           className="ad-input"
           value={subj.id}
           onChange={(e) => onChangeId(e.target.value)}
@@ -1153,7 +1154,7 @@ function RuleEditorDialog({
               {d.displayPath || d.name}
             </option>
           ))}
-        </select>
+        </SelectControl>
       );
     }
     return (
@@ -1263,7 +1264,7 @@ function RuleEditorDialog({
         </p>
       )}
       <form className="dr-modal-form" onSubmit={(e) => void handleSubmit(e)}>
-        <div className="dr-grid">
+        <div className="ad-rights-grid">
           <label className="dr-field">
             <span>{t("admin.decisionRights.dialog.type")}</span>
             <input
@@ -1300,7 +1301,7 @@ function RuleEditorDialog({
           </label>
           <label className="dr-field">
             <span>{t("admin.decisionRights.dialog.scope")}</span>
-            <select
+            <SelectControl
               className="ad-input"
               value={departmentId}
               onChange={(e) => setDepartmentId(e.target.value)}
@@ -1314,7 +1315,7 @@ function RuleEditorDialog({
                   {d.displayPath || d.name}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           </label>
         </div>
 
@@ -1329,7 +1330,7 @@ function RuleEditorDialog({
           </label>
         )}
 
-        <div className="dr-grid">
+        <div className="ad-rights-grid">
           <label className="dr-field">
             <span>{t("admin.decisionRights.dialog.minAmount")}</span>
             <input
@@ -1375,7 +1376,7 @@ function RuleEditorDialog({
           </label>
           <label className="dr-field">
             <span>{t("admin.decisionRights.tester.reversibility")}</span>
-            <select
+            <SelectControl
               className="ad-input"
               value={reversibility}
               onChange={(e) => setReversibility(e.target.value as "" | DecisionReversibility)}
@@ -1386,11 +1387,11 @@ function RuleEditorDialog({
                   {t(`admin.decisionRights.reversibility.${rv}`)}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           </label>
         </div>
 
-        <div className="dr-grid">
+        <div className="ad-rights-grid">
           <label className="dr-field">
             <span>{t("admin.decisionRights.dialog.matcherField")}</span>
             <input
@@ -1404,7 +1405,7 @@ function RuleEditorDialog({
           </label>
           <label className="dr-field">
             <span>{t("admin.decisionRights.dialog.matcherOp")}</span>
-            <select
+            <SelectControl
               className="ad-input"
               value={matcherOp}
               onChange={(e) => setMatcherOp(e.target.value as DecisionRightsFieldMatcher["operator"])}
@@ -1415,7 +1416,7 @@ function RuleEditorDialog({
                   {op}
                 </option>
               ))}
-            </select>
+            </SelectControl>
           </label>
           <label className="dr-field">
             <span>{t("admin.decisionRights.dialog.matcherValue")}</span>
@@ -1433,7 +1434,7 @@ function RuleEditorDialog({
           <strong>{t("admin.decisionRights.col.deciders")}</strong>
           {deciders.map((subj, idx) => (
             <div key={idx} className="dr-subject-row">
-              <select
+              <SelectControl
                 className="ad-input"
                 aria-label={t("admin.decisionRights.dialog.subjectKindLabel")}
                 value={subj.kind}
@@ -1450,7 +1451,7 @@ function RuleEditorDialog({
                     {t(`admin.decisionRights.subjectKind.${k}`)}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
               {renderSubjectIdInput(
                 subj,
                 (id) => updateSubjectRow(deciders, setDeciders, idx, { id }),
@@ -1482,7 +1483,7 @@ function RuleEditorDialog({
           <strong>{t("admin.decisionRights.dialog.consulted")}</strong>
           {consulted.map((subj, idx) => (
             <div key={idx} className="dr-subject-row">
-              <select
+              <SelectControl
                 className="ad-input"
                 aria-label={t("admin.decisionRights.dialog.subjectKindLabel")}
                 value={subj.kind}
@@ -1498,7 +1499,7 @@ function RuleEditorDialog({
                     {t(`admin.decisionRights.subjectKind.${k}`)}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
               {renderSubjectIdInput(
                 subj,
                 (id) => updateSubjectRow(consulted, setConsulted, idx, { id }),
@@ -1531,7 +1532,7 @@ function RuleEditorDialog({
           </div>
           {informed.map((subj, idx) => (
             <div key={`inf-${idx}`} className="dr-subject-row">
-              <select
+              <SelectControl
                 className="ad-input"
                 aria-label={t("admin.decisionRights.dialog.subjectKindLabel")}
                 value={subj.kind}
@@ -1547,7 +1548,7 @@ function RuleEditorDialog({
                     {t(`admin.decisionRights.subjectKind.${k}`)}
                   </option>
                 ))}
-              </select>
+              </SelectControl>
               {renderSubjectIdInput(
                 subj,
                 (id) => updateSubjectRow(informed, setInformed, idx, { id }),
@@ -1566,7 +1567,7 @@ function RuleEditorDialog({
 
         <label className="dr-field">
           <span>{t("admin.decisionRights.dialog.agentMode")}</span>
-          <select
+          <SelectControl
             className="ad-input"
             value={agentDecision}
             onChange={(e) => setAgentDecision(e.target.value as AgentDecisionMode)}
@@ -1577,7 +1578,7 @@ function RuleEditorDialog({
                 {t(`admin.decisionRights.agentMode.${mode}`)}
               </option>
             ))}
-          </select>
+          </SelectControl>
         </label>
 
         <div className="dr-guardrail" data-testid="dr-agent-guardrail">
@@ -1589,7 +1590,7 @@ function RuleEditorDialog({
         </div>
 
         {agentDecision === "without_review" && !isDepartmentOnlyAdmin && (
-          <div className="dr-grid">
+          <div className="ad-rights-grid">
             <label className="dr-field">
               <span>{t("admin.decisionRights.dialog.wrMaxAmount")}</span>
               <input

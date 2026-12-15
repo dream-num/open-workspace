@@ -83,10 +83,16 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [invitationError, setInvitationError] = useState("");
   const [threadRoom, setThreadRoom] = useState<string>();
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 899px)").matches);
-  const [drawer, setDrawer] = useState(!narrow);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const drawer = narrow ? overlayOpen : sidebarOpen;
+  const setDrawer = narrow ? setOverlayOpen : setSidebarOpen;
   useEffect(() => {
     const media = window.matchMedia("(max-width: 899px)");
-    const changed = () => setNarrow(media.matches);
+    const changed = () => {
+      setOverlayOpen(false);
+      setNarrow(media.matches);
+    };
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
@@ -327,7 +333,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
       {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={24}/></button>}
     </form> : undefined,
-    barActions: ready && <IconButton className="ch-icon-button" icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
+    barActions: ready && <IconButton icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
     accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined,
     accountItems: quietMenu,
   };

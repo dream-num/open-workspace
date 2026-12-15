@@ -53,13 +53,13 @@
   color: var(--ow-color-on-surface-variant);
 }
 
-.dr-chips {
+.ad-rights-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.dr-chip {
+.ad-rights-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -71,22 +71,22 @@
   color: var(--ow-color-on-surface);
 }
 
-.dr-chip.mode-not_allowed {
+.ad-rights-chip.mode-not_allowed {
   background: var(--ow-color-surface-container);
   color: var(--ow-color-on-surface-variant);
 }
 
-.dr-chip.mode-with_review {
+.ad-rights-chip.mode-with_review {
   background: var(--ow-color-primary-container);
   color: var(--ow-color-on-primary-container);
 }
 
-.dr-chip.mode-without_review {
+.ad-rights-chip.mode-without_review {
   background: var(--ow-color-warning-container);
   color: var(--ow-color-on-warning-container);
 }
 
-.dr-chip.ooo {
+.ad-rights-chip.ooo {
   background: var(--ow-color-secondary-container);
   color: var(--ow-color-on-secondary-container);
 }
@@ -109,7 +109,7 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display);
 }
 
-.dr-grid {
+.ad-rights-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
@@ -117,13 +117,13 @@
 }
 
 @media (max-width: 1024px) {
-  .dr-grid {
+  .ad-rights-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 600px) {
-  .dr-grid {
+  .ad-rights-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -212,7 +212,7 @@
   resize: vertical;
 }
 
-.dr-row-actions {
+.ad-rights-row-actions {
   display: inline-flex;
   gap: 6px;
 }

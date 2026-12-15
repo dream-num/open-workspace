@@ -1143,9 +1143,9 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-takeback-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 10px; }
 .ch-takeback-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); cursor: pointer; }
 .ch-takeback-option:has(input:checked) { border-color: var(--ow-color-primary); background: color-mix(in srgb, var(--ow-color-primary-container) 35%, var(--ow-color-surface)); }
-.ch-takeback-option > input { flex: 0 0 auto; margin-top: 3px; }
+.ch-takeback-option > input { flex: 0 0 auto; margin-block-start: calc((var(--ow-font-line-20) - var(--ow-control-size-radio)) / 2); }
 .ch-takeback-option > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.ch-takeback-option strong { font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.ch-takeback-option strong { line-height: var(--ow-font-line-20); font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .ch-takeback-option small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .ch-takeback-controls { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); }
 .ch-takeback-window { display: flex; flex-direction: column; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }

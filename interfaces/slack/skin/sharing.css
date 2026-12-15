@@ -36,11 +36,11 @@
 .app-dialog.sh-dialog .sh-add > select.sh-role { height: var(--ow-control-height-44); }
 .sh-check { display: flex !important; align-items: center; gap: 14px; min-height: var(--ow-control-height-40); color: var(--ow-color-on-surface) !important; }
 .sh-check.disabled { color: var(--ow-color-on-surface-disabled) !important; }
-.sh-setting { display: flex !important; align-items: center; gap: 12px; margin-block: 8px; color: var(--ow-color-on-surface) !important; }
-.sh-setting > span { flex: 1; display: grid; }
+.sh-setting { display: flex !important; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 8px; color: var(--ow-color-on-surface) !important; }
+.sh-setting > span { flex: 1 1 190px; min-width: 0; display: grid; }
 .sh-setting small, .sh-settings > small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .sh-settings small.sh-locked { color: var(--ow-color-warning); }
-.app-dialog.sh-dialog .sh-setting select { width: 196px; height: var(--ow-control-height-36); }
+.app-dialog.sh-dialog .sh-setting select { width: min(224px, 100%); min-width: 0; white-space: nowrap; text-overflow: ellipsis; height: var(--ow-control-height-36); }
 .sh-note { margin: 8px 0 !important; color: var(--ow-color-on-surface-variant); }
 .sh-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
 .sh-outlined, .sh-filled, .sh-text { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-36); padding: 0 16px; border-radius: var(--ow-radius-sm); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; }

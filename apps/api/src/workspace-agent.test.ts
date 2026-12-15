@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -106,7 +107,17 @@ copilotScenario("each person is offered an agent of their own with a name from t
   await ok("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: 0 } } }, bob);
 
   type Agent = { id: string; name: string; label: string; persona: string; face: { shape: string; color: string; eyes: string }; firstFace: object; state: string; version: number };
+  const savedPicture = async ({ shape, color, eyes }: Agent["face"]) => {
+    // A completed profile save already has a PNG, before a browser or notification asks for it.
+    const png = await readFile(join(server.data, "agent-faces", `v1-${shape}-${color.slice(1)}-${eyes.slice(1)}-idle.png`));
+    const url = `/workspace-api/agent-faces/v1/${shape}/${color.slice(1)}/${eyes.slice(1)}/idle.png`;
+    const response = await server.server.app.inject({ method: "GET", url });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.rawPayload, png);
+    return png;
+  };
   const first = await ok<Agent>("copilot.agent.get", {}, ada);
+  const original = await savedPicture(first.face);
   assert.ok(english.includes(first.name), first.name);
   assert.equal(first.label, `${first.name} · ada's agent`);
   assert.deepEqual([first.face, first.state, first.version], [first.firstFace, "active", 1]);
@@ -127,6 +138,7 @@ copilotScenario("each person is offered an agent of their own with a name from t
   // Ada names it Mochi, gives it another persona and another face, draws again and resets; a member's name is refused.
   assert.equal((await capability("copilot.agent.update", { name: "Kiwi", expectedVersion: 1 }, ada)).status, 409);
   const named = await ok<Agent>("copilot.agent.update", { name: "Mochi", persona: "calm", face: { shape: "ghost", color: "#9334E6", eyes: "#ffffff" }, expectedVersion: 1 }, ada);
+  assert.notDeepEqual(await savedPicture(named.face), original);
   assert.deepEqual([named.name, named.label, named.persona, named.face, named.version], ["Mochi", "Mochi · ada's agent", "calm", { shape: "ghost", color: "#9334e6", eyes: "#ffffff" }, 2]);
   const drawn = await ok<Agent>("copilot.agent.update", { face: { shape: "rocket", color: "#00897b", eyes: "#202124" }, expectedVersion: 2 }, ada);
   assert.equal(drawn.face.shape, "rocket");

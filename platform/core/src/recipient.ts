@@ -174,6 +174,8 @@ export interface Recipient {
   external?: boolean;
   /** For a conversation: which kind it is. */
   conversationKind?: (typeof recipientConversationKinds)[number];
+  /** Display-only tiles in join order for a conversation without a custom picture. */
+  avatarPeople?: { id: string; name: string; picture?: string }[];
   /** For a conversation: how many people are in it. */
   memberCount?: number;
   /** For a target, and for "Me on <platform>": the target. */
@@ -218,6 +220,9 @@ export const recipientSchema: JsonSchema = {
     shown("conversation", {
       id: text("The conversation's id."), external: flag("A guest is in it."),
       conversationKind: { enum: [...recipientConversationKinds], description: "self, direct, group or space." },
+      avatarPeople: { type: "array", items: object({
+        id: text("A member's user id."), name: { type: "string" }, picture: { type: "string" },
+      }, ["id", "name"]) },
       memberCount: { type: "integer", minimum: 0, description: "How many people are in it." },
     }, ["id", "conversationKind"]),
     shown("target", { id: text("The target's id."), target: chatTargetSchema }, ["id", "target"]),

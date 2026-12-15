@@ -825,6 +825,10 @@ export interface ChatRepository {
   member(workspace: string, conversation: string, user: string): Promise<StoredMember | undefined>;
   /** The conversation and its member from the same read, including their current status. */
   conversationMembership(workspace: string, conversation: string, user: string): Promise<{ conversation: StoredConversation; member: StoredMember } | undefined>;
+  /** Active shared rooms only, ordered by descending activity and ascending id. */
+  commonConversations(workspace: string, user: string, other: string, guest: boolean, after: { lastActivityAt: number; id: string } | undefined, limit: number): Promise<Pick<StoredConversation, "id" | "name" | "avatarKey" | "lastActivityAt">[]>;
+  /** Bounded slices in join order for the default avatars on one page of rooms. */
+  avatarMemberIds(workspace: string, ids: readonly string[], offset: number, limit: number): Promise<Map<string, string[]>>;
   /** The caller's active memberships in undeleted conversations, optionally limited to a page of conversation IDs. */
   activeConversationMemberships(workspace: string, user: string, ids?: readonly string[]): Promise<{ conversation: StoredConversation; member: StoredMember }[]>;
   /** Everyone who was ever in the conversation, whatever their state now. */

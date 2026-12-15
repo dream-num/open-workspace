@@ -131,6 +131,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     } while (cursor);
     assert.ok(mcpToolNames.includes("chat_conversation_list"), "built-in Chat exposes chat_conversation_list over MCP");
     assert.ok(mcpToolNames.includes("chat_message_search"), "built-in Chat exposes chat_message_search over MCP");
+    const common = await ok("chat.conversation.common", { user: "bob" });
+    assert.equal(common.items.length, 1);
+    assert.equal(common.items[0].id, space.id);
+    assert.equal(common.items[0].name, "Product Launch");
+    assert.deepEqual(common.items[0].avatarPeople.map((person: { id: string }) => person.id).sort(), ["ada", "bob"]);
+    const shared = await api.mcp("tools/call", {
+      name: "chat_conversation_common", arguments: { user: "bob" },
+    }, app.headers);
+    assert.equal(shared.status, 200);
+    assert.deepEqual(JSON.parse(shared.body.result.content[0].text as string), common);
     const mcpSearch = await api.mcp("tools/call", {
       name: "chat_message_search",
       arguments: { query: "blueprint" },

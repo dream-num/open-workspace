@@ -3,7 +3,7 @@ import { currentSession, sessionScope, subscribeSession } from "@open-workspace/
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerEmojiProvider } from "@open-workspace/client-core/emoji";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { registerPersonAction } from "@open-workspace/client-core/people/actions";
+import { registerConversationAvatar, registerPersonAction, registerPersonSection } from "@open-workspace/client-core/people/actions";
 import { MessagesSquare } from "@open-workspace/client-core/ui/icons";
 import { changeTimelineScope } from "./timeline-session";
 
@@ -26,6 +26,17 @@ registerEmojiProvider({
 });
 
 registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+registerConversationAvatar(async () => (await import("./GroupAvatar")).ConversationAvatar);
+
+registerPersonSection({
+  id: "common-conversations",
+  service: "chat",
+  detail: {
+    title: "chat.personAction.common", action: "chat.personAction.viewCommon",
+    load: async () => (await import("./CommonChats")).default,
+  },
+});
 
 registerPersonAction({
   id: ["chat", "message"].join("."),

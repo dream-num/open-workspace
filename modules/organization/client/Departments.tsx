@@ -561,7 +561,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     <Failure text={membersFailure}/>
                     {deptMembers && (visibleDeptMembers.length === 0
                       ? <p className="ad-message">{t("organization.departments.noMembers")}</p>
-                      : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.departments.members")}>
+                      : <div className="ad-scroll"><table className="ad-table ad-records og-table og-dept-members" aria-label={t("organization.departments.members")}>
                           <thead><tr>
                             <th>{t("organization.name")}</th>
                             <th>{t("organization.departments.membership")}</th>
@@ -573,23 +573,23 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                             const fullMember = membersById.get(entry.memberId);
                             const manager = entry.managerId ? membersById.get(entry.managerId) : undefined;
                             return <tr key={`${entry.departmentId}:${entry.memberId}`}>
-                              <td><span className="og-person">
+                              <td className="ad-record-title"><span className="og-person">
                                 <Avatar user={{ id: entry.memberId, name: entry.name, picture: entry.picture }} size={28}/>
                                 <span>
                                   <PersonName id={entry.memberId} entry={{ name: entry.name }}/>
-                                  {entry.email && <small className="og-reading">{entry.email}</small>}
+                                  {entry.email && <small className="og-reading" title={entry.email}>{entry.email}</small>}
                                 </span>
                               </span></td>
-                              <td>
+                              <td data-label={t("organization.departments.membership")}>
                                 <span className={`og-dept-badge${entry.isPrimary ? " primary" : ""}`}>
                                   {entry.isPrimary ? t("organization.departments.primary") : t("organization.departments.secondary")}
                                 </span>
                                 <small className="og-reading">{entry.departmentPath ?? entry.departmentName ?? ""}</small>
                               </td>
-                              <td>{entry.title ?? "—"}</td>
-                              <td>{manager ? <PersonName id={manager.userId} entry={{ name: manager.name }}/> : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}</td>
+                              <td data-label={t("organization.departments.memberTitle")}>{entry.title ?? "—"}</td>
+                              <td data-label={t("organization.departments.manager")}>{manager ? <PersonName id={manager.userId} entry={{ name: manager.name }}/> : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}</td>
                               {(canManageMembership || canManagePeople) && <td className="og-row-actions">
-                                {fullMember && <>
+                                {fullMember && <div className="og-users-actions">
                                   {canManageMembership && <button type="button" className="ad-button"
                                     onClick={() => setAssigningMember({ member: fullMember })}>
                                     {t("organization.departments.editMemberDepartments")}
@@ -598,7 +598,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                                     onClick={() => setEditingProfile(fullMember)}>
                                     {t("organization.departments.editProfile")}
                                   </button>}
-                                </>}
+                                </div>}
                               </td>}
                             </tr>;
                           })}</tbody>

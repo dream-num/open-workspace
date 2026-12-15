@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import {
   CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
   externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
-  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
+  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type CommonConversations, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
@@ -354,6 +354,8 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
 
 // ---------------------------------------------------------------------------------------------------------------
 
+const commonCursor = object({ lastActivityAt: { type: "integer" }, id: conversationId }, ["lastActivityAt", "id"]);
+
 type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
@@ -463,6 +465,19 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), ephemeral, hasMailbox, hasTasks, quickReactions, notificationPauseMinutes };
       },
     },
+    query({
+      id: "chat.conversation.common",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Lists up to ten groups and spaces the caller and another active member both belong to, most recently active first. Pass next as after for another page.",
+      input: object({ user: { type: "string", minLength: 1 }, after: commonCursor }, ["user"]),
+      output: object({
+        items: { type: "array", items: object({
+          id: conversationId, name: { type: "string" }, avatarUrl: { type: "string" },
+          avatarPeople: conversation.properties.avatarPeople,
+        }, ["id", "name"]) },
+        next: commonCursor,
+      }, ["items"]),
+    }, (input, context) => chat.commonConversations(context, String(input.user), input.after as CommonConversations["next"])),
     query({
       id: "chat.conversation.list",
       acts: [{ act: "read", resource: "chat.conversation" }],

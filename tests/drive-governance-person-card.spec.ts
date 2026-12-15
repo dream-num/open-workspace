@@ -266,7 +266,7 @@ test("Shared Drive governance UI, controlled publishing N=2 quorum, clickable Pe
     await expect(claraCard.locator(".pc-name")).toHaveText("Clara Oswald");
     await expect(claraCard.locator(".pc-bio")).toHaveText(claraBio);
     await expect(claraCard.locator(".pc-facts")).toContainText("Organization: Analytical Engines");
-    await expect(claraCard.locator(".pc-facts")).toContainText("Department: /Finance");
+    await expect(claraCard.getByRole("button", { name: "Finance" })).toHaveAttribute("title", "/Finance");
     await expect(claraCard).toContainText("clara@example.com");
 
     // Verify module-registered horizontal action buttons: Message (Chat), Send email (Mail), Schedule (Calendar).

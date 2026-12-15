@@ -62,7 +62,7 @@ export function ConsentItems({ items, selected, onChange, busy }: {
         const Icon = kind.endsWith(".folder") ? Folder : kind.endsWith(".file") ? FileText : ShieldCheck;
         const reference = [resourceName, kind, id].filter(Boolean).map(value => embedded(value!)).join(" · ");
         return <li key={index}>
-          <Icon size={22}/>
+          <Icon size={20}/>
           <div>
             <label htmlFor={`${listId}-${index}`}>{rowLabel(item)}</label>
             <details><summary>{t("workspace.grantDetails")}</summary>
@@ -107,7 +107,7 @@ export function ConsentEverything({ app, organization, choices, initial, selecte
   const id = useId();
   return <ul className="consent-items consent-everything">
     <li>
-      <ShieldCheck size={22}/>
+      <ShieldCheck size={20}/>
       <div>
         <label htmlFor={id}>{translateParts("workspace.grantEverything", { app: <strong key="app"><UserText>{app}</UserText></strong>, organization: embedded(organization) })}</label>
         <p className="consent-wide" id={`${id}-warning`}>{t("workspace.grantEverythingWarning", { app: embedded(app) })}</p>
@@ -140,7 +140,7 @@ export function ConsentTrust({ app, choices, initial, selected, onChange, busy }
   const id = useId();
   return <ul className="consent-items consent-everything consent-trust">
     <li>
-      <Monitor size={22}/>
+      <Monitor size={20}/>
       <div>
         <label htmlFor={id}>{t("workspace.trustTerminal")}</label>
         <p className="consent-wide" id={`${id}-help`}>{t("workspace.trustTerminalHelp", { app: embedded(app) })}</p>

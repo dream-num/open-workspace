@@ -32,7 +32,7 @@ export function PhoneDrawer({ open, onClose, children }: { open: boolean; onClos
   if (!open) return null;
   return <Modal className="phone-drawer" labelledBy={title} onClose={onClose}>
     <div className="phone-drawer-head"><strong id={title}>{t("workspace.mainMenu")}</strong>
-      <button type="button" aria-label={t("workspace.close")} onClick={onClose}><X size={22}/></button>
+      <button type="button" aria-label={t("workspace.close")} onClick={onClose}><X size={24}/></button>
     </div>
     {children}
   </Modal>;

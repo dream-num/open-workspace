@@ -54,11 +54,11 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
     </a>}
     navigation={navigation}
     search={search && <form className="ph-search" role="search" onSubmit={event => { event.preventDefault(); field.current?.focus(); }}>
-      <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
+      <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={24}/></button>
       <input ref={field} type="search" placeholder={search.label} aria-label={search.label} value={search.value}
         onChange={(event) => search.onChange(event.target.value)}/>
       {search.value && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
-        onClick={() => { search.onChange(""); field.current?.focus(); }}><X size={22}/></button>}
+        onClick={() => { search.onChange(""); field.current?.focus(); }}><X size={24}/></button>}
     </form>}
     language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other.label}`} title={t("workspace.language")}
       onClick={() => chooseInterfaceLocale(other.tag)}>{other.label}</button>}

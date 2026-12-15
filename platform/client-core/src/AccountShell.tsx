@@ -96,7 +96,7 @@ export default function AccountShell({ app, children }: { app: AppManifest; chil
 
       <div className="ac-nav-foot">
         <a className="ac-nav-link" href="#/files" onClick={onPick}>
-          <ArrowLeft size={18} className="ow-mirror"/>
+          <ArrowLeft size={20} className="ow-mirror"/>
           <span>{t("workspace.account.backToWorkspace")}</span>
         </a>
       </div>

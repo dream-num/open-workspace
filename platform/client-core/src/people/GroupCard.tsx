@@ -82,12 +82,12 @@ export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member:
     {(offered.length > 0 || card.email || card.administers) && <div className="pc-actions">
       {offered.map((action) => {
         const Icon = action.icon;
-        return <button key={action.id} type="button" className="pc-action" onClick={() => action.run(card)}>{Icon && <Icon size={18}/>}{t(action.label)}</button>;
+        return <button key={action.id} type="button" className="pc-action" onClick={() => action.run(card)}>{Icon && <Icon size={20}/>}{t(action.label)}</button>;
       })}
       {card.email && <button type="button" className="pc-action" onClick={() => { void navigator.clipboard?.writeText(card.email!).then(() => setCopied(true), () => undefined); }}>
-        <Copy size={18}/>{copied ? t("workspace.people.copied") : t("workspace.people.copyEmail")}</button>}
+        <Copy size={20}/>{copied ? t("workspace.people.copied") : t("workspace.people.copyEmail")}</button>}
       {/* Changing the group is Admin's: the card links there for whoever administers it, and changes nothing itself. */}
-      {card.administers && <a className="pc-action" href={groupAdminHref(card.id)}><ShieldCheck size={18}/>{t("workspace.people.manageInAdmin")}</a>}
+      {card.administers && <a className="pc-action" href={groupAdminHref(card.id)}><ShieldCheck size={20}/>{t("workspace.people.manageInAdmin")}</a>}
     </div>}
   </div>;
 }

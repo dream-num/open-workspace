@@ -29,7 +29,7 @@ export function IconButton(props: IconButtonProps) {
     title,
     ...rest
   } = props;
-  const iconSize = size === "sm" ? 18 : 22;
+  const iconSize = size === "sm" ? 18 : 24;
   const cls = `ow-ui-icon-btn ${className}`.trim();
   const common = {
     className: cls,

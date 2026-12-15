@@ -77,6 +77,19 @@ test("every mobile part is found by the name of the desktop plugin it replaces",
   }
 });
 
+test("Docs formula and Board resources plugins map cleanly for mobile", async () => {
+  const docs = (await import("./phone.doc.ts")).default;
+  const { UniverDocsFormulaUIPlugin, UniverDocsFormulaMobileUIPlugin } = await import("@univerjs-pro/docs-formula-ui");
+  const { UniverResourcesUIPlugin } = await import("@univerjs-pro/resources-ui");
+  const { UniverBoardsResourcesUIPlugin, UniverBoardsResourcesMobileUIPlugin } = require("@univerjs-pro/boards-resources-ui") as typeof import("@univerjs-pro/boards-resources-ui");
+  assert.deepEqual(pluginsForPhone(docs, [UniverDocsFormulaUIPlugin]), [UniverDocsFormulaMobileUIPlugin]);
+  const board = phonePlugins([UniverResourcesUIPlugin, UniverBoardsResourcesMobileUIPlugin]);
+  assert.deepEqual(
+    pluginsForPhone(board, [UniverResourcesUIPlugin, UniverBoardsResourcesUIPlugin]),
+    [UniverResourcesUIPlugin, UniverBoardsResourcesMobileUIPlugin],
+  );
+});
+
 /*
  * What stays off a phone until a Univer release brings its mobile part. When an upgrade fails here, the feature has
  * one: add it to phone.<product>.ts, take it off this list and off the list in docs/design/clients.md.

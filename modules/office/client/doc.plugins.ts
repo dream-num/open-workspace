@@ -6,6 +6,8 @@ import { UniverDocsCodePlugin } from "@univerjs-pro/docs-code";
 import { UniverDocsCodeUIPlugin } from "@univerjs-pro/docs-code-ui";
 import { UniverDocsColumnPlugin } from "@univerjs-pro/docs-column";
 import { UniverDocsColumnUIPlugin } from "@univerjs-pro/docs-column-ui";
+import { UniverDocsFormulaPlugin } from "@univerjs-pro/docs-formula";
+import { UniverDocsFormulaUIPlugin } from "@univerjs-pro/docs-formula-ui";
 import { UniverDocsLatexPlugin } from "@univerjs-pro/docs-latex";
 import { UniverDocsLatexUIPlugin } from "@univerjs-pro/docs-latex-ui";
 import { UniverDocsListPlugin } from "@univerjs-pro/docs-list";
@@ -21,6 +23,7 @@ import { UniverDocsTableUIPlugin } from "@univerjs-pro/docs-table-ui";
 import { UniverDocsFindReplacePlugin } from "@univerjs/docs-find-replace";
 import { UniverDocsTocPlugin } from "@univerjs/docs-toc";
 import { UniverDocsTocUIPlugin } from "@univerjs/docs-toc-ui";
+import { UniverFormulaEnginePlugin } from "@univerjs/engine-formula";
 import { UniverFindReplacePlugin } from "@univerjs/find-replace";
 import { UniverDocsAdvancedPreset } from "@univerjs/preset-docs-advanced";
 import { UniverDocsCorePreset } from "@univerjs/preset-docs-core";
@@ -41,6 +44,7 @@ import "@univerjs-pro/docs-callout-ui/lib/index.css";
 import "@univerjs-pro/docs-chart-ui/lib/index.css";
 import "@univerjs-pro/docs-code-ui/lib/index.css";
 import "@univerjs-pro/docs-column-ui/lib/index.css";
+import "@univerjs-pro/docs-formula-ui/lib/index.css";
 import "@univerjs-pro/docs-latex-ui/lib/index.css";
 import "@univerjs-pro/docs-list-ui/lib/index.css";
 import "@univerjs-pro/docs-quote-ui/lib/index.css";
@@ -52,6 +56,7 @@ import "@univerjs-pro/docs-callout/facade";
 import "@univerjs-pro/docs-chart/facade";
 import "@univerjs-pro/docs-code/facade";
 import "@univerjs-pro/docs-column/facade";
+import "@univerjs-pro/docs-formula/facade";
 import "@univerjs-pro/docs-latex/facade";
 import "@univerjs-pro/docs-list/facade";
 import "@univerjs-pro/docs-quote/facade";
@@ -83,6 +88,7 @@ export const docPlugins = [
   UniverDocsCalloutPlugin, UniverDocsCalloutUIPlugin,
   UniverDocsChartPlugin, UniverDocsChartUIPlugin,
   UniverDocsCodePlugin, UniverDocsCodeUIPlugin,
+  UniverFormulaEnginePlugin, UniverDocsFormulaPlugin, UniverDocsFormulaUIPlugin,
   UniverDocsLatexPlugin, UniverDocsLatexUIPlugin,
   UniverDocsListPlugin, UniverDocsListUIPlugin,
   UniverDocsQuotePlugin, UniverDocsQuoteUIPlugin,
@@ -102,7 +108,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/en-US"), import("@univerjs-pro/engine-chart/locale/en-US"),
     import("@univerjs-pro/shape-editor-ui/locale/en-US"), import("@univerjs-pro/docs-callout-ui/locale/en-US"),
     import("@univerjs-pro/docs-chart-ui/locale/en-US"), import("@univerjs-pro/docs-code-ui/locale/en-US"),
-    import("@univerjs-pro/docs-column-ui/locale/en-US"), import("@univerjs-pro/docs-latex-ui/locale/en-US"),
+    import("@univerjs-pro/docs-column-ui/locale/en-US"), import("@univerjs-pro/docs-formula-ui/locale/en-US"), import("@univerjs-pro/docs-latex-ui/locale/en-US"),
     import("@univerjs-pro/docs-list-ui/locale/en-US"), import("@univerjs-pro/docs-quote-ui/locale/en-US"),
     import("@univerjs-pro/docs-sdt-ui/locale/en-US"), import("@univerjs-pro/docs-shape-ui/locale/en-US"),
     import("@univerjs-pro/docs-table-ui/locale/en-US"),
@@ -115,7 +121,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/zh-CN"), import("@univerjs-pro/engine-chart/locale/zh-CN"),
     import("@univerjs-pro/shape-editor-ui/locale/zh-CN"), import("@univerjs-pro/docs-callout-ui/locale/zh-CN"),
     import("@univerjs-pro/docs-chart-ui/locale/zh-CN"), import("@univerjs-pro/docs-code-ui/locale/zh-CN"),
-    import("@univerjs-pro/docs-column-ui/locale/zh-CN"), import("@univerjs-pro/docs-latex-ui/locale/zh-CN"),
+    import("@univerjs-pro/docs-column-ui/locale/zh-CN"), import("@univerjs-pro/docs-formula-ui/locale/zh-CN"), import("@univerjs-pro/docs-latex-ui/locale/zh-CN"),
     import("@univerjs-pro/docs-list-ui/locale/zh-CN"), import("@univerjs-pro/docs-quote-ui/locale/zh-CN"),
     import("@univerjs-pro/docs-sdt-ui/locale/zh-CN"), import("@univerjs-pro/docs-shape-ui/locale/zh-CN"),
     import("@univerjs-pro/docs-table-ui/locale/zh-CN"),
@@ -128,7 +134,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/ja-JP"), import("@univerjs-pro/engine-chart/locale/ja-JP"),
     import("@univerjs-pro/shape-editor-ui/locale/ja-JP"), import("@univerjs-pro/docs-callout-ui/locale/ja-JP"),
     import("@univerjs-pro/docs-chart-ui/locale/ja-JP"), import("@univerjs-pro/docs-code-ui/locale/ja-JP"),
-    import("@univerjs-pro/docs-column-ui/locale/ja-JP"), import("@univerjs-pro/docs-latex-ui/locale/ja-JP"),
+    import("@univerjs-pro/docs-column-ui/locale/ja-JP"), import("@univerjs-pro/docs-formula-ui/locale/ja-JP"), import("@univerjs-pro/docs-latex-ui/locale/ja-JP"),
     import("@univerjs-pro/docs-list-ui/locale/ja-JP"), import("@univerjs-pro/docs-quote-ui/locale/ja-JP"),
     import("@univerjs-pro/docs-sdt-ui/locale/ja-JP"), import("@univerjs-pro/docs-shape-ui/locale/ja-JP"),
     import("@univerjs-pro/docs-table-ui/locale/ja-JP"),
@@ -141,7 +147,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/zh-TW"), import("@univerjs-pro/engine-chart/locale/zh-TW"),
     import("@univerjs-pro/shape-editor-ui/locale/zh-TW"), import("@univerjs-pro/docs-callout-ui/locale/zh-TW"),
     import("@univerjs-pro/docs-chart-ui/locale/zh-TW"), import("@univerjs-pro/docs-code-ui/locale/zh-TW"),
-    import("@univerjs-pro/docs-column-ui/locale/zh-TW"), import("@univerjs-pro/docs-latex-ui/locale/zh-TW"),
+    import("@univerjs-pro/docs-column-ui/locale/zh-TW"), import("@univerjs-pro/docs-formula-ui/locale/zh-TW"), import("@univerjs-pro/docs-latex-ui/locale/zh-TW"),
     import("@univerjs-pro/docs-list-ui/locale/zh-TW"), import("@univerjs-pro/docs-quote-ui/locale/zh-TW"),
     import("@univerjs-pro/docs-sdt-ui/locale/zh-TW"), import("@univerjs-pro/docs-shape-ui/locale/zh-TW"),
     import("@univerjs-pro/docs-table-ui/locale/zh-TW"),
@@ -154,7 +160,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/ko-KR"), import("@univerjs-pro/engine-chart/locale/ko-KR"),
     import("@univerjs-pro/shape-editor-ui/locale/ko-KR"), import("@univerjs-pro/docs-callout-ui/locale/ko-KR"),
     import("@univerjs-pro/docs-chart-ui/locale/ko-KR"), import("@univerjs-pro/docs-code-ui/locale/ko-KR"),
-    import("@univerjs-pro/docs-column-ui/locale/ko-KR"), import("@univerjs-pro/docs-latex-ui/locale/ko-KR"),
+    import("@univerjs-pro/docs-column-ui/locale/ko-KR"), import("@univerjs-pro/docs-formula-ui/locale/ko-KR"), import("@univerjs-pro/docs-latex-ui/locale/ko-KR"),
     import("@univerjs-pro/docs-list-ui/locale/ko-KR"), import("@univerjs-pro/docs-quote-ui/locale/ko-KR"),
     import("@univerjs-pro/docs-sdt-ui/locale/ko-KR"), import("@univerjs-pro/docs-shape-ui/locale/ko-KR"),
     import("@univerjs-pro/docs-table-ui/locale/ko-KR"),
@@ -167,7 +173,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/fr-FR"), import("@univerjs-pro/engine-chart/locale/fr-FR"),
     import("@univerjs-pro/shape-editor-ui/locale/fr-FR"), import("@univerjs-pro/docs-callout-ui/locale/fr-FR"),
     import("@univerjs-pro/docs-chart-ui/locale/fr-FR"), import("@univerjs-pro/docs-code-ui/locale/fr-FR"),
-    import("@univerjs-pro/docs-column-ui/locale/fr-FR"), import("@univerjs-pro/docs-latex-ui/locale/fr-FR"),
+    import("@univerjs-pro/docs-column-ui/locale/fr-FR"), import("@univerjs-pro/docs-formula-ui/locale/fr-FR"), import("@univerjs-pro/docs-latex-ui/locale/fr-FR"),
     import("@univerjs-pro/docs-list-ui/locale/fr-FR"), import("@univerjs-pro/docs-quote-ui/locale/fr-FR"),
     import("@univerjs-pro/docs-sdt-ui/locale/fr-FR"), import("@univerjs-pro/docs-shape-ui/locale/fr-FR"),
     import("@univerjs-pro/docs-table-ui/locale/fr-FR"),
@@ -180,7 +186,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/es-ES"), import("@univerjs-pro/engine-chart/locale/es-ES"),
     import("@univerjs-pro/shape-editor-ui/locale/es-ES"), import("@univerjs-pro/docs-callout-ui/locale/es-ES"),
     import("@univerjs-pro/docs-chart-ui/locale/es-ES"), import("@univerjs-pro/docs-code-ui/locale/es-ES"),
-    import("@univerjs-pro/docs-column-ui/locale/es-ES"), import("@univerjs-pro/docs-latex-ui/locale/es-ES"),
+    import("@univerjs-pro/docs-column-ui/locale/es-ES"), import("@univerjs-pro/docs-formula-ui/locale/es-ES"), import("@univerjs-pro/docs-latex-ui/locale/es-ES"),
     import("@univerjs-pro/docs-list-ui/locale/es-ES"), import("@univerjs-pro/docs-quote-ui/locale/es-ES"),
     import("@univerjs-pro/docs-sdt-ui/locale/es-ES"), import("@univerjs-pro/docs-shape-ui/locale/es-ES"),
     import("@univerjs-pro/docs-table-ui/locale/es-ES"),
@@ -194,7 +200,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/de-DE"), import("@univerjs-pro/engine-chart/locale/de-DE"),
     import("@univerjs-pro/shape-editor-ui/locale/de-DE"), import("@univerjs-pro/docs-callout-ui/locale/de-DE"),
     import("@univerjs-pro/docs-chart-ui/locale/de-DE"), import("@univerjs-pro/docs-code-ui/locale/de-DE"),
-    import("@univerjs-pro/docs-column-ui/locale/de-DE"), import("@univerjs-pro/docs-latex-ui/locale/de-DE"),
+    import("@univerjs-pro/docs-column-ui/locale/de-DE"), import("@univerjs-pro/docs-formula-ui/locale/de-DE"), import("@univerjs-pro/docs-latex-ui/locale/de-DE"),
     import("@univerjs-pro/docs-list-ui/locale/de-DE"), import("@univerjs-pro/docs-quote-ui/locale/de-DE"),
     import("@univerjs-pro/docs-sdt-ui/locale/en-US"), import("@univerjs-pro/docs-shape-ui/locale/de-DE"),
     import("@univerjs-pro/docs-table-ui/locale/de-DE"),
@@ -207,7 +213,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/pt-BR"), import("@univerjs-pro/engine-chart/locale/pt-BR"),
     import("@univerjs-pro/shape-editor-ui/locale/pt-BR"), import("@univerjs-pro/docs-callout-ui/locale/pt-BR"),
     import("@univerjs-pro/docs-chart-ui/locale/pt-BR"), import("@univerjs-pro/docs-code-ui/locale/pt-BR"),
-    import("@univerjs-pro/docs-column-ui/locale/pt-BR"), import("@univerjs-pro/docs-latex-ui/locale/pt-BR"),
+    import("@univerjs-pro/docs-column-ui/locale/pt-BR"), import("@univerjs-pro/docs-formula-ui/locale/pt-BR"), import("@univerjs-pro/docs-latex-ui/locale/pt-BR"),
     import("@univerjs-pro/docs-list-ui/locale/pt-BR"), import("@univerjs-pro/docs-quote-ui/locale/pt-BR"),
     import("@univerjs-pro/docs-sdt-ui/locale/en-US"), import("@univerjs-pro/docs-shape-ui/locale/pt-BR"),
     import("@univerjs-pro/docs-table-ui/locale/pt-BR"),
@@ -220,7 +226,7 @@ export const docLocales = {
     import("@univerjs-pro/chart-ui/locale/ar-SA"), import("@univerjs-pro/engine-chart/locale/ar-SA"),
     import("@univerjs-pro/shape-editor-ui/locale/ar-SA"), import("@univerjs-pro/docs-callout-ui/locale/ar-SA"),
     import("@univerjs-pro/docs-chart-ui/locale/ar-SA"), import("@univerjs-pro/docs-code-ui/locale/ar-SA"),
-    import("@univerjs-pro/docs-column-ui/locale/ar-SA"), import("@univerjs-pro/docs-latex-ui/locale/ar-SA"),
+    import("@univerjs-pro/docs-column-ui/locale/ar-SA"), import("@univerjs-pro/docs-formula-ui/locale/ar-SA"), import("@univerjs-pro/docs-latex-ui/locale/ar-SA"),
     import("@univerjs-pro/docs-list-ui/locale/ar-SA"), import("@univerjs-pro/docs-quote-ui/locale/ar-SA"),
     import("@univerjs-pro/docs-sdt-ui/locale/en-US"), import("@univerjs-pro/docs-shape-ui/locale/ar-SA"),
     import("@univerjs-pro/docs-table-ui/locale/ar-SA"),

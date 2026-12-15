@@ -157,6 +157,11 @@ test("builds a paged document with a table, a code block and a word count", asyn
   expect(exported.data.body.blockRanges).toHaveLength(1);
   await menu(page, "Insert", "Footnote");
   await expect(page.getByRole("alert")).toHaveCount(0);
+  // Inline data formula plugin is registered alongside the Docs advanced preset.
+  await menu(page, "Insert", "Formula");
+  await expect(page.getByRole("button", { name: "Number format", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("writes a smart doc on one page without page-only entries", async ({ page }) => {
@@ -185,6 +190,13 @@ test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
     await openProduct(page, section);
     await page.getByRole("button", { name: blank }).click();
     await saved(page);
+    if (kind === "board") {
+      await page.getByRole("button", { name: "Resources", exact: true }).click();
+      const cloud = page.getByText("Cloud", { exact: true });
+      await expect(cloud).toBeVisible();
+      await cloud.click();
+      await saved(page);
+    }
     if (kind === "pdf") {
       await menu(page, "Insert", "Page");
       await page.getByRole("button", { name: "Text box", exact: true }).click();
@@ -196,6 +208,7 @@ test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
     await saved(page);
     const restored = await downloadSnapshot(page);
     expect(restored.kind).toBe(kind);
+    if (kind === "board") expect(JSON.stringify(restored.data)).toContain("open-workspace-board");
     // The inserted page and text box roughly double the size of an empty PDF snapshot.
     if (kind === "pdf") expect(JSON.stringify(restored.data).length).toBeGreaterThan(2000);
     await expect(page.getByRole("alert")).toHaveCount(0);

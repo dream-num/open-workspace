@@ -4,11 +4,15 @@ import { UniverBoardsChartUIPlugin } from "@univerjs-pro/boards-chart-ui";
 import { UniverBoardsLatexUIPlugin } from "@univerjs-pro/boards-latex-ui";
 import { UniverBoardsMindPlugin } from "@univerjs-pro/boards-mind";
 import { UniverBoardsMindUIPlugin } from "@univerjs-pro/boards-mind-ui";
+import { UniverBoardsResourcesPlugin } from "@univerjs-pro/boards-resources";
+import { UniverBoardsResourcesUIPlugin } from "@univerjs-pro/boards-resources-ui";
 import { UniverBoardsTablePlugin } from "@univerjs-pro/boards-table";
 import { UniverBoardsPrintPlugin } from "@univerjs-pro/boards-print";
 import { UniverBoardsTableUIPlugin } from "@univerjs-pro/boards-table-ui";
 import { UniverBoardsThreadCommentUIPlugin } from "@univerjs-pro/boards-thread-comment-ui";
 import { BoardInteractionMode, BoardTextEditingService, IBoardElementStateService, SetBoardInteractionModeOperation, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
+import { UniverResourcesPlugin } from "@univerjs-pro/resources";
+import { UniverResourcesUIPlugin } from "@univerjs-pro/resources-ui";
 import { createInternalEditorID, ObjectPermissionService } from "@univerjs/core";
 import { filter, take } from "rxjs";
 import { UniverDocsLatexPlugin } from "@univerjs-pro/docs-latex";
@@ -27,6 +31,8 @@ import "@univerjs-pro/docs-latex-ui/lib/index.css";
 import "@univerjs-pro/boards-ui/lib/index.css";
 import "@univerjs-pro/boards-chart-ui/lib/index.css";
 import "@univerjs-pro/boards-mind-ui/lib/index.css";
+import "@univerjs-pro/resources-ui/lib/index.css";
+import "@univerjs-pro/boards-resources-ui/lib/index.css";
 import "@univerjs-pro/boards-table-ui/lib/index.css";
 import "@univerjs/thread-comment-ui/lib/index.css";
 import "@univerjs-pro/boards-thread-comment-ui/lib/index.css";
@@ -50,6 +56,7 @@ import { translate } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/client-core/server";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import { phoneFor } from "./phone";
+import { boardResourceRegistrations } from "./board-resources";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
 
 // Boards uses the same internal document for shapes, standalone text and connector labels.
@@ -61,6 +68,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/en-US"), import("@univerjs-pro/shape-editor-ui/locale/en-US"),
     import("@univerjs-pro/boards-ui/locale/en-US"), import("@univerjs-pro/boards-chart-ui/locale/en-US"),
     import("@univerjs-pro/boards-mind-ui/locale/en-US"), import("@univerjs-pro/boards-table-ui/locale/en-US"),
+    import("@univerjs-pro/resources-ui/locale/en-US"), import("@univerjs-pro/boards-resources-ui/locale/en-US"),
     import("@univerjs-pro/chart-ui/locale/en-US"), import("@univerjs-pro/docs-latex-ui/locale/en-US"),
     import("@univerjs-pro/engine-chart/locale/en-US"), import("@univerjs-pro/ink-ui/locale/en-US"),
     import("@univerjs/thread-comment-ui/locale/en-US"), import("@univerjs-pro/boards-thread-comment-ui/locale/en-US"),
@@ -71,6 +79,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/zh-CN"), import("@univerjs-pro/shape-editor-ui/locale/zh-CN"),
     import("@univerjs-pro/boards-ui/locale/zh-CN"), import("@univerjs-pro/boards-chart-ui/locale/zh-CN"),
     import("@univerjs-pro/boards-mind-ui/locale/zh-CN"), import("@univerjs-pro/boards-table-ui/locale/zh-CN"),
+    import("@univerjs-pro/resources-ui/locale/zh-CN"), import("@univerjs-pro/boards-resources-ui/locale/zh-CN"),
     import("@univerjs-pro/chart-ui/locale/zh-CN"), import("@univerjs-pro/docs-latex-ui/locale/zh-CN"),
     import("@univerjs-pro/engine-chart/locale/zh-CN"), import("@univerjs-pro/ink-ui/locale/zh-CN"),
     import("@univerjs/thread-comment-ui/locale/zh-CN"), import("@univerjs-pro/boards-thread-comment-ui/locale/zh-CN"),
@@ -81,6 +90,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/ja-JP"), import("@univerjs-pro/shape-editor-ui/locale/ja-JP"),
     import("@univerjs-pro/boards-ui/locale/ja-JP"), import("@univerjs-pro/boards-chart-ui/locale/ja-JP"),
     import("@univerjs-pro/boards-mind-ui/locale/ja-JP"), import("@univerjs-pro/boards-table-ui/locale/ja-JP"),
+    import("@univerjs-pro/resources-ui/locale/ja-JP"), import("@univerjs-pro/boards-resources-ui/locale/ja-JP"),
     import("@univerjs-pro/chart-ui/locale/ja-JP"), import("@univerjs-pro/docs-latex-ui/locale/ja-JP"),
     import("@univerjs-pro/engine-chart/locale/ja-JP"), import("@univerjs-pro/ink-ui/locale/ja-JP"),
     import("@univerjs/thread-comment-ui/locale/ja-JP"), import("@univerjs-pro/boards-thread-comment-ui/locale/ja-JP"),
@@ -91,6 +101,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/zh-TW"), import("@univerjs-pro/shape-editor-ui/locale/zh-TW"),
     import("@univerjs-pro/boards-ui/locale/zh-TW"), import("@univerjs-pro/boards-chart-ui/locale/zh-TW"),
     import("@univerjs-pro/boards-mind-ui/locale/zh-TW"), import("@univerjs-pro/boards-table-ui/locale/zh-TW"),
+    import("@univerjs-pro/resources-ui/locale/zh-TW"), import("@univerjs-pro/boards-resources-ui/locale/zh-TW"),
     import("@univerjs-pro/chart-ui/locale/zh-TW"), import("@univerjs-pro/docs-latex-ui/locale/zh-TW"),
     import("@univerjs-pro/engine-chart/locale/zh-TW"), import("@univerjs-pro/ink-ui/locale/zh-TW"),
     import("@univerjs/thread-comment-ui/locale/zh-TW"), import("@univerjs-pro/boards-thread-comment-ui/locale/zh-TW"),
@@ -101,6 +112,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/ko-KR"), import("@univerjs-pro/shape-editor-ui/locale/ko-KR"),
     import("@univerjs-pro/boards-ui/locale/ko-KR"), import("@univerjs-pro/boards-chart-ui/locale/ko-KR"),
     import("@univerjs-pro/boards-mind-ui/locale/ko-KR"), import("@univerjs-pro/boards-table-ui/locale/ko-KR"),
+    import("@univerjs-pro/resources-ui/locale/ko-KR"), import("@univerjs-pro/boards-resources-ui/locale/ko-KR"),
     import("@univerjs-pro/chart-ui/locale/ko-KR"), import("@univerjs-pro/docs-latex-ui/locale/ko-KR"),
     import("@univerjs-pro/engine-chart/locale/ko-KR"), import("@univerjs-pro/ink-ui/locale/ko-KR"),
     import("@univerjs/thread-comment-ui/locale/ko-KR"), import("@univerjs-pro/boards-thread-comment-ui/locale/ko-KR"),
@@ -111,6 +123,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/fr-FR"), import("@univerjs-pro/shape-editor-ui/locale/fr-FR"),
     import("@univerjs-pro/boards-ui/locale/fr-FR"), import("@univerjs-pro/boards-chart-ui/locale/fr-FR"),
     import("@univerjs-pro/boards-mind-ui/locale/fr-FR"), import("@univerjs-pro/boards-table-ui/locale/fr-FR"),
+    import("@univerjs-pro/resources-ui/locale/fr-FR"), import("@univerjs-pro/boards-resources-ui/locale/fr-FR"),
     import("@univerjs-pro/chart-ui/locale/fr-FR"), import("@univerjs-pro/docs-latex-ui/locale/fr-FR"),
     import("@univerjs-pro/engine-chart/locale/fr-FR"), import("@univerjs-pro/ink-ui/locale/fr-FR"),
     import("@univerjs/thread-comment-ui/locale/fr-FR"), import("@univerjs-pro/boards-thread-comment-ui/locale/fr-FR"),
@@ -121,6 +134,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/es-ES"), import("@univerjs-pro/shape-editor-ui/locale/es-ES"),
     import("@univerjs-pro/boards-ui/locale/es-ES"), import("@univerjs-pro/boards-chart-ui/locale/es-ES"),
     import("@univerjs-pro/boards-mind-ui/locale/es-ES"), import("@univerjs-pro/boards-table-ui/locale/es-ES"),
+    import("@univerjs-pro/resources-ui/locale/es-ES"), import("@univerjs-pro/boards-resources-ui/locale/es-ES"),
     import("@univerjs-pro/chart-ui/locale/es-ES"), import("@univerjs-pro/docs-latex-ui/locale/es-ES"),
     import("@univerjs-pro/engine-chart/locale/es-ES"), import("@univerjs-pro/ink-ui/locale/es-ES"),
     import("@univerjs/thread-comment-ui/locale/es-ES"), import("@univerjs-pro/boards-thread-comment-ui/locale/es-ES"),
@@ -131,6 +145,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/de-DE"), import("@univerjs-pro/shape-editor-ui/locale/de-DE"),
     import("@univerjs-pro/boards-ui/locale/de-DE"), import("@univerjs-pro/boards-chart-ui/locale/de-DE"),
     import("@univerjs-pro/boards-mind-ui/locale/de-DE"), import("@univerjs-pro/boards-table-ui/locale/de-DE"),
+    import("@univerjs-pro/resources-ui/locale/de-DE"), import("@univerjs-pro/boards-resources-ui/locale/de-DE"),
     import("@univerjs-pro/chart-ui/locale/de-DE"), import("@univerjs-pro/docs-latex-ui/locale/de-DE"),
     import("@univerjs-pro/engine-chart/locale/de-DE"), import("@univerjs-pro/ink-ui/locale/de-DE"),
     import("@univerjs/thread-comment-ui/locale/de-DE"), import("@univerjs-pro/boards-thread-comment-ui/locale/de-DE"),
@@ -141,6 +156,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/pt-BR"), import("@univerjs-pro/shape-editor-ui/locale/pt-BR"),
     import("@univerjs-pro/boards-ui/locale/pt-BR"), import("@univerjs-pro/boards-chart-ui/locale/pt-BR"),
     import("@univerjs-pro/boards-mind-ui/locale/pt-BR"), import("@univerjs-pro/boards-table-ui/locale/pt-BR"),
+    import("@univerjs-pro/resources-ui/locale/pt-BR"), import("@univerjs-pro/boards-resources-ui/locale/pt-BR"),
     import("@univerjs-pro/chart-ui/locale/pt-BR"), import("@univerjs-pro/docs-latex-ui/locale/pt-BR"),
     import("@univerjs-pro/engine-chart/locale/pt-BR"), import("@univerjs-pro/ink-ui/locale/pt-BR"),
     import("@univerjs/thread-comment-ui/locale/pt-BR"), import("@univerjs-pro/boards-thread-comment-ui/locale/pt-BR"),
@@ -151,6 +167,7 @@ const localePacks = {
     import("@univerjs/drawing-ui/locale/ar-SA"), import("@univerjs-pro/shape-editor-ui/locale/ar-SA"),
     import("@univerjs-pro/boards-ui/locale/ar-SA"), import("@univerjs-pro/boards-chart-ui/locale/ar-SA"),
     import("@univerjs-pro/boards-mind-ui/locale/ar-SA"), import("@univerjs-pro/boards-table-ui/locale/ar-SA"),
+    import("@univerjs-pro/resources-ui/locale/ar-SA"), import("@univerjs-pro/boards-resources-ui/locale/ar-SA"),
     import("@univerjs-pro/chart-ui/locale/ar-SA"), import("@univerjs-pro/docs-latex-ui/locale/ar-SA"),
     import("@univerjs-pro/engine-chart/locale/ar-SA"), import("@univerjs-pro/ink-ui/locale/ar-SA"),
     import("@univerjs/thread-comment-ui/locale/ar-SA"), import("@univerjs-pro/boards-thread-comment-ui/locale/ar-SA"),
@@ -192,6 +209,10 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     univer.registerPlugin(UniverBoardsMindUIPlugin);
     univer.registerPlugin(UniverBoardsTablePlugin);
     univer.registerPlugin(UniverBoardsTableUIPlugin);
+    univer.registerPlugin(UniverResourcesPlugin, { registrations: boardResourceRegistrations(locale) });
+    univer.registerPlugin(UniverBoardsResourcesPlugin);
+    univer.registerPlugin(UniverResourcesUIPlugin);
+    univer.registerPlugin(UniverBoardsResourcesUIPlugin);
     univer.registerPlugin(UniverBoardsThreadCommentUIPlugin);
     univer.registerPlugin(UniverBoardsPrintPlugin);
     if (joined) together!.register(univer, joined.plugins);

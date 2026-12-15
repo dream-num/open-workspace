@@ -52,5 +52,5 @@ export async function createProUniver(locale: Locale, packs: Promise<LocalePack[
   // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.
   univer.registerPlugin(UniverDrawingPlugin, { override: collaborates ? [[IImageIoService, null]] : [] });
   registerExchangeClient(univer);
-  return { univer, newAPI: () => FUniver.newAPI(univer) };
+  return { univer, license: editorLicense, newAPI: () => FUniver.newAPI(univer) };
 }

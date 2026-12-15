@@ -84,10 +84,10 @@ test("UTF-16 offsets include supplementary characters and opaque imported runs n
   assert.deepEqual(out.body.docxRawBlocks, [{ startIndex: 9, xml: "<private/>" }]);
 });
 
-test("a real XLSX array formula keeps every imported text cache after translation, export and reopen", async () => {
+test("XLSX translation preserves array caches and the SDK can recalculate them from translated text", async () => {
   const { readFile } = await import("node:fs/promises");
   const { UniverInstanceType } = await import("@univerjs/core");
-  const { importBuffer, exportToBuffer, ExchangeFormat } = await import("@univerjs-pro/exchange-node");
+  const { importBuffer, exportToBuffer, ExchangeFormat, FormulaCalculationMode } = await import("@univerjs-pro/exchange-node");
   const type = UniverInstanceType.UNIVER_SHEET;
   const options = { type: UniverInstanceType.UNIVER_SHEET, fileName: "array-cache.xlsx" } as const;
   const source = await importBuffer(await readFile(new URL("./fixtures/array-cache.xlsx", import.meta.url)), options);
@@ -95,11 +95,14 @@ test("a real XLSX array formula keeps every imported text cache after translatio
     assert.deepEqual(parts, ["boat"]);
     return ["bateau"];
   });
-  const reopened = await importBuffer(await exportToBuffer(out, { type, format: ExchangeFormat.XLSX }), options);
-  const row = Object.values((reopened as import("@univerjs/core").IWorkbookData).sheets)[0]!.cellData![0]!;
-  assert.equal(row[0].v, "bateau");
-  assert.match(row[1].f!, /^=IF\(/u);
-  assert.equal(row[2].ref, "C1:D1");
-  assert.equal(row[2].v, "Ocean");
-  assert.equal(row[3].v, "Lake");
+  // The array formula compares A1 with "boat". Only recalculation should select the other branch.
+  for (const formulaCalculation of [FormulaCalculationMode.NO, undefined]) {
+    const bytes = await exportToBuffer(out, { type, format: ExchangeFormat.XLSX, formulaCalculation });
+    const reopened = await importBuffer(bytes, { ...options, formulaCalculation });
+    const row = Object.values((reopened as import("@univerjs/core").IWorkbookData).sheets)[0]!.cellData![0]!;
+    assert.equal(row[0].v, "bateau");
+    assert.match(row[1].f!, /^=IF\(/u);
+    assert.equal(row[2].ref, "C1:D1");
+    assert.deepEqual([row[2].v, row[3].v], formulaCalculation === FormulaCalculationMode.NO ? ["Ocean", "Lake"] : ["Left", "Right"]);
+  }
 });

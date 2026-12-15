@@ -163,6 +163,7 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
   const shards = Array.from({ length: groups }, () => hosts.map(() => ({ received: 0, resets: 0, firstResetMs: -1 })));
   let measuredAt: number | undefined;
   let receipts = 0;
+  let unchanged = 0;
   const mentions = new Map<string, number>();
   const marking = new Map<number, number>();
   const notices: number[] = [];
@@ -270,7 +271,10 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
     const due = started + i * 1000 / rate;
     if (due > performance.now()) await sleep(due - performance.now());
     const group = i % groups;
-    const sender = group * size + Math.floor(i / groups) % size;
+    // Reserve a distinct set of read probes. A later post from a sampled
+    // reader could otherwise advance that reader past the requested message.
+    const writers = probes ? size - seconds : size;
+    const sender = group * size + Math.floor(i / groups) % writers;
     const id = randomUUID();
     const launched = performance.now();
     drift.push(launched - due);
@@ -280,19 +284,24 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
     const sample = probes && i % rate === slot % groups;
     // A different user for each read. The change event identifies its user and
     // room but carries no message ID, so two outstanding marks would be ambiguous.
-    const target = group * size + slot + 1;
-    const author = sample && target === sender ? group * size : sender;
+    const target = group * size + writers + slot;
     const text = sample ? "@" + users[target] : `Load ${i}`;
     const ref = { kind: "person", id: users[target], resource: { workspace: "default", type: "chat.conversation", id: conversation } };
     if (sample) mentions.set(id, target);
-    sends.push(capability(author, "chat.message.send", {
+    sends.push(capability(sender, "chat.message.send", {
       conversation, id, text, ...(sample && { mentions: [{ start: 0, length: text.length, ref }] }),
     }).then(() => {
       acknowledgements.push(performance.now() - launched);
       if (!sample) return;
       marking.set(target, performance.now());
       updates.push(capability(target, "chat.read.mark", { conversation, message: id })
-        .then(() => { marks++; }, error => { readErrors.push(error); }));
+        .then(result => {
+          marks++;
+          if (!result.moved) {
+            unchanged++;
+            marking.delete(target);
+          }
+        }, error => { readErrors.push(error); }));
     }, error => { failures.push(error); }));
   }
   await Promise.all(sends);
@@ -323,12 +332,13 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
       loopMaxMs: stats.loopMaxMs, loopP95Ms: stats.loopP95Ms, pipe: stats.pipe,
     })),
     driverCores: (used.user + used.system) / 1000 / elapsed, driverPeakRss: peakRss,
-    ...(probes && { notices: notices.length, notificationP95Ms: p95(notices, seconds), marks, positions: positions.length, readP95Ms: p95(positions, seconds) }),
+    ...(probes && { notices: notices.length, notificationP95Ms: p95(notices, seconds), marks, unchanged, positions: positions.length, readP95Ms: p95(positions, seconds) }),
     ...(opened && { activePerRoom: active, pages, marks, refreshes, bodies: bodies.length, bodyP95Ms: p95(bodies, active * sends.length), repeated, drained, readErrors: readErrors.length }),
   }));
   if (failures.length) throw failures[0];
   if (probes) {
     if (readErrors.length) throw readErrors[0];
+    assert.equal(unchanged, 0, "every sampled read must advance its cursor");
     assert.deepEqual([notices.length, marks, positions.length], [seconds, seconds, seconds]);
   }
   if (opened) {

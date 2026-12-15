@@ -349,7 +349,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .app-dialog h2 { margin: 0 0 16px; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); letter-spacing: 0; color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; }
 .app-dialog p { margin: 0; color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
 .app-dialog p strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
-.app-dialog a { color: var(--ow-color-primary); }
+.app-dialog a:not(.ow-ui-btn) { color: var(--ow-color-primary); }
 :where(.app-dialog label) { display: grid; gap: 6px; color: var(--ow-color-on-surface-variant); }
 :where(.app-dialog label:has(> input:is([type="checkbox"], [type="radio"]))) { display: flex; align-items: flex-start; gap: 10px; color: var(--ow-color-on-surface); }
 :where(.app-dialog label:has(> input:is([type="checkbox"], [type="radio"])) > input:is([type="checkbox"], [type="radio"])) { margin-block-start: 1px; }

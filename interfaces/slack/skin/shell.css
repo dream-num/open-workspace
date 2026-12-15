@@ -13,7 +13,7 @@
   height: 100dvh;
   overflow: hidden;
   background: var(--ow-color-chrome);
-  color: var(--ow-color-on-surface);
+  color: var(--ow-color-on-chrome);
   font-family: var(--ow-font-family-body);
   --ow-frame-top: var(--ow-control-height-40);
   --ow-frame-start: 70px;
@@ -21,6 +21,7 @@
 }
 .ow-slack-app[data-shell-mode="immersive"] {
   background: var(--ow-color-page);
+  color: var(--ow-color-on-surface);
   --ow-frame-top: 0px;
   --ow-frame-start: 0px;
   --ow-frame-height: 100dvh;
@@ -466,6 +467,7 @@
 
 /* Stage: 4px chrome gutter surrounding rounded workspace sheet + 4px gapped independent aside card */
 .ow-slack-stage {
+  color: var(--ow-color-on-surface);
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -1162,7 +1164,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .app-dialog h2 { margin: 0 0 14px; font: var(--ow-font-weight-bold) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; }
 .app-dialog p { margin: 0; color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
 .app-dialog p strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
-.app-dialog a { color: var(--ow-color-primary); }
+.app-dialog a:not(.ow-ui-btn) { color: var(--ow-color-primary); }
 :where(.app-dialog label) { display: grid; gap: 6px; color: var(--ow-color-on-surface-variant); }
 :where(.app-dialog label:has(> input:is([type="checkbox"], [type="radio"]))) { display: flex; align-items: flex-start; gap: 10px; color: var(--ow-color-on-surface); }
 .app-dialog .error { margin-top: 12px; }

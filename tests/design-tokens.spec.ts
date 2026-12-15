@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { paletteContexts, readTokens, tokenValue } from "../interfaces/tools/tokens.mjs";
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`the home page resolves its design tokens at ${viewport.width}px`, async ({ page }) => {
@@ -181,3 +182,41 @@ test("the decision search can use the full filter width on a phone", async ({ pa
   await search.fill("Budget review");
   await expect(search).toHaveValue("Budget review");
 });
+
+for (const pack of ["google", "slack"]) {
+  test(`${pack} keeps the Save label on its matching fill in the page and confirmation dialog`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/admin/p/console.interface`);
+    // Select a different pack to enable Save without changing the workspace preference.
+    await page.getByTestId(/^interface-pack-card-/).and(page.getByRole("radio", { checked: false })).first().click();
+    const save = page.getByTestId("interface-save");
+    await expect(save).toBeEnabled();
+    const palettes = [undefined, ...paletteContexts(pack).map(entry => entry.context)];
+    for (const palette of palettes) {
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate(({ theme, palette }) => {
+          document.documentElement.dataset.theme = theme;
+          if (palette) document.documentElement.dataset.palette = palette;
+          else delete document.documentElement.dataset.palette;
+        }, { theme, palette });
+        const tokens = readTokens(theme, { palette }, pack);
+        const rgb = (role: string) => {
+          const color = tokenValue(tokens, "color." + role);
+          return `rgb(${color.components.map((value: number) => Math.round(value * 255)).join(", ")})`;
+        };
+        await expect(save).toHaveCSS("background-color", rgb("primary"));
+        await expect(save).toHaveCSS("color", rgb("on-primary"));
+        await save.hover();
+        await save.focus();
+        await expect(save).toHaveCSS("color", rgb("on-primary"));
+        await save.click();
+        const confirm = page.getByTestId("interface-confirm-save");
+        await expect(confirm).toBeVisible();
+        await expect(confirm).toHaveCSS("background-color", rgb("primary"));
+        await expect(confirm).toHaveCSS("color", rgb("on-primary"));
+        await page.keyboard.press("Escape");
+        await expect(confirm).toBeHidden();
+        await page.mouse.move(0, 0);
+      }
+    }
+  });
+}

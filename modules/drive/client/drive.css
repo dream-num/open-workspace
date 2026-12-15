@@ -393,7 +393,7 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-label-green { background: var(--ow-color-success-container); color: var(--ow-color-success); }
 .dr-label-yellow { background: var(--ow-color-warning-container); color: var(--ow-color-warning); }
 .dr-label-orange { background: var(--ow-color-warning-container); color: var(--ow-color-warning); }
-.dr-label-red { background: var(--ow-color-error-container); color: var(--ow-color-error); }
+.dr-label-red { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .dr-label-purple { background: var(--ow-color-tertiary-container); color: var(--ow-color-tertiary); }
 .dr-labels-panel { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ow-color-divider); display: grid; gap: 10px; }
 .dr-labels-panel h3 { margin: 0; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }

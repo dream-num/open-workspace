@@ -1406,7 +1406,6 @@ export function FormBuilder({
                             <button
                               type="button"
                               className="fm-btn fm-btn-sm fm-btn-ghost"
-                              style={{ color: "var(--fm-accent, var(--ow-color-primary))" }}
                               onClick={() => setOpenQuizKey((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
                             >
                               <KeyRound size={14} /> {t("forms.builder.answerKeyToggle")} ({q.quiz?.points ?? 0})

@@ -202,7 +202,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-chip button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; }
 .ch-chip.file, .ch-chip.person { height: var(--ow-control-height-28); padding: 0 8px; border-radius: var(--ow-radius-14); font-weight: var(--ow-font-weight-regular); }
 .ch-badge { display: inline-grid; place-items: center; min-width: 18px; height: var(--ow-control-height-18); padding: 0 5px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-18) var(--ow-font-family-body); }
-.ch-badge.mention { background: var(--ow-color-error); }
+.ch-badge.mention { background: var(--ow-color-error); color: var(--ow-color-on-error); }
 .ch-badge.thread { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); }
 .ch-dot { width: 8px; height: 8px; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary); }
 

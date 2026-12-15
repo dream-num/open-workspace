@@ -21,7 +21,7 @@
 .ph .ad-nav :is(summary, a):focus-visible { outline-offset: -2px; }
 .ad-nav a[aria-current="page"], .ad-nav details:not([open]):has(a[aria-current="page"]) > summary {
   color: var(--ow-color-on-primary-container); font-weight: var(--ow-font-weight-medium);
-  background: color-mix(in srgb, var(--ow-color-primary-container) 65%, var(--ow-color-surface-tonal));
+  background: var(--ow-color-primary-container);
 }
 .ad-nav details[open]:has(a[aria-current="page"]) > summary {
   color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium);
@@ -63,11 +63,11 @@
 .ad-card h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ad-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .ad-card li { display: flex; justify-content: space-between; gap: 12px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
-.ph .ad-card a { color: var(--ow-color-primary); text-decoration: none; }
+.ph .ad-card a:where(:not(.ad-button, .ow-ui-btn)) { color: var(--ow-color-primary); text-decoration: none; }
 .ph .ad-card a:hover { text-decoration: underline; }
 .ad-card li span { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 /* What nothing has built yet keeps its place, greyed, as the launcher shows an app that is not there. */
-.ph .ad-nav a.planned, .ph .ad-card a.planned { color: var(--ow-color-on-surface-muted); }
+.ph .ad-nav a.planned:not([aria-current="page"]), .ph .ad-card a.planned { color: var(--ow-color-on-surface-muted); }
 .ad-cards .ad-card { min-width: 0; gap: 12px; }
 .ad-cards h2 { display: flex; align-items: center; gap: 12px; }
 .ad-cards h2 svg { color: var(--ow-color-on-surface-variant); }

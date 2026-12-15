@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { dailyReportFrequencies, dailyReportSources, type DailyReportFrequency, type DailyReportSource, type DailyReportView } from "@open-workspace/copilot-contracts";
 
@@ -39,8 +40,8 @@ export function DailyReport() {
   return <fieldset className="ag-approvals ag-daily"><legend>{t("copilot.daily.title")}</legend>
     {mode === "view" ? <>
       {rule && <p>{current.expired && <strong>{t("copilot.daily.expired")} </strong>}{t("copilot.daily.summary", { person: rule.recipientName, source: sourceName(rule.source), frequency: frequencyName(rule.frequency), time: rule.time, zone: rule.timeZone, date: rule.through })}</p>}
-      <button type="button" onClick={edit}>{t(rule ? "copilot.daily.edit" : "copilot.daily.set")}</button>
-      {rule && <button type="button" disabled={busy} onClick={() => void submit(true)}>{t("copilot.daily.stop")}</button>}
+      <Button onClick={edit}>{t(rule ? "copilot.daily.edit" : "copilot.daily.set")}</Button>
+      {rule && <Button disabled={busy} onClick={() => void submit(true)}>{t("copilot.daily.stop")}</Button>}
     </> : mode === "edit" ? <form onSubmit={event => { event.preventDefault(); if (recipient) setMode("review"); }}>
       <RecipientPicker label={t("copilot.daily.recipient")} placeholder={t("copilot.daily.recipient")} kinds={["member"]}
         onPick={person => { if (person.id && !person.external) setRecipient({ id: person.id, name: person.name }); }}/>
@@ -50,12 +51,12 @@ export function DailyReport() {
       <label>{t("copilot.daily.time")} <input type="time" value={time} onChange={event => setTime(event.target.value)} required/></label>
       <label>{t("copilot.daily.zone")} <input value={zone} onChange={event => setZone(event.target.value)} required/></label>
       <label>{t("copilot.daily.through")} <input type="date" value={through} onChange={event => setThrough(event.target.value)} required/></label>
-      <button type="submit" disabled={!recipient}>{t("copilot.daily.review")}</button>
-      <button type="button" onClick={() => setMode("view")}>{t("copilot.daily.cancel")}</button>
+      <Button variant="filled" type="submit" disabled={!recipient}>{t("copilot.daily.review")}</Button>
+      <Button onClick={() => setMode("view")}>{t("copilot.daily.cancel")}</Button>
     </form> : <div>
       <p>{t("copilot.daily.summary", { person: recipient!.name, source: sourceName(source), frequency: frequencyName(frequency), time, zone, date: through })}</p>
-      <button type="button" className="primary" disabled={busy} onClick={() => void submit()}>{t("copilot.daily.confirm")}</button>
-      <button type="button" disabled={busy} onClick={() => setMode("edit")}>{t("copilot.daily.edit")}</button>
+      <Button variant="filled" disabled={busy} onClick={() => void submit()}>{t("copilot.daily.confirm")}</Button>
+      <Button disabled={busy} onClick={() => setMode("edit")}>{t("copilot.daily.edit")}</Button>
     </div>}
     {error && <p role="alert" className="cp-error">{error}</p>}
   </fieldset>;

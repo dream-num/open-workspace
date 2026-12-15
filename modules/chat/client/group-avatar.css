@@ -9,6 +9,6 @@
 .ch-collage-tone-1 { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .ch-collage-tone-2 { background: color-mix(in srgb, var(--ow-color-primary) 16%, var(--ow-color-surface)); color: var(--ow-color-primary); }
 .ch-collage-tone-3 { background: color-mix(in srgb, var(--ow-color-primary) 12%, var(--ow-color-secondary-container)); color: var(--ow-color-on-secondary-container); }
-.ch-collage-tone-4 { background: color-mix(in srgb, var(--ow-color-primary) 22%, var(--ow-color-surface-tonal)); color: var(--ow-color-on-primary-container); }
-.ch-collage-tone-5 { background: var(--ow-color-outline-variant); color: var(--ow-color-on-surface); }
+.ch-collage-tone-4 { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
+.ch-collage-tone-5 { background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface); }
 .ch-collage-cell.departed, .ch-collage-initial.departed { filter: grayscale(1); opacity: 0.72; }

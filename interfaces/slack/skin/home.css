@@ -1,3 +1,10 @@
+/* Home defaults must precede the shared control variants, including link buttons. */
+@layer ow-base {
+:where(.ph button) { font: inherit; color: inherit; cursor: pointer; }
+:where(.ph button:disabled) { cursor: default; }
+:where(.ph a) { color: inherit; text-decoration: none; }
+}
+
 @layer ow-frame {
 /*
  * Slack product home pages (`ph-`, `ow-slack-home`):
@@ -13,9 +20,6 @@
 }
 .ow-slack-home { display: flex; flex-direction: column; min-height: 100%; }
 .ph *, .ph *::before, .ph *::after { box-sizing: border-box; }
-:where(.ph button) { font: inherit; color: inherit; cursor: pointer; }
-:where(.ph button:disabled) { cursor: default; }
-:where(.ph a) { color: inherit; text-decoration: none; }
 :where(.ph h2, .ph h3, .ph p) { margin: 0; }
 .ph :focus-visible:not(input):not(textarea):not(select),
 .ph :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }

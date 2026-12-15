@@ -1,3 +1,10 @@
+/* Home defaults must precede the shared control variants, including link buttons. */
+@layer ow-base {
+:where(.ph button) { font: inherit; color: inherit; cursor: pointer; }
+:where(.ph button:disabled) { cursor: default; }
+:where(.ph a) { color: inherit; text-decoration: none; }
+}
+
 @layer ow-frame {
 /*
  * Product home pages (class prefix `ph-`). Sizes, spacing and colors were read from the Google Docs, Sheets and
@@ -7,9 +14,6 @@
 .ph { --ph-columns: 5; --ph-pitch: 230px;
   min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .ph *, .ph *::before, .ph *::after { box-sizing: border-box; }
-:where(.ph button) { font: inherit; color: inherit; cursor: pointer; }
-:where(.ph button:disabled) { cursor: default; }
-:where(.ph a) { color: inherit; text-decoration: none; }
 :where(.ph h2, .ph h3, .ph p) { margin: 0; }
 .ph :focus-visible:not(input):not(textarea):not(select), .ph :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ph-width { width: calc(var(--ph-columns) * var(--ph-pitch)); margin-inline: auto; }
@@ -59,8 +63,7 @@
 .ph-search input:focus { border: 0; box-shadow: none; }
 .ph-search input::placeholder { color: var(--ow-color-on-surface-variant); opacity: 1; }
 .ph-search input::-webkit-search-cancel-button { display: none; }
-.ph-language { height: var(--ow-control-height-40); min-width: 40px; padding: 0 10px; border: 0; border-radius: var(--ow-radius-20); background: transparent; font-weight: var(--ow-font-weight-medium) !important; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ph .ph-language { color: var(--ow-color-on-surface-variant); }
+.ph-language { height: var(--ow-control-height-40); min-width: 40px; padding: 0 10px; border: 0; border-radius: var(--ow-radius-20); background: transparent; color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium) !important; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 
 /* Drawer */
 .ph-scrim { position: fixed; inset: 0; z-index: 985; }

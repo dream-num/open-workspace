@@ -1,5 +1,5 @@
 import { existsSync, globSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const interfacesRoot = new URL("../", import.meta.url);
@@ -237,13 +237,60 @@ export function lowContrast(tokens) {
   });
 }
 
-/** Finds retired variables in first-party CSS, including module styles outside the four U1 sheets. */
-export function retiredStyleProblems(root) {
-  const files = globSync("{apps,connectors,engines,interfaces,modules,packages,platform,protocols,services}/**/*.css", {
+/** Check the pairs people actually put together, including module CSS outside the migrated sheets.
+ * Only flat, same-rule token declarations have a known background here. Inheritance, translucent
+ * surfaces and overrides across cascade layers need a rendered-page check. */
+export function declaredColorPairs(css) {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const result = [];
+  for (const [, selector, body] of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (selector.split(",").every(part => /:disabled\s*\)?\s*$/.test(part) && !part.includes(":not(:disabled"))) continue;
+    let foreground, background;
+    for (const [, name, value] of body.matchAll(/(?:^|;)\s*(color|background(?:-color)?)\s*:\s*([^;]+)/gi)) {
+      const token = /^var\(\s*(--ow-(?:color|palette)-[\w-]+)\s*\)\s*(?:!important\s*)?$/.exec(value)?.[1];
+      if (name.toLowerCase() === "color") foreground = token;
+      else background = token;
+    }
+    if (foreground && background) result.push({ selector: selector.trim(), foreground, background });
+  }
+  return result;
+}
+
+export function declaredContrastProblems(declarations, tokens, theme) {
+  const colors = new Map();
+  for (const [key, entry] of tokens) {
+    if (entry.type === "color") colors.set(property(key), tokenValue(tokens, key));
+  }
+  const problems = [];
+  for (const { file, selector, foreground, background } of declarations) {
+    // A theme-specific rule cannot override the opposite theme.
+    if (theme && selector.split(",").every(part => {
+      const scope = /^\s*:root\[data-theme=["']?(dark|light)["']?\]/.exec(part);
+      return scope && scope[1] !== theme;
+    })) continue;
+    const front = colors.get(foreground);
+    const back = colors.get(background);
+    if (!front || !back) {
+      problems.push(`${file} ${selector}: unknown token ${!front ? foreground : background}`);
+      continue;
+    }
+    if ((back.alpha ?? 1) < 1) continue;
+    const ratio = contrast(front, back);
+    if (ratio < 4.5) problems.push(`${file} ${selector}: ${foreground} on ${background} is ${ratio.toFixed(2)}:1, expected at least 4.5:1.`);
+  }
+  return problems;
+}
+
+function styleFiles(root) {
+  return globSync("{apps,connectors,engines,interfaces,modules,packages,platform,protocols,services}/**/*.css", {
     cwd: root,
     exclude: (path) => ["node_modules", "dist", "build", "coverage"].includes(basename(path)),
-  });
-  return files.flatMap((file) => {
+  }).map(file => file.split(sep).join("/"));
+}
+
+/** Finds retired variables in first-party CSS, including module styles outside the four U1 sheets. */
+export function retiredStyleProblems(root) {
+  return styleFiles(root).flatMap((file) => {
     const css = readFileSync(join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const names = new Set(css.match(/--g-[\w-]+/g) ?? []);
     return [...names].map((name) => `${file}: retired token ${name}`);
@@ -350,7 +397,10 @@ export function stylesheet(light, dark, pack = "google") {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const packs = listPacks();
+  const declarations = styleFiles(root).flatMap(file =>
+    declaredColorPairs(readFileSync(join(root, file), "utf8")).map(pair => ({ ...pair, file })));
   for (const pack of packs) {
+    const applicable = declarations.filter(({ file }) => !file.startsWith("interfaces/") || file.startsWith(`interfaces/${pack}/`));
     const output = new URL(`../${pack}/tokens.css`, import.meta.url);
     const light = readTokens("light", {}, pack);
     const dark = readTokens("dark", {}, pack);
@@ -363,8 +413,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const palette of palettes) {
       const contexts = palette ? { palette } : {};
       for (const theme of ["light", "dark"]) {
-        for (const { foreground, background, ratio } of lowContrast(readTokens(theme, contexts, pack))) {
-          const label = palette ? `${pack}/${palette}/${theme}` : `${pack}/${theme}`;
+        const tokens = readTokens(theme, contexts, pack);
+        const label = palette ? `${pack}/${palette}/${theme}` : `${pack}/${theme}`;
+        for (const problem of declaredContrastProblems(applicable, tokens, theme)) {
+          console.error(`${label}: ${problem}`);
+          process.exitCode = 1;
+        }
+        for (const { foreground, background, ratio } of lowContrast(tokens)) {
           console.error(`${label}: ${foreground} on ${background} is ${ratio.toFixed(2)}:1, expected at least 4.5:1.`);
           process.exitCode = 1;
         }
@@ -388,5 +443,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(problem);
     process.exitCode = 1;
   }
-  if (!process.exitCode) console.log(`Design tokens: ${pairs.length} text contrasts pass across ${packs.length} pack(s) (${packs.join(", ")}).`);
+  if (!process.exitCode) console.log(`Design tokens: ${pairs.length} semantic pairs and ${declarations.length} CSS color pairs checked across ${packs.length} pack(s) (${packs.join(", ")}).`);
 }

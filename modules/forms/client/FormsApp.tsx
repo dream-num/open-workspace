@@ -605,7 +605,7 @@ export function FormWorkspace({
                       key={accent}
                       type="button"
                       className={`fm-swatch${selected ? " active" : ""}`}
-                      style={{ background: accent }}
+                      style={{ "--fm-accent": accent } as CSSProperties}
                       aria-label={accent}
                       onClick={() => setLiveTheme((prev) => ({ ...(prev ?? form.theme), accentColor: accent, backgroundColor: bg }))}
                     >

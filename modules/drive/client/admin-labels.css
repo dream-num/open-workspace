@@ -17,7 +17,7 @@
 .dl-badge-green { background: var(--ow-color-success-container); color: var(--ow-color-success); }
 .dl-badge-yellow { background: var(--ow-color-warning-container); color: var(--ow-color-warning); }
 .dl-badge-orange { background: var(--ow-color-warning-container); color: var(--ow-color-warning); }
-.dl-badge-red { background: var(--ow-color-error-container); color: var(--ow-color-error); }
+.dl-badge-red { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .dl-badge-purple { background: var(--ow-color-tertiary-container); color: var(--ow-color-tertiary); }
 .dl-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 @media (max-width: 960px) {

@@ -3,7 +3,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { applyBrand, brandContexts, brandFollowers, brandSteps, contrast, listPacks, lowContrast, paletteContexts, readTokens, retiredStyleProblems, stylesheet, styleProblems, tokenValue } from "../interfaces/tools/tokens.mjs";
+import { applyBrand, brandContexts, brandFollowers, brandSteps, contrast, declaredColorPairs, declaredContrastProblems, listPacks, lowContrast, paletteContexts, readTokens, retiredStyleProblems, stylesheet, styleProblems, tokenValue } from "../interfaces/tools/tokens.mjs";
 import { BRAND_STEPS, brandFonts, brandRamp, brandShapes, checkBrandColor } from "../platform/server-core/src/config/brand.ts";
 
 test("every pack's checked-in CSS matches its token contexts and passes all contrasts in light, dark, and every palette", () => {
@@ -53,6 +53,37 @@ test("insufficient text contrast identifies the semantic pair", () => {
   tokens.set("color.on-primary", { type: "color", value: "{color.primary}" });
   assert.deepEqual(lowContrast(tokens), [{ foreground: "on-primary", background: "primary", ratio: 1 }]);
   assert.equal(contrast({ components: [0, 0, 0] }, { components: [1, 1, 1] }), 21);
+});
+
+test("CSS checks the colors used together, including a palette step that only fails in dark mode", () => {
+  const rules = declaredColorPairs(`
+    /* .unused { background: var(--ow-color-primary); color: var(--ow-color-primary); } */
+    .save { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+    .save:hover:not(:disabled) { background-color: var(--ow-color-primary); color: var(--ow-palette-neutral-0); }
+    :root[data-theme="light"] .save:active { color: var(--ow-palette-neutral-0); background: var(--ow-color-primary); }
+    .save:disabled { background: var(--ow-color-surface); color: var(--ow-color-on-surface-disabled); }
+    .link { border-color: var(--ow-color-surface); background: var(--ow-color-surface); }
+  `).map(pair => ({ ...pair, file: "example.css" }));
+  assert.equal(rules.length, 3);
+  for (const pack of listPacks()) {
+    assert.deepEqual(declaredContrastProblems(rules, readTokens("light", {}, pack), "light"), []);
+    const issues = declaredContrastProblems(rules, readTokens("dark", {}, pack), "dark");
+    assert.equal(issues.length, 1);
+    assert.match(issues[0], /example.css .save:hover.*--ow-palette-neutral-0 on --ow-color-primary/);
+  }
+});
+
+test("a text color inherited from a page cannot be paired with a solid action background", () => {
+  const rules = declaredColorPairs(`
+    @media (max-width: 600px) {
+      .action { background: var(--ow-color-primary); color: var(--ow-color-on-surface); }
+    }
+  `).map(pair => ({ ...pair, file: "narrow.css" }));
+  for (const pack of listPacks()) {
+    for (const theme of ["light", "dark"]) {
+      assert.equal(declaredContrastProblems(rules, readTokens(theme, {}, pack), theme).length, 1);
+    }
+  }
 });
 
 test("migrated styles must use known tokens", () => {

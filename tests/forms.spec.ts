@@ -132,3 +132,28 @@ test("runs a quiz template with delayed review, manual grade release & record lo
   );
   expect(missing).toEqual([]);
 });
+
+for (const pack of ["google", "slack"]) {
+  test(`${pack} keeps Publish readable on light and dark form accents`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/forms`);
+    await page.getByRole("button", { name: /Blank form/ }).click();
+    await page.getByRole("button", { name: "Customize theme" }).click();
+    const publish = page.getByRole("button", { name: "Publish", exact: true });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      for (const [accent, fill, label] of [
+        ["#e37400", "rgb(227, 116, 0)", "rgb(0, 0, 0)"],
+        ["#673ab7", "rgb(103, 58, 183)", "rgb(255, 255, 255)"],
+      ]) {
+        const swatch = page.getByRole("button", { name: accent, exact: true });
+        await swatch.click();
+        await expect(swatch).toHaveCSS("color", label);
+        await expect(publish).toHaveCSS("background-color", fill);
+        await expect(publish).toHaveCSS("color", label);
+        await publish.hover();
+        await expect(publish).toHaveCSS("background-color", fill);
+        await expect(publish).toHaveCSS("color", label);
+      }
+    }
+  });
+}

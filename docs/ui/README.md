@@ -166,6 +166,8 @@ Toolbar behavior: a click on a format button keeps the canvas selection; focus i
 
 The light context starts with the existing shell and home values, including the 64px product bar, 48px search frame, 46px search field, 40px dialog action and 28px dialog radius. The page ships Google Sans and Roboto as subsetted variable fonts. Text outside an installed face's Unicode range falls back to the next family. [Font packages and licenses](../licenses.md)
 
+See [Text and background colors across packs](accessibility.md#text-and-background-colors-across-packs) for the required color pairs, cascade order and regression checks.
+
 The dark context is selected with `data-theme="dark"` on the document element. The generated styles and the contrast checker use the same resolved token values. The text roles for panels, action buttons, selected states, errors and inverse surfaces must meet 4.5:1 in both contexts.
 
 ### Material Design 3 form controls and tokens (2026-12-05)

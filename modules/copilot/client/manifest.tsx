@@ -23,6 +23,7 @@ export const copilot: AppManifest = {
   Identity: PersonalIdentity,
   namedLabel: "copilot.askNamed",
   Page: lazy(() => import("./Page")),
+  embeddedPages: { skills: lazy(() => import("./Skills").then((m) => ({ default: m.SkillsPage }))) },
   AgentFace: AgentFaceView,
   AgentIdentityFields: lazy(() => import("./AgentIdentityFields")),
   requestIdentity: request => request.asker.kind === "service" && request.asker.face ? OrganizationRequestIdentity : undefined,

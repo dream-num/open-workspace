@@ -740,6 +740,8 @@ export default {
   "copilot.skills.describePlaceholder": "Summarize a weekly status update in three bullets",
   "copilot.skills.drafting": "Your agent is drafting the skill…",
   "copilot.skills.draft": "Draft",
+  "copilot.skills.viewMore": "View more",
+  "copilot.skills.viewLess": "View less",
   "copilot.skills.templates": "Templates",
   "copilot.skills.customize": "Customize",
   "copilot.skills.customizeNamed": "Customize {name}",

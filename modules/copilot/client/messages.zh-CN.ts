@@ -743,6 +743,8 @@ export default {
   "copilot.skills.describePlaceholder": "用三个要点总结每周状态更新",
   "copilot.skills.drafting": "智能体正在起草技能…",
   "copilot.skills.draft": "起草",
+  "copilot.skills.viewMore": "查看更多",
+  "copilot.skills.viewLess": "收起",
   "copilot.skills.templates": "模板",
   "copilot.skills.customize": "自定义",
   "copilot.skills.customizeNamed": "自定义 {name}",

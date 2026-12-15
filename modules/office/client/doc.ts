@@ -9,6 +9,7 @@ import { createUniver } from "@univerjs/presets";
 import { dressComments } from "./comment-look";
 import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { watchPermissionAlerts } from "./permission-alerts";
 import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
@@ -70,6 +71,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   const isCommentEditor = dressComments(univer, univerAPI, container, locale);
 
   try {
+    watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, univerAPI, kind, options, file, container);
     const loaded = together && await together.loadUnit(univer, kind, file.id, !options.view) ? univerAPI.getDocument(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this document.");

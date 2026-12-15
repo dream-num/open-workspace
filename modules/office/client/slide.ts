@@ -49,6 +49,7 @@ import { localTemplate, templateStyles } from "./templates";
 import { resolveLicense } from "./license";
 import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { watchPermissionAlerts } from "./permission-alerts";
 import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { capability, providerId } from "@open-workspace/client-core/surface";
@@ -257,6 +258,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     const api = FUniver.newAPI(univer);
     stopTheme = syncEditorTheme(api);
     const isCommentEditor = dressComments(univer, api, container, locale);
+    watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, api, "slide", options, file, container);
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");

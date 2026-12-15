@@ -4,6 +4,7 @@ import { createUniver } from "@univerjs/presets";
 import { dressComments } from "./comment-look";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { watchPermissionAlerts } from "./permission-alerts";
 import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
@@ -42,7 +43,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
   const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
-  const presets = sheetPresets(container, Boolean(together), editorLicense, Boolean(options.readOnly));
+  const presets = sheetPresets(container, Boolean(together), editorLicense);
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
@@ -58,6 +59,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const isCommentEditor = dressComments(univer, univerAPI, container, locale);
 
   try {
+    watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, univerAPI, "sheet", options, file, container);
     const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");

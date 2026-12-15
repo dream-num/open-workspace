@@ -20,6 +20,7 @@ import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import { can } from "@open-workspace/client-core/model";
 import { phoneFor } from "./phone";
 import { commandBridge, packLanguage } from "./commands";
+import { watchPermissionAlerts } from "./permission-alerts";
 import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
@@ -100,6 +101,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     const api = newAPI();
     stopTheme = syncEditorTheme(api);
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
+    watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, api, "pdf", options, file, container);
     const loaded = together && await together.loadUnit(univer, "pdf", file.id, !options.view) ? api.getPdf(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this PDF.");

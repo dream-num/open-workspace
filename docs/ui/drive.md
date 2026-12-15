@@ -98,6 +98,7 @@ Both ways exist, as in Google Drive, and keeping the original is the default ([d
 | pptx, ppt | Slides |
 | pdf | PDF |
 
+- **Spreadsheet originals (DRV-06).** The read-only preview keeps Univer's formula bar above the grid. Selecting a cell shows its address and formula or value. Double-clicking or typing leaves the cell unchanged without a protected-range alert. In Chrome at 1440×900 on 2026-12-15 the bar measured 28 px high below the 64 px preview header.
 - **Conversion runs on the workspace server**, in its exchange module. Without the server, the Office preview shows an unavailable card with Try again and Download, creating an editable copy asks for the server to be started, and "Convert uploads" falls back to keeping.
 - **Snapshot handoff avoids double conversion.** When a person previews an original Office file and confirms **Create copy & edit** with the default app, the already-converted snapshot is stashed in memory (`stashPreviewSnapshot` in [storage.ts](../../platform/client-core/src/storage.ts)) so the full editor opens directly from it instead of converting the binary a second time. For copies created from Drive without previewing first (or converted on upload), conversion still runs on first open using the stored upload bytes and `importName`.
 

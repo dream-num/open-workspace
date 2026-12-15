@@ -179,6 +179,13 @@ for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
         await expect(review.getByText(/changes are applied over what people wrote meanwhile/)).toBeVisible({ timeout: 30_000 });
         // The canvas that draws the sheet: an editor also holds hidden ones, such as its cell editor's.
         await expect(review.locator(".office-merge-editor canvas:visible").first()).toBeVisible();
+        if (form === "desktop") {
+          await review.locator('canvas[id^="univer-sheet-main-canvas_"]').click({ position: A3 });
+          await hedy.keyboard.press("X");
+          await hedy.keyboard.press("ArrowRight");
+          await expect(review.locator('[data-u-comp="defined-name"] input')).toHaveValue("B3");
+          await expect(hedy.getByRole("dialog").filter({ hasText: "you do not have edit permission" })).toHaveCount(0);
+        }
         const changes = review.getByRole("table", { name: "What merging changes" });
         await expect(changes.getByRole("row", { name: /A3/ })).toContainText("Lamp");
         await expect(changes.getByRole("row", { name: /B3/ })).toContainText("40");
@@ -209,6 +216,7 @@ test("a browser agent's page asks for its session with the app's token: what it 
   const quote = (await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: `Quote ${stamp}`, rows: [["Item", "Price"], ["Desk", 100]] })).id;
   try {
     const agent = await serviceAgent(hedy, quote, `Browser agent ${stamp}`);
+    await call(hedy, "office.part.protect", { file: quote, range: "A1:B1", name: "Headings" });
     await offering(asHedy(hedy), async () => {
       await call(hedy, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
       // The agent asks where to send its browser, and opens that page in Hedy's browser with its own token.
@@ -234,13 +242,21 @@ test("a browser agent's page asks for its session with the app's token: what it 
       }
       await hedy.keyboard.press("Escape");
       expect(hedy.url()).not.toContain(agent.token);
+      // Proposing a change to a protected heading must not interrupt editing the draft.
+      await canvas.click({ position: { x: 76, y: 35 } });
+      await hedy.keyboard.press("X");
+      await hedy.keyboard.press("ArrowDown");
+      await expect(hedy.locator('.univer-host [data-u-comp="defined-name"] input')).toHaveValue("A2");
+      await expect(hedy.getByRole("dialog")).toHaveCount(0);
       await canvas.click({ position: A3 });
       await hedy.keyboard.type("Vase");
       await hedy.keyboard.press("Enter");
 
-      // The agent reads its change in its worktree; Hedy's document does not have it.
-      await expect.poll(async () => JSON.stringify(await (await agent.as("office.sheet.read", { id: quote })).json()), { timeout: 30_000 }).toContain("Vase");
-      expect(JSON.stringify((await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote })).values)).not.toContain("Vase");
+      // The draft can hold proposals. The main document keeps its protected heading and original rows.
+      await expect.poll(async () => (await (await agent.as("office.sheet.read", { id: quote, range: "A3" })).json()).values,
+        { timeout: 30_000 }).toEqual([["Vase"]]);
+      const main = await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote });
+      expect(main.values).toEqual([["Item", "Price"], ["Desk", 100]]);
       const listed = await call<Worktree[]>(hedy, "office.worktree.list", { id: quote });
       expect(listed.map((entry) => [entry.id, entry.written.by.kind, entry.state])).toEqual([[opened.id, "service", "written"]]);
     });

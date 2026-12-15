@@ -20,6 +20,7 @@ import "@univerjs-pro/bases-dashboard/facade";
 import "@univerjs-pro/bases-ui/facade";
 import { dressComments } from "./comment-look";
 import { commandBridge, packLanguage, watermarkControl } from "./commands";
+import { watchPermissionAlerts } from "./permission-alerts";
 import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
@@ -152,6 +153,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     stopTheme = syncEditorTheme(api);
     const isCommentEditor = dressComments(univer, api, container, locale);
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
+    watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, api, "base", options, file, container);
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");

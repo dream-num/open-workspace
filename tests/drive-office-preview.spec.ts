@@ -57,6 +57,9 @@ test("uploads Office original, previews read-only without duplicating, confirms 
   await expect(previewHost).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
   const previewCanvas = previewHost.locator('canvas[id^="univer-sheet-main-canvas_"]');
   await expect(previewCanvas).toBeVisible({ timeout: 30_000 });
+  const formulaBar = previewHost.locator('[data-u-comp="formula-bar"]');
+  await expect(formulaBar.locator("canvas").first()).toBeVisible();
+  const address = formulaBar.locator('[data-u-comp="defined-name"] input');
   await expect(page.getByRole("menubar")).toHaveCount(0);
 
   const afterPreview = await (await request.get(`${SERVER}/workspace-api/files`)).json() as { id: string; name: string }[];
@@ -70,12 +73,13 @@ test("uploads Office original, previews read-only without duplicating, confirms 
     }
   };
   page.on("request", trackWrites);
-  const box = await previewCanvas.boundingBox();
-  expect(box).not.toBeNull();
-  await page.mouse.click(box!.x + Math.min(120, box!.width / 2), box!.y + Math.min(60, box!.height / 2));
+  await previewCanvas.dblclick({ position: { x: 76, y: 35 } });
+  await expect(address).toHaveValue("A1");
   await page.keyboard.type("ShouldNotSave");
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(500);
+  // Enter would dismiss a protected-range alert. Navigation should work immediately without it.
+  await page.keyboard.press("ArrowDown");
+  await expect(address).toHaveValue("A2");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   page.off("request", trackWrites);
 
   expect(writeRequests).toEqual([]);

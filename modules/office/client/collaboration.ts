@@ -226,7 +226,7 @@ export async function collaborationPlugins(
     [UniverThreadCommentDataSourcePlugin, undefined],
     ...(history ? [[history.plugin, { univerContainerId: container.id, historyServerUrl: `${base()}/history` }] as Entry] : []),
   ];
-  return { plugins, openHistory: history?.open };
+  return { plugins, openHistory: history?.open, worktree };
 }
 
 /**

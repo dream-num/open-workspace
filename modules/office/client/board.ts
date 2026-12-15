@@ -41,6 +41,7 @@ import "@univerjs-pro/engine-chart/facade";
 import { shapeTexts, type ShapeText } from "./mention-shapes";
 import { dressComments } from "./comment-look";
 import { commandBridge, packLanguage } from "./commands";
+import { watchPermissionAlerts } from "./permission-alerts";
 import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
@@ -199,6 +200,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     stopTheme = syncEditorTheme(api);
     const isCommentEditor = dressComments(univer, api, container, locale);
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
+    watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) {
       await together.prepare(univer, api, "board", options, file, container);
       if (!options.readOnly && !options.view && !options.presentation) {

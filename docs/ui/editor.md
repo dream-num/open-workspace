@@ -94,7 +94,6 @@ A "Download snapshot" button used to sit where Google has Share. The Univer snap
 ## Not there yet
 
 - The history panel is the SDK's own, in its look, not Google's.
-- When someone who may only view types into a sheet, Univer shows its alert that they have no edit permission; Google ignores the keys.
 
 ## Comments
 
@@ -117,6 +116,8 @@ Most comments are people working together and concern no decision, so nothing as
 The texts are Google's in English and Chinese; other languages keep the SDK's until the step that finalizes them. The styles name the markup of the pinned SDK version, so a new version is compared with `comments.css` before it is taken.
 
 ## Viewing and commenting
+
+Office suppresses Univer's protected-range dialog and permission warnings in read-only previews, for viewers and commenters, and in both live worktrees and merge previews. The editor still enforces permissions. People can edit allowed content in a live worktree. In the main file, editors still see alerts for protected parts. Changing a person's role updates these alerts in the open editor (AT-05, AGP-052, AGP-053).
 
 Someone who may only view sees a "View only" pill after the move button, 28px high, radius 14px, an eye and 14px/500 type on `#e9eef6`; someone who may comment sees "Comment only" with a comment icon in the same pill. The name cannot be changed and Move is disabled. On a workspace server the editor itself follows the role through Univer's permission points: a viewer's canvas takes no edits, a commenter adds comments and nothing else. A change of role reaches an open editor within a few seconds without reopening it, and someone whose access is taken away sees "You no longer have access to this file" in place of the document. Google shows the same with its mode switch set to Viewing; the "Comment only" pill is not yet measured against Google.
 

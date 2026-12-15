@@ -6,6 +6,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PassageLinks } from "@open-workspace/client-core/knowledge";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Bolt, Check } from "@open-workspace/client-core/ui/icons";
 import type { KnowledgeAnswer, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { excludedSources } from "./search";
@@ -79,8 +80,8 @@ export function Overview({ question, modules, files }: { question: string; modul
     finally { setBusy(false); }
   }
   return <div className="dr-overview">
-    <button className="dr-text" type="button" disabled={busy} onClick={() => void ask()}>
-      <Bolt size={20}/>{t(busy ? "workspace.search.answering" : "drive.find.overview")}</button>
+    <Button className="dr-text" disabled={busy} onClick={() => void ask()}>
+      <Bolt size={20}/>{t(busy ? "workspace.search.answering" : "drive.find.overview")}</Button>
     {error && <p role="alert">{error}</p>}
     {answer && <div className="dr-answer" role="status"><p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
       {answer.found && <AiReportProblemMenu outputId={`search-answer:${question.trim().slice(0, 120)}`} outputKind="search_result"/>}

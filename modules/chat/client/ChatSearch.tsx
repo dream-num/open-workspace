@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { RecipientList, useRecipientSearch } from "@open-workspace/client-core/people/RecipientPicker";
 import { errorText } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { Search, X } from "@open-workspace/client-core/ui/icons";
 import type { Recipient } from "@open-workspace/core/recipient";
 import { openRecipient } from "./api";
@@ -85,7 +86,7 @@ export function ChatSearch({ initial, conversations, current, me, onFound, onSea
           }
           if (event.key === "Enter" && selected) { event.preventDefault(); void pick(options[active]); }
         }}/>
-      {value && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => { edit(""); input.current?.focus(); }}><X size={22}/></button>}
+      {value && <IconButton icon={X} label={t("chat.clearSearch")} onClick={() => { edit(""); input.current?.focus(); }}/>}
     </form>
     {expanded && <div className="ch-search-suggestions">
       {options.length > 0 && <RecipientList id={list} label={t("chat.find.open")} results={options} active={active}

@@ -5,6 +5,8 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { formatWhen, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { nameFilter } from "@open-workspace/client-core/names";
 import { composing, UserText } from "@open-workspace/client-core/text";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { Layers, Search, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
 import { SourceMenu, type useSearchSources } from "./SearchSources";
 import { FileName } from "./FileName";
@@ -192,8 +194,8 @@ export function SearchBox(props: SearchBoxProps) {
         onChange={(event) => { onChange(event.target.value); show(); setActive(-1); }}/>
       {value && <button type="button" aria-label={t("drive.clearSearch")} title={t("drive.clearSearch")}
         onClick={() => { onChange(""); inputRef.current?.focus(); }}><X size={24}/></button>}
-      {available && <button type="button" ref={sourceButton} aria-label={t("drive.find.overview")} title={t("drive.find.overview")}
-        aria-expanded={menu} onClick={() => { setOpen(false); setActive(-1); setMenu(!menu); }}><Layers size={22}/></button>}
+      {available && <IconButton ref={sourceButton} icon={Layers} label={t("drive.find.overview")}
+        aria-expanded={menu} onClick={() => { setOpen(false); setActive(-1); setMenu(!menu); }}/>}
       <button type="button" className="dr-search-tune" aria-label={t("drive.search.advanced")} title={t("drive.search.advanced")}
         onClick={() => { close(); onAdvanced(base); }}><SlidersHorizontal size={24}/></button>
     </form>
@@ -227,19 +229,19 @@ export function SearchBox(props: SearchBoxProps) {
             aria-label={line} className="dr-suggest-row dr-suggest-recent" onMouseDown={(event) => event.preventDefault()} onClick={options[index].run}>
             <span className="dr-suggest-mark"><Search size={18} aria-hidden/></span>
             <span className="dr-suggest-text"><span className="dr-suggest-name"><UserText>{line}</UserText></span></span>
-            <button type="button" className="dr-icon" aria-label={t("drive.find.remove", { query: line })}
-              onClick={event => { event.stopPropagation(); inputRef.current?.focus(); remove(line); }}><X size={16}/></button>
+            <IconButton className="dr-icon" size="sm" icon={X} label={t("drive.find.remove", { query: line })}
+              onClick={event => { event.stopPropagation(); inputRef.current?.focus(); remove(line); }}/>
           </li>)}
       </ul>}
       {words.trim() && !suggested.length && <p className="dr-suggest-none">{t("drive.search.noNameMatches")}</p>}
       <div className="dr-suggest-foot">
-        <button type="button" className="dr-text" onMouseDown={(event) => event.preventDefault()} onClick={() => { setOpen(false); setActive(-1); onAdvanced(base); }}>{t("drive.search.advanced")}</button>
-        {!words.trim() && recent.length > 0 && <button type="button" className="dr-text" onMouseDown={event => event.preventDefault()}
-          onClick={() => remove()}>{t("drive.find.clearHistory")}</button>}
-        {available && words.trim() && <button type="button" className="dr-text" onMouseDown={event => event.preventDefault()}
-          onClick={() => { close(); props.onWorkspace(words); }}>{t("workspace.search.title")}</button>}
-        <button type="button" className="dr-text dr-suggest-all" disabled={!value.trim()} onMouseDown={(event) => event.preventDefault()}
-          onClick={() => run(base)}><span aria-hidden>{"\u21b5"}</span>{t("drive.search.allResults")}</button>
+        <Button className="dr-text" onMouseDown={(event) => event.preventDefault()} onClick={() => { setOpen(false); setActive(-1); onAdvanced(base); }}>{t("drive.search.advanced")}</Button>
+        {!words.trim() && recent.length > 0 && <Button className="dr-text" onMouseDown={event => event.preventDefault()}
+          onClick={() => remove()}>{t("drive.find.clearHistory")}</Button>}
+        {available && words.trim() && <Button className="dr-text" onMouseDown={event => event.preventDefault()}
+          onClick={() => { close(); props.onWorkspace(words); }}>{t("workspace.search.title")}</Button>}
+        <Button className="dr-text dr-suggest-all" disabled={!value.trim()} onMouseDown={(event) => event.preventDefault()}
+          onClick={() => run(base)}><span aria-hidden>{"\u21b5"}</span>{t("drive.search.allResults")}</Button>
       </div>
     </div>}
   </div>;

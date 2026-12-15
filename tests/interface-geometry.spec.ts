@@ -169,13 +169,16 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
     const radio = page.getByRole("radio", { name: /^Only invited people/ });
     for (const width of [1440, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      const mark = await box(radio);
+      await expect(radio).toBeVisible();
+      const { mark, firstLine } = await radio.evaluate(el => {
+        const label = el.closest("label")!.querySelector("strong")!;
+        return {
+          mark: el.getBoundingClientRect().toJSON(),
+          firstLine: label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).lineHeight) / 2,
+        };
+      });
       expect(mark.width).toBe(pack === "google" ? 20 : 18);
       expect(mark.height).toBe(mark.width);
-      const firstLine = await radio.evaluate(el => {
-        const label = el.closest("label")!.querySelector("strong")!;
-        return label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).lineHeight) / 2;
-      });
       expect(Math.abs(mark.y + mark.height / 2 - firstLine)).toBeLessThanOrEqual(1);
     }
   });

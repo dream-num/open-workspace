@@ -21,7 +21,7 @@ where
     tokio::pin!(connection);
     tokio::select! {
         _ = &mut connection => {}
-        _ = shutdown.wait_for(|stop| *stop) => {
+        _ = async { let _ = shutdown.wait_for(|stop| *stop).await; } => {
             connection.as_mut().graceful_shutdown();
             let _ = connection.await;
         }

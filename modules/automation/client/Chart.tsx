@@ -4,6 +4,7 @@ import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter 
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
 import { listFilterOf, readFlow, slotOf, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
+import { capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { appName } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
@@ -13,7 +14,8 @@ import { ADD_RECORD, tableSteps } from "@open-workspace/automation-contracts/tab
 import { agentSteps } from "@open-workspace/automation-contracts/agents";
 import { INCOMING_WEBHOOK_STARTER_KEY, startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
-import { callMark, MarkIcon, starterMark } from "./FlowMarks";
+import { displayProperties, eventName, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
+import { callMark, MarkIcon, moduleLabel, starterMark } from "./FlowMarks";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -75,7 +77,8 @@ export function stepTitle(fn: string) {
   const id = fn.split(":")[0];
   const parts = id.split(".");
   const verb = parts[parts.length - 1];
-  return `${verb[0].toUpperCase()}${verb.slice(1)} ${parts.slice(1, -1).join(" ")}`;
+  if (!verb) return id;
+  return `${verb[0].toUpperCase()}${verb.slice(1)} ${parts.slice(1, -1).join(" ")}`.trim();
 }
 
 /** A step's words for a person: an AI step by its own name (Extract, Decide), any other by its capability's. */
@@ -89,7 +92,7 @@ export function stepName(fn: string, t: (id: string) => string) {
   if (id === ADD_RECORD) return t("flows.step.addRecord");
   if (id === agentSteps.send.id) return t("flows.step.sendToAgent");
   if (id === AGENT_STEP) return t("flows.step.askMyAgent");
-  return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : stepTitle(fn);
+  return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : capabilityLabel(t, id, { description: stepTitle(fn) });
 }
 
 /** A chip's words: "Extract › amount", "Starter › subject". */
@@ -103,14 +106,28 @@ export function chipLabel(reference: Reference, t: (id: string, params?: Record<
 }
 
 /** A value as one line on a card: text as it is, a chip as its words in brackets. */
-export function valueLine(value: unknown, t: (id: string, params?: Record<string, string>) => string): string {
+export function valueLine(value: unknown, t: (id: string, params?: Record<string, string>) => string, schema?: InputSchema, path?: string): string {
+  if (path && inputChoices(schema)?.includes(value)) return inputOption(path, value, t);
+  if (path && typeof value === "boolean") return t(value ? "flows.panel.yes" : "flows.panel.no");
   const pieces = piecesOf(value);
   if (pieces) return pieces.map((piece) => typeof piece === "string" ? piece : `[${chipLabel(piece, t)}]`).join("");
   if (typeof value === "string") return value;
   if (value === null || value === undefined) return "";
-  if (Array.isArray(value)) return value.map((item) => valueLine(item, t)).join(", ");
-  if (typeof value === "object") return Object.entries(value).map(([key, item]) => `${key}: ${valueLine(item, t)}`).join(", ");
-  return String(value);
+  if (Array.isArray(value)) {
+    const items = schema?.items as InputSchema | undefined;
+    const itemPath = path && items && !inputChoices(items) ? `${path}.item` : path;
+    return value.map(item => valueLine(item, t, items, itemPath)).join(", ");
+  }
+  if (typeof value !== "object") return String(value);
+  const properties = displayProperties(schema);
+  return Object.entries(value).map(([key, item]) => {
+    const declared = Object.hasOwn(properties, key) ? properties[key] : undefined;
+    const extra = schema?.additionalProperties;
+    const child = declared ?? (extra && typeof extra === "object" ? extra as InputSchema : undefined);
+    const childPath = path && child ? `${path}.${declared ? key : "entry"}` : undefined;
+    const label = declared ? inputText(childPath, "label", key) : key;
+    return t("flows.panel.inputSummary", { label, value: valueLine(item, t, child, childPath) });
+  }).join(", ");
 }
 
 const prefixOf = (pointer: string, of: string) => of === pointer || of.startsWith(`${pointer}/`);
@@ -228,8 +245,14 @@ export function Chart(props: ChartProps) {
     const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
     const mark = callMark(id, input, t);
     const icon = <MarkIcon mark={mark} size={"app" in mark ? 24 : 20}/>;
-    const line = Object.entries(input).slice(0, 2).map(([key, value]) => `${key}: ${valueLine(value, t)}`).join(" · ");
-    return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : "app" in mark ? appName(mark.app) : module, line.slice(0, 120));
+    const properties = fn?.input.properties as Record<string, InputSchema> | undefined;
+    const line = Object.entries(input).slice(0, 2).map(([key, value]) => {
+      const path = properties?.[key] && `${id}.${key}`;
+      const label = inputText(path, "label", key);
+      const shown = valueLine(value, t, properties?.[key], path);
+      return t("flows.panel.inputSummary", { label, value: shown });
+    }).join(" · ");
+    return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : "app" in mark ? appName(mark.app) : moduleLabel(module), line.slice(0, 120));
   };
 
   const sequence = (list: FlowNode[], at: string): ReactNode[] => {
@@ -276,7 +299,7 @@ export function Chart(props: ChartProps) {
       case "wait": return card(node, <Clock3 size={20}/>, t("flows.step.wait"), undefined, t("flows.step.waitLine", { duration: durationText(node.task.wait, t) }));
       case "listen": {
         const starter = node.event ? props.starters.find((entry) => entry.type === node.event) : undefined;
-        return card(node, <Bell size={20}/>, t("flows.step.listen"), undefined, starter?.description.split(". ")[0] ?? node.event ?? "");
+        return card(node, <Bell size={20}/>, t("flows.step.listen"), undefined, node.event ? eventName(node.event, t, starter?.description) : "");
       }
       case "try": return <div className="fl-frame fl-try">
         {card(node, <ShieldCheck size={20}/>, t("flows.step.try"), undefined, t("flows.step.tryLine"))}
@@ -318,9 +341,9 @@ export function Chart(props: ChartProps) {
           <span className="fl-card-icon" aria-hidden><MarkIcon mark={mark} size={"app" in mark ? 24 : 20}/></span>
           <span className="fl-card-text">
             <span className="fl-card-heading">
-              <span className="fl-card-title">{judged ? t("flows.starter.agent") : webhook ? t("flows.starter.incomingWebhook") : timed ? t("flows.starter.schedule") : type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
+              <span className="fl-card-title">{judged ? t("flows.starter.agent") : webhook ? t("flows.starter.incomingWebhook") : timed ? t("flows.starter.schedule") : type ? eventName(type, t, starter?.description) : t("flows.starter.manual")}</span>
             </span>
-            <span className="fl-card-line">{judged ? t("flows.starter.agentLine", { condition: judged.condition, count: String(watched) }) : webhook ? t("flows.starter.incomingWebhookLine") : timed ? scheduleLine(props.definition, t) : type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
+            <span className="fl-card-line">{judged ? t("flows.starter.agentLine", { condition: judged.condition, count: String(watched) }) : webhook ? t("flows.starter.incomingWebhookLine") : timed ? scheduleLine(props.definition, t) : type ? ["app" in mark ? appName(mark.app) : "", filter].filter(Boolean).join(" · ") : t("flows.starter.manualLine")}</span>
           </span>
         </button>
         {starterProblems.filter((finding) => finding.severity === "error").slice(0, 1).map((finding) => <p key={finding.code} className="fl-card-finding" role="note">{finding.message} {finding.fix}</p>)}

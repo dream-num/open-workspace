@@ -10,9 +10,9 @@ test("The Flows app's Chinese catalog has every message, with its English source
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));
   assert.deepEqual(await compareCatalogs(english, own), []);
   // The others translate the names kept in English beside the code: the app, the kind of file, the Admin page, and
-  // the templates of Discover, whose English the server ships with them.
+  // the templates, action descriptions and input schemas whose English the server supplies.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^flows\.(app|kind|admin|template)\./);
+    assert.match(id, /^flows\.(app|kind|admin|template|actionDescription|actionInput)\./);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

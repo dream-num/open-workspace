@@ -199,6 +199,7 @@ test("the bell puts a live mention first in All and waits for Show more before l
     await expect(rows).toHaveCount(10);
     await call(grace, "notificationsfixture.mention.create", { user: await userId(ada), file: `file-${Date.now()}`, comment: "c1" });
     await expect(rows.first()).toContainText(mention, { timeout: 10_000 });
+    await expect(panel.getByRole("button", { name: "Mark all as read (21)" })).toBeVisible();
     await expect(rows.first()).toBeInViewport();
     await rows.last().scrollIntoViewIfNeeded();
     await expect(more).toBeVisible();
@@ -229,6 +230,12 @@ test("the bell puts a live mention first in All and waits for Show more before l
     await bell.click();
     await expect(rows).toHaveCount(10);
     await expect(more).toBeVisible();
+    await panel.getByRole("combobox").selectOption("notifications.mention");
+    await expect(rows).toHaveCount(1);
+    await panel.getByRole("button", { name: "Mark all as read (21)" }).click();
+    await expect(panel.getByRole("button", { name: "Mark all as read", exact: true })).toBeDisabled();
+    await expect(bell.locator(".nt-badge")).toHaveCount(0);
+    expect((await call<{ unread: number }>(ada, "notifications.notification.count")).unread).toBe(0);
   } finally {
     await clear(ada);
     await closeAccounts([hedy, ada, grace]);
@@ -367,7 +374,7 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     await expect(page.getByRole("listitem")).toHaveCount(2);
     await page.getByRole("button", { name: "Unread", exact: true }).click();
     await expect(page.getByRole("listitem")).toHaveCount(1);
-    await page.getByRole("button", { name: "Mark all as read" }).click();
+    await page.getByRole("button", { name: "Mark all as read (1)" }).click();
     await expect(page.getByText("You're all caught up.")).toBeVisible();
     await expect(ada.locator(".nt-badge")).toHaveCount(0);
   } finally {
@@ -445,7 +452,9 @@ test("the bell keeps its own surface colors and fits the viewport in both interf
   try {
     for (const pack of ["google", "slack"]) {
       await clear(page);
-      await call(page, "notifications.notification.test");
+      await call(page, "notifications.attention.create", {
+        kind: "notifications.notice", title: "Test notification", level: "P1", decision: false,
+      });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${PAGE}/?pack=${pack}#/files`);
       if (pack === "slack") await expect(page.getByTestId("slack-topbar")).toBeVisible();
@@ -453,6 +462,16 @@ test("the bell keeps its own surface colors and fits the viewport in both interf
       const panel = page.locator(".nt-panel");
       const title = panel.getByText("Test notification", { exact: true });
       await expect(title).toBeVisible();
+      const unread = panel.getByRole("button", { name: "Unread", exact: true });
+      await unread.click();
+      await expect(unread).toHaveAttribute("aria-pressed", "true");
+      await expect(panel.locator(".nt-level")).toBeVisible();
+      const offset = await panel.locator(".nt-level").evaluate(label => {
+        const text = label.previousElementSibling!.getBoundingClientRect();
+        const badge = label.getBoundingClientRect();
+        return Math.abs(text.y + text.height / 2 - badge.y - badge.height / 2);
+      });
+      expect(offset).toBeLessThanOrEqual(1);
       for (const theme of ["light", "dark"]) {
         await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
         // The top bar can be dark even when the menu surface is light.
@@ -463,11 +482,18 @@ test("the bell keeps its own surface colors and fits the viewport in both interf
         expect(colors[0], `${pack} ${theme}`).toBe(colors[1]);
       }
       await page.setViewportSize({ width: 375, height: 760 });
+      await expect(unread).toBeInViewport();
+      await panel.getByRole("button", { name: "Mark as read", exact: true }).click();
+      await expect(panel.getByText("You're all caught up.")).toBeVisible();
+      await panel.getByRole("button", { name: "All", exact: true }).click();
+      await panel.getByRole("button", { name: "Mark as unread", exact: true }).click();
+      await unread.click();
       await expect(panel.getByRole("button", { name: "Mark as read", exact: true })).toBeInViewport();
       await expect(panel.getByRole("link", { name: "See all notifications" })).toBeInViewport();
       expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await panel.getByRole("link", { name: "See all notifications" }).click();
       const center = page.getByRole("region", { name: "Notifications", exact: true });
+      await expect(center.getByRole("button", { name: "Unread", exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(center.getByRole("button", { name: "Dismissed" })).toBeInViewport();
       await center.getByRole("button", { name: "Dismiss", exact: true }).click();
       await center.getByRole("button", { name: "Dismissed" }).click();

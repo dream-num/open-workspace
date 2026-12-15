@@ -12,6 +12,7 @@ export default {
   "notifications.markRead": "Mark as read",
   "notifications.markUnread": "Mark as unread",
   "notifications.markAllRead": "Mark all as read",
+  "notifications.markAllReadCount": "Mark all as read ({count})",
   "notifications.restore": "Restore",
   "notifications.dismissed": "Notification dismissed",
   "notifications.restoreFailed": "Couldn’t restore the notification. Check Dismissed and try again.",

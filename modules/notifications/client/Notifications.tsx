@@ -63,14 +63,14 @@ function ListView({ route }: { route: string }) {
   const kind = ATTENTION_FILTER_KINDS.find(entry => entry.id === params.get("kind"))?.id ?? "";
   const [digestNote, setDigestNote] = useState("");
   return <section className="nt-card nt-inbox" aria-label={t("notifications.title")}>
-    <NotificationFilters status={status} includeUnread onChange={value => { location.hash = notificationRoute(value, kind); }}/>
+    <NotificationFilters status={status} onChange={value => { location.hash = notificationRoute(value, kind); }}/>
     <div className="nt-head">
       <select className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => { location.hash = notificationRoute(status, event.target.value); }}>
         <option value="">{t("notifications.attention.allKinds")}</option>
         {ATTENTION_FILTER_KINDS.map((entry) => <option key={entry.id} value={entry.id}>{t(`notifications.attention.kind.${entry.key}`)}</option>)}
       </select>
       {status !== "dismissed" && <>
-        <button type="button" className="nt-text-button" disabled={!unread} onClick={() => void mark({ all: true }).then(refresh, refresh)}>{t("notifications.markAllRead")}</button>
+        <button type="button" className="nt-text-button" disabled={!unread} onClick={() => void mark({ all: true }).then(refresh, refresh)}>{unread ? t("notifications.markAllReadCount", { count: unread }) : t("notifications.markAllRead")}</button>
         <Popover label={t("notifications.moreActions")} icon={<EllipsisVertical size={20}/>}>
           <button type="button" onClick={() => void buildAttentionDigest().then((res) => {
             setDigestNote(res.itemCount > 0 ? t("notifications.attention.digestCreated", { count: res.itemCount }) : t("notifications.attention.digestEmpty"));

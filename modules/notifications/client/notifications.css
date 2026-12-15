@@ -95,7 +95,7 @@
 .nt-panel .nt-head { border: 0; padding-inline: 18px 10px; gap: 4px; }
 .nt-panel .nt-head h2 { font-size: var(--ow-font-size-18); font-weight: var(--ow-popover-heading-weight, var(--ow-font-weight-medium)); }
 .nt-panel .nt-text-button { padding-inline: 8px; font-size: var(--ow-font-size-13); }
-.nt-panel .nt-filter { flex: 0 1 auto; gap: 4px; }
+.nt-panel .nt-filter { flex: 0 1 auto; gap: 2px; }
 :is(.nt-panel, .nt-inbox) .nt-filter button { border: 0; border-radius: var(--ow-popover-filter-radius, var(--ow-radius-pill)); height: var(--ow-popover-filter-height, var(--ow-control-height-36)); padding-inline: 9px; }
 :is(.nt-panel, .nt-inbox) .nt-filter button[aria-pressed="true"] {
   background: var(--ow-popover-filter-background, var(--ow-color-secondary-container));
@@ -103,6 +103,7 @@
   box-shadow: var(--ow-popover-filter-indicator, none);
   font-weight: var(--ow-popover-heading-weight, var(--ow-font-weight-medium));
 }
+.nt-panel .nt-filter button { padding-inline: 6px; }
 .nt-inbox { border-radius: var(--ow-radius-lg); }
 .nt-inbox > .nt-filter { padding: var(--ow-popover-filter-padding, 12px 16px 0); gap: 4px; }
 .nt-inbox > .nt-head { gap: 4px; border-block-end-color: var(--ow-color-divider-soft); }
@@ -112,7 +113,8 @@
 :is(.nt-panel, .nt-inbox) .nt-item + .nt-item { border-block-start: 1px solid var(--ow-popover-row-divider, transparent); }
 :is(.nt-panel, .nt-inbox) .nt-item > a { padding: var(--ow-popover-row-padding, 14px 18px); gap: 12px; }
 .nt-mark .nt-initial { border-radius: var(--ow-radius-avatar-frame); }
-.nt-meta .nt-level { margin-inline-start: 6px; vertical-align: middle; border-radius: var(--ow-radius-xs); }
+.nt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.nt-meta .nt-level { border-radius: var(--ow-radius-xs); }
 .nt-list .nt-item.unread .nt-title { font-weight: var(--ow-popover-heading-weight, var(--ow-font-weight-medium)); }
 .nt-panel .nt-dot { align-self: flex-start; margin-block-start: 5px; }
 .nt-panel .nt-body { font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }

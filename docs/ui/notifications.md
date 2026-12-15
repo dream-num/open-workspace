@@ -23,7 +23,7 @@ Taken from the workspace's tokens, which hold Google's measured values for the h
 | Panel | 420 wide, at most the window less 16. Radius 16 in Google and 12 in Slack. Popup elevation, at most 560 high with a scrolling list |
 | Title row | 56 high, title 18/24, a text button "Mark all as read", a 40px settings button |
 | Entry | At least 72 high with a 40px mark and a 12px gap. Google uses 14 × 18 padding. Slack uses 10 × 16 padding and a 1px divider. A personal agent's entry shows its owner's chosen Open Bot Avatar. Other entries show the sender's picture or initial, or the app's mark. |
-| Entry text | Title 14/20, medium in Google and bold in Slack while unread. Text 13/18, app and time 12/16 with the priority alongside. An 8px dot in the primary color marks unread items. |
+| Entry text | Title 14/20, medium in Google and bold in Slack while unread. Text 13/18, app and time 12/16 with the priority label vertically centered alongside. An 8px dot in the primary color marks unread items. |
 | Entry actions | Two 36px round buttons at the entry's right, shown on hover and on focus, always on a phone |
 | Page | A column 760 wide; tabs 48 high with a 3px underline; cards with radius 16 and a 1px outline; table rows 48, device rows at least 56 |
 
@@ -41,8 +41,8 @@ The workspace's attention card uses a 32px source mark, a 16px/24px title and 14
 
 - The bell stands before the launcher in every header that has one: Drive's, the products' home pages, and every app's bar. It shows only where the workspace server answers and the organization has notifications on.
 - The count follows the live channel: a new notification raises it without a reload, and reading on another device lowers it.
-- Opening an entry marks it read and goes where it leads. The × on an active entry and on the floating card dismisses it and clears its unread mark. Only Dismissed shows these entries. Restore keeps the original timestamp and read mark without showing the card again. Marking read or unread, dismissing and restoring keep the panel open.
-- "See all notifications" opens `#/notifications` with the current status and kind. The full page adds Unread to All, To do, Done and Dismissed. Its filters travel in the URL so that reload and Back keep the chosen view. Settings are at `#/notifications/settings`.
+- Mark all as read shows the full unread count across filters and pages, including rows that have not loaded. Opening an entry marks it read and goes where it leads. The × on an active entry and on the floating card dismisses it and clears its unread mark. Only Dismissed shows these entries. Restore keeps the original timestamp and read mark without showing the card again. Marking read or unread, dismissing and restoring keep the panel open.
+- "See all notifications" opens `#/notifications` with the current status and kind. The bell and full page share All, Unread, To do, Done and Dismissed. Its filters travel in the URL so that reload and Back keep the chosen view. Settings are at `#/notifications/settings`.
 - A desktop notification is shown for each new notification while the workspace is open in the browser and the person turned them on there; choosing it brings the window forward, marks it read and opens it.
 - An app turned off for the list cannot be on for phones, and its box says so. Where the organization turned push off, the phones' boxes are off with that reason.
 - A removed phone stays in the list with who removed it: the person, the app's access, its push service, or leaving the organization.

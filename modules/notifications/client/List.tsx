@@ -20,15 +20,14 @@ import { addressOf, dismissAttention, listAttention, mark, refresh, restoreAtten
  * marks it read and navigates where it leads.
  */
 
-export function NotificationFilters({ status, onChange, includeUnread }: {
+export function NotificationFilters({ status, onChange }: {
   status: AttentionFilterStatus;
   onChange: (status: AttentionFilterStatus) => void;
-  includeUnread?: boolean;
 }) {
   const t = useT();
   return <div className="nt-filter" role="group" aria-label={t("notifications.show")}>
     <button type="button" aria-pressed={status === "all"} onClick={() => onChange("all")}>{t("notifications.all")}</button>
-    {includeUnread && <button type="button" aria-pressed={status === "unread"} onClick={() => onChange("unread")}>{t("notifications.unreadOnly")}</button>}
+    <button type="button" aria-pressed={status === "unread"} onClick={() => onChange("unread")}>{t("notifications.unreadOnly")}</button>
     <button type="button" aria-pressed={status === "todo"} onClick={() => onChange("todo")}>{t("notifications.attention.filterTodo")}</button>
     <button type="button" aria-pressed={status === "done"} onClick={() => onChange("done")}>{t("notifications.attention.filterDone")}</button>
     <button type="button" aria-pressed={status === "dismissed"} onClick={() => onChange("dismissed")}>{t("notifications.attention.state.dismissed")}</button>
@@ -181,12 +180,14 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
               </span>
               {entry.body && <span className="nt-body">{entry.body}</span>}
               <span className="nt-meta">
-                {entry.personalAgent ? <UserText>{entry.personalAgent.id === identity?.id ? identity.name : entry.personalAgent.name}</UserText> : sourceName(entry.app, locale)}
-                {" · "}
-                <time dateTime={new Date(entry.at).toISOString()}>{time && entry.at >= yesterday ? time(entry.at) : ago(entry.at, locale)}</time>
+                <span>
+                  {entry.personalAgent ? <UserText>{entry.personalAgent.id === identity?.id ? identity.name : entry.personalAgent.name}</UserText> : sourceName(entry.app, locale)}
+                  {" · "}
+                  <time dateTime={new Date(entry.at).toISOString()}>{time && entry.at >= yesterday ? time(entry.at) : ago(entry.at, locale)}</time>
+                </span>
                 {important && <span className={`nt-level nt-level-${entry.level.toLowerCase()}`}>{t(entry.level === "P0" ? "notifications.attention.urgent" : "notifications.attention.important")}</span>}
-                {entry.onBehalfOfUserName && <> · <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: entry.onBehalfOfUserName })}</span></>}
-                {!active && entry.state !== "dismissed" && <> · <span className="nt-state-pill">{t(`notifications.attention.state.${entry.state}`)}</span></>}
+                {entry.onBehalfOfUserName && <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: entry.onBehalfOfUserName })}</span>}
+                {!active && entry.state !== "dismissed" && <span className="nt-state-pill">{t(`notifications.attention.state.${entry.state}`)}</span>}
               </span>
             </span>
             {entry.readAt === undefined && <span className="nt-dot" role="img" aria-label={t("notifications.unread")}/>}

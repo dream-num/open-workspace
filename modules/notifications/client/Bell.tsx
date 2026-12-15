@@ -52,7 +52,7 @@ export default function Bell() {
       <div className="nt-panel">
         <div className="nt-head">
           <h2>{t("notifications.title")}</h2>
-          {status !== "dismissed" && <button type="button" className="nt-text-button" disabled={!unread} onClick={all}>{t("notifications.markAllRead")}</button>}
+          {status !== "dismissed" && <button type="button" className="nt-text-button" disabled={!unread} onClick={all}>{unread ? t("notifications.markAllReadCount", { count: unread }) : t("notifications.markAllRead")}</button>}
           <a className="nt-icon-button" href="#/notifications/settings" aria-label={t("notifications.settings")} title={t("notifications.settings")}><Settings size={20}/></a>
         </div>
         <div className="nt-bell-filters" onClick={(event) => event.stopPropagation()}>

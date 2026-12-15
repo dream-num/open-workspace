@@ -181,21 +181,21 @@ test("CHAT-174: a group reader list, a direct check and organization control ove
 
 test("CHAT-004, CHAT-040: a long space shows text and reactions before visible cards and scrolls back one page at a time", async () => {
   test.setTimeout(120_000);
-  const [hedy, ada, grace] = accounts;
-  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Long space ${Date.now()}`, people: [ids.hedy, ids.grace] });
+  const [hedy, , grace, katherine] = accounts;
+  const room = await call<Conversation>(katherine, "chat.conversation.create", { kind: "space", name: `Long space ${Date.now()}`, people: [ids.hedy, ids.grace] });
   const name = `Timeline notes ${Date.now()}`;
-  const file = await make(ada, "doc", name);
+  const file = await make(katherine, "doc", name);
   const input = { conversation: room.id };
-  await call(ada, "chat.file.grant", { ...input, files: [file], to: "conversation", role: "viewer" });
+  await call(katherine, "chat.file.grant", { ...input, files: [file], to: "conversation", role: "viewer" });
   const rows: Message[] = [];
   for (let index = 0; index < 54; index++) {
     const attach = index === 4 || index === 5 || index === 52;
-    // Leave Ada's send allowance for the interaction cases that follow.
-    rows.push(await call<Message>(attach ? ada : hedy, "chat.message.send", {
+    // Keep the bulk posts separate from the media and thread scenarios using the same workspace.
+    rows.push(await call<Message>(attach ? katherine : hedy, "chat.message.send", {
       ...input, text: `Timeline row [${index}]`, ...(attach && { files: [file] }),
     }));
   }
-  await call(ada, "chat.reaction.add", { ...input, message: rows[53].id, emoji: "👍" });
+  await call(katherine, "chat.reaction.add", { ...input, message: rows[53].id, emoji: "👍" });
   const cards = api("capabilities/chat.message.cards");
   const list = api("capabilities/chat.message.list");
   const batches: string[][] = [];
@@ -228,6 +228,13 @@ test("CHAT-004, CHAT-040: a long space shows text and reactions before visible c
     preview.resolve();
     await expect(row(52).getByRole("group", { name })).toBeVisible();
     await expect(row(53)).toBeInViewport();
+    // Simulate a late preview growing after the card and the scrollport have both settled.
+    const card = row(52).getByRole("group", { name });
+    await card.evaluate(node => { node.style.minHeight = (node.offsetHeight + 180) + "px"; });
+    const distance = () => log.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight);
+    await expect.poll(distance).toBeLessThanOrEqual(1);
+    await expect(row(53)).toBeInViewport();
+    await card.evaluate(node => { node.style.removeProperty("min-height"); });
     expect(pages).toHaveLength(1);
     await log.evaluate(element => { element.scrollTop = 60; });
     await expect.poll(() => pages.length).toBe(2);
@@ -245,7 +252,7 @@ test("CHAT-004, CHAT-040: a long space shows text and reactions before visible c
     await expect(log.getByRole("button", { name: "Load earlier messages" })).toHaveCount(0);
     // Reload from IndexedDB with a new tail. The old first row falls out of the window.
     await grace.goto("about:blank");
-    const added = await call<Message>(ada, "chat.message.send", { ...input, text: "One new entry" });
+    const added = await call<Message>(katherine, "chat.message.send", { ...input, text: "One new entry" });
     const next = grace.waitForResponse(response => response.url() === list && response.request().postDataJSON().conversation === room.id);
     await openConversation(grace, room.id);
     const delta = await next;
@@ -262,18 +269,18 @@ test("CHAT-004, CHAT-040: a long space shows text and reactions before visible c
     history.resolve();
     await grace.unroute(cards);
     await grace.unroute(list);
-    await remove(ada, file);
+    await remove(katherine, file);
   }
 });
 
 test("CHAT-040: a failed card read can be retried without hiding text or restoring a removed attachment", async () => {
-  const [, ada, grace] = accounts;
+  const [, , grace, katherine] = accounts;
   const name = `Delayed file ${Date.now()}`;
-  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
-  const file = await make(ada, "doc", name);
+  const room = await call<Conversation>(katherine, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  const file = await make(katherine, "doc", name);
   const input = { conversation: room.id };
-  await call(ada, "chat.file.grant", { ...input, files: [file], to: "conversation", role: "viewer" });
-  const post = await call<Message>(ada, "chat.message.send", { ...input, text: "The original note", files: [file] });
+  await call(katherine, "chat.file.grant", { ...input, files: [file], to: "conversation", role: "viewer" });
+  const post = await call<Message>(katherine, "chat.message.send", { ...input, text: "The original note", files: [file] });
   const cards = api("capabilities/chat.message.cards");
   const captured = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -293,7 +300,7 @@ test("CHAT-040: a failed card read can be retried without hiding text or restori
     await expect(message(timeline(grace), post.text)).toBeInViewport();
     await grace.getByRole("alert").getByRole("button", { name: "Try again" }).click();
     await captured.promise;
-    await call(ada, "chat.message.remove", { ...input, message: post.id });
+    await call(katherine, "chat.message.remove", { ...input, message: post.id });
     await expect(timeline(grace).getByText("Message removed")).toBeVisible();
     const finished = grace.waitForResponse(cards);
     release.resolve();
@@ -304,17 +311,17 @@ test("CHAT-040: a failed card read can be retried without hiding text or restori
   } finally {
     release.resolve();
     await grace.unroute(cards);
-    await remove(ada, file);
+    await remove(katherine, file);
   }
 });
 
 test("CHAT-122: switching back and reloading reuse an authorized timeline until an earlier message changes", async () => {
-  const [, ada, grace] = accounts;
-  const first = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `First ${Date.now()}`, people: [ids.grace] });
-  const second = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Second ${Date.now()}`, people: [ids.grace] });
-  const original = await call<Message>(ada, "chat.message.send", { conversation: first.id, text: "Original draft" });
-  await call(ada, "chat.message.send", { conversation: first.id, text: "Keep this preview" });
-  await call(ada, "chat.message.send", { conversation: second.id, text: "Other conversation" });
+  const [, , grace, katherine] = accounts;
+  const first = await call<Conversation>(katherine, "chat.conversation.create", { kind: "space", name: `First ${Date.now()}`, people: [ids.grace] });
+  const second = await call<Conversation>(katherine, "chat.conversation.create", { kind: "space", name: `Second ${Date.now()}`, people: [ids.grace] });
+  const original = await call<Message>(katherine, "chat.message.send", { conversation: first.id, text: "Original draft" });
+  await call(katherine, "chat.message.send", { conversation: first.id, text: "Keep this preview" });
+  await call(katherine, "chat.message.send", { conversation: second.id, text: "Other conversation" });
   const summary = grace.waitForResponse(response => response.url().startsWith(api("capabilities?availability=")) &&
     decodeURIComponent(response.url()).includes("chat.summary.create"));
   await openConversation(grace, first.id);
@@ -355,7 +362,7 @@ test("CHAT-122: switching back and reloading reuse an authorized timeline until 
     await expect(message(timeline(grace), original.text)).toBeVisible();
     expect(requests).not.toContain("chat.message.list");
     await grace.goto("about:blank");
-    await call(ada, "chat.message.edit", { conversation: first.id, message: original.id, text: "Revised offline" });
+    await call(katherine, "chat.message.edit", { conversation: first.id, message: original.id, text: "Revised offline" });
     const edited = grace.waitForResponse(api("capabilities/chat.message.list"));
     await openConversation(grace, first.id);
     expect((await (await edited).json()).messages.map((entry: Message) => entry.id)).toEqual([original.id]);
@@ -369,14 +376,14 @@ test("CHAT-122: switching back and reloading reuse an authorized timeline until 
 });
 
 test("CHAT-122, CHAT-155: edits and removals during a delayed header survive opening and reloading", async () => {
-  const [, ada, grace] = accounts;
-  const create = (name: string) => call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  const [, , grace, katherine] = accounts;
+  const create = (name: string) => call<Conversation>(katherine, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
   const room = await create(`Delayed ${Date.now()}`);
   const other = await create(`Nearby ${Date.now()}`);
   const conversation = room.id;
-  const original = await call<Message>(ada, "chat.message.send", { conversation, text: "Before correction" });
-  const withdrawn = await call<Message>(ada, "chat.message.send", { conversation, text: "Withdraw this" });
-  await call(ada, "chat.reaction.add", { conversation, message: original.id, emoji: "👍" });
+  const original = await call<Message>(katherine, "chat.message.send", { conversation, text: "Before correction" });
+  const withdrawn = await call<Message>(katherine, "chat.message.send", { conversation, text: "Withdraw this" });
+  await call(katherine, "chat.reaction.add", { conversation, message: original.id, emoji: "👍" });
   await openConversation(grace, conversation);
   await expect(message(timeline(grace), original.text)).toBeVisible();
   const switchTo = (target: Conversation) => chatNav(grace).getByRole("link", { name: target.name }).click();
@@ -401,8 +408,8 @@ test("CHAT-122, CHAT-155: edits and removals during a delayed header survive ope
     await switchTo(room);
     expect((await (await listed).json()).messages).toEqual([]);
     // Wait for each live event to reach this browser before allowing the stale header through.
-    await Promise.all([activity(), call(ada, "chat.message.edit", { conversation, message: original.id, text: "Corrected entry" })]);
-    await Promise.all([activity(), call(ada, "chat.message.remove", { conversation, message: withdrawn.id })]);
+    await Promise.all([activity(), call(katherine, "chat.message.edit", { conversation, message: original.id, text: "Corrected entry" })]);
+    await Promise.all([activity(), call(katherine, "chat.message.remove", { conversation, message: withdrawn.id })]);
     release.resolve();
     const check = async () => {
       await expect(message(timeline(grace), "Corrected entry")).toBeVisible();
@@ -419,9 +426,9 @@ test("CHAT-122, CHAT-155: edits and removals during a delayed header survive ope
 });
 
 test("CHAT-122, CHAT-155: timeline storage expires, stays bounded across accounts and clears on sign-out", async ({ page }) => {
-  const [, ada] = accounts;
-  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Storage ${Date.now()}`, people: [ids.grace] });
-  await call(ada, "chat.message.send", { conversation: room.id, text: "Cache this page" });
+  const [, , , katherine] = accounts;
+  const room = await call<Conversation>(katherine, "chat.conversation.create", { kind: "space", name: `Storage ${Date.now()}`, people: [ids.grace] });
+  await call(katherine, "chat.message.send", { conversation: room.id, text: "Cache this page" });
   await signInAs(page, "Grace Hopper");
   await openConversation(page, room.id);
   const prefix = "open-workspace.chat.timelines.";
@@ -653,7 +660,8 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await backHome.focus();
   await expect(backHome).toBeFocused();
   const room = /#\/chat\/c\/([^/]+)/.exec(ada.url())![1];
-  for (let index = 0; index < 15; index++) await call(ada, "chat.message.send", { conversation: room, text: `Earlier ${index}` });
+  // The media tests can already have used half of Ada's per-minute send allowance on this shard.
+  for (let index = 0; index < 15; index++) await call(grace, "chat.message.send", { conversation: room, text: `Earlier ${index}` });
   await send(ada, "Ship on Friday?");
   await expect(message(timeline(ada), "Ship on Friday?")).toBeVisible();
 

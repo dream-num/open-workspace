@@ -252,6 +252,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-conversation-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .ch-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
+.ch-timeline > .ch-wait { height: 100%; box-sizing: border-box; }
 .ch-timeline.thread { padding-top: 24px; }
 .ch-older { display: block; margin: 8px auto; padding: 6px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
 .ch-day, .ch-unread-line { display: flex; align-items: center; gap: 12px; margin: 16px 24px 8px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }

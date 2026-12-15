@@ -331,6 +331,7 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
   const [root, setRoot] = useState<ChatMessage>();
   const [replies, setReplies] = useState<ChatMessage[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
+  const timelineContent = useRef<HTMLDivElement>(null);
   const threadScroller = useRef<HTMLDivElement>(null);
   const readFrom = useRef<number>(undefined);
   const { outbox } = storage;
@@ -607,7 +608,7 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
       return;
     }
     const top = element.getBoundingClientRect().top;
-    const row = Array.from(element.children).find(child => child.id.startsWith("message-") && child.getBoundingClientRect().bottom > top);
+    const row = Array.from(timelineContent.current?.children ?? []).find(child => child.id.startsWith("message-") && child.getBoundingClientRect().bottom > top);
     if (!row) return;
     const offset = row.getBoundingClientRect().top - top;
     restorePosition.current = () => {
@@ -620,9 +621,13 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
     const element = scroller.current;
     if (!element) return;
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
-      if (pinnedBottom.current && element.isConnected) element.scrollTop = element.scrollHeight;
+      if (!pinnedBottom.current || !element.isConnected || element.scrollTop < lastTop.current) return;
+      element.scrollTop = element.scrollHeight;
+      lastTop.current = element.scrollTop;
     }) : undefined;
     observer?.observe(element);
+    // A preview or font can change the height of the rows without resizing the scrollport.
+    if (timelineContent.current) observer?.observe(timelineContent.current);
     return () => observer?.disconnect();
   }, [id, loading, unavailable]);
   useLayoutEffect(() => {
@@ -1377,14 +1382,21 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}
           onScroll={({ currentTarget: element }) => {
             const upward = element.scrollTop < lastTop.current;
+            // Chrome can advance the scroll anchor before ResizeObserver sees a taller preview.
+            // Only an upward move should release a reader following the newest message.
+            if (upward || !pinnedBottom.current) {
+              pinnedBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+            }
             lastTop.current = element.scrollTop;
-            pinnedBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
             if (upward && element.scrollTop < 120) void loadOlder();
           }}>
+          {loading && <ChatLoading/>}
           {older && <Button size="sm" className="ch-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "chat.loading" : "chat.loadOlder")}</Button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
-          <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
-            unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+          <div ref={timelineContent}>
+            <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
+              unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+          </div>
         </div>
         {peerDeparted
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">

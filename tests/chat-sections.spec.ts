@@ -170,16 +170,18 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
       gate = Promise.withResolvers<void>();
       await hedy.route(get, async route => { await gate.promise; await route.continue(); });
       await hedy.locator(oldest).click();
-      const loading = hedy.locator(".ch-panel").getByRole("status").filter({ hasText: "Loading" });
+      const timeline = hedy.getByRole("log", { name: "Messages" });
+      const loading = timeline.getByRole("status").filter({ hasText: "Loading" });
+      await expect(hedy.locator(".ch-conversation-head")).toBeVisible();
       await expect(loading).toBeVisible();
       await info.attach(pack + " conversation loading", { body: await hedy.screenshot(), contentType: "image/png" });
-      const panel = await hedy.locator(".ch-panel").boundingBox();
+      const panel = await timeline.boundingBox();
       const spinner = await loading.locator("svg").boundingBox();
       expect(Math.abs(spinner!.x + spinner!.width / 2 - panel!.x - panel!.width / 2)).toBeLessThan(2);
       expect(Math.abs(spinner!.y + spinner!.height / 2 - panel!.y - panel!.height / 2)).toBeLessThan(24);
       await expect(direct.locator('[aria-current="page"]')).toHaveAttribute("href", "#/chat/c/" + groups[0]);
       gate.resolve();
-      await expect(hedy.locator(".ch-conversation-head")).toBeVisible();
+      await expect(timeline.getByText("Update 0", { exact: true })).toBeVisible();
       await hedy.unroute(get);
       if (pack === "slack") {
         await call(hedy, "chat.message.send", { conversation: groups[0], text: "Acknowledged" });

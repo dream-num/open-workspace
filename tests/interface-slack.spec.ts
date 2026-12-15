@@ -98,10 +98,11 @@ test.describe("U9: Slack interface pack", () => {
     await expect(page).toHaveURL(/#\/chat$/);
     const chatSheetBg = await page.locator(".ow-slack-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(chatSheetBg).toBe("rgb(255, 255, 255)");
-    // 2. Scrollable 70px rail leads with Workspace Agent (Copilot), Chat, Drive, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts;
+    // 2. Scrollable 70px rail leads with Chat, Drive, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts;
     //    Admin sits in the top-right utility bar when permitted; `+` Create and `··· More` open cleanly right of the rail.
     const rail = page.getByTestId("slack-rail");
     await expect(rail.getByRole("link", { name: "Chat", exact: true })).toBeVisible();
+    await expect(rail.locator('a[href="#/copilot"], a[href="#/media"], a[href="#/groups"]')).toHaveCount(0);
     await expect(rail.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Flows", exact: true })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Forms", exact: true })).toBeVisible();

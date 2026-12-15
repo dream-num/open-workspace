@@ -158,7 +158,7 @@ import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { installationSignIn } from "./installation.ts";
-import { serveLive } from "./live.ts";
+import { serveLive, type AttachLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
 import { collaborationChanges, collaborationRooms, createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
 import { createMonitoring } from "./monitoring.ts";
@@ -214,6 +214,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * `accounts` lets a test that stands in for a port of Identity's take it from Identity's own modules.
    */
   machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[];
+    liveTransport?: (attach: AttachLive) => void;
     /** How outside WebSockets are opened, and how fast kept connections change hands: the tests' stand-ins. */
     clock?: () => number; taskClock?: () => number; outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
@@ -1337,7 +1338,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
-  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
+  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff, transport: machine.liveTransport });
   // The worker, beside the API unless the deployment runs it apart.
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;

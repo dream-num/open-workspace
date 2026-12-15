@@ -262,6 +262,9 @@ test("CHAT-015: a throttled post creates no event and does not consume another w
 test("RT1: route to ordinary space members up to the bound and discard an incomplete audience", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);
+  const initial = [...setup.of("chat.conversation.created"), ...setup.of("chat.member.added")];
+  assert.equal(initial.length, 3);
+  for (const event of initial) assert.deepEqual([...(setup.candidates.get(event.id) ?? [])].sort(), ["ada", "grace"]);
   const member = (await setup.repository.member("acme", room.id, "grace"))!;
   const send = async (text: string) => {
     await setup.call("chat.message.send", { conversation: room.id, text }, as("ada"));

@@ -2305,9 +2305,14 @@ export function createChat(deps: ChatDeps) {
       await repository.atomically(workspace, async (store) => {
         await store.putConversation(conversation);
         for (const member of members) await store.putMember(member);
-        await publish(context, "chat.conversation.created", { conversation: id, kind: input.kind }, id);
+        // A burst of join events can fill unrelated subscribers' queues before
+        // they reach the read check. This transaction knows the entire initial
+        // membership. Never truncate it or include invitees awaiting acceptance.
+        const liveCandidates = immediateUsers.length <= MAX_LIVE_MEMBERS ? immediateUsers : undefined;
+        const audience = { subject: id, liveCandidates };
+        await events?.publish(context, "chat.conversation.created", { conversation: id, kind: input.kind }, audience);
         for (const member of members) {
-          await publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, id);
+          await events?.publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, audience);
           await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
         }
         for (const user of invitedUsers) {

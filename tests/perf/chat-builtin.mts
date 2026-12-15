@@ -160,6 +160,8 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
   let resets = 0;
   let disconnects = 0;
   const reasons = new Map<string, number>();
+  const shards = Array.from({ length: groups }, () => hosts.map(() => ({ received: 0, resets: 0, firstResetMs: -1 })));
+  let measuredAt: number | undefined;
   let receipts = 0;
   const mentions = new Map<string, number>();
   const marking = new Map<number, number>();
@@ -183,6 +185,7 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
     for (let reader = 0; reader < readers; reader++) {
       const user = first + (reader + 1) % size;
       const headers = sessions[user];
+      const shard = shards[first / size][user % hosts.length];
       const timeline = reader < active ? openTimeline(user, room.id) : undefined;
       if (timeline) timelines.push(timeline);
       const socket = new WebSocket(hosts[user % hosts.length].live.replace("http:", "ws:") + LIVE_ROUTE, { protocols: [LIVE_PROTOCOL], headers });
@@ -196,6 +199,8 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
         const message: LiveServerMessage = JSON.parse(String(data));
         if (message.type === "error" && message.code === "invalid_input") subscribed.add(reader);
         if (message.type === "reset") {
+          shard.resets++;
+          if (shard.firstResetMs < 0) shard.firstResetMs = measuredAt === undefined ? 0 : Math.ceil(performance.now() - measuredAt);
           resets++;
           reasons.set(message.reason, (reasons.get(message.reason) ?? 0) + 1);
         }
@@ -220,7 +225,11 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
         const id = (message.event.data as { message: string }).message;
         const times = received.get(id) ?? new Map<number, number>();
         if (times.has(reader)) duplicates++;
-        else { times.set(reader, performance.now()); delivered++; }
+        else {
+          times.set(reader, performance.now());
+          delivered++;
+          if (launches.has(id)) shard.received++;
+        }
         received.set(id, times);
         if (launches.has(id)) timeline?.changed();
       };
@@ -250,6 +259,7 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
   const wall = Date.now();
   const cpu = process.cpuUsage();
   const started = performance.now();
+  measuredAt = started;
   const sample = setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage.rss()); }, 200);
   context.after(() => clearInterval(sample));
   const acknowledgements: number[] = [];
@@ -305,7 +315,7 @@ test("RT1: HTTP sends and WebSocket receipts in built-in spaces", async (context
     acknowledgementsPerSecond: acknowledgements.length * 1000 / (done - started),
     sendP95Ms: p95(acknowledgements, sends.length), liveP95Ms: p95(live, readers * sends.length),
     transport: native ? "rust" : "node", wall, end,
-    disconnects, resetReasons: Object.fromEntries(reasons), launchP95Ms: p95(drift, sends.length),
+    disconnects, resetReasons: Object.fromEntries(reasons), shards, launchP95Ms: p95(drift, sends.length),
     servers: samples.map((stats, i) => ({
       pid: hosts[i].pid, nativePid: hosts[i].nativePid,
       cores: (stats.micros - before[i].micros) / 1000 / elapsed, peakKiB: stats.peakKiB,

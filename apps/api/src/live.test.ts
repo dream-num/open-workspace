@@ -92,6 +92,28 @@ test("RT1: a focused Chat device receives authorized text without changing the e
   assert.equal(view.activity.unread, 1);
 });
 
+test("RT1: creating a busy room does not evict a subscriber to another room", async t => {
+  const { url, capability, person } = await listening(t);
+  const owner = await person("creator", "owner");
+  const observer = await person("observer", "member");
+  const room = await capability("chat.conversation.create", { kind: "space", name: "Original", people: ["observer"] }, owner);
+  assert.equal(room.status, 200);
+  const people = Array.from({ length: 80 }, (_, i) => "joiner-" + i);
+  for (const id of people) await person(id, "member");
+  const device = await client(t, url, observer);
+  device.say({ type: "subscribe", types: ["chat.*"] });
+  device.say({ type: "invalid" });
+  await device.until(frames => frames.some(frame => frame.type === "error"));
+  const other = await capability("chat.conversation.create", { kind: "space", name: "Unrelated", people }, owner);
+  assert.equal(other.status, 200);
+  const sent = await capability("chat.message.send", { conversation: room.body.id, text: "Still here" }, owner);
+  assert.equal(sent.status, 200);
+  await device.until(frames => frames.some(frame => frame.type === "event" && frame.event.type === "chat.message.created"));
+  assert.ok(!device.received.some(frame => frame.type === "reset"));
+  assert.ok(!device.events().some(event => event.subject === other.body.id));
+  assert.equal(device.events().find(event => event.type === "chat.message.created")?.subject, room.body.id);
+});
+
 test("a change one person makes reaches another's connection within a second, and one they may not read never does (EVT-01, AUTH-09)", async (context) => {
   const { url, call, capability, person } = await listening(context);
   const ada = await person("ada", "member");

@@ -81,7 +81,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const draggingRef = useRef<{ id: string; kind: ConversationView["kind"]; section: string | null } | null>(null);
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
-  const [threadRoom, setThreadRoom] = useState<string>();
+  const [threadBrowser, setThreadBrowser] = useState<{ room: string; fromDrawer: boolean }>();
+  const threadRoom = threadBrowser?.room;
+  const browsingFromDrawer = threadBrowser?.fromDrawer === true;
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 899px)").matches);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -90,12 +92,13 @@ export default function Chat({ app, route, files }: AppPageProps) {
   useEffect(() => {
     const media = window.matchMedia("(max-width: 899px)");
     const changed = () => {
-      setOverlayOpen(false);
+      // Keep the dialog's launcher available on dismissal without covering an ordinary conversation.
+      setOverlayOpen(media.matches && browsingFromDrawer);
       setNarrow(media.matches);
     };
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
-  }, []);
+  }, [browsingFromDrawer]);
   const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
@@ -146,7 +149,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const load = useCallback(() => feed.current?.reload(), []);
   useEffect(() => {
     setConversations(undefined);
-    setThreadRoom(undefined);
+    setThreadBrowser(undefined);
     if (!ready) return;
     let live = true;
     const current = conversationRefresh<ConversationView>({
@@ -529,7 +532,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </div>;
     if (!view.hasThreads || (view.kind !== "space" && view.kind !== "group")) return row;
     return <ThreadBranch key={JSON.stringify([scope, view.id])} view={view} name={name}
-      onBrowse={() => setThreadRoom(view.id)} onNavigate={closeNarrowDrawer}
+      onBrowse={() => setThreadBrowser({ room: view.id, fromDrawer: true })} onNavigate={closeNarrowDrawer}
       active={place.view === "conversation" && current === view.id ? place.thread : undefined}>{row}</ThreadBranch>;
   };
 
@@ -681,7 +684,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     overlays={<>
       {floating && navigation}
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
-      {browse && <ThreadBrowser key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadRoom(undefined)} onNavigate={closeNarrowDrawer}/>}
+      {browse && <ThreadBrowser key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
       {settingsOpen && ready && <ChatSettings automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
@@ -697,7 +700,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
           quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
-          onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load} onBrowseThreads={setThreadRoom}/>
+          onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load} onBrowseThreads={room => setThreadBrowser({ room, fromDrawer: false })}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>

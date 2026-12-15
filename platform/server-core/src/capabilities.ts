@@ -186,7 +186,7 @@ export interface CapabilityRegistry {
   /** Every definition, in the order they were registered, for an adapter that sets up its routes at start. */
   definitions(): CapabilityDefinition[];
   /** The capabilities a caller may use, with whether each can run now. */
-  catalog(context: ExecutionContext): Promise<CatalogEntry[]>;
+  catalog(context: ExecutionContext, ids?: readonly string[]): Promise<CatalogEntry[]>;
   /** Runs one capability through the pipeline. A refusal is a `WorkspaceError`. */
   execute(id: string, input: unknown, context: ExecutionContext, signal?: AbortSignal): Promise<unknown>;
   /**
@@ -801,10 +801,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
     definitions: () => [...entries.values()].map(({ definition }) => definition),
 
-    async catalog(context) {
+    async catalog(context, ids) {
       if (context.delegation?.audienceRefused) return [];
       const clientRules = context.delegation?.rules;
-      const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope))
+      // Narrow the candidates before running any availability providers. The same visibility rules apply to both reads.
+      const candidates = ids ? [...new Set(ids)].flatMap(id => entries.get(id) ?? []) : [...entries.values()];
+      const allowed = candidates.filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope))
         && (!context.setup || setupSessionCapabilities.includes(definition.id))
         && (!clientRules?.readOnly || (definition.kind === "query" && definition.effect === "none"))
         && (!clientRules?.allowedToolsets?.length || matchesAllowedToolsets(definition, clientRules.allowedToolsets)));

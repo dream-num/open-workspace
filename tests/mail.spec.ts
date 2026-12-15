@@ -40,7 +40,7 @@ test("Mail search fits the Slack top bar after switching from Drive and keeps Go
     await page.keyboard.press("Escape");
     await page.getByTestId("slack-rail").getByRole("link", { name: "Mail", exact: true }).click();
     await search.getByRole("searchbox", { name: "Search mail" }).fill("budget");
-    for (const width of [1440, 390]) {
+    for (const width of [1440, 1024, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(bar).toHaveCSS("height", "40px");
       await expect(search).toHaveCSS("height", "28px");
@@ -57,6 +57,10 @@ test("Mail search fits the Slack top bar after switching from Drive and keeps Go
       const dialog = page.getByRole("dialog", { name: "Show search options" });
       const cancel = dialog.getByRole("button", { name: "Cancel" });
       await expect(cancel).toBeInViewport();
+      const after = (await dialog.getByLabel("Date after").boundingBox())!;
+      const before = (await dialog.getByLabel("Date until").boundingBox())!;
+      if (width === 1440) expect(before.y).toBe(after.y);
+      else expect(before.y).toBeGreaterThanOrEqual(after.y + after.height);
       const panel = (await dialog.boundingBox())!;
       const action = (await cancel.boundingBox())!;
       expect(panel.y).toBeGreaterThanOrEqual(field.y + field.height);

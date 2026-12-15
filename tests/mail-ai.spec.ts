@@ -84,8 +84,12 @@ test("BP24: Mail AI compose refinement, contextual replies, thread summary, meet
     const suggestTimesBtn = page.getByRole("button", { name: "Suggest meeting times", exact: true });
     const suggestRepliesBtn = page.getByRole("button", { name: "Suggest replies", exact: true });
     const mailToggle = page.getByRole("banner").getByRole("button", { name: "Mail AI panel" });
-    await expect(mailToggle.getByText("Mail AI", { exact: true })).toBeVisible();
     await expect(summarizeBtn.locator("img")).toHaveAttribute("src", (await mailToggle.locator("img").getAttribute("src"))!);
+    for (const width of [390, 721, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(mailToggle).toBeInViewport({ ratio: 1 });
+      await expect(mailToggle.getByText("Mail AI", { exact: true })).toBeVisible({ visible: width > 720 });
+    }
     await expect(summarizeBtn).toBeDisabled();
     await expect(suggestTimesBtn).toBeDisabled();
     await expect(suggestRepliesBtn).toBeDisabled();

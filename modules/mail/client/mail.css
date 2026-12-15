@@ -308,7 +308,7 @@
 /* Distinguish the mailbox panel from the workspace assistant beside it. */
 .ml-ai-toggle[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ml-ai-toggle span { display: none; }
-@media (min-width: 961px) {
+@media (min-width: 721px) {
   .ml-ai-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; padding-inline: 12px; border-radius: var(--ow-radius-pill); }
   .ml-ai-toggle span { display: block; white-space: nowrap; font: 500 13px/18px var(--ow-font-family-display); }
 }

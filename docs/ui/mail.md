@@ -12,13 +12,14 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 | Top bar | 64px high on the page color. Main menu button 48px round at x=12 (12px padding); the logo and the product name from x=64. Search field from x=256, 720×48, radius 24px, `#e9eef6`, 16px type; a 48px search button at its left and a 56px options button at its right. On the right, 40px round buttons: Support at x=2314, Settings at x=2362, the launcher at x=2458 and the account picture at x=2506 |
 | Compose | At (8, 72), 142×56, radius 16px, `#c2e7ff`, text 14px/500 `#001d35`, a 56px icon area and 24px padding on the right |
 | Navigation | 256px wide. Entries 240×32 from x=0, rounded on the right only (radius 0 16px 16px 0), one every 32px. 20px icon at x=26, label 14px/20px at x=64, count right-aligned in 12px/20px bold. The current entry is `#d3e3fd` with its label 700 in `#001d35`. Labels follow under a heading, with a create button |
-| Mail AI (OWS extension) | A 20px OWS star with a 6px gap to the Mail AI label distinguishes the mailbox tool from the workspace assistant. The selected button uses the primary container color. At 960px and below the 40px button shows just the star. |
 | List panel | White from x=256 to the side panel, radius 16px, 16px from the bottom |
 | Toolbar | 48px high with 16px padding: select box with its menu, refresh, more. On the right "1–50 of n" in 12px `#5e5e5e` and older and newer, 20px icons 40px apart |
 | Category tabs | 56px high, 253px wide each: 20px icon at +16, label 14px/16px/500. The current tab's label is `#0b57d0` with a 3px `#0b57d0` bar along the bottom, radius 3px 3px 0 0. A count of new mail is a chip in 12px/16px/500, white on `#0b57d0`, radius 8px, padding 0 4px |
 | Rows | 40px high with 10px vertical padding, separated by an inset line `0 -1px rgba(100,121,143,.12)`. Cells from x=256: a 3px handle, checkbox 20px at x=272, star 20px at x=302, importance 30px, sender 200px wide with 32px padding on the right, then subject and snippet filling the row, then attachments and the hover actions, and the date in a 72px cell. Type 14px/20px, the date 12px/20px |
 | Unread and read | Unread: white, sender and subject 700, date `#202124`. Read: `#f2f6fc`, everything 400, snippet and date `#5f6368` |
 | Side panel | 56px wide at the right edge on the page color, with 56×56 cells for Calendar, Keep, Tasks, Contacts and add-ons |
+
+In Open Workspace, the Mail AI button uses a 20px star and a 6px gap to its label to distinguish it from the workspace assistant. The selected button uses the primary container color. At 720px and below, the workspace assistant leaves the bar and the 40px Mail AI button shows just the star.
 
 ## A conversation
 

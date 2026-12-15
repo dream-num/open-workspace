@@ -39,6 +39,138 @@ async function space(setup: ReturnType<typeof chatFor>, people: string[], extra:
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
 
+test("CHAT-004, CHAT-155: a cached timeline needs the same visible page and the same membership", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"]);
+  const input = { conversation };
+  const first = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Initial draft" }, as("ada"));
+  await setup.call("chat.message.send", { conversation, text: "Latest post" }, as("ada"));
+  const revision = async (who = "grace") => (await setup.call<ConversationView>("chat.conversation.get",
+    { ...input, checkTimeline: true }, as(who))).timelineRevision;
+  const page = async (extra = {}) => (await setup.call<{ timelineRevision?: string }>("chat.message.list", { ...input, ...extra }, as("grace"))).timelineRevision;
+  const original = await page();
+  assert.ok(original);
+  assert.equal(await revision(), original);
+  assert.notEqual(await revision("ada"), original);
+  assert.equal(await page({ limit: 1 }), undefined);
+  assert.equal(await page({ around: first.id }), undefined);
+  await setup.call("chat.message.edit", { ...input, message: first.id, text: "Edited draft" }, as("ada"));
+  const edited = await revision();
+  assert.ok(edited && edited !== original);
+  assert.equal(await page(), edited);
+  await setup.call("chat.reaction.add", { ...input, message: first.id, emoji: "👍" }, as("grace"));
+  assert.equal(await revision(), undefined);
+  assert.equal(await page(), undefined);
+  await setup.call("chat.reaction.remove", { ...input, message: first.id, emoji: "👍" }, as("grace"));
+  await setup.call("chat.message.remove", { ...input, message: first.id }, as("ada"));
+  assert.notEqual(await revision(), edited);
+  await setup.call("chat.conversation.clear", input, as("grace"));
+  assert.equal(await revision(), undefined);
+  await setup.call("chat.member.remove", { ...input, user: "grace" }, as("ada"));
+  assert.ok(["not_found", "forbidden"].includes(await refusal(revision())));
+});
+
+test("CHAT-004, CHAT-122: a rolling page reads only changed events, scoped to its current reader", async t => {
+  const setup = chatFor(homeserver.url, { "chat.messages.perMinute": 1000 }, {
+    provider: repository => builtinChatProvider({ repository, blobs: memoryBlobStores().area("chat-voice") }),
+  });
+  const { call } = setup;
+  const { id: conversation } = await space(setup, ["grace"]);
+  const send = (text: string) => call<ChatMessage>("chat.message.send", { conversation, text }, as("ada"));
+  const read = (knownVersions: string[], who = "grace") => call<Page & { versions: string[]; timelineRevision?: string }>("chat.message.list",
+    { conversation, deferCards: true, knownVersions }, as(who));
+  for (let i = 0; i < 50; i++) await send("Entry " + i);
+  const first = await read([]);
+  assert.equal(first.versions.length, 50);
+  assert.ok(first.versions.every(Boolean));
+  const provider = t.mock.method(setup.provider, "read");
+  assert.deepEqual((await read(first.versions)).messages, []);
+  assert.equal(provider.mock.callCount(), 0);
+  const last = await send("Latest");
+  provider.mock.resetCalls();
+  const moved = await read(first.versions);
+  assert.equal(moved.older, true);
+  assert.deepEqual(moved.versions.slice(0, 49), first.versions.slice(1));
+  assert.deepEqual(moved.messages.map(row => row.id), [last.id]);
+  assert.deepEqual(provider.mock.calls.map(call => call.arguments[2].length), [1]);
+  const header = await call<ConversationView>("chat.conversation.get", { conversation, checkTimeline: true, omitPreview: true }, as("grace"));
+  assert.ok(header.timelineRevision);
+  assert.equal(moved.timelineRevision, header.timelineRevision);
+  const target = { conversation, message: first.messages[12].id };
+  await call("chat.message.edit", { ...target, text: "Revised" }, as("ada"));
+  const edit = await read(moved.versions);
+  assert.deepEqual(edit.messages.map(row => row.text), ["Revised"]);
+  assert.notEqual(edit.versions[11], moved.versions[11]);
+  await call("chat.reaction.add", { ...target, emoji: "👍" }, as("grace"));
+  const reacted = await read(edit.versions);
+  assert.equal(reacted.timelineRevision, undefined);
+  assert.equal(reacted.messages.length, 1);
+  assert.equal(reacted.messages[0].reactions[0].mine, true);
+  assert.deepEqual((await read(reacted.versions)).messages, []);
+  assert.equal((await read(reacted.versions, "ada")).messages.length, 50);
+  await call("chat.message.remove", target, as("ada"));
+  const removed = await read(reacted.versions);
+  assert.deepEqual(removed.messages.map(row => row.text), [""]);
+  assert.ok(removed.messages[0].removed);
+  await call("chat.conversation.clear", { conversation }, as("grace"));
+  const cleared = await read(removed.versions);
+  assert.deepEqual(cleared.messages, []);
+  assert.deepEqual(cleared.versions, []);
+  await call("chat.member.remove", { conversation, user: "grace" }, as("ada"));
+  assert.ok(["not_found", "forbidden"].includes(await refusal(read(removed.versions))));
+});
+
+test("CHAT-122: a compact window distinguishes unrelated traffic, one overlapping row and a full rollover", async () => {
+  const setup = chatFor(homeserver.url, { "chat.messages.perMinute": 1000 }, {
+    provider: repository => builtinChatProvider({ repository, blobs: memoryBlobStores().area("chat-voice") }),
+  });
+  const { call } = setup;
+  const { id: conversation } = await space(setup, ["grace"]);
+  const other = await space(setup, ["grace"]);
+  const send = (room: string, text: string) => call<ChatMessage>("chat.message.send", { conversation: room, text }, as("ada"));
+  const read = (windowToken: string, who = "grace") => call<Page & { windowToken: string; reuse?: number[]; versions?: string[] }>(
+    "chat.message.list", { conversation, windowToken, deferCards: true }, as(who));
+  await send(conversation, "Original");
+  const first = await read("");
+  assert.equal(first.windowToken.length, 43);
+  assert.equal(first.reuse, undefined);
+  for (let i = 0; i < 55; i++) await send(other.id, "Other " + i);
+  const last = await send(conversation, "New");
+  const delta = await read(first.windowToken);
+  assert.deepEqual(delta.messages.map(row => row.id), [last.id]);
+  assert.equal(delta.reuse?.at(-1), -1);
+  assert.equal((await read(delta.windowToken)).messages.length, 0);
+  assert.equal((await read(delta.windowToken, "ada")).reuse, undefined);
+  assert.equal((await read("evicted")).reuse, undefined);
+  for (let i = 0; i < 49; i++) await send(conversation, "Next " + i);
+  const overlap = await read(delta.windowToken);
+  assert.equal(overlap.messages.length, 49);
+  assert.equal(overlap.reuse?.[0], delta.reuse!.length - 1);
+  await send(conversation, "Rollover");
+  const full = await read(delta.windowToken);
+  assert.equal(full.messages.length, 50);
+  assert.equal(full.reuse, undefined);
+  assert.equal(full.versions, undefined);
+  assert.equal((await read(full.windowToken)).messages.length, 0);
+  await call("chat.conversation.clear", { conversation }, as("grace"));
+  assert.deepEqual((await read(full.windowToken)).messages, []);
+});
+
+test("CHAT-157: restoring history does not make an expiring message cacheable", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"], { historyEnabled: false });
+  const sent = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Temporary" }, as("ada"));
+  assert.ok(sent.expiresAt);
+  await setup.call("chat.conversation.history.set", { conversation, historyEnabled: true }, as("ada"));
+  const page = await setup.call<{ timelineRevision?: string }>("chat.message.list", { conversation }, as("grace"));
+  assert.equal(page.timelineRevision, undefined);
+  const view = await setup.call<ConversationView>("chat.conversation.get", { conversation, checkTimeline: true }, as("grace"));
+  assert.equal(view.timelineRevision, undefined);
+  const mixed = await setup.call<Page & { versions: string[] }>("chat.message.list",
+    { conversation, deferCards: true, knownVersions: [] }, as("grace"));
+  assert.equal(mixed.versions[mixed.messages.findIndex(row => row.id === sent.id)], "");
+});
+
 for (const backend of ["builtin", "matrix"]) {
   test(`CHAT-114: a ${backend} echo arriving before the remove response preserves the author's recall`, async t => {
     const setup = chatFor(homeserver.url, { "chat.messageTakeBack": "recall" }, backend === "matrix" ? {} : {
@@ -1108,6 +1240,36 @@ test("CAT-30, CAT-31 and CAT-33: a guest in a space that allows guests, what the
   const kept = await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("grace"));
   assert.deepEqual([kept.external, kept.people.some((person) => person.id === "hedy")], [false, false]);
   assert.equal((await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.some((message) => message.text === "hello from outside"), true);
+});
+
+test("CHAT-040, CHAT-155: deferred cards follow the current reader, room, timeline and history floor", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call, drive } = setup;
+  const room = await space(setup, ["grace", "bob"]);
+  const other = await space(setup, ["grace"]);
+  drive.add("book", "ada", "Budget.xlsx");
+  const input = { conversation: room.id };
+  const sent = await call<ChatMessage>("chat.message.send", { ...input, text: "Read first", files: ["book"] }, as("ada"));
+  assert.equal((await call<ConversationView>("chat.conversation.get", input, as("grace"))).last?.id, sent.id);
+  assert.equal((await call<ConversationView>("chat.conversation.get", { ...input, omitPreview: true }, as("grace"))).last, undefined);
+  const reply = await call<ChatMessage>("chat.message.send", { ...input, thread: sent.id, files: ["book"] }, as("ada"));
+  const foreign = await call<ChatMessage>("chat.message.send", { conversation: other.id, files: ["book"] }, as("ada"));
+  const page = await call<Page>("chat.message.list", { ...input, deferCards: true }, as("grace"));
+  const row = page.messages.find(message => message.id === sent.id)!;
+  assert.equal(row.text, sent.text);
+  assert.deepEqual(row.pendingCards, { files: 1, links: 0 });
+  assert.deepEqual(row.files, []);
+  const batch = (user: string) => call<Pick<ChatMessage, "id" | "files">[]>("chat.message.cards",
+    { ...input, messages: [sent.id, reply.id, foreign.id, sent.id] }, as(user));
+  assert.deepEqual(await batch("grace"), [{ id: sent.id, files: [{ id: "book", state: "restricted" }] }]);
+  await call("chat.file.grant", { ...input, files: ["book"], to: "conversation", role: "viewer" }, as("ada"));
+  assert.equal((await batch("grace"))[0].files[0].name, "Budget.xlsx");
+  await call("chat.member.remove", { ...input, user: "bob" }, as("ada"));
+  assert.equal(await refusal(batch("bob")), "not_found");
+  await call("chat.conversation.clear", input, as("grace"));
+  assert.deepEqual(await batch("grace"), []);
+  await call("chat.message.remove", { ...input, message: sent.id }, as("ada"));
+  assert.deepEqual(await batch("ada"), []);
 });
 
 test("CAT-15, CAT-16, CAT-17 and CAT-32: files are cards resolved for each reader, granted to the conversation, uploaded into the sender's Drive", async () => {

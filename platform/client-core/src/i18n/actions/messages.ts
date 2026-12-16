@@ -955,6 +955,7 @@ export default {
   "workspace.capability.knowledge.answer": "Answer a question from the knowledge base",
   "workspace.capability.knowledge.conflict.list": "List knowledge conflicts",
   "workspace.capability.knowledge.conflict.resolve": "Resolve a knowledge conflict",
+  "workspace.capability.knowledge.graph.context": "Review business relationships and risks",
   "workspace.capability.knowledge.entity.get": "View knowledge entity",
   "workspace.capability.knowledge.entity.related": "View related knowledge entities",
   "workspace.capability.knowledge.entity.search": "Search knowledge entity",

@@ -955,6 +955,7 @@ export default {
   "workspace.capability.knowledge.answer": "根据知识库回答问题",
   "workspace.capability.knowledge.conflict.list": "列出知识冲突",
   "workspace.capability.knowledge.conflict.resolve": "解决知识冲突",
+  "workspace.capability.knowledge.graph.context": "检查业务关系和风险",
   "workspace.capability.knowledge.entity.get": "查看知识实体",
   "workspace.capability.knowledge.entity.related": "查看相关知识实体",
   "workspace.capability.knowledge.entity.search": "搜索知识实体",

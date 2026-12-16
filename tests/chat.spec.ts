@@ -18,7 +18,7 @@ const personRef = (id: string, conversation: string) => ({ kind: "person" as con
 const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
 const chatNav = (page: Page) => page.getByRole("navigation", { name: "Chat" });
 const timeline = (page: Page) => page.getByRole("log", { name: "Messages" });
-const thread = (page: Page) => page.getByRole("complementary", { name: "Thread" });
+const thread = (page: Page) => page.getByRole("complementary", { name: "Thread", exact: true });
 // A message the server has, not one still waiting on the device, which is named "Sending" or "Not sent".
 const message = (scope: Page | Locator, text: string) => scope.getByRole("article", { name: /^Message from / }).filter({ hasText: text });
 async function openConversation(page: Page, conversation: string, route = "") {

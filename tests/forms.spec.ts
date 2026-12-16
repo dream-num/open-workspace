@@ -677,3 +677,33 @@ test("late options cannot appear on a different card or overwrite manual edits",
   await expect(page.locator(".fm-ai-options")).toHaveCount(0);
   await expect(page.locator(".fm-clean-option").first()).toHaveValue("English");
 });
+
+test("moving a branching question removes only routes that would loop back to its new section", async ({ page, request }) => {
+  const response = await request.post("/workspace-api/capabilities/forms.form.create", {
+    data: { title: "Registration", templateId: "event-registration" },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { id } = await response.json();
+  await page.goto(`/#/forms/${id}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const question = page.locator('[data-builder-question-id="q-mode"]');
+  await question.getByRole("button", { name: "More options" }).click();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/forms.form.update") && r.ok());
+  await button("Move question down").click();
+  await saved;
+  await page.reload();
+  const routes = question.getByLabel("Go to section based on answer");
+  await expect(routes.first()).toHaveValue("continue");
+  await expect(routes.last()).toHaveValue("goto:sec-remote");
+  await button("Publish").click();
+  await button("Publish form").click();
+  await expect(page.getByRole("dialog").getByRole("status")).toContainText("Form published.");
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Preview" }).click();
+  await page.getByLabel("Full name").fill("Test attendee");
+  await page.getByLabel("Email address").fill("attendee@example.com");
+  await button("Next").click();
+  await page.getByRole("radio", { name: "In person" }).check();
+  await button("Submit").click();
+  await expect(page.getByRole("status")).toContainText("You are registered");
+});

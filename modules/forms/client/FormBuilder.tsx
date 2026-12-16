@@ -71,6 +71,19 @@ export const ACCENT_SWATCHES: [string, string][] = [
   ["#ad1457", "#fce4ec"],
 ];
 
+// A move can make a formerly valid destination point back to the question's own section.
+function placeQuestion(question: FormQuestion, sectionId: string, removedId?: string): FormQuestion {
+  if (question.sectionId === sectionId && !removedId) return question;
+  const options = question.options?.map((option) => {
+    const branch = option.branch;
+    if (branch?.kind === "goto" && (branch.sectionId === sectionId || branch.sectionId === removedId)) {
+      return { ...option, branch: undefined };
+    }
+    return option;
+  });
+  return { ...question, sectionId, options };
+}
+
 const questionIcons = {
   short_answer: AlignLeft,
   paragraph: AlignJustify,
@@ -162,7 +175,7 @@ export function FormBuilder({
       const layoutBlocks: FormLayoutBlock[] = [];
       lists[sectionIndex].forEach((entry, order) => {
         if ("kind" in entry) layoutBlocks.push({ ...entry, order });
-        else next.push({ ...entry, sectionId: section.id, order: next.length });
+        else next.push({ ...placeQuestion(entry, section.id), order: next.length });
       });
       return { ...section, layoutBlocks };
     });
@@ -427,11 +440,7 @@ export function FormBuilder({
     if (sections.length <= 1) return;
     const fallback = orderedSections.find((s) => s.id !== sid)!.id;
     const removed = sections.find((s) => s.id === sid);
-    setQuestions((prev) => prev.map((q) => ({
-      ...q,
-      sectionId: q.sectionId === sid ? fallback : q.sectionId,
-      options: q.options?.map((o) => o.branch?.kind === "goto" && o.branch.sectionId === sid ? { ...o, branch: undefined } : o),
-    })));
+    setQuestions((prev) => prev.map((q) => placeQuestion(q, q.sectionId === sid ? fallback : q.sectionId, sid)));
     setSections((prev) => prev.filter((s) => s.id !== sid).map((s) => {
       const section = { ...s };
       if (s.nextAction.kind === "goto" && s.nextAction.sectionId === sid) section.nextAction = { kind: "continue" };

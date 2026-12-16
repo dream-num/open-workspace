@@ -103,3 +103,15 @@ test("version 1 Chat events declare only change metadata and keep personal updat
   assert.deepEqual(fields("chat.message.removed"), ["by", "conversation", "kind", "message", "thread"]);
   assert.deepEqual(fields("chat.notification.created"), ["conversation", "message", "notification", "reason", "thread"]);
 });
+
+test("CHAT-010: only web links and named colors can create formatting", () => {
+  const source = "[Guide](https://example.com/help)";
+  assert.deepEqual(blocks("> " + source), [{ type: "paragraph", quote: "> ", children: [
+    { type: "link", text: "Guide", href: "https://example.com/help", source },
+  ] }]);
+  assert.equal(hasLinks("> " + source), true);
+  assert.equal(hasLinks("`" + source + "`"), false);
+  for (const text of ["[Open](javascript:alert(1))", "[color=transparent]hidden[/color]", "UK R G B Y S"]) {
+    assert.deepEqual(blocks(text), [{ type: "paragraph", children: [{ type: "text", text }] }]);
+  }
+});

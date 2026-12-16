@@ -77,34 +77,54 @@ async function finished(chunks: Blob[], type: RecordingType, mediaType: string, 
   return patched === head ? blob : new Blob([patched as BlobPart, blob.slice(head.length)], { type: mediaType });
 }
 
+// A browser can advertise a codec but reject it for this window's dimensions or audio tracks.
+function openRecorder(Recorder: RecorderClass, stream: MediaStream, videoBitsPerSecond: number) {
+  for (const type of RECORDING_TYPES) {
+    if (!Recorder.isTypeSupported(type.mimeType)) continue;
+    try {
+      const recorder = new Recorder(stream, { mimeType: type.mimeType, videoBitsPerSecond, audioBitsPerSecond: SOUND_BITS });
+      recorder.start(1000);
+      return { recorder, type };
+    } catch { /* Try the next supported format before giving up the stream. */ }
+  }
+}
+
 /**
  * Records `picture` with every sound of `picture` and of `sounds` (a narration) in one track. All the streams given
  * are stopped when the recording ends, however it ends: a recording never leaves a camera, a microphone or a shared
  * screen on behind it.
  */
 export function startRecording(picture: MediaStream, sounds: MediaStream[], options: RecordingOptions): ActiveRecording {
-  const Recorder = recorderClass(), type = recordingType();
+  const Recorder = recorderClass();
   const streams = [picture, ...sounds];
   const release = () => { for (const stream of streams) for (const track of stream.getTracks()) track.stop(); };
-  if (!Recorder || !type) {
+  let mixer: AudioContext | undefined;
+  function failed(): ActiveRecording {
     release();
+    void mixer?.close().catch(() => {});
     return { pause() {}, resume() {}, paused: () => false, seconds: () => 0, stop: async () => undefined, discard() {}, done: Promise.resolve(undefined) };
   }
 
   const [video] = picture.getVideoTracks();
-  const begun = video?.getSettings();
+  if (!Recorder || !video || video.readyState !== "live") return failed();
+  const begun = video.getSettings();
   const voices = streams.flatMap((stream) => stream.getAudioTracks());
-  let mixer: AudioContext | undefined;
   let sound: MediaStreamTrack | undefined = voices[0];
-  if (voices.length > 1) {
-    mixer = new AudioContext();
-    const out = mixer.createMediaStreamDestination();
-    for (const track of voices) mixer.createMediaStreamSource(new MediaStream([track])).connect(out);
-    sound = out.stream.getAudioTracks()[0];
+  let opened: ReturnType<typeof openRecorder>;
+  try {
+    if (voices.length > 1) {
+      mixer = new AudioContext();
+      const out = mixer.createMediaStreamDestination();
+      for (const track of voices) mixer.createMediaStreamSource(new MediaStream([track])).connect(out);
+      sound = out.stream.getAudioTracks()[0];
+    }
+    const stream = new MediaStream(sound ? [video, sound] : [video]);
+    opened = openRecorder(Recorder, stream, options.videoBitsPerSecond);
+  } catch {
+    return failed();
   }
-  const recorder = new Recorder(new MediaStream([...(video ? [video] : []), ...(sound ? [sound] : [])]),
-    { mimeType: type.mimeType, videoBitsPerSecond: options.videoBitsPerSecond, audioBitsPerSecond: SOUND_BITS });
-
+  if (!opened) return failed();
+  const { recorder, type } = opened;
   const chunks: Blob[] = [];
   let ran = 0, since = performance.now(), paused = false, kept = true, ended = false, reason: RecordingEnd = "stopped";
   const milliseconds = () => ran + (paused || ended ? 0 : performance.now() - since);
@@ -123,18 +143,19 @@ export function startRecording(picture: MediaStream, sounds: MediaStream[], opti
     ended = true;
     reason = why;
     clearInterval(timer);
-    if (recorder.state !== "inactive") recorder.stop(); else void close();
+    // Stop sharing can make the recorder inactive before it delivers its last data and stop events.
+    if (recorder.state !== "inactive") recorder.stop();
   }
 
   async function close() {
     // An ended track says nothing of its size: read it while it is live, or as it was when the recording began.
-    const settings = video?.readyState === "live" ? video.getSettings() : begun;
+    const settings = video.readyState === "live" ? video.getSettings() : begun;
     release();
     void mixer?.close().catch(() => {});
     try {
       settle(kept && chunks.length ? {
-        blob: await finished(chunks, type!, recorder.mimeType || type!.mimeType, ran),
-        mediaType: (recorder.mimeType || type!.mimeType).split(";")[0]!, extension: type!.extension,
+        blob: await finished(chunks, type, recorder.mimeType || type.mimeType, ran),
+        mediaType: (recorder.mimeType || type.mimeType).split(";")[0]!, extension: type.extension,
         seconds: Math.max(1, Math.round(ran / 1000)), width: settings?.width ?? 0, height: settings?.height ?? 0,
       } : undefined);
     } catch {
@@ -144,11 +165,10 @@ export function startRecording(picture: MediaStream, sounds: MediaStream[], opti
   }
 
   recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-  recorder.onstop = () => { void close(); };
+  recorder.onstop = () => { end("ended"); void close(); };
   recorder.onerror = () => { kept = false; end("stopped"); };
   // The browser's own "Stop sharing", an unplugged camera or a closed window ends what is captured: so does this.
-  video?.addEventListener("ended", () => end("ended"));
-  recorder.start(1000);
+  video.addEventListener("ended", () => end("ended"));
 
   return {
     pause() { if (!paused && !ended) { ran = milliseconds(); paused = true; recorder.pause(); } },

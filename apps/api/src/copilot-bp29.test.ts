@@ -386,6 +386,8 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.equal(bobOrgRun.status, 403, "Caller without Drive read permission on an attached source must be refused before model call");
 
   // --- COP-BP-AT-04: Produce research reports + export to Drive Doc ---
+  const contact = await adaCap("contacts.contact.create", { contact: { name: { given: "Dana", family: "Patel" } } });
+  assert.equal(contact.status, 200);
   const researchRes = await adaCap("copilot.research.create", {
     query: "Acme Q4 renewal and billing engine readiness",
     sourceFiles: [privateDocId],
@@ -397,12 +399,28 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.ok(report.sections.length >= 1);
   assert.ok(report.citations.length >= 2);
   assert.ok(report.exportedFileId, "exportToDoc must create a Drive document");
+  const stored = await database.copilot.researchReport("default", report.id);
+  assert.ok(stored);
+  const citation = stored.citations.find(item => item.source === "contacts");
+  assert.ok(citation);
+  assert.equal(citation.title, "Dana Patel");
+  assert.equal(citation.excerpt, "Dana Patel");
+
+  // A report saved before contact names were flattened must still open and appear in the list.
+  const legacyName = { full: "Dana Patel", given: "Dana", family: "Patel" };
+  await database.copilot.putResearchReport({
+    ...stored,
+    citations: stored.citations.map(item => item === citation
+      ? { ...item, title: legacyName, excerpt: legacyName } as unknown as typeof item
+      : item),
+  });
 
   const exportedRead = await adaCap("drive.file.read", { id: report.exportedFileId! });
   assert.equal(exportedRead.status, 200);
   const reportGet = await callMcp("copilot_research_get", { id: report.id }, adaMcp);
   assert.equal(reportGet.isError, false, reportGet.text);
   assert.equal(reportGet.body.report.id, report.id);
+  assert.deepEqual(reportGet.body.report.citations.find((item: { source: string }) => item.source === "contacts"), citation);
   const reportList = await adaCap("copilot.research.list", {});
   assert.equal(reportList.status, 200);
   assert.ok((reportList.body.reports as { id: string }[]).some((r) => r.id === report.id));

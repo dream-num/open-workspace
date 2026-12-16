@@ -122,6 +122,22 @@ const modelSynthesisSchema: JsonSchema = {
   },
 };
 
+function contactName(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object" && "full" in value && typeof value.full === "string") return value.full;
+  return "Contact";
+}
+
+// Earlier reports stored the contact's structured name in both text fields.
+function readableReport(report: ResearchReportView): ResearchReportView {
+  return {
+    ...report,
+    citations: report.citations.map(citation => citation.source === "contacts"
+      ? { ...citation, title: contactName(citation.title), excerpt: contactName(citation.excerpt) }
+      : citation),
+  };
+}
+
 function formatReportForDoc(report: ResearchReportView): string {
   const lines: string[] = [
     `# ${report.title}`,
@@ -259,13 +275,11 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
     // Contacts as the caller
     if (requestedApps.has("contacts")) {
       const contactsResult = await registry.execute("contacts.contact.list", { limit: 10 }, context).catch(() => undefined) as
-        { contacts?: { id: string; displayName?: string; name?: string; emails?: { address: string }[] }[] } | undefined;
+        { contacts?: { name: { full: string } }[] } | undefined;
       for (const contact of (contactsResult?.contacts ?? []).slice(0, 3)) {
-        const label = contact.displayName ?? contact.name ?? "Contact";
-        const email = contact.emails?.[0]?.address;
+        const excerpt = contactName(contact.name);
         const id = nextCiteId();
-        const excerpt = email ? `${label} <${email}>` : label;
-        citations.push({ id, source: "contacts", title: label, excerpt });
+        citations.push({ id, source: "contacts", title: excerpt, excerpt });
         sourcesUsed.add("contacts");
         evidenceText.push(`[${id}] Contact: ${excerpt}`);
       }
@@ -553,7 +567,7 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
       if (!found || found.userId !== context.actor.id) {
         throw new WorkspaceError("not_found", "There is no such research report of yours.");
       }
-      return { report: found };
+      return { report: readableReport(found) };
     }),
     define<{ limit?: number }>({
       ...base,
@@ -581,7 +595,7 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
       },
     }, async ({ limit }, context) => {
       const reports = await repository.researchReports(context.workspace, context.actor.id, Math.min(Math.max(1, limit ?? 20), 50));
-      return { reports };
+      return { reports: reports.map(readableReport) };
     }),
   ];
 

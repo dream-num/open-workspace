@@ -248,7 +248,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
         <h2>
           <button type="button" className="cal-list-collapse" aria-expanded={listsOpen} onClick={() => setListsOpen(!listsOpen)}>
             <span>{t("calendar.tasks.lists")}</span>
-            {listsOpen ? <ChevronDown size={18} aria-hidden/> : <ChevronRight size={18} aria-hidden/>}
+            {listsOpen ? <ChevronDown size={16} aria-hidden/> : <ChevronRight size={16} aria-hidden/>}
           </button>
         </h2>
         {listsOpen && <>
@@ -335,7 +335,7 @@ export function TodoChips({ todo, zone, today, me, onClearDue }: {
       <Clock3 size={14} aria-hidden/>
       <span>{due}</span>
       {onClearDue && <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} title={t("calendar.tasks.clearDue")}
-        onClick={(event) => { event.stopPropagation(); onClearDue(); }}><X size={12}/></button>}
+        onClick={(event) => { event.stopPropagation(); onClearDue(); }}><X size={14}/></button>}
     </span>}
     {todo.planned && <span className={`cal-date-chip planned ${todo.planned.afterDue ? "overdue" : ""}`} aria-label={t("calendar.tasks.plannedAt", { when: t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) }) })}>
       <ListChecks size={14} aria-hidden/>{t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) })}</span>}
@@ -609,7 +609,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
         <button type="button" className="cal-round small" aria-haspopup="menu" aria-expanded={menuOpen}
           aria-label={t("calendar.tasks.listOptions")} title={t("calendar.tasks.listOptions")}
           onClick={() => setMenuOpen(!menuOpen)}>
-          <EllipsisVertical size={18}/>
+          <EllipsisVertical size={16}/>
         </button>
         {menuOpen && <div className="cal-context-menu cal-list-menu" role="menu" aria-label={t("calendar.tasks.listOptions")}>
           <div className="cal-menu-heading">{t("calendar.tasks.sortBy")}</div>
@@ -673,7 +673,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
               <span className="cal-date-chip">
                 <Clock3 size={14} aria-hidden/>
                 <span>{addDueDate === today ? t("calendar.tasks.today") : addDueDate === tomorrow ? t("calendar.tasks.tomorrow") : dateText(addDueDate, locale, { month: "short", day: "numeric" })}{addDueTime ? `, ${addDueTime}` : ""}</span>
-                <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} onClick={() => { setAddDueDate(""); setAddDueTime(""); }}><X size={12}/></button>
+                <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} onClick={() => { setAddDueDate(""); setAddDueTime(""); }}><X size={14}/></button>
               </span>
             ) : <>
               <button type="button" className="cal-quick-pill" onClick={() => setAddDueDate(today)}>{t("calendar.tasks.today")}</button>
@@ -768,7 +768,7 @@ function InlineTaskEditor({ todo, zone, today, tomorrow, onSave, onOpenDetails, 
         <span className={`cal-date-chip ${todo.overdue ? "overdue" : ""}`}>
           <Clock3 size={14} aria-hidden/>
           <span>{dueDate === today ? t("calendar.tasks.today") : dueDate === tomorrow ? t("calendar.tasks.tomorrow") : dateText(dueDate, locale, { month: "short", day: "numeric" })}{dueTime ? `, ${dueTime}` : ""}</span>
-          <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} onClick={() => applyDue("", "")}><X size={12}/></button>
+          <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} onClick={() => applyDue("", "")}><X size={14}/></button>
         </span>
       ) : <>
         <button type="button" className="cal-quick-pill" onClick={() => applyDue(today, "")}>{t("calendar.tasks.today")}</button>

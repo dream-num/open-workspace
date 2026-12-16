@@ -498,11 +498,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
               <h3 style={{ margin: 0 }}>{t("approvals.designer.formFields")}</h3>
               <div className="ap-row">
                 <button type="button" className="ap-secondary ap-btn-inline" onClick={addSection}>
-                  <Layers size={14} />
+                  <Layers size={16} />
                   {t("approvals.designer.addSection")}
                 </button>
                 <button type="button" className="ap-secondary ap-btn-inline" onClick={addField}>
-                  <Plus size={14} />
+                  <Plus size={16} />
                   {t("approvals.designer.addField")}
                 </button>
               </div>
@@ -512,7 +512,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                 {draft.formSchema.sections!.map((sec, sIdx) => (
                   <div key={sec.id} className="ap-row" style={{ padding: 8, background: "var(--ow-color-surface-tonal)", borderRadius: 8 }}>
                     <span className="ap-pill">
-                      <Layers size={12} /> {sIdx + 1}
+                      <Layers size={14} /> {sIdx + 1}
                     </span>
                     <input
                       type="text"
@@ -694,7 +694,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                             })
                           }
                         >
-                          <Plus size={12} />
+                          <Plus size={16} />
                           {t("approvals.designer.addOption")}
                         </button>
                         <label className="ap-check">
@@ -837,11 +837,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
               <h3 style={{ margin: 0 }}>{t("approvals.designer.chainHeading")}</h3>
               <div className="ap-row">
                 <button type="button" className="ap-secondary ap-btn-inline" onClick={addStepNode}>
-                  <Plus size={14} />
+                  <Plus size={16} />
                   {t("approvals.designer.addStep")}
                 </button>
                 <button type="button" className="ap-secondary ap-btn-inline" onClick={addBranchNode}>
-                  <Plus size={14} />
+                  <Plus size={16} />
                   {t("approvals.designer.addBranch")}
                 </button>
               </div>
@@ -1206,7 +1206,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   disabled={busy || !draft.reportingBaseFileId.trim()}
                   onClick={syncReporting}
                 >
-                  <RefreshCw size={14} />
+                  <RefreshCw size={16} />
                   {t("approvals.designer.syncNow")}
                 </button>
               )}
@@ -1276,7 +1276,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                             )}
                             {tpl.status !== "archived" && (
                               <button type="button" className="ap-secondary ap-btn-inline" disabled={busy} onClick={() => archiveExisting(tpl.id)}>
-                                <Archive size={14} />
+                                <Archive size={16} />
                                 {t("approvals.action.archive")}
                               </button>
                             )}

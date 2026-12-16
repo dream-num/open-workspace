@@ -404,7 +404,7 @@ export function Audit({ route }: { route?: string } = {}) {
       <label className="ad-field">{t("admin.audit.search")}<input className="ad-input" aria-label={t("admin.audit.search")} placeholder={t("admin.audit.searchHint")} value={queryText} onChange={(event) => setQueryText(event.target.value)}/></label>
       <button type="button" className="ad-button ad-audit-toggle" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
         {advancedCount ? t("admin.audit.activeFilters", { count: advancedCount }) : t("admin.audit.moreFilters")}
-        <ChevronDown size={18}/>
+        <ChevronDown size={16}/>
       </button>
       {family === "email" && <>
         <label className="ad-field">{t("admin.audit.mail.sender")}<input className="ad-input" aria-label={t("admin.audit.mail.sender")} placeholder={t("admin.audit.mail.senderHint")} value={sender} onChange={(event) => setSender(event.target.value)}/></label>

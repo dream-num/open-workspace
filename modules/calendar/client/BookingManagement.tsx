@@ -25,7 +25,7 @@ export function BookingConfirmation({ booking, zone, email, close }: {
 }) {
   const t = useT();
   return <Modal className="cb-receipt" labelledBy="cb-confirmed" onClose={close}>
-    <div className="cb-mark"><Check size={44}/></div>
+    <div className="cb-mark"><Check size={48}/></div>
     <h1 id="cb-confirmed">{t("calendar.booking.confirmed")}</h1>
     <div>{t("calendar.booking.sentTo")}<br/>{email}</div>
     <AppointmentCard booking={booking} zone={zone}/>
@@ -77,7 +77,7 @@ export function BookingManagement({ reference, request, signedIn = false, backgr
   return <>
     {guest && background?.(guest.publicId)}
     <Modal key={String(booking.cancelled)} className="cb-receipt" labelledBy="cb-managed" onClose={close} focus={booking.cancelled ? undefined : cancelButton}>
-      {booking.cancelled && <div className="cb-mark cb-cross"><X size={44}/></div>}
+      {booking.cancelled && <div className="cb-mark cb-cross"><X size={48}/></div>}
       <h1 id="cb-managed">{t(booking.cancelled ? "calendar.booking.cancelled" : "calendar.booking.manage")}</h1>
       {signedIn && <div>{t("calendar.booking.reference", { reference })}</div>}
       <AppointmentCard booking={booking} zone={deviceTimeZone()} cancelled={booking.cancelled}/>

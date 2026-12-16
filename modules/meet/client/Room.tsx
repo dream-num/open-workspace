@@ -90,7 +90,7 @@ function HangUp({ mayEnd, leave }: { mayEnd: boolean; leave(everyone?: boolean):
     {choosing && mayEnd && <Modal className="mc-hangup" labelledBy={title} onClose={close}>
       <header>
         <h2 id={title}>{t("meet.hangup.title")}</h2>
-        <button type="button" className="mc-settings-close" aria-label={t("meet.close")} onClick={close}><X size={22}/></button>
+        <button type="button" className="mc-settings-close" aria-label={t("meet.close")} onClick={close}><X size={24}/></button>
       </header>
       <div className="mc-hangup-actions">
         <button type="button" onClick={() => void finish(false)}>{t("meet.hangup.leave")}</button>
@@ -1458,7 +1458,7 @@ function People({ snapshot, meeting, host, may, microphoneOn, agentState, hostin
                       aria-label={t("meet.people.revokeExternal", { email: ext.email })}
                       onClick={() => void act(() => callCapability("meet.external.revoke", { meeting: meeting.id, email: ext.email }))}
                     >
-                      <X size={16}/>
+                      <X size={20}/>
                     </button>
                   </li>
                 ))}

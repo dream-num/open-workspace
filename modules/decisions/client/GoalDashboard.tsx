@@ -529,7 +529,7 @@ function ShareGoalModal({
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy || !selectedId.trim()} data-testid="goal-share-add-btn">
-                <UserPlus size={14} aria-hidden />
+                <UserPlus size={16} aria-hidden />
                 <span>{t("decisions.goals.addParticipantSubmit")}</span>
               </button>
             </div>
@@ -594,7 +594,7 @@ function ShareGoalModal({
 
         <div className="dg-modal-footer">
           <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onCopyLink} data-testid="goal-share-copy-link">
-            <Copy size={14} aria-hidden />
+            <Copy size={16} aria-hidden />
             <span>{t("decisions.goals.shareCopyLink")}</span>
           </button>
           <button type="button" className="dc-primary dg-btn dg-btn-sm" onClick={onClose}>
@@ -1240,7 +1240,7 @@ export function GoalDashboard({
           <h3 className="dg-finding-title">{f.title}</h3>
           <div className="dc-chip-row">
             <span className={severityBadgeClass(f.severity)}>
-              {f.severity === "high" && <TriangleAlert size={12} aria-hidden />}
+              {f.severity === "high" && <TriangleAlert size={14} aria-hidden />}
               <span>{t(`decisions.goals.severity.${f.severity}`)}</span>
             </span>
             {f.sourcePath === "model" && (
@@ -1288,7 +1288,7 @@ export function GoalDashboard({
             const href = passageAnchorHref(a.resource, a.anchor, a.revision ? { revision: a.revision } : undefined);
             return href ? (
               <a key={idx} href={href} className="dg-source-chip">
-                <LinkIcon size={12} aria-hidden />
+                <LinkIcon size={14} aria-hidden />
                 <span>{t("decisions.goals.openSourceLink")} #{idx + 1}</span>
               </a>
             ) : null;
@@ -1304,7 +1304,7 @@ export function GoalDashboard({
       <header className="dg-hero">
         <div className="dg-hero-main">
           <button type="button" className="dg-back-link" onClick={onBack}>
-            <ArrowLeft size={15} aria-hidden />
+            <ArrowLeft size={16} aria-hidden />
             <span>{t("decisions.goals.backToGoals")}</span>
           </button>
           <div className="dg-hero-title-row">
@@ -1324,7 +1324,7 @@ export function GoalDashboard({
             )}
             {goal.deadlineAt && (
               <span className="dg-badge dg-badge-neutral">
-                <Clock3 size={13} aria-hidden />
+                <Clock3 size={14} aria-hidden />
                 <span>{t("decisions.goals.deadlineDue", { when: formatWhen(goal.deadlineAt, locale) })}</span>
               </span>
             )}
@@ -1395,7 +1395,7 @@ export function GoalDashboard({
               data-testid="goal-copy-link-btn"
               onClick={() => void handleCopyGoalLink()}
             >
-              <Copy size={15} aria-hidden />
+              <Copy size={16} aria-hidden />
               <span>{t("decisions.goals.shareCopyLink")}</span>
             </button>
           )}
@@ -1432,7 +1432,7 @@ export function GoalDashboard({
                     data-testid="goal-run-advisor-btn"
                     onClick={() => void runBusy("advisor", async () => { await goalApi.runAdvisor(goal.id); }, t("decisions.goals.advisorCompleted"))}
                   >
-                    <RotateCw size={13} aria-hidden />
+                    <RotateCw size={16} aria-hidden />
                     <span>{t("decisions.goals.runAdvisorShort")}</span>
                   </button>
                 )}
@@ -1460,7 +1460,7 @@ export function GoalDashboard({
                       data-testid="goal-advisor-other-toggle"
                       onClick={() => setOtherFindingsOpen((v) => !v)}
                     >
-                      {otherFindingsOpen ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+                      {otherFindingsOpen ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
                       <span>{t("decisions.goals.advisorOtherToggle", { count: otherFindings.length })}</span>
                     </button>
                     {otherFindingsOpen && (
@@ -1490,7 +1490,7 @@ export function GoalDashboard({
                   data-testid="goal-start-approval-btn"
                   onClick={() => setApprovalModalOpen(true)}
                 >
-                  <CircleCheckBig size={14} aria-hidden />
+                  <CircleCheckBig size={16} aria-hidden />
                   <span>{t("decisions.goals.startApprovalButton")}</span>
                 </button>
               )}
@@ -1524,7 +1524,7 @@ export function GoalDashboard({
                             : m.externalRecord?.href;
                           return href ? (
                             <a key={m.id} href={href} className="dg-source-chip" data-testid={`goal-material-link-${m.id}`}>
-                              <LinkIcon size={12} aria-hidden />
+                              <LinkIcon size={14} aria-hidden />
                               <span>{m.title}</span>
                             </a>
                           ) : (
@@ -1581,7 +1581,7 @@ export function GoalDashboard({
                         className="dg-btn dg-btn-xs dg-btn-ghost"
                         onClick={() => setBindFormOpen((v) => !v)}
                       >
-                        <Plus size={13} aria-hidden />
+                        <Plus size={16} aria-hidden />
                         <span>{t("decisions.goals.addResourceShort")}</span>
                       </button>
                     )}
@@ -1601,7 +1601,7 @@ export function GoalDashboard({
                       title={t("decisions.goals.addWatchToggle")}
                       onClick={() => setWatchFormOpen((v) => !v)}
                     >
-                      <Plus size={13} aria-hidden />
+                      <Plus size={16} aria-hidden />
                       <span>{t("decisions.goals.addWatchToggle")}</span>
                     </button>
                   </div>
@@ -1817,7 +1817,7 @@ export function GoalDashboard({
                     className="dg-btn dg-btn-xs dg-btn-ghost"
                     onClick={() => setReportModalOpen(true)}
                   >
-                    <Plus size={13} aria-hidden />
+                    <Plus size={16} aria-hidden />
                     <span>{t("decisions.goals.generateReportShort")}</span>
                   </button>
                 )}

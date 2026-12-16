@@ -92,7 +92,7 @@ export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: C
       {pending.length > 0 && <section className="ch-tasks-pending" aria-label={t("chat.tasks.pendingTitle")}>
         <div className="ch-tasks-pending-head">
           <h3>{t("chat.tasks.pendingCount", { count: pending.length })}</h3>
-          <span className="ch-tasks-private"><Lock size={12} aria-hidden/>{t("chat.tasks.onlyYou")}</span>
+          <span className="ch-tasks-private"><Lock size={14} aria-hidden/>{t("chat.tasks.onlyYou")}</span>
         </div>
         <ul>{pending.map((item) => {
           const href = sourceHref(item, conversation.id);
@@ -100,8 +100,8 @@ export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: C
             <div className="ch-task-info">
               <strong>{item.title}</strong>
               <span className="ch-task-meta">
-                {item.due?.date && <span className="ch-task-due"><Clock3 size={12} aria-hidden/>{item.due.date}</span>}
-                {href && <a className="ch-task-source" href={href}><LinkIcon size={12} aria-hidden/>{t("chat.tasks.sourceMessage")}</a>}
+                {item.due?.date && <span className="ch-task-due"><Clock3 size={16} aria-hidden/>{item.due.date}</span>}
+                {href && <a className="ch-task-source" href={href}><LinkIcon size={16} aria-hidden/>{t("chat.tasks.sourceMessage")}</a>}
               </span>
             </div>
             <div className="ch-task-pending-actions">
@@ -140,9 +140,9 @@ export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: C
                 <span className="ch-task-meta">
                   <span className="ch-task-owner">{item.owner.name ?? item.owner.id}</span>
                   {item.due?.date && <span className={`ch-task-due ${item.overdue ? "overdue" : ""}`}>
-                    <Clock3 size={12} aria-hidden/>{item.due.date}{item.overdue ? ` · ${t("chat.tasks.overdue")}` : ""}
+                    <Clock3 size={16} aria-hidden/>{item.due.date}{item.overdue ? ` · ${t("chat.tasks.overdue")}` : ""}
                   </span>}
-                  {href && <a className="ch-task-source" href={href}><LinkIcon size={12} aria-hidden/>{t("chat.tasks.thread")}</a>}
+                  {href && <a className="ch-task-source" href={href}><LinkIcon size={16} aria-hidden/>{t("chat.tasks.thread")}</a>}
                 </span>
               </div>
             </li>;
@@ -159,7 +159,7 @@ export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: C
             <button type="button" className="ch-task-ring done" disabled={busy || !mine}
               title={mine ? t("chat.tasks.reopen") : t("chat.tasks.ownerOnly")}
               aria-label={t("chat.tasks.reopenNamed", { title: item.title })}
-              onClick={() => void act(() => chatApi.reopenTodo(item.id))}><Check size={12} aria-hidden/></button>
+              onClick={() => void act(() => chatApi.reopenTodo(item.id))}><Check size={14} aria-hidden/></button>
             <div className="ch-task-info">
               <span className="ch-task-title">{item.title}</span>
               <span className="ch-task-meta"><span className="ch-task-owner">{item.owner.name ?? item.owner.id}</span></span>

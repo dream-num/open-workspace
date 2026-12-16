@@ -270,7 +270,7 @@ export default function Users() {
     <Heading title={t("organization.users.title")} lead={t("organization.users.lead")}>
       {reader.administers && <>
         <a href="#/admin/p/organization.csvImport" className="ad-button">{t("organization.csv.title")}</a>
-        <button type="button" className="ad-button primary" onClick={() => setInviting(true)}><MailPlus size={18}/>{t("organization.users.invite")}</button>
+        <button type="button" className="ad-button primary" onClick={() => setInviting(true)}><MailPlus size={16}/>{t("organization.users.invite")}</button>
       </>}
     </Heading>
     <Failure text={members.failure || failure}/>
@@ -429,7 +429,7 @@ export default function Users() {
           {reader.administers && <td className="og-row-actions"><div className="og-users-actions">
             {own && isPendingActivation && !locked && !self && member.email && (
               <button type="button" className="ad-button" onClick={() => setActivating(member)}>
-                <KeyRound size={15}/>{t("organization.users.activationCode")}
+                <KeyRound size={16}/>{t("organization.users.activationCode")}
               </button>
             )}
             {member.state === "active" && member.role !== "guest" && !locked && (
@@ -445,7 +445,7 @@ export default function Users() {
               {t("organization.users.markDeparted")}</button>
             {own && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
-              title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={18}/></button>
+              title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={16}/></button>
           </>}</div></td>}
         </tr>;
       })}</tbody>
@@ -484,7 +484,7 @@ export default function Users() {
                       disabled={busy}
                       onClick={() => renewInvitation(invitation, true)}
                     >
-                      <RefreshCw size={14}/>{t("organization.invitations.newLink")}
+                      <RefreshCw size={16}/>{t("organization.invitations.newLink")}
                     </button>
                   )}
                   {mailReady && (

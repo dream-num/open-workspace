@@ -331,7 +331,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
           return <li key={person.id} className="cal-guest-item">
             <span className="cal-guest-avatar" aria-hidden="true">
               <Avatar entry={{ name: person.name ?? person.id, picture: person.picture, kind: "person" }} size={32}/>
-              {(rsvp?.response === "accepted" || rsvp?.response === "declined") && <span className={`cal-rsvp-mark ${rsvp.response}`}>{rsvp.response === "accepted" ? <Check size={12}/> : <X size={12}/>}</span>}
+              {(rsvp?.response === "accepted" || rsvp?.response === "declined") && <span className={`cal-rsvp-mark ${rsvp.response}`}>{rsvp.response === "accepted" ? <Check size={14}/> : <X size={14}/>}</span>}
             </span>
             <span>{person.name ?? person.id}</span>
             {rsvp?.response !== "agent" && <small className="cal-muted">{t(rsvp ? `calendar.response.${rsvp.response}` : "calendar.rsvpPending")}</small>}

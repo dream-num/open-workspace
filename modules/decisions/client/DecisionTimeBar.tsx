@@ -234,7 +234,7 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
             data-source={effectiveSource}
             data-imminent={deadlineImminent ? "true" : "false"}
           >
-            {deadlineImminent ? <TriangleAlert size={13} aria-hidden /> : <Clock3 size={13} aria-hidden />}
+            {deadlineImminent ? <TriangleAlert size={14} aria-hidden /> : <Clock3 size={14} aria-hidden />}
             <span>
               {effectiveSource === "option"
                 ? t("decisions.time.closesOption", {
@@ -254,7 +254,7 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
             className="dc-pill dc-time-chip dc-time-chip-link dc-time-chip-superseded"
             data-testid="decision-time-superseded-link"
           >
-            <LinkIcon size={13} aria-hidden />
+            <LinkIcon size={14} aria-hidden />
             <span>
               {t("decisions.time.supersededBy", {
                 target: time?.supersededByDecisionQuestion ?? supersededById,
@@ -283,7 +283,7 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
             className="dc-pill dc-time-chip dc-time-chip-link"
             data-testid="decision-time-supersedes-link"
           >
-            <LinkIcon size={13} aria-hidden />
+            <LinkIcon size={14} aria-hidden />
             <span>
               {t("decisions.time.supersedes", {
                 target: time?.supersedesDecisionQuestion ?? supersedesId,
@@ -303,7 +303,7 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
               setTasksOpen((prev) => !prev);
             }}
           >
-            <ListChecks size={13} aria-hidden />
+            <ListChecks size={14} aria-hidden />
             <span>
               {t("decisions.time.linkedTasksPill", {
                 done: completedTasksCount,
@@ -321,7 +321,7 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
             aria-expanded={editOpen}
             onClick={openEditor}
           >
-            <Pencil size={12} aria-hidden />
+            <Pencil size={14} aria-hidden />
             <span>{hasAnyChip ? t("decisions.time.editButton") : t("decisions.time.setButton")}</span>
           </button>
         )}
@@ -337,14 +337,14 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
               aria-label={t("decisions.new.close")}
               onClick={() => setTasksOpen(false)}
             >
-              <X size={15} aria-hidden />
+              <X size={20} aria-hidden />
             </button>
           </div>
           <ul className="dc-time-task-list">
             {linkedTasks.map((task) => (
               <li key={task.actionId} className="dc-time-task-item" data-testid={`decision-time-task-${task.taskId}`}>
                 <span className={`dc-time-task-status${task.completed ? " dc-time-task-done" : ""}`}>
-                  {task.completed ? <Check size={12} aria-hidden /> : <Clock3 size={12} aria-hidden />}
+                  {task.completed ? <Check size={14} aria-hidden /> : <Clock3 size={14} aria-hidden />}
                 </span>
                 {task.readable ? (
                   <a href={`#/calendar/tasks/item/${encodeURIComponent(task.taskId)}`} className="dc-time-task-title">
@@ -377,7 +377,7 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
               aria-label={t("decisions.new.close")}
               onClick={() => setEditOpen(false)}
             >
-              <X size={15} aria-hidden />
+              <X size={20} aria-hidden />
             </button>
           </div>
           {error && <p className="dc-error" role="alert" style={{ margin: 0 }}>{error}</p>}

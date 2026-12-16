@@ -193,7 +193,7 @@ export function ScheduledActions() {
       <div className="ag-scheduled-controls">
         {data && <span className="ag-chip" role="status">{t("copilot.scheduled.quota", { active: String(data.activeCount), limit: String(data.limit) })}</span>}
         <button type="button" className="primary" disabled={!ready || creating || busy !== ""} onClick={() => { setCreating(true); setProblem(""); }}>
-          <Plus size={18}/>{t("copilot.scheduled.new")}
+          <Plus size={16}/>{t("copilot.scheduled.new")}
         </button>
       </div>
     </div>

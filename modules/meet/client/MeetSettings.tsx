@@ -36,7 +36,7 @@ export function MeetSettings({ onClose, video, audio, lobby }: {
       <nav className="mc-settings-tabs" aria-label={t("meet.settings.title")}>
         {tabs.map(({ key, label, icon: Icon }) => <button type="button" key={key} onClick={() => setPage(key)}
           aria-current={current.key === key ? "page" : undefined}>
-          <Icon size={22}/>{label}
+          <Icon size={20}/>{label}
         </button>)}
       </nav>
       <section className="mc-settings-page" aria-label={current.label}>

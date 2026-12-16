@@ -26,7 +26,7 @@ export default function TargetAudiences(_props: AdminPageProps) {
   return <>
     <Heading title={t("organization.audiences.title")} lead={t("organization.audiences.lead")}>
       {reader.administers && <button type="button" className="ad-button primary" onClick={() => setEditing("new")}>
-        <AudienceIcon size={18}/>{t("organization.audiences.create")}
+        <AudienceIcon size={16}/>{t("organization.audiences.create")}
       </button>}
     </Heading>
     <Failure text={audiences.failure}/>

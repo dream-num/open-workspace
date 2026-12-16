@@ -248,7 +248,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
           if (docked) onUndock(buildDraftForFull());
           setDocked(!docked);
         }}/>}
-      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={dismiss}><X size={18}/></button>
+      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={dismiss}><X size={20}/></button>
     </div>
     <div className="cal-quick-body">
       <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} autoFocus value={title}
@@ -316,7 +316,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
           {guests.length > 0 && <ul>{guests.map(entry => <li key={entry.id}>
             {entry.name ?? entry.id}
             <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })}
-              onClick={() => setGuests(current => current.filter(other => other.id !== entry.id))}><X size={14}/></button>
+              onClick={() => setGuests(current => current.filter(other => other.id !== entry.id))}><X size={16}/></button>
           </li>)}</ul>}
         </div>
       </div>}

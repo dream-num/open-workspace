@@ -503,7 +503,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
               </div>
               {guests.length > 0 && <ul aria-label={t("calendar.guests")}>
                 {guests.map((entry) => <li key={entry.id}><PersonName id={entry.id} entry={entry.name ? { name: entry.name } : undefined}/>
-                  <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={14}/></button>
+                  <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={16}/></button>
                 </li>)}
               </ul>}
               {suggestions && allDay && <p>{t("calendar.noAvailability")}</p>}
@@ -557,7 +557,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
                   return <li key={rid}>
                     <span>{label}{info?.available === false ? ` (${t("calendar.resource.busyTag")})` : ""}</span>
                     <button type="button" className="cal-round small" aria-label={t("calendar.resource.removeNamed", { name: label })}
-                      onClick={() => setSelectedResources(selectedResources.filter((id) => id !== rid))}><X size={14}/></button>
+                      onClick={() => setSelectedResources(selectedResources.filter((id) => id !== rid))}><X size={16}/></button>
                   </li>;
                 })}
               </ul>}

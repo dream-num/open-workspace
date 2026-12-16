@@ -49,10 +49,10 @@ export function CalendarSearchForm({ query, calendars, submit, close }: {
       if (options) { setOptions(false); input.current?.focus(); } else close();
     }
   }}>
-    <button className="cal-round" type="submit" aria-label={t("workspace.search")}><Search size={22}/></button>
+    <button className="cal-round" type="submit" aria-label={t("workspace.search")}><Search size={24}/></button>
     <input ref={input} type="search" value={words} maxLength={500} placeholder={t("workspace.search")} aria-label={t("workspace.search")} onChange={e => setWords(e.target.value)}/>
-    {words && <button type="button" className="cal-round small" aria-label={t("workspace.clearSearch")} onClick={() => { setWords(""); input.current?.focus(); }}><X size={18}/></button>}
-    <button type="button" className="cal-round" aria-label={t("calendar.find.options")} aria-expanded={options} onClick={() => setOptions(!options)}><ChevronDown size={18}/></button>
+    {words && <button type="button" className="cal-round small" aria-label={t("workspace.clearSearch")} onClick={() => { setWords(""); input.current?.focus(); }}><X size={16}/></button>}
+    <button type="button" className="cal-round" aria-label={t("calendar.find.options")} aria-expanded={options} onClick={() => setOptions(!options)}><ChevronDown size={24}/></button>
     <div className="cal-find-options" hidden={!options}>
       <label>{t("calendar.find.calendar")}<SelectControl name="calendar" defaultValue={params.get("calendar") ?? ""}><option value="">{t("calendar.find.active")}</option>{calendars.filter(c => c.access !== "freeBusy").map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SelectControl></label>
       <label>{t("calendar.find.who")}<PeoplePicker label={t("calendar.find.who")} placeholder={t("calendar.find.anyone")} kinds={["person"]} searchOnFocus={false}

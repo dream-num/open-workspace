@@ -70,18 +70,18 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
       {step.error && <div className="fl-failure" role="alert">
         <p className="fl-failure-message">{step.error.message}</p>
         <p>{hintText(step.error.code, run.actor?.name ?? "", t)}</p>
-        {run.state === "failed" && mine && <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id))}><RotateCw size={18}/>{t("flows.run.resume")}</button>}
+        {run.state === "failed" && mine && <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id))}><RotateCw size={16}/>{t("flows.run.resume")}</button>}
       </div>}
       {step.confirm && step.state === "waiting" && mine && <div className="fl-confirm" role="alert">
         <p>{t("flows.run.confirmLead")}</p>
-        <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id, [pointer]))}><Play size={18}/>{t("flows.run.confirm")}</button>
+        <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id, [pointer]))}><Play size={16}/>{t("flows.run.confirm")}</button>
       </div>}
       {step.waiting && step.state === "waiting" && <div className="fl-waiting" role="status">
         <p className="fl-failure-message">{step.waiting.reason}</p>
         <p>{step.waiting.for === "approval" ? t("flows.run.waitsApproval") : t("flows.run.waitsCallback", { when: step.waiting.until ? formatWhen(step.waiting.until, locale) : "" })}</p>
         {step.waiting.for === "approval" && step.waiting.approval && administrator && <div className="fl-waiting-actions">
-          <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "approve"))}><Check size={18}/>{t("flows.connections.approve")}</button>
-          <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "decline"))}><X size={18}/>{t("flows.connections.decline")}</button>
+          <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "approve"))}><Check size={16}/>{t("flows.connections.approve")}</button>
+          <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.decide(step.waiting!.approval!, "decline"))}><X size={16}/>{t("flows.connections.decline")}</button>
         </div>}
       </div>}
       {step.awaiting && step.state === "waiting" && <Awaiting run={run} awaiting={step.awaiting} busy={busy} act={act}/>}
@@ -131,8 +131,8 @@ function Awaiting({ run, awaiting, busy, act }: { run: FlowRunView; awaiting: No
     <p className="fl-failure-message">{t(`flows.run.awaiting.${awaiting.for}`)}</p>
     <p>{line}</p>
     {mayAnswer && <div className="fl-waiting-actions">
-      <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.answer(awaiting.decision!, true))}><Check size={18}/>{t("flows.decision.approve")}</button>
-      <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.answer(awaiting.decision!, false))}><X size={18}/>{t("flows.decision.decline")}</button>
+      <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.answer(awaiting.decision!, true))}><Check size={16}/>{t("flows.decision.approve")}</button>
+      <button type="button" className="fl-button" disabled={busy} onClick={() => act(() => api.answer(awaiting.decision!, false))}><X size={16}/>{t("flows.decision.decline")}</button>
     </div>}
   </div>;
 }

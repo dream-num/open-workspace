@@ -210,7 +210,7 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
     {clip && (phase === "recorded" || phase === "sending") && <>
       <audio ref={player} src={clip.url} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}/>
       <button type="button" aria-label={playing ? t("chat.voice.pause") : t("chat.voice.listen")} title={playing ? t("chat.voice.pause") : t("chat.voice.listen")} aria-pressed={playing}
-        onClick={() => void toggle()}>{playing ? <CirclePause aria-hidden="true" size={22}/> : <Play aria-hidden="true" size={22}/>}</button>
+        onClick={() => void toggle()}>{playing ? <CirclePause aria-hidden="true" size={20}/> : <Play aria-hidden="true" size={20}/>}</button>
       <Bars values={clip.waveform}/>
       <span className="ch-rec-time">{clock(clip.seconds)}</span>
       <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.again")} title={t("chat.voice.again")} onClick={again}><RotateCcw aria-hidden="true" size={18}/></button>

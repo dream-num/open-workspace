@@ -19,7 +19,7 @@ function Copyable({ label, value }: { label: string; value: string }) {
   return <div className="ca-copy">
     <code aria-label={label}>{value}</code>
     <button type="button" className="text-button" aria-label={t("identity.connect.copyOf", { what: label })} onClick={() => void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => setCopied(false))}>
-      <Copy size={18}/>{copied ? t("identity.connect.copied") : t("identity.connect.copy")}
+      <Copy size={16}/>{copied ? t("identity.connect.copied") : t("identity.connect.copy")}
     </button>
   </div>;
 }

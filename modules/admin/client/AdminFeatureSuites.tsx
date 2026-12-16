@@ -125,7 +125,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
       {state && !state.modelsConfigured && (
         <div className="fs-banner" role="status" data-testid="feature-suites-no-model-banner">
           <span>
-            <AgentEntryMark size={15}/>{" "}
+            <AgentEntryMark size={16}/>{" "}
             {t("admin.featureSuites.noModelBanner")}
           </span>
           <a className="ad-button" href="#/admin/p/models.ai/connections">
@@ -191,7 +191,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
                     <div className="fs-badges">
                       {suite.locked && (
                         <span className="fs-badge fs-badge-locked" data-testid={`feature-suite-locked-${suite.id}`}>
-                          <Lock size={12} aria-hidden />
+                          <Lock size={14} aria-hidden />
                           {t("admin.featureSuites.badgeLocked")}
                         </span>
                       )}
@@ -204,7 +204,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
                       ))}
                       {hiddenByNoModel && (
                         <span className="fs-badge fs-badge-model" data-testid={`feature-suite-requires-model-${suite.id}`}>
-                          <AgentEntryMark size={12}/>
+                          <AgentEntryMark size={14}/>
                           {t("admin.featureSuites.badgeRequiresModel")}
                         </span>
                       )}

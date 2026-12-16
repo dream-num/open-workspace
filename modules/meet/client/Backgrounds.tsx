@@ -120,11 +120,11 @@ export function BackgroundPanel({ effects, track, mirror, onClose, prefs, onChan
         <section>
           <h3>{t("meet.effects.personal")}</h3>
           <div className="mefx-grid">
-            {tile("off", <Undo2 size={25}/>)}
-            {tile("soft", <BlurOn size={22}/>)}
-            {tile("blur", <BlurOn size={32}/>)}
+            {tile("off", <Undo2 size={24}/>)}
+            {tile("soft", <BlurOn size={20}/>)}
+            {tile("blur", <BlurOn size={24}/>)}
             <button type="button" title={t("meet.effects.upload")} aria-label={t("meet.effects.upload")}
-              disabled={reading || effects.busy} onClick={() => input.current?.click()}><ImagePlus size={26}/></button>
+              disabled={reading || effects.busy} onClick={() => input.current?.click()}><ImagePlus size={24}/></button>
             {effects.image && tile("custom", <img src={effects.image.src} alt=""/>)}
           </div>
           <input ref={input} type="file" hidden aria-label={t("meet.effects.upload")} accept="image/jpeg,image/png,image/webp"

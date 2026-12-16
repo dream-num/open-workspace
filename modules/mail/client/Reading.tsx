@@ -436,7 +436,7 @@ export function FileCard({ card }: { card: MailCard }) {
   }, [card, visible, refresh]);
   if (file === null || (file === undefined && card.access !== "open")) {
     return <a ref={link} className="ml-card restricted" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.restrictedLabel")}>
-      <span className="ml-card-cover" aria-hidden="true"><Lock size={32}/></span>
+      <span className="ml-card-cover" aria-hidden="true"><Lock size={48}/></span>
       <span className="ml-card-name"><Lock size={16} aria-hidden="true"/><span>{t("mail.card.restricted")}</span></span>
     </a>;
   }
@@ -515,7 +515,7 @@ export function MessagePreview({ mailbox, message, attachment, name, onClose }: 
       {preview.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {preview.attachments.map((file) => <li key={file.part}>
           <MailAttachmentName file={file}/>
-          <button type="button" className="ml-round small" onClick={() => save(file.part)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
+          <button type="button" className="ml-round small" onClick={() => save(file.part)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={16}/></button>
         </li>)}
       </ul>}
     </article>}
@@ -533,7 +533,7 @@ export function Original({ mailbox, message, onClose }: { mailbox: string; messa
     {problem && <p className="ml-problem" role="alert">{problem}</p>}
     {!file && !problem && <p role="status">{t("mail.web.loading")}</p>}
     {file && <>
-      <div className="ml-dialog-actions"><button type="button" className="ml-outlined" onClick={() => download(blobOf(file.content, file.type), file.name)}><Download size={18}/>{t("mail.read.downloadOriginal")}</button></div>
+      <div className="ml-dialog-actions"><button type="button" className="ml-outlined" onClick={() => download(blobOf(file.content, file.type), file.name)}><Download size={20}/>{t("mail.read.downloadOriginal")}</button></div>
       <pre className="ml-original" aria-label={t("mail.read.original")}>{text}</pre>
     </>}
   </Dialog>;

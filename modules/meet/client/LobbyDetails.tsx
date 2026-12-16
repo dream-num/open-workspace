@@ -54,7 +54,7 @@ export function LobbyNotes({ meeting, onChange, refresh }: {
     }
   }
   return <div className="mg-notes">
-    <Pencil size={22}/>
+    <Pencil size={20}/>
     <div>
       <strong>{t("meet.green.notes")}</strong>
       <p>{t("meet.green.notesHint")}</p>

@@ -64,7 +64,7 @@ export function CatchUpOffer({ conversation, readingSummary }: { conversation: C
         <AgentEntryMark size={18}/>
         <h3>{t("chat.catchUp.title")}</h3>
         <span className="ch-catchup-private"><Lock size={14}/>{t("chat.catchUp.private")}</span>
-        <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={() => setResult(undefined)}><X size={18}/></button>
+        <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={() => setResult(undefined)}><X size={20}/></button>
       </header>
       {result.points.length ? <ul>
         {result.points.map((point, index) => <li key={index}>

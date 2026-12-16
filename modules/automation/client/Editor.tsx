@@ -336,8 +336,8 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
           <span className={`fl-status ${errors.length ? "invalid" : ""}`} role="status">{errors.length ? <CircleAlert size={18}/> : <CircleCheck size={18}/>}{statusText}</span>
           {flow.paused && <span className="fl-paused" role="note">{t("flows.editor.paused", { reason: flow.paused.reason })}</span>}
           <div className="fl-edit-tools" role="group" aria-label={t("flows.editor.tools")}>
-            <button type="button" className="fl-icon-button" title={t("flows.editor.undo")} aria-label={t("flows.editor.undo")} disabled={!editable || !history.current.undo.length} onClick={() => restore("undo")}><Undo2 size={18}/></button>
-            <button type="button" className="fl-icon-button" title={t("flows.editor.redo")} aria-label={t("flows.editor.redo")} disabled={!editable || !history.current.redo.length} onClick={() => restore("redo")}><Redo2 size={18}/></button>
+            <button type="button" className="fl-icon-button" title={t("flows.editor.undo")} aria-label={t("flows.editor.undo")} disabled={!editable || !history.current.undo.length} onClick={() => restore("undo")}><Undo2 size={20}/></button>
+            <button type="button" className="fl-icon-button" title={t("flows.editor.redo")} aria-label={t("flows.editor.redo")} disabled={!editable || !history.current.redo.length} onClick={() => restore("redo")}><Redo2 size={20}/></button>
             <button type="button" className={`fl-tab ${side === "activity" ? "on" : ""}`} aria-label={t("flows.nav.activity")} title={t("flows.nav.activity")} onClick={() => showSide("activity")}><Clock3 size={18}/></button>
             <button type="button" className={`fl-tab ${side === "checks" ? "on" : ""}`} title={t("flows.editor.checks")} aria-label={t("flows.editor.checks")} onClick={() => showSide("checks")}><CircleAlert size={18}/></button>
             <button type="button" className={`fl-tab ${side === "versions" ? "on" : ""}`} title={t("flows.editor.versions")} aria-label={t("flows.editor.versions")} onClick={() => showSide("versions")}><History size={18}/></button>
@@ -426,7 +426,7 @@ function ExportModal({ id, revision, name, onClose }: { id: string; revision: nu
     <div className="fl-describe-actions">
       <button type="button" className="fl-button" onClick={onClose}>{t("flows.cancel")}</button>
       <button type="button" className="fl-button" disabled={!exported.value} onClick={copy}>{copied ? t("flows.export.copied") : t("flows.export.copy")}</button>
-      <button type="button" className="fl-button primary" disabled={!exported.value} onClick={download}><Download size={18}/>{t("flows.export.download")}</button>
+      <button type="button" className="fl-button primary" disabled={!exported.value} onClick={download}><Download size={16}/>{t("flows.export.download")}</button>
     </div>
   </Modal>;
 }
@@ -621,7 +621,7 @@ function TestRun({ flow, definition, revision, starters, run, reload, onRun, sel
       {Object.entries(schema?.properties ?? {}).map(([key]) => <div key={key} className="fl-field"><label htmlFor={`fl-test-${key}`}>{key}{schema?.required?.includes(key) ? " *" : ""}</label>
         <input id={`fl-test-${key}`} value={values[key] ?? ""} onChange={(event) => setValues({ ...values, [key]: event.target.value })}/></div>)}
     </fieldset> : null}
-    <button type="button" className="fl-button primary" disabled={!canRun} title={canRun ? undefined : t("flows.test.fixFirst")} onClick={start}><FlaskConical size={18}/>{t("flows.test.start")}</button>
+    <button type="button" className="fl-button primary" disabled={!canRun} title={canRun ? undefined : t("flows.test.fixFirst")} onClick={start}><FlaskConical size={16}/>{t("flows.test.start")}</button>
     {problem && <p className="fl-error" role="alert">{problem}</p>}
     {run && <>
       <RunSummary run={run} flow={flow} mine={mine} onChanged={reload}/>

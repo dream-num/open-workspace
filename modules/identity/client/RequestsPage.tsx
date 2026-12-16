@@ -120,7 +120,7 @@ function RequestState({ request, live }: { request: WorkspaceRequest; live?: boo
   const Icon = request.state === "approved" ? CircleCheck : request.state === "waiting" || request.state === "lapsed" ? Clock3 : X;
   const required = request.requiredApprovals ?? 1;
   return <div className="rq-state" role={live ? "status" : undefined}><span className="rq-badge" data-state={request.state}>
-    <Icon size={15}/>{t(`identity.request.state.${request.state}`)}</span>
+    <Icon size={16}/>{t(`identity.request.state.${request.state}`)}</span>
     {required > 1 && <span className="rq-badge rq-quorum-badge">{t("identity.request.quorumProgress", { approved: request.approvals?.length ?? 0, required })}</span>}
     {live && request.state === "declined" && request.reason && <span className="rq-decline-note"> <UserText>{request.reason}</UserText></span>}</div>;
 }
@@ -207,7 +207,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
         <h2>{t("identity.request.decision")}</h2>
         <p>{calendar ? t("identity.request.calendar.effect", { action: calendar }) : t(mail ? "identity.request.effect.mail" : `identity.request.effect.${request.kind}`)}</p>
         <div className="rq-controls">{!missingReply && <details className="rq-reason">
-          <summary><MessageSquareText size={17}/>{t("identity.request.addReason")}</summary>
+          <summary><MessageSquareText size={18}/>{t("identity.request.addReason")}</summary>
           <input aria-label={t("identity.request.reason")} value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={event => setReason(event.target.value)}/>
         </details>}
           <div className="rq-actions">

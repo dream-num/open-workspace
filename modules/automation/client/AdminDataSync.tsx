@@ -231,7 +231,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
           <p className="fl-field-hint">{t("flows.datasync.readReplicaHint")}</p>
         </div>
         {canManageConnections && <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setAddingConn(true)}>
-          <Plus size={18}/>{t("flows.datasync.addConnection")}
+          <Plus size={16}/>{t("flows.datasync.addConnection")}
         </button>}
       </div>
       {connections.length === 0 ? <p className="ad-message">{t("flows.datasync.emptyConnections")}</p>
@@ -292,7 +292,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
           <p className="fl-field-hint">{t("flows.datasync.nodesLead")}</p>
         </div>
         {canManageConnections && connections.length > 0 && <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setAddingNode(true)}>
-          <Plus size={18}/>{t("flows.datasync.publishNode")}
+          <Plus size={16}/>{t("flows.datasync.publishNode")}
         </button>}
       </div>
       {nodes.length === 0 ? <p className="ad-message">{t("flows.datasync.emptyNodes")}</p>

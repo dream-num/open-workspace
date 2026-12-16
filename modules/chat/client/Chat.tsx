@@ -356,7 +356,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     barSearch: ready ? <ChatSearch key={JSON.stringify([storage?.scope, route])} initial={place.view === "search" ? place.query : ""}
       conversations={conversations} current={current} me={me} onFound={found} onSearch={submit}/> : undefined,
     barActions: ready && <IconButton icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
-    accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined,
+    accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={14} filled/></span> } : undefined,
     accountItems: quietMenu,
   };
   const chatChrome = {
@@ -527,7 +527,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
         {view.kind === "ephemeral" && <span className={`ch-chip ch-ephemeral-badge ch-ephemeral-nav ${view.ephemeral?.endedAt !== undefined ? "ended" : ""}`}
           aria-label={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}
-          title={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}><Clock3 size={12}/></span>}
+          title={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}><Clock3 size={14}/></span>}
         {peerDeparted && <span className="ch-nav-former">{t(peerErased ? "chat.deletedUser" : "chat.formerMember")}</span>}
         {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
         {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>

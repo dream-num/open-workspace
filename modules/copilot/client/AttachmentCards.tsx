@@ -80,7 +80,7 @@ export function PendingAttachmentTray({ items, onRemove, disabled }: {
             title={t("copilot.attachments.remove", { name: item.name })}
             onClick={() => onRemove(item.key)}
           >
-            <X size={12} aria-hidden/>
+            <X size={14} aria-hidden/>
           </button>
         </div>;
       }

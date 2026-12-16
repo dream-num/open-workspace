@@ -221,7 +221,7 @@ function ConnectorList({ returning }: { returning: string | null }) {
     <nav className="cn-crumb"><span>{t("flows.connectors.section")}</span><span aria-hidden="true">›</span>{t("flows.connectors.adminTitle")}</nav>
     <header className="cn-heading"><div><h1>{t("flows.connectors.adminTitle")}</h1>
       <p className="ad-lead">{t("flows.connectors.reviewLead")}</p></div>
-      <button type="button" className="ad-button" onClick={() => setEditing("new")}><Plus size={18}/>{t("flows.connectors.addConnector")}</button>
+      <button type="button" className="ad-button" onClick={() => setEditing("new")}><Plus size={16}/>{t("flows.connectors.addConnector")}</button>
     </header>
     {problem && <p className="ad-error" role="alert">{problem}</p>}
     {connectors.error ? <p className="ad-error" role="alert">{errorText(connectors.error)}</p> : null}

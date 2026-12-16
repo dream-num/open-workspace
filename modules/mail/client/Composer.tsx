@@ -342,7 +342,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     {!small && <div className="ml-compose-fields">
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
         {(draft.mode === "new" || (draft.mode === "draft" && !draft.inReplyTo)) && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
-          <Users size={20} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
+          <Users size={16} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
         </button>}
       </div>
       {!mergeMode && <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
@@ -386,7 +386,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
             <input aria-label={t("mail.merge.companyColumn")} placeholder={t("mail.merge.companyPlaceholder")} value={row.company}
               onChange={event => setMergeRows(rows => rows.map((entry, at) => at === index ? { ...entry, company: event.target.value } : entry))}/>
             {mergeRows.length > 1 && <button type="button" className="ml-round small" aria-label={t("mail.merge.removeRow")}
-              onClick={() => { setMergeRows(rows => rows.filter((_entry, at) => at !== index)); setMergePreview(0); }}><X size={14}/></button>}
+              onClick={() => { setMergeRows(rows => rows.filter((_entry, at) => at !== index)); setMergePreview(0); }}><X size={16}/></button>}
           </div>)}
         </div>
         <div className="ml-merge-controls">

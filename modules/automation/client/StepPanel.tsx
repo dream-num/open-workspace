@@ -206,7 +206,7 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
     control = <div className="fl-list">
       {items.map((item, index) => <div key={index} className="fl-list-row">
         <PiecesInput label={`${name} ${index + 1}`} value={item} variables={variables} onChange={(next) => onChange(items.map((each, at) => at === index ? next ?? "" : each))}/>
-        <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeItem")} onClick={() => onChange(items.filter((_each, at) => at !== index))}><X size={16}/></button>
+        <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeItem")} onClick={() => onChange(items.filter((_each, at) => at !== index))}><X size={20}/></button>
       </div>)}
       <button type="button" className="fl-text-button" onClick={() => onChange([...items, ""])}><Plus size={16}/>{t("flows.panel.addItem")}</button>
     </div>;
@@ -387,7 +387,7 @@ function ObjectField({ name, parent, schema, value, onChange, variables }: { nam
       {extra.properties
         ? <ObjectField name={key} parent={parent && `${parent}.entry`} schema={extra} value={(value[key] ?? {}) as Record<string, unknown>} variables={variables} onChange={(next) => set(key, next)}/>
         : <PiecesInput label={t("flows.panel.fieldValue", { name: key })} value={value[key]} variables={variables} onChange={(next) => set(key, next ?? "")}/>}
-      <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name: key })} onClick={() => set(key, undefined)}><X size={16}/></button>
+      <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name: key })} onClick={() => set(key, undefined)}><X size={20}/></button>
     </div>)}
     {extra && <button type="button" className="fl-text-button" onClick={() => {
       let index = free.length + 1;
@@ -757,9 +757,9 @@ export function StepPanel(props: PanelProps) {
     finding.severity === "error" && (finding.pointer === path || finding.pointer?.startsWith(`${path}/`)));
   const actions = editable && <div className="fl-panel-actions">
     <MoveTo definition={definition} pointer={node.pointer} onPlace={(slot) => props.onPlace(node.pointer, slot)}/>
-    <button type="button" className="fl-icon-button" aria-label={t("flows.panel.moveUp")} title={t("flows.panel.moveUp")} onClick={() => props.onMove(node.pointer, -1)}><ArrowUp size={18}/></button>
-    <button type="button" className="fl-icon-button" aria-label={t("flows.panel.moveDown")} title={t("flows.panel.moveDown")} onClick={() => props.onMove(node.pointer, 1)}><ArrowDown size={18}/></button>
-    <button type="button" className="fl-icon-button" aria-label={t("flows.panel.remove")} title={t("flows.panel.remove")} onClick={() => props.onRemove(node.pointer)}><Trash2 size={18}/></button>
+    <button type="button" className="fl-icon-button" aria-label={t("flows.panel.moveUp")} title={t("flows.panel.moveUp")} onClick={() => props.onMove(node.pointer, -1)}><ArrowUp size={20}/></button>
+    <button type="button" className="fl-icon-button" aria-label={t("flows.panel.moveDown")} title={t("flows.panel.moveDown")} onClick={() => props.onMove(node.pointer, 1)}><ArrowDown size={20}/></button>
+    <button type="button" className="fl-icon-button" aria-label={t("flows.panel.remove")} title={t("flows.panel.remove")} onClick={() => props.onRemove(node.pointer)}><Trash2 size={20}/></button>
   </div>;
 
   if (node.kind === "call") {
@@ -984,7 +984,7 @@ function AgentStarter({ definition, starters, onChange }: { definition: FlowDocu
             const { subject: _subject, ...rest } = each;
             return event.target.value ? { ...rest, subject: event.target.value } : rest;
           }))}/>
-        <button type="button" className="fl-icon-button" aria-label={t("flows.agentStarter.removeWatch")} onClick={() => setFilters(filters.filter((_each, at) => at !== index))}><X size={16}/></button>
+        <button type="button" className="fl-icon-button" aria-label={t("flows.agentStarter.removeWatch")} onClick={() => setFilters(filters.filter((_each, at) => at !== index))}><X size={20}/></button>
       </div>)}
       <button type="button" className="fl-text-button" onClick={() => setFilters([...filters, { type: "" }])}><Plus size={16}/>{t("flows.agentStarter.addWatch")}</button>
     </fieldset>
@@ -1443,7 +1443,7 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
             {FIELD_TYPES.map((kind) => <option key={kind} value={kind}>{t(`flows.type.${kind}`)}</option>)}
           </SelectControl>
           <label className="fl-check"><input type="checkbox" checked={required.includes(name)} onChange={(event) => setInput(fields, event.target.checked ? [...required, name] : required.filter((each) => each !== name))}/>{t("flows.panel.required")}</label>
-          <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name })} onClick={() => setInput(fields.filter((_each, at) => at !== index), required)}><X size={16}/></button>
+          <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name })} onClick={() => setInput(fields.filter((_each, at) => at !== index), required)}><X size={20}/></button>
         </div>)}
         <button type="button" className="fl-text-button" onClick={() => setInput([...fields, [`value${fields.length + 1}`, { type: "string" }]], required)}><Plus size={16}/>{t("flows.panel.addValue")}</button>
       </div>}

@@ -363,7 +363,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     <AgentOptions title={t("chat.spaceMemory.title")} icon={<BookOpen size={18} aria-hidden/>}>{memoryList}</AgentOptions>
   </div>;
 
-  return <Dialog title={<><AgentEntryMark size={22}/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
+  return <Dialog title={<><AgentEntryMark size={20}/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
     <div className="ch-agent-body">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
     {agent && shown && <>

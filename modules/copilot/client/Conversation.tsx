@@ -1093,7 +1093,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   >
     {dragActive && canAttach && <div className="cp-drop-overlay" aria-hidden="true">
       <div className="cp-drop-card">
-        <CloudUpload size={28} aria-hidden/>
+        <CloudUpload size={24} aria-hidden/>
         <strong>{t("copilot.attachments.dropTitle")}</strong>
         <span>{t("copilot.attachments.dropHint")}</span>
       </div>

@@ -645,7 +645,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
     <div className="md-heading">
       <p id="md-connections" className="ad-message">{t("models.connections.lead")}</p>
       <button type="button" className="ad-button primary md-icon-button" disabled={!deployment} title={deployment ? undefined : t("models.deploymentOnly")}
-        onClick={() => { presets.reload(); setAdding(true); }}><Plus size={18}/>{t("models.connections.add")}</button>
+        onClick={() => { presets.reload(); setAdding(true); }}><Plus size={16}/>{t("models.connections.add")}</button>
     </div>
     <Failure text={connections.failure || presets.failure || failure}/>
     {connections.answer?.some((connection) => connection.health?.ok) && <div className="md-notice md-offer">

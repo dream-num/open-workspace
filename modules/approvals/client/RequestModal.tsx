@@ -182,7 +182,7 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
                         style={{ padding: 2 }}
                         onClick={() => setCopyTo((prev) => prev.filter((p) => p.id !== person.id))}
                       >
-                        <X size={12} />
+                        <X size={14} />
                       </button>
                     </span>
                   ))}

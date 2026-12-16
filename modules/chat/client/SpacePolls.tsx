@@ -179,8 +179,8 @@ export function PollCard({ poll: initial, conversation, me, people }: {
         <strong>{poll.question}</strong>
         <small>
           {poll.multiple ? t("chat.poll.multiBadge") : t("chat.poll.singleBadge")}
-          {poll.anonymous && <> · <Lock size={12} aria-hidden/> {t("chat.poll.anonymousBadge")}</>}
-          {poll.closesAt !== undefined && open && <> · <Clock3 size={12} aria-hidden/> {t("chat.poll.closesAt", { time: displayDate(poll.closesAt, locale, { dateStyle: "short", timeStyle: "short" }) })}</>}
+          {poll.anonymous && <> · <Lock size={14} aria-hidden/> {t("chat.poll.anonymousBadge")}</>}
+          {poll.closesAt !== undefined && open && <> · <Clock3 size={16} aria-hidden/> {t("chat.poll.closesAt", { time: displayDate(poll.closesAt, locale, { dateStyle: "short", timeStyle: "short" }) })}</>}
         </small>
       </div>
       <span className="ch-chip" role="status">{t(`chat.poll.state.${poll.state}`)}</span>

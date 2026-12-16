@@ -377,7 +377,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
                   setAppliedAsOf(undefined);
                 }}
               >
-                <RotateCw size={14} aria-hidden />
+                <RotateCw size={16} aria-hidden />
                 <span>{t("decisions.outcome.liveView")}</span>
               </button>
             )}
@@ -598,7 +598,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
                       )}
                       {sourceText && (
                         <span className="dc-pill dc-source-badge">
-                          <LinkIcon size={12} aria-hidden />
+                          <LinkIcon size={14} aria-hidden />
                           <span>{sourceText}</span>
                         </span>
                       )}
@@ -614,7 +614,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
                           setWithdrawValidFrom("");
                         }}
                       >
-                        <X size={14} aria-hidden />
+                        <X size={16} aria-hidden />
                         <span>{t("decisions.outcome.withdrawStep")}</span>
                       </button>
                     )}

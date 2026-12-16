@@ -30,15 +30,15 @@ async function describe(url: string): Promise<Description> {
   const resource = parseResourceLink(url);
   if (resource && (isDriveFileCardType(resource.ref.type) || resource.ref.type === DRIVE_FOLDER_TYPE)) {
     const file = await fileAsNow(resource.ref.id);
-    if (!file) return { title: "", icon: <Lock size={15}/>, restricted: true };
-    return { title: file.name, icon: <CommentFileIcon file={file} size={15}/> };
+    if (!file) return { title: "", icon: <Lock size={16}/>, restricted: true };
+    return { title: file.name, icon: <CommentFileIcon file={file} size={16}/> };
   }
   const address = new URL(url);
   if (address.protocol === "https:" && address.origin !== location.origin && !address.username && !address.password) {
     const { preview } = await callCapability<{ preview: { title: string } | null }>("chat.link.preview", { url });
-    if (preview?.title?.trim()) return { title: preview.title.trim(), icon: <ExternalLink size={15}/> };
+    if (preview?.title?.trim()) return { title: preview.title.trim(), icon: <ExternalLink size={16}/> };
   }
-  return { title: url, icon: <Link size={15}/> };
+  return { title: url, icon: <Link size={16}/> };
 }
 
 type Measure = (url: string, width: number) => void;
@@ -52,7 +52,7 @@ function LinkLabel({ url, measure }: { url: string; measure?: Measure }) {
     const load = () => {
       let request = pending.get(url);
       if (!request) {
-        request = describe(url).catch(() => ({ title: url, icon: <Link size={15}/> })).finally(() => pending.delete(url));
+        request = describe(url).catch(() => ({ title: url, icon: <Link size={16}/> })).finally(() => pending.delete(url));
         pending.set(url, request);
       }
       void request.then((next) => { if (live) setValue(next); });
@@ -66,7 +66,7 @@ function LinkLabel({ url, measure }: { url: string; measure?: Measure }) {
     // A 15px product mark, the label gap and a pixel for fractional text widths.
     if (value && text.current && measure) measure(url, text.current.scrollWidth + 19);
   }, [measure, label, url, value]);
-  const content = <>{value?.icon ?? <Link size={15}/>}<bdi ref={text}>{label}</bdi></>;
+  const content = <>{value?.icon ?? <Link size={16}/>}<bdi ref={text}>{label}</bdi></>;
   if (measure || value?.restricted || !value) return <span className="office-comment-link">{content}</span>;
   return <a className="office-comment-link" href={url} title={new URL(url).hostname} target="_blank" rel="noopener noreferrer"
     onClick={(event) => event.stopPropagation()}>{content}</a>;

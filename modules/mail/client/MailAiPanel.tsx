@@ -104,7 +104,7 @@ export function MailAiPanel({
         <h2>{t("mail.ai.panel.title")}</h2>
       </div>
       <button type="button" className="ml-round small" aria-label={t("mail.read.close")} title={t("mail.read.close")} onClick={onClose}>
-        <X size={18}/>
+        <X size={16}/>
       </button>
     </header>
 

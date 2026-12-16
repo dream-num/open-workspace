@@ -134,7 +134,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
           <td>
             <strong>{role.name}</strong>{" "}
             {role.prebuilt
-              ? <span className="og-dept-badge"><Lock size={12}/> {t("organization.adminroles.prebuiltBadge")}</span>
+              ? <span className="og-dept-badge"><Lock size={14}/> {t("organization.adminroles.prebuiltBadge")}</span>
               : <span className="og-dept-badge primary">{t("organization.adminroles.customBadge")}</span>}
             {role.description && <span className="og-reading">{role.description}</span>}
           </td>

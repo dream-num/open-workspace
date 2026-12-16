@@ -155,7 +155,7 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
     </div>
     <div className="fl-discover-actions">
       <button type="button" className="fl-button" disabled={creating} onClick={create}>{t("flows.discover.scratch")}</button>
-      {!compact && <button type="button" className="fl-button" onClick={() => setImporting(true)}><Upload size={18}/>{t("flows.import.button")}</button>}
+      {!compact && <button type="button" className="fl-button" onClick={() => setImporting(true)}><Upload size={16}/>{t("flows.import.button")}</button>}
     </div>
     {importing && <ImportModal onClose={() => setImporting(false)}/>}
     {!compact && <div className="fl-category-filter" role="group" aria-label={t("flows.studio.categories")}>
@@ -239,7 +239,7 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
     {t("flows.discover.scratch")}
   </button>;
   const importButton = <button type="button" className="fl-button" onClick={() => setImporting(true)}>
-    <Upload size={18}/>{t("flows.import.button")}
+    <Upload size={16}/>{t("flows.import.button")}
   </button>;
   return <section className={`fl-mine ${compact ? "compact" : ""}`} aria-label={t("flows.nav.mine")}>
     {!compact && list.length > 0 && <div className="fl-discover-actions">
@@ -275,7 +275,7 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
             <td className="fl-row-actions">
               {!compact && <span className="fl-flow-status">{t(flowStatuses[flowStatus(flow)])}</span>}
               {flow.reportDelivery && flow.service && <button type="button" className="fl-text-button" onClick={() => setSharing(flow)}>{t("flows.report.share", { name: flow.service.name })}</button>}
-              {manual && flow.enabled && !flow.reportDelivery && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
+              {manual && flow.enabled && !flow.reportDelivery && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={20}/></button>}
               <button type="button" role="switch" aria-checked={flow.enabled} aria-label={t("flows.mine.toggle", { name: flow.name })} className={`fl-switch small ${flow.enabled ? "on" : ""}`}
                 disabled={!flow.canEdit || (!administrator && Boolean(flow.service || requiresOrganizationReview(flow.definition)))} onClick={() => toggle(flow)}><span aria-hidden/></button>
             </td>
@@ -337,7 +337,7 @@ function ImportModal({ onClose }: { onClose(): void }) {
       {problem && <p className="fl-error" role="alert">{problem}</p>}
       <div className="fl-describe-actions">
         <button type="button" className="fl-button" onClick={onClose}>{t("flows.cancel")}</button>
-        <button type="submit" className="fl-button primary" disabled={busy || !content.trim()}><Upload size={18}/>{busy ? t("flows.import.importing") : t("flows.import.submit")}</button>
+        <button type="submit" className="fl-button primary" disabled={busy || !content.trim()}><Upload size={16}/>{busy ? t("flows.import.importing") : t("flows.import.submit")}</button>
       </div>
     </form>
   </Modal>;
@@ -403,8 +403,8 @@ export function Decisions({ compact, onAnswered }: { compact?: boolean; onAnswer
           {!compact && ` · ${t("flows.decision.until", { when: formatWhen(decision.until, locale) })}`}</p>
       </div>
       <div className="fl-waiting-actions">
-        <button type="button" className="fl-button primary" disabled={busy === decision.id} onClick={() => answer(decision.id, true)}><Check size={18}/>{t("flows.decision.approve")}</button>
-        <button type="button" className="fl-button" disabled={busy === decision.id} onClick={() => answer(decision.id, false)}><X size={18}/>{t("flows.decision.decline")}</button>
+        <button type="button" className="fl-button primary" disabled={busy === decision.id} onClick={() => answer(decision.id, true)}><Check size={16}/>{t("flows.decision.approve")}</button>
+        <button type="button" className="fl-button" disabled={busy === decision.id} onClick={() => answer(decision.id, false)}><X size={16}/>{t("flows.decision.decline")}</button>
       </div>
     </li>)}</ul>
     {problem && <p className="fl-error" role="alert">{problem}</p>}

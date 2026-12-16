@@ -123,7 +123,7 @@ export default function AdminContacts() {
         <h1>{t("contacts.admin.title")}</h1>
         <p className="ad-lead">{t("contacts.admin.lead")}</p>
       </div>
-      <button type="button" className="ad-button primary" onClick={() => openEditor("new")}><Plus size={18}/>{t("contacts.admin.create")}</button>
+      <button type="button" className="ad-button primary" onClick={() => openEditor("new")}><Plus size={16}/>{t("contacts.admin.create")}</button>
     </header>
     {error && !editing && !deleting && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p role="status" className="ct-notice">{notice}</p>}

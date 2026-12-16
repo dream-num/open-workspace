@@ -222,7 +222,7 @@ export function ShownLinkDialog({
             className="ad-button"
             onClick={() => void copy("link", link)}
           >
-            {copiedKey === "link" ? <Check size={15} /> : <Copy size={15} />}
+            {copiedKey === "link" ? <Check size={16} /> : <Copy size={16} />}
             {copiedKey === "link" ? t("organization.csv.activation.copied") : t("organization.users.copyLink")}
           </button>
         </div>
@@ -455,7 +455,7 @@ export function MemberActivationDialog({
             <div className="og-copy-row">
               <input id={`${id}-code`} readOnly value={issued.code} className="og-code-input" onFocus={(event) => event.target.select()} />
               <button type="button" className="ad-button" onClick={() => void copy("code", issued.code)}>
-                {copiedKey === "code" ? <Check size={15} /> : <Copy size={15} />}
+                {copiedKey === "code" ? <Check size={16} /> : <Copy size={16} />}
                 {copiedKey === "code" ? t("organization.csv.activation.copied") : t("organization.csv.activation.copyCode")}
               </button>
             </div>
@@ -466,7 +466,7 @@ export function MemberActivationDialog({
             <div className="og-copy-row">
               <input id={`${id}-link`} readOnly value={issued.link} onFocus={(event) => event.target.select()} />
               <button type="button" className="ad-button" onClick={() => void copy("link", issued.link)}>
-                {copiedKey === "link" ? <Check size={15} /> : <Copy size={15} />}
+                {copiedKey === "link" ? <Check size={16} /> : <Copy size={16} />}
                 {copiedKey === "link" ? t("organization.csv.activation.copied") : t("organization.csv.activation.copyLink")}
               </button>
             </div>

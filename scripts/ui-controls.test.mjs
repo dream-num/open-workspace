@@ -87,3 +87,28 @@ test("U7: raw HTML control counts stay at or below the post-U7b ceiling in migra
     }
   }
 });
+
+test("Material Symbols use the documented UI sizes and the font's stroke", () => {
+  const sizes = [14, 16, 18, 20, 24, 48];
+  const violations = [];
+  for (const dir of ["platform/client-core/src", "modules", "apps/web/src", "interfaces"]) {
+    for (const file of walkTsx(join(root, dir))) {
+      const src = readFileSync(file, "utf8");
+      const symbols = [];
+      for (const [, names] of src.matchAll(/import\s*\{([^{}]+)\}\s*from\s*["'](?:[^"']+\/ui|\.)\/icons["']/g)) {
+        for (const name of names.split(",")) symbols.push(name.trim().split(/\s+as\s+/).at(-1));
+      }
+      if (!symbols.length) continue;
+      for (const [tag, name, attrs] of src.matchAll(/<([A-Z]\w*)\b([^<>]*)\/>/g)) {
+        if (!symbols.includes(name)) continue;
+        const size = attrs.match(/\bsize\s*=\s*(?:\{\s*|["'])(\d+)(?:\s*\}|["'])/)?.[1];
+        // Drive uses a full-size folder illustration on the empty projects page.
+        const illustration = name === "FolderKanban" && size === "200" && file.endsWith(join("drive", "client", "Drive.tsx"));
+        if ((size && !illustration && !sizes.includes(Number(size))) || /\bstrokeWidth\s*=/.test(attrs)) {
+          violations.push(`${file} ${tag}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], "Follow the UI icon sizes in docs/ui/README.md");
+});

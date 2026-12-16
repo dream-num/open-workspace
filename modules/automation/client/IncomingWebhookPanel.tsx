@@ -270,7 +270,7 @@ export function IncomingWebhookPanel({
       <div className="fl-wh-secret-head">
         <strong><KeyRound size={16}/>{t("flows.webhook.secretOnceTitle")}</strong>
         <button type="button" className="fl-icon-button" aria-label={t("flows.webhook.dismissSecret")} onClick={() => setOneTimeSecret(undefined)}>
-          <X size={16}/>
+          <X size={20}/>
         </button>
       </div>
       <p className="fl-wh-secret-note">{t("flows.webhook.secretOnceNotice")}</p>

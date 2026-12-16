@@ -53,7 +53,7 @@ export default function Apps() {
       <button type="button" className="ad-button" onClick={() => setAttempt(attempt + 1)}>{t("identity.apps.retry")}</button>
     </>}
     {available && !available.clients && !available.accounts && <section className="ad-section id-auth-card">
-      <h2 className="id-unavailable"><Info size={22}/>{t("identity.apps.off")}</h2>
+      <h2 className="id-unavailable"><Info size={20}/>{t("identity.apps.off")}</h2>
       <p className="ad-lead">{t("identity.apps.offHint")}</p>
     </section>}
     {available?.clients && <AppClients/>}

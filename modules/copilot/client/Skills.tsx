@@ -76,8 +76,8 @@ export function SkillEditor({ id, onClose, onOpen }: { id: string; onClose?: () 
       {error && <p className="cp-error" role="alert">{error}</p>}
       <div className="cp-profile-actions">
         {!skill.canEdit && <button type="button" className="secondary" onClick={() => void callCapability<SkillView>("copilot.skill.copy", { id: skill.id })
-          .then(async (copy) => { await loadSkills(true); onOpen?.(copy.id); }, (failure: unknown) => setError(errorText(failure)))}><Copy size={18}/>{t("copilot.skills.copy")}</button>}
-        {skill.scope === "personal" && skill.mine && <button type="button" className="secondary" onClick={() => setSharing(!sharing)}><UserPlus size={18}/>{t("copilot.skills.share")}</button>}
+          .then(async (copy) => { await loadSkills(true); onOpen?.(copy.id); }, (failure: unknown) => setError(errorText(failure)))}><Copy size={16}/>{t("copilot.skills.copy")}</button>}
+        {skill.scope === "personal" && skill.mine && <button type="button" className="secondary" onClick={() => setSharing(!sharing)}><UserPlus size={16}/>{t("copilot.skills.share")}</button>}
         {admin && skill.scope === "personal" && <button type="button" className="secondary" onClick={() => void act(ids.publish, { id: skill.id }, t("copilot.skills.published")).then(() => callCapability<SkillView>("copilot.skill.get", { id: skill.id }).then(take))}>
           {t("copilot.skills.publish")}</button>}
         {skill.canEdit && <button type="submit" className="primary" disabled={!changed}>{t("copilot.skills.save")}</button>}
@@ -231,8 +231,8 @@ export function Skills({ open: first, create, onOpen }: { open?: string; create?
     <p className="cp-intro">{t("copilot.skills.intro")}</p>
     <div className="cp-skills-new" role="group" aria-label={t("copilot.skills.newTitle")}>
       {!onOpen && <>
-        <button type="button" className="secondary" onClick={() => setEditing({ kind: "new", text: blank })}><Plus size={18}/>{t("copilot.skills.write")}</button>
-        <button type="button" className="secondary" onClick={() => setMode("templates")}><BookOpen size={18}/>{t("copilot.skills.fromTemplate")}</button>
+        <button type="button" className="secondary" onClick={() => setEditing({ kind: "new", text: blank })}><Plus size={16}/>{t("copilot.skills.write")}</button>
+        <button type="button" className="secondary" onClick={() => setMode("templates")}><BookOpen size={16}/>{t("copilot.skills.fromTemplate")}</button>
       </>}
       <button type="button" className="secondary" onClick={() => setMode("describe")}><AgentEntryMark size={18}/>{t("copilot.skills.describe")}</button>
     </div>

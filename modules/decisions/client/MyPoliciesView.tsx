@@ -205,7 +205,7 @@ export function MyPoliciesView({ locale, initialPolicyId }: MyPoliciesViewProps)
                 <p className="dc-policy-card-summary">{policy.summary}</p>
                 <div className="dc-policy-card-meta">
                   <span>
-                    <Lock size={12} aria-hidden />{" "}
+                    <Lock size={14} aria-hidden />{" "}
                     {t("decisions.policies.effectiveFromLabel", {
                       date: formatDateOnly(policy.effectiveFrom, locale),
                     })}

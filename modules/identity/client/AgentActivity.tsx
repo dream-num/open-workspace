@@ -101,7 +101,7 @@ function Step({ step, undo, busy, onUndo }: { step: ActivityStep; undo: boolean;
       <dd>{step.grant ? <><code>{step.grant.id}</code> {step.grant.items.length > 0 && <span title={step.grant.items.join(", ")}>{t("identity.agents.grantItems", { count: step.grant.items.length })}</span>}</> : t("identity.agents.underRules")}</dd>
     </dl>
     <div className="ma-step-actions">
-      {link && step.outcome === "done" && !undone && <a className="ma-link" href={link}><ExternalLink size={18}/>{t("identity.agents.step.open", { name: step.resource?.name ? embedded(step.resource.name) : t("identity.agents.step.result") })}</a>}
+      {link && step.outcome === "done" && !undone && <a className="ma-link" href={link}><ExternalLink size={16}/>{t("identity.agents.step.open", { name: step.resource?.name ? embedded(step.resource.name) : t("identity.agents.step.result") })}</a>}
       {undo && step.undo.available && <button type="button" className="secondary" disabled={busy} aria-label={t("identity.agents.undoOf", { what: phrase })} onClick={onUndo}><Undo2 size={18}/>{t("identity.agents.undo")}</button>}
     </div>
     {undone && <p className="ma-note">{t("identity.agents.undone", { date: exact(step.undo.undoneAt!) })}</p>}

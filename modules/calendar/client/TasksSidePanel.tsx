@@ -290,7 +290,7 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
                   onChange={(event) => void changeDue(todo, event.target.value)}
                 />
                 {href && <a className="cal-tp-source" href={href} title={t("calendar.tasks.openSource")}>
-                  <Link size={12}/>
+                  <Link size={16}/>
                   {todo.source?.anchor?.kind === "selection" ? todo.source.anchor.id : t("calendar.tasksPanel.sourceLink")}
                 </a>}
               </div>

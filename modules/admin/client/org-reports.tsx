@@ -54,7 +54,7 @@ function auditHref(params: Record<string, string | undefined>): string {
 function PrivateReport({ minimum }: { minimum?: number }) {
   const t = useT();
   return <div className="rp-private" role="status">
-    <Lock size={22}/>
+    <Lock size={24}/>
     <div><strong>{t("admin.reports.private")}</strong>
       {minimum !== undefined && <p>{t("admin.reports.threshold", { count: minimum })}</p>}
     </div>

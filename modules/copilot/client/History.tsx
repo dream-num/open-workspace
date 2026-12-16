@@ -23,7 +23,7 @@ export function History({ onOpen }: { onOpen?: () => void }) {
         <span className="cp-history-title">{session.title}</span><span className="cp-history-when">{when(session.updatedAt)}</span>
       </button>
       <button type="button" className="cp-icon" aria-label={t("copilot.deleteConversation", { title: session.title })} title={t("copilot.deleteConversation", { title: session.title })}
-        onClick={() => void remove(session.id).then(load)}><Trash2 size={18}/></button>
+        onClick={() => void remove(session.id).then(load)}><Trash2 size={20}/></button>
     </li>)}
   </ul>;
 }

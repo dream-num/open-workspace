@@ -241,7 +241,7 @@ export default function AttentionCard() {
         {item.onBehalfOfUserName && <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: item.onBehalfOfUserName })}</span>}
         {item.provenance?.outsideOrg && (
           <span className="nt-state-pill nt-state-warn">
-            <TriangleAlert size={12}/> {t("notifications.attention.externalContent")}
+            <TriangleAlert size={14}/> {t("notifications.attention.externalContent")}
             {item.provenance.sourceLabel ? ` · ${item.provenance.sourceLabel}` : ""}
           </span>
         )}
@@ -258,7 +258,7 @@ export default function AttentionCard() {
     <div className="nt-at-card-title">{title}</div>
     {body && body !== title && <div className="nt-at-card-body">{body}</div>}
     {factsText && factsText !== title && factsText !== body && <div className="nt-at-card-facts">{factsText}</div>}
-    {primaryAction && warnings && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {warnings}</div>}
+    {primaryAction && warnings && <div className="nt-at-card-warn"><TriangleAlert size={16}/> {warnings}</div>}
 
     <div className="nt-at-card-actions">
       <IconButton icon={BellOff} className="nt-at-card-mute" label={t("notifications.attention.stopSuggesting")}

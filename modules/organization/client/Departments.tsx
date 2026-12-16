@@ -361,7 +361,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
         <Upload size={16}/>{t("organization.departments.importCsv")}
       </button>}
       {reader.administers && <button type="button" className="ad-button primary" onClick={() => setCreatingParent(null)}>
-        <Plus size={18}/>{t("organization.departments.create")}
+        <Plus size={16}/>{t("organization.departments.create")}
       </button>}
     </Heading>
     <Failure text={failure}/>
@@ -473,14 +473,14 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                         {canManageDepartmentGroups && <div className="og-dept-actions">
                           {selected.chatSpaceId ? <>
                             <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
-                              <RefreshCw size={14}/>{t("organization.departments.chatSpaceSync")}
+                              <RefreshCw size={16}/>{t("organization.departments.chatSpaceSync")}
                             </button>
                             <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(false)}>
                               {t("organization.departments.chatSpaceDisable")}
                             </button>
                           </> : (
                             <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
-                              <MessageSquare size={14}/>{t("organization.departments.chatSpaceEnable")}
+                              <MessageSquare size={16}/>{t("organization.departments.chatSpaceEnable")}
                             </button>
                           )}
                         </div>}

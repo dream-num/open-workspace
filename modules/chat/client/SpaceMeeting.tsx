@@ -171,7 +171,7 @@ export function MeetingProposalCard({ proposal: initial, conversation, me, peopl
           </div>
           <div className="ch-meeting-slot-actions">
             {open && <button type="button" className="text-button" disabled={busy} aria-pressed={voted} onClick={() => void toggleVote(slot.index, voted)}>
-              {voted && <Check size={14} aria-hidden/>}{voted ? t("chat.meeting.voted") : t("chat.meeting.vote")}
+              {voted && <Check size={16} aria-hidden/>}{voted ? t("chat.meeting.voted") : t("chat.meeting.vote")}
             </button>}
             {open && isAsker && <button type="button" className="primary-button ch-meeting-confirm" disabled={busy} onClick={() => void confirm(slot.index)}>
               {t("chat.meeting.confirm")}

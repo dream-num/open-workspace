@@ -119,7 +119,7 @@ export function CreateSurveyDialog({ conversation, thread, onClose, onCreated }:
             </div>)}
             <div className="ch-survey-q-controls">
               {question.options.length < POLL_OPTION_MAX && <button type="button" className="text-button" disabled={busy}
-                onClick={() => updateQuestion(idx, { options: [...question.options, ""] })}><Plus size={14}/> {t("chat.poll.addOption")}</button>}
+                onClick={() => updateQuestion(idx, { options: [...question.options, ""] })}><Plus size={16}/> {t("chat.poll.addOption")}</button>}
               <label className="ch-check">
                 <input type="checkbox" checked={question.multiple} disabled={busy}
                   onChange={(event) => updateQuestion(idx, { multiple: event.target.checked })}/>
@@ -237,7 +237,7 @@ export function SurveyCard({ survey: initial, conversation, me }: {
         <strong>{survey.title}</strong>
         <small>
           {t("chat.survey.questionCount", { count: survey.questions.length })}
-          {survey.anonymous && <> · <Lock size={12} aria-hidden/> {t("chat.survey.anonymousBadge")}</>}
+          {survey.anonymous && <> · <Lock size={14} aria-hidden/> {t("chat.survey.anonymousBadge")}</>}
         </small>
       </div>
       <span className="ch-chip" role="status">{t(`chat.poll.state.${survey.state}`)}</span>

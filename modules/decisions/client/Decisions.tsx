@@ -400,7 +400,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
               data-testid="decisions-set-goal-nav-btn"
               onClick={() => setGoalModalOpen(true)}
             >
-              <Plus size={18} aria-hidden />
+              <Plus size={16} aria-hidden />
               <span>{t("decisions.goals.setGoalButton")}</span>
             </button>
           )}
@@ -615,7 +615,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
                                 .catch((failure) => setError(errorText(failure)));
                             }}
                           >
-                            <Check size={14} aria-hidden />
+                            <Check size={16} aria-hidden />
                             <span>{t("decisions.evidence.confirm")}</span>
                           </button>
                           <button
@@ -634,7 +634,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
                                 .catch((failure) => setError(errorText(failure)));
                             }}
                           >
-                            <X size={14} aria-hidden />
+                            <X size={16} aria-hidden />
                             <span>{t("decisions.evidence.reject")}</span>
                           </button>
                         </div>
@@ -1485,7 +1485,7 @@ function DecisionDetailView({
             aria-label={t("decisions.new.close")}
             onClick={() => setAnchorBannerDismissed(true)}
           >
-            <X size={16} aria-hidden />
+            <X size={20} aria-hidden />
           </button>
         </div>
       )}
@@ -1511,7 +1511,7 @@ function DecisionDetailView({
           data-testid="decision-detail-tab-brief"
           onClick={() => setDetailTab("brief")}
         >
-          <FileText size={15} aria-hidden />
+          <FileText size={16} aria-hidden />
           <span>{t("decisions.detail.tab.brief")}</span>
         </button>
         <button
@@ -1522,7 +1522,7 @@ function DecisionDetailView({
           data-testid="decision-detail-tab-precedents"
           onClick={() => setDetailTab("precedents")}
         >
-          <BookOpen size={15} aria-hidden />
+          <BookOpen size={16} aria-hidden />
           <span>{t("decisions.detail.tab.precedents")}</span>
         </button>
       </div>
@@ -1590,7 +1590,7 @@ function DecisionDetailView({
                             setEditingRationale((prev) => !prev);
                           }}
                         >
-                          <Pencil size={14} aria-hidden />
+                          <Pencil size={16} aria-hidden />
                           <span>{t("decisions.rationale.editButton")}</span>
                         </button>
                       )}
@@ -1601,7 +1601,7 @@ function DecisionDetailView({
                           data-testid="decision-rationale-history-toggle"
                           onClick={() => setShowRationaleHistory((prev) => !prev)}
                         >
-                          <History size={14} aria-hidden />
+                          <History size={16} aria-hidden />
                           <span>{t("decisions.rationale.historyButton", { count: rationaleHistory.length })}</span>
                         </button>
                       )}
@@ -1816,7 +1816,7 @@ function DecisionDetailView({
                             data-testid={`option-edit-${opt.id}`}
                             onClick={() => startEditOption(opt)}
                           >
-                            <Pencil size={14} aria-hidden />
+                            <Pencil size={16} aria-hidden />
                             <span>{t("decisions.detail.optionEdit")}</span>
                           </button>
                           <button
@@ -1832,7 +1832,7 @@ function DecisionDetailView({
                               }, t("decisions.detail.statusUpdated"))
                             }
                           >
-                            <Trash2 size={14} aria-hidden />
+                            <Trash2 size={16} aria-hidden />
                             <span>{t("decisions.detail.optionRemove")}</span>
                           </button>
                         </div>
@@ -1918,7 +1918,7 @@ function DecisionDetailView({
                             setExpandedHistory((prev) => ({ ...prev, [opt.id]: !prev[opt.id] }))
                           }
                         >
-                          {isHistoryOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                          {isHistoryOpen ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
                           <span>{t("decisions.detail.optionVersions", { count: opt.versions.length })}</span>
                         </button>
                         {isHistoryOpen && (

@@ -1260,7 +1260,7 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
           {peerDeparted && <span className="ch-chip ch-former-badge" data-testid="chat-peer-departed-badge">{t(peerErased ? "chat.deletedUser" : "chat.formerMember")}</span>}
           {view.external && <External/>}
           {view.kind === "ephemeral" && <span className={`ch-chip ch-ephemeral-badge ${view.ephemeral?.endedAt !== undefined ? "ended" : ""}`}>
-            <Clock3 size={12}/>{t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}
+            <Clock3 size={14}/>{t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}
           </span>}
           {view.kind !== "self" && view.kind !== "ephemeral" && <span className={`ch-chip ch-history-state ${view.historyEnabled ? "on" : "off"}`}>
             {t(view.historyEnabled ? "chat.history.isOn" : "chat.history.isOff")}
@@ -1419,7 +1419,7 @@ export function Conversation({ storage, initialView, summaryAvail, id, thread, m
             : root && root.replies && (root.sender.id === me || (view.kind === "space" && view.role === "manager")) && <button type="button" className="text-button ch-resolve"
               onClick={() => void chatApi.resolveThread(id, root.id).then(() => { onChanged(); return refreshMessage(root.id, null); }, (failure) => setError(errorText(failure)))}>{t("chat.thread.resolve")}</button>}
           {root && root.replies && <button type="button" className={`ch-follow ${root.replies.following ? "on" : ""}`} aria-pressed={root.replies.following}
-            onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => { onChanged(); return refreshMessage(root.id, null); }, failure => setError(errorText(failure)))}><Star size={15} filled={root.replies.following}/>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
+            onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => { onChanged(); return refreshMessage(root.id, null); }, failure => setError(errorText(failure)))}><Star size={16} filled={root.replies.following}/>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
         </header>
         <div ref={threadScroller} className="ch-timeline thread" role="log" aria-live="polite" aria-label={t("chat.threadReplies")}>
           {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(root)} onReedit={handleReedit} stanceTarget={stanceTargets.get(root.id)}/>

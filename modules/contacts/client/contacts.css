@@ -128,7 +128,6 @@
 .ct-grow, .ct-editor-bar h2 { flex: 1; }
 .ct-book-tools { min-height: 44px; flex-wrap: wrap; }
 .ct-book-tools button, .ct-row-tools button, .ct-book-tools a, .ct-check-target, .ct-panel .ct-actions button:not(.ct-primary) { display: inline-grid; place-items: center; min-width: 40px; min-height: 40px; padding: 0; }
-.ct-book-tools svg, .ct-row-tools svg { width: 19px; height: 19px; }
 .ct-book-tools a, .ct-details a { color: var(--ow-color-primary); }
 .ct-book-head, .ct-panel .ct-open { display: grid; grid-template-columns: minmax(90px,1.2fr) repeat(4,minmax(0,1fr)); align-items: center; gap: 12px; text-align: start; }
 .ct-book-head { padding: 0 8px 0 56px; min-height: 42px; border-bottom: 1px solid var(--ow-color-outline-variant); color: var(--ow-color-on-surface-variant); font-weight: 500; }

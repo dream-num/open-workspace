@@ -75,7 +75,7 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
     {latest && <div className="ch-catchup-card" role="group" aria-label={t("chat.digest.mine", { period: latest.period })}>
       <header><h3>{t("chat.digest.mine", { period: latest.period })}</h3><span className="ch-catchup-private"><Lock size={14}/>{t("chat.catchUp.private")}</span></header>
       <ul>{latest.items.map((item, index) => <li key={index}><span className="ch-digest-kind">{t(`chat.digest.kind.${item.kind}`)}</span> {item.text}
-        <a className="ch-catchup-link" href={`#${chatRoute({ conversation: conversation.id, thread: item.thread })}`} aria-label={t("chat.digest.openThread")}><MessageCircleReply size={12}/></a></li>)}</ul>
+        <a className="ch-catchup-link" href={`#${chatRoute({ conversation: conversation.id, thread: item.thread })}`} aria-label={t("chat.digest.openThread")}><MessageCircleReply size={16}/></a></li>)}</ul>
       <footer><small>{displayDate(latest.at, locale, { dateStyle: "medium", timeStyle: "short" })}</small></footer>
     </div>}
     {error && <p className="ch-error" role="alert">{error}</p>}

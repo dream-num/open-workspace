@@ -76,8 +76,8 @@ export function Profile() {
     {outcome && <div className="cp-outcome" role="status"><p>{t("copilot.profile.saved")}</p>{outcome.lines.map((line) => <p key={line} className="cp-skipped">{line}</p>)}</div>}
     {error && <p className="cp-error" role="alert">{error}</p>}
     <div className="cp-profile-actions">
-      <button type="button" className="secondary" onClick={() => picker.current?.click()}><Import size={18}/>{t("copilot.profile.import")}</button>
-      <button type="button" className="secondary" onClick={() => download(new Blob([read.markdown.person], { type: "text/markdown" }), "agent.md")}><Download size={18}/>{t("copilot.profile.export")}</button>
+      <button type="button" className="secondary" onClick={() => picker.current?.click()}><Import size={16}/>{t("copilot.profile.import")}</button>
+      <button type="button" className="secondary" onClick={() => download(new Blob([read.markdown.person], { type: "text/markdown" }), "agent.md")}><Download size={16}/>{t("copilot.profile.export")}</button>
       <button type="submit" className="primary">{t("copilot.profile.save")}</button>
     </div>
     <input ref={picker} type="file" accept=".md,text/markdown,text/plain" hidden aria-label={t("copilot.profile.import")} onChange={(event) => { void importFile(event.target.files?.[0]); event.target.value = ""; }}/>

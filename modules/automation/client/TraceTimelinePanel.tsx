@@ -276,7 +276,7 @@ export function TraceTimelinePanel({
                       data-testid="trace-external-ref-link"
                       data-record-id={ref.recordId}
                     >
-                      <Globe size={15} />
+                      <Globe size={16} />
                       <span className="fl-extref-chip-label">{ref.displayLabel}</span>
                       <span className="fl-extref-chip-status">{ref.statusAsOfText}</span>
                       <ExternalLink size={14} />
@@ -336,7 +336,7 @@ export function TraceTimelinePanel({
                         )}
                         {extRef && extHref && (
                           <a href={extHref} className="fl-extref-inline-link">
-                            <Globe size={13} />
+                            <Globe size={16} />
                             {extRef.label}
                           </a>
                         )}

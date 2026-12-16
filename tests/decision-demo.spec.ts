@@ -186,22 +186,32 @@ test("Decision goal dialogs contain focus and restore it after Escape", async ({
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Set a Decision Goal");
   await page.getByTestId("create-goal-title-input").fill("Plan the workshop");
+  const created = page.waitForResponse(response => response.url().endsWith("/capabilities/decisions.goal.create") && response.request().method() === "POST");
   await page.getByTestId("create-goal-submit-btn").click();
-  await expect(dialog).toBeHidden();
-
-  await page.setViewportSize({ width: 320, height: 700 });
-  for (const id of ["goal-share-btn", "goal-open-report-modal-btn", "goal-start-approval-btn"]) {
-    const trigger = page.getByTestId(id);
-    await trigger.click();
-    await expect(dialog.locator(":focus")).toHaveCount(1);
-    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    if (id === "goal-share-btn") {
-      await page.getByTestId("goal-share-role-select").click();
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeVisible();
-    }
-    await page.keyboard.press("Escape");
+  const response = await created;
+  expect(response.ok()).toBeTruthy();
+  const { id: goalId } = await response.json();
+  try {
     await expect(dialog).toBeHidden();
-    await expect(trigger).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 700 });
+    for (const id of ["goal-share-btn", "goal-open-report-modal-btn", "goal-start-approval-btn"]) {
+      const trigger = page.getByTestId(id);
+      await trigger.click();
+      await expect(dialog.locator(":focus")).toHaveCount(1);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (id === "goal-share-btn") {
+        await page.getByTestId("goal-share-role-select").click();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeVisible();
+      }
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+    }
+  } finally {
+    // Active goals survive the file reset and add a switcher to every subsequent page header.
+    const archived = await request.post(`${SERVER}/workspace-api/capabilities/decisions.goal.archive`, { data: { goalId } });
+    expect(archived.ok()).toBeTruthy();
   }
 });

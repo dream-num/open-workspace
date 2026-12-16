@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -14,6 +14,10 @@ interface Conversation { id: string; name: string }
 
 const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
 const chatNav = (page: Page) => page.getByRole("navigation", { name: "Chat" });
+
+// An ended ephemeral conversation can have the same participant and display name.
+const directRow = (home: Locator, dm: Conversation) =>
+  home.getByRole("link", { name: /Grace Hopper/ }).and(home.locator(`a[href="#/chat/c/${dm.id}?pane=home"]`));
 
 let accounts: Page[];
 let ids: Record<"hedy" | "ada" | "grace", string>;
@@ -280,7 +284,7 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     await expect(home).toBeHidden();
     await expect(panel.getByRole("link", { name: "Back to Home" })).toBeVisible();
     await ada.setViewportSize(size);
-    await expect(home.getByRole("link", { name: /Grace Hopper/ })).toHaveAttribute("aria-current", "true");
+    await expect(directRow(home, dm)).toHaveAttribute("aria-current", "true");
     await panel.getByRole("link", { name: "Expand conversation" }).click();
     await expect(home).toHaveCount(0);
     await expect(field).toHaveText("Unsent reply");
@@ -369,7 +373,7 @@ test("Chat Home and Mentions explain the empty views in Simplified Chinese", asy
     await visit(ada, "#/chat");
     const home = ada.getByRole("region", { name: "首页", exact: true });
     await expect(home.getByRole("button", { name: "分栏模式" })).toBeVisible();
-    await home.getByRole("link", { name: /Grace Hopper/ }).click();
+    await directRow(home, dm).click();
     await expect(ada.getByRole("link", { name: "展开对话" })).toHaveAttribute("href", "#/chat/c/" + dm.id);
     await ada.getByRole("link", { name: "关闭对话" }).click();
     await expect(ada.getByRole("heading", { name: "选择对话" })).toBeVisible();

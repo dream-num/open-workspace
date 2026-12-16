@@ -228,8 +228,11 @@ function sanitizeDraftedQuestions(rawList: unknown, quiz: boolean, locale?: stri
       const answers = labels(item.correctAnswers);
       const manual = ["paragraph", "file_upload", "line_items", "multiple_choice_grid", "checkbox_grid", "person", "department"].includes(q.type);
       const valid = answers.length && answers.every((answer) => !q.options || q.options.some((o) => o.label === answer));
-      if (q.type === "currency" && Number.isFinite(Number(answers[0]))) {
-        q.quiz = { points, correctAnswers: Number(answers[0]) };
+      if (q.type === "currency") {
+        const amount = Number(answers[0]);
+        q.quiz = answers.length === 1 && Number.isFinite(amount)
+          ? { points, correctAnswers: amount }
+          : { points, manualGrading: true };
       } else {
         q.quiz = valid && !manual ? { points, correctAnswers: answers } : { points, manualGrading: true };
       }
@@ -250,7 +253,7 @@ function sanitizeDraftedQuestions(rawList: unknown, quiz: boolean, locale?: stri
     questions.push(q);
     seen.add(key);
   }
-  if (!questions.length) throw new WorkspaceError("unavailable", "The model returned no usable new questions. Try a more specific prompt.");
+  if (!questions.length) throw new WorkspaceError("unavailable", starterDefaults(locale).noQuestions);
   return { sections, questions };
 }
 
@@ -270,7 +273,7 @@ export async function draftFormWithModel(
   context: ExecutionContext,
   input: { prompt: string; quiz?: boolean; language?: string },
 ): Promise<DraftedFormSpec> {
-  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  if (!models) throw new WorkspaceError("unavailable", starterDefaults(context.localization?.uiLocale).modelUnavailable);
   const language = input.language ?? context.localization?.uiLocale;
   const result = await models.generate({
     use: FORMS_DRAFT_USE,
@@ -319,7 +322,7 @@ export async function suggestQuestionsWithModel(
   form: FormDefinition,
   goal?: string,
 ): Promise<FormQuestion[]> {
-  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  if (!models) throw new WorkspaceError("unavailable", starterDefaults(context.localization?.uiLocale).modelUnavailable);
   const contextData = { title: form.title, description: form.description, existingTitles: form.questions.map((q) => q.title) };
   const result = await models.generate({
     use: FORMS_SUGGEST_USE,
@@ -346,9 +349,9 @@ export async function suggestOptionsWithModel(
 ): Promise<string[]> {
   const question = form.questions.find((q) => q.id === questionId);
   if (!question || !["multiple_choice", "checkboxes", "dropdown"].includes(question.type)) {
-    throw new WorkspaceError("invalid_input", "Choose an existing multiple-choice, checkbox or dropdown question.");
+    throw new WorkspaceError("invalid_input", starterDefaults(context.localization?.uiLocale).choiceRequired);
   }
-  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  if (!models) throw new WorkspaceError("unavailable", starterDefaults(context.localization?.uiLocale).modelUnavailable);
   const existing = question.options?.map((option) => option.label) ?? [];
   const data = {
     form: form.title, formDescription: form.description,
@@ -390,7 +393,7 @@ export async function summarizeResponsesWithModel(
   form: FormDefinition,
   responses: FormResponseView[],
 ): Promise<{ overview: string; themes: { theme: string; count: number; examples: string[] }[]; openQuestionsAnalyzed: number }> {
-  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  if (!models) throw new WorkspaceError("unavailable", starterDefaults(context.localization?.uiLocale).modelUnavailable);
   const openQuestions = form.questions.filter((q) => q.type === "short_answer" || q.type === "paragraph");
   const boundary = randomBytes(6).toString("hex");
   const boundaryTagRe = /<\/?\s*untrusted-responses(?:-[0-9a-f]+)?\b[^>]*>/gi;
@@ -415,7 +418,7 @@ export async function summarizeResponsesWithModel(
     if (!snippets.length) return [];
     return `Question: ${scrubUntrusted(q.title)}\nAnswers (${snippets.length}):\n${snippets.map((s) => `- ${s}`).join("\n")}`;
   });
-  if (!corpus.length) throw new WorkspaceError("precondition_failed", "A summary needs at least one written response.");
+  if (!corpus.length) throw new WorkspaceError("precondition_failed", starterDefaults(context.localization?.uiLocale).writtenResponseRequired);
 
   const result = await models.generate({
     use: FORMS_SUMMARIZE_USE,
@@ -434,7 +437,7 @@ export async function summarizeResponsesWithModel(
 
   const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
   if (typeof raw.overview !== "string" || !raw.overview.trim()) {
-    throw new WorkspaceError("unavailable", "The model did not return a response summary. Try again.");
+    throw new WorkspaceError("unavailable", starterDefaults(context.localization?.uiLocale).missingSummary);
   }
   const overview = raw.overview.trim();
   const themes = Array.isArray(raw.themes)

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { FormDefinition, FormResponseView } from "@open-workspace/forms-contracts";
+import { productLocalization } from "@open-workspace/server-core/localization";
 import type { ModelService } from "@open-workspace/server-core/models";
 import {
   draftFormOutputSchema,
@@ -143,6 +144,23 @@ test("suggestions skip duplicate titles and broken choices without colliding wit
   assert.deepEqual(items.map((q) => [q.id, q.sectionId, q.title]), [["q-3", "start", "Transport"]]);
   assert.deepEqual(items[0].options?.map((o) => o.label), ["Walk", "Bus"]);
   assert.equal(items[0].quiz, undefined);
+});
+
+test("currency keys require one numeric answer and generation errors respect the request locale", async () => {
+  const context = { ...ctx, localization: { ...productLocalization, uiLocale: "zh-CN" } };
+  const model = modelReturning({ questions: [
+    { title: "Cost", type: "currency", correctAnswers: ["$12"] },
+    { title: "Fare", type: "currency", correctAnswers: ["10", "12"] },
+    { title: "Price", type: "currency", correctAnswers: ["0"] },
+  ] });
+  const { questions } = await draftFormWithModel(model, context, { prompt: "Fees", quiz: true });
+  assert.deepEqual(questions.map((q) => q.quiz), [
+    { points: 1, manualGrading: true }, { points: 1, manualGrading: true }, { points: 1, correctAnswers: 0 },
+  ]);
+  const form = { questions, quizConfig: { enabled: true } } as FormDefinition;
+  await assert.rejects(suggestQuestionsWithModel(model, context, form), /没有生成可用的新题目/);
+  await assert.rejects(suggestOptionsWithModel(model, context, form, questions[0].id), /请选择已有的单选题/);
+  await assert.rejects(draftFormWithModel(undefined, context, { prompt: "Fees" }), /没有可用的 AI 模型服务/);
 });
 
 test("invalid model output never invents a question or a successful summary", async () => {

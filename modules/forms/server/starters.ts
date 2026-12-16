@@ -10,6 +10,11 @@ const englishDefaults = {
   options: ["Option 1", "Option 2"],
   confirmation: defaultPostSubmit().confirmationMessage,
   responses: (title: string) => `${title} (Responses)`,
+  noQuestions: "The model returned no usable new questions. Try a more specific prompt.",
+  choiceRequired: "Choose an existing multiple-choice, checkbox or dropdown question.",
+  modelUnavailable: "No AI models service is available in this workspace.",
+  writtenResponseRequired: "A summary needs at least one written response.",
+  missingSummary: "The model did not return a response summary. Try again.",
   titleRequired: "A form title is required.",
 };
 

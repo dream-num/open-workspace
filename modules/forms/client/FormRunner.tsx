@@ -19,6 +19,7 @@ import {
   type PublicChallengeSubmission,
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
+import { FormMedia, sectionItems } from "./FormMedia";
 import { formsApi, type FormDepartmentOption, type SubmitResult } from "./api";
 import "./forms.css";
 
@@ -318,7 +319,7 @@ export function FormRunner({
             <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>{form.title}</h1>
             {onBack && (
               <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" onClick={onBack}>
-                <ChevronLeft size={14} /> {t("forms.action.back")}
+                <ChevronLeft size={16} /> {t("forms.action.back")}
               </button>
             )}
           </div>
@@ -356,20 +357,13 @@ export function FormRunner({
           </div>
         )}
 
-        {currentSection?.layoutBlocks?.map((blk) => (
-          <div key={blk.id} className="fm-card">
-            {blk.title && <h3 style={{ margin: "0 0 4px" }}>{blk.title}</h3>}
-            {blk.description && <p className="fm-q-desc">{blk.description}</p>}
-            {blk.kind === "image" && blk.url && isSafeHttpUrl(blk.url) && (
-              <img src={blk.url} alt="" style={{ maxWidth: "100%", borderRadius: 8 }} />
-            )}
-            {blk.kind === "video" && blk.url && isSafeHttpUrl(blk.url) && (
-              <a href={blk.url} target="_blank" rel="noreferrer">{blk.caption || blk.url}</a>
-            )}
+        {sectionItems(sectionQuestions, currentSection?.layoutBlocks).map((q) => "kind" in q ? (
+          <div key={q.id} className="fm-card">
+            {q.title && <h3 style={{ margin: "0 0 4px" }}>{q.title}</h3>}
+            {q.description && <p className="fm-q-desc">{q.description}</p>}
+            <FormMedia block={q} />
           </div>
-        ))}
-
-        {sectionQuestions.map((q) => (
+        ) : (
           <QuestionInputCard
             key={q.id}
             formId={form.id}
@@ -419,7 +413,7 @@ export function FormRunner({
                 disabled={submitting || !form.acceptingResponses}
                 onClick={() => void handleSubmit()}
               >
-                <Send size={15} /> {submitting ? t("forms.runner.submitting") : t("forms.runner.submit")}
+                <Send size={16} /> {submitting ? t("forms.runner.submitting") : t("forms.runner.submit")}
               </button>
             )}
           </div>
@@ -542,7 +536,7 @@ function QuestionInputCard({
                       onChange(null);
                     }}
                   >
-                    <X size={12} />
+                    <X size={14} />
                   </button>
                 </span>
               </div>
@@ -945,7 +939,7 @@ function QuestionInputCard({
                 className="fm-btn fm-btn-sm fm-btn-danger"
                 onClick={() => onChange((value as FileUploadAnswerItem[]).filter((x) => x.uploadId !== item.uploadId))}
               >
-                <Trash2 size={12} />
+                <Trash2 size={16} />
               </button>
             </div>
           ))}
@@ -1030,7 +1024,7 @@ function LineItemsEditor({
                   aria-label={t("forms.builder.removeGridRow")}
                   onClick={() => updateRows(rows.filter((_, i) => i !== idx))}
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={20} />
                 </button>
               </td>
             </tr>
@@ -1043,7 +1037,7 @@ function LineItemsEditor({
           className="fm-btn fm-btn-sm"
           onClick={() => updateRows([...rows, { description: "", [qtyCol]: 1, [priceCol]: 0 }])}
         >
-          <Plus size={14} /> {t("forms.lineItems.addRow")}
+          <Plus size={16} /> {t("forms.lineItems.addRow")}
         </button>
         <strong>
           {t("forms.lineItems.total", { total: q.lineItemCurrency ? displayMoney(value?.total ?? 0, q.lineItemCurrency) : displayNumber(value?.total ?? 0) })}

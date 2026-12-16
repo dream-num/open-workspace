@@ -21,6 +21,14 @@ import type {
   RespondentFormView,
 } from "@open-workspace/forms-contracts";
 
+export interface FormDraft {
+  title: string;
+  description: string;
+  sections: FormSection[];
+  questions: FormQuestion[];
+  isQuiz?: boolean;
+}
+
 export interface FormListItem {
   id: string;
   fileId: string;
@@ -83,6 +91,7 @@ export const formsApi = {
     folder?: string | null;
     baseFileId?: string;
     templateId?: string;
+    fromAiDraft?: boolean;
     sections?: FormSection[];
     questions?: FormQuestion[];
     quizConfig?: Partial<FormQuizConfig>;
@@ -130,10 +139,10 @@ export const formsApi = {
   releaseQuiz: (input: { formId: string; responseIds?: string[] }) =>
     callCapability<{ releasedCount: number; responseIds: string[] }>("forms.quiz.release", input),
 
-  aiDraft: (input: { prompt: string; quiz?: boolean; create?: boolean }) =>
-    callCapability<{ draft: { title: string; description: string; sections: FormSection[]; questions: FormQuestion[] }; form?: FormDefinition }>("forms.ai.draft", input),
-  aiSuggest: (input: { formId: string; goal?: string }) =>
-    callCapability<{ formId: string; questions: FormQuestion[] }>("forms.ai.suggest", input),
+  aiDraft: (input: { prompt: string; quiz?: boolean }) =>
+    callCapability<{ draft: FormDraft }>("forms.ai.draft", { ...input, create: false }),
+  aiSuggest: (input: { formId: string; questionId?: string; goal?: string }) =>
+    callCapability<{ formId: string; questions: FormQuestion[]; options?: string[] }>("forms.ai.suggest", input),
   aiSummarize: (formId: string) =>
     callCapability<{ formId: string; totalResponses: number; overview: string; themes: { theme: string; count: number; examples: string[] }[]; openQuestionsAnalyzed: number }>("forms.ai.summarize", { formId }),
 

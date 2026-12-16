@@ -213,7 +213,7 @@ export default {
   "workspace.capability.automation.datanode.list": "List data nodes",
   "workspace.capability.automation.datanode.update": "Update data node",
   "workspace.capability.automation.datanode.versions": "List data node versions",
-  "workspace.capability.automation.datasync.adhoc": "Run a one-time data sync",
+  "workspace.capability.automation.datasync.adhoc": "Run a read-only SQL query",
   "workspace.capability.automation.datasync.schema.acknowledge": "Acknowledge schema change",
   "workspace.capability.automation.datasync.schema.list": "List schema changes",
   "workspace.capability.automation.decision.answer": "Submit a decision",

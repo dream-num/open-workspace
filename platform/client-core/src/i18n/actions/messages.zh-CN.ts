@@ -213,7 +213,7 @@ export default {
   "workspace.capability.automation.datanode.list": "列出数据节点",
   "workspace.capability.automation.datanode.update": "更新数据节点",
   "workspace.capability.automation.datanode.versions": "列出数据节点版本",
-  "workspace.capability.automation.datasync.adhoc": "执行一次数据同步",
+  "workspace.capability.automation.datasync.adhoc": "执行只读 SQL 查询",
   "workspace.capability.automation.datasync.schema.acknowledge": "确认收到数据结构变更",
   "workspace.capability.automation.datasync.schema.list": "列出数据结构变更",
   "workspace.capability.automation.decision.answer": "提交决定",

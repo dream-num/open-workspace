@@ -149,7 +149,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   return <aside className="ch-side ch-tasks" aria-label={t("chat.tasks.title")}>
     <header>
       <h2>{t("chat.tasks.open")}</h2>
-      <a className="ch-tasks-open-all" href="#/calendar/tasks">{t("chat.tasks.openInTasks")}</a>
+      <a className="ch-tasks-open-all" href="#/tasks">{t("chat.tasks.openInTasks")}</a>
       <button type="button" className="ch-icon-button" aria-label={t("chat.tasks.options")} aria-expanded={options} onClick={() => setOptions(!options)}><EllipsisVertical size={20}/></button>
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button>
     </header>

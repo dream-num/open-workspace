@@ -141,7 +141,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/@Bob Kahn Check contract terms/);
       if (viewport.width < 600) await grace.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
       // Completing the original item in the standalone Tasks app updates the other member's space board.
-      await bob.goto(origin + "/#/tasks");
+      await bobPanel.getByRole("link", { name: "Open in Tasks" }).click();
+      await expect(bob).toHaveURL(origin + "/#/tasks");
       const mine = bob.getByRole("region", { name: "My Tasks", exact: true });
       await expect(mine.getByText("Check contract terms")).toBeVisible();
       await expect(mine.getByText("Prepare renewal deck")).toHaveCount(0);

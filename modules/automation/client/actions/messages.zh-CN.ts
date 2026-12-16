@@ -544,7 +544,7 @@ export default {
   "flows.actionDescription.drive.source.unmount": "移除云端硬盘中的挂载，保留外部原文件。",
   "flows.actionDescription.drive.storage.summary": "汇总个人云端硬盘的已用空间和容量。",
   "flows.actionDescription.forms.ai.draft": "根据要求生成包含标题、分节和题目的完整表单草稿。",
-  "flows.actionDescription.forms.ai.suggest": "根据现有表单建议后续问题和改进方式。",
+  "flows.actionDescription.forms.ai.suggest": "根据现有表单推荐后续题目，或为指定题目推荐选项。需要编辑权限，不会修改表单。",
   "flows.actionDescription.forms.ai.summarize": "汇总表单回答，并按主题整理开放题的内容。",
   "flows.actionDescription.forms.form.create": "新建表单并关联一张新的或已有的智能表格。",
   "flows.actionDescription.forms.form.delete": "删除表单定义及其回答数据。",

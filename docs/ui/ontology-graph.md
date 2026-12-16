@@ -36,3 +36,9 @@ Google Workspace Admin console does not offer an ontology graph view; this speci
 
 - Every SVG node and edge carries `role="button"`, `tabIndex={0}`, descriptive `aria-label`, and `Enter`/`Space` keyboard activation.
 - All colors preserve >= 4.5:1 text contrast on surface fills and do not rely on color alone: draft status uses both dashed outlines and explicit **Draft** / **Suggested draft** badges.
+
+## Business terms and connections
+
+The existing entity editor has a collapsed disclosure for aliases, states and watched states. Its checkbox reveals the connection ID and outside record type. The editor retains the existing preview, publish and restore actions. The form follows the surrounding Admin editor, with no direct Google counterpart for organization ontology mappings.
+
+At a 1440 × 900 desktop viewport in Chrome, three 40 px high inputs share a row with 12 px gaps. The two connection inputs occupy the next row. Below 220 px per column the grid wraps. The disclosure and checkbox use native keyboard controls with associated labels. The English and Simplified Chinese message catalogs share the same keys.

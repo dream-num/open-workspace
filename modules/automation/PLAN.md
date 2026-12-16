@@ -2,6 +2,10 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
+## Contextual reviews
+
+`server/draft.test.ts` checks catalog ranking, permission fallback and model input isolation. `apps/api/src/knowledge-business-context.test.ts` verifies that the template disappears when proactive help is off and an explicitly enabled review stops creating tasks once work is complete.
+
 ## W7: One automation
 
 Needs: W7 of `platform/server-core`.

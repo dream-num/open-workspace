@@ -22,6 +22,10 @@ An optional OpenSearch backend ranks keyword candidates. The worker keeps a publ
 
 # The graph and the ontology
 
+Indexed sources can supply typed links with the current passage revision. The publisher replaces this set like confirmed speech so reassignment or removal can retire evidence. Calendar events name their creator, linked files and meeting room. Minutes refer to the recorded call. Tasks name owner, assignee, parent and supported originating resources. Mail advertises lifecycle events while keeping mailbox search federated.
+
+Mapped outside entities are a read-time projection of the existing authorized reference list. Their stable ID hashes the workspace, connection, record type and record ID. Different fields on a record share an entity. Each link to a decision cites its own reference. A query rechecks access to both sides. Revoking a connection therefore needs no asynchronous graph cleanup. This trades exhaustive and historical outside search for immediate revocation, bounded work and no duplicate store. SQLite and PostgreSQL use the same mapping and agent work documents, with optional fields. No schema migration is needed.
+
 ## The ontology
 
 The core's types and relations are in [`platform/core/src/ontology.ts`](../../platform/core/src/ontology.ts), each with its meaning and the schema.org term it corresponds to where there is one (KNO-010). A module adds to it in its manifest, in the field `knowledge`: types and relations of its own, under names that start with its id, and facts. A fact declaration names one of the module's events, the resource the fact is taken from (its source) by a field of the event's data, an optional condition on one field, and relations whose two ends are whoever caused the event, a principal by the id in a field, or a resource by the id in a field. `manifestProblems` in `platform/server-core` refuses a declaration the ontology's rules break, so the server does not start with one and `pnpm check`, which starts the server to read its catalog, fails. A module uses the core's types and relations and its own, never another module's.

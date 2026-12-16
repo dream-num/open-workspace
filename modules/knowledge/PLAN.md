@@ -68,6 +68,8 @@ Each of the first 25 queries has a distinct set of search terms. No application 
 
 # Graph and ontology acceptance
 
+`apps/api/src/knowledge-business-context.test.ts` exercises a private overdue task, an explicit decision link and a watched opportunity on SQLite and PostgreSQL. It covers inactive drafts, missing and disabled connections, rejected duplicate bindings, status changes, a second user with connection access but no decision grant, MCP and a live scheduled flow run without a model. `tests/knowledge-indexing.spec.ts` covers the mapping editor, preview, publication and restore.
+
 The mixed-source check in [knowledge-products.test.ts](../../apps/api/src/knowledge-products.test.ts) sends eight serial signed-in HTTP requests over loopback for the same selective keyword. It verifies the contract paragraph, Chat message and mailbox passage IDs on every response. With one warm-up and seven measured reads, SQLite returned a median of 20.7 ms and maximum of 22.7 ms. PostgreSQL 15 returned a median of 48.4 ms and maximum of 63.7 ms. These measurements use one small synthetic mailbox and space, a single worker and local JMAP and Chat services. The ten-million-passage load profile above covers indexed Drive data. Large live calendars, mailboxes and transcript collections need separate measurements.
 
 KG2 is done by its scenarios, on SQLite and PostgreSQL, over HTTP and MCP.

@@ -1,6 +1,6 @@
 import { displayMoney } from "@open-workspace/client-core/localization";
-import { useEffect, useId, useState } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -14,6 +14,7 @@ import {
   type ApprovalTemplateView,
 } from "@open-workspace/core/approvals";
 import { approvalsApi } from "./api";
+import { savedStarterText, starterSchema } from "@open-workspace/core/approval-starters";
 import { FormFieldsInput } from "./FormFieldsInput";
 
 interface RequestModalProps {
@@ -54,6 +55,9 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
   const [templateId, setTemplateId] = useState(initialTemplateId || published[0]?.id || "");
   const template = published.find((item) => item.id === templateId);
 
+  const locale = useLocale();
+  const schema = useMemo(() => template && starterSchema(template.slug, template.formSchema, locale), [template, locale]);
+  const [submitted, setSubmitted] = useState(false);
   const [title, setTitle] = useState("");
   const [formValues, setFormValues] = useState<Record<string, unknown>>(() => initialValuesFor(template));
   const [copyTo, setCopyTo] = useState<{ id: string; name: string }[]>([]);
@@ -64,6 +68,8 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
   const [error, setError] = useState("");
 
   useEffect(() => {
+    setPreview(null);
+    setSubmitted(false);
     setFormValues(initialValuesFor(template));
     setTitle("");
     setError("");
@@ -99,10 +105,14 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
       live = false;
       clearTimeout(timer);
     };
-  }, [templateId, formValues]);
+  }, [templateId, formValues, locale]);
+
+  const fieldErrors = preview?.fieldErrors ?? [];
+  const routingErrors = preview?.blockingErrors.filter(message => !fieldErrors.some(issue => issue.message === message)) ?? [];
 
   async function submit() {
-    if (!templateId) return;
+    setSubmitted(true);
+    if (!templateId || previewLoading || !preview || preview.blockingErrors.length) return;
     setBusy(true);
     setError("");
     try {
@@ -139,13 +149,13 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
               <SelectControl value={templateId} onChange={(e) => setTemplateId(e.target.value)} disabled={busy}>
                 {published.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.name}
+                    {savedStarterText(item.slug, "name", item.name, locale)}
                   </option>
                 ))}
               </SelectControl>
             </label>
 
-            {template?.description && <p className="ap-muted">{template.description}</p>}
+            {template?.description && <p className="ap-muted">{savedStarterText(template.slug, "description", template.description, locale)}</p>}
 
             <label className="ap-field">
               <span>{t("approvals.new.customTitle")}</span>
@@ -158,8 +168,9 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
               />
             </label>
 
-            {template && (
-              <FormFieldsInput schema={template.formSchema} values={formValues} onChange={setFormValues} disabled={busy} />
+            {template && schema && (
+              <FormFieldsInput key={template.id} schema={schema} templateSlug={template.slug} values={formValues}
+                onChange={setFormValues} disabled={busy} fieldErrors={fieldErrors} submitted={submitted} />
             )}
 
             <div className="ap-field">
@@ -217,9 +228,10 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
                   </p>
                 )}
 
-                {preview.blockingErrors.length > 0 && (
+                {fieldErrors.length > 0 && <p className="ap-muted">{t("approvals.preview.incomplete")}</p>}
+                {routingErrors.length > 0 && (
                   <div role="alert" className="ap-error">
-                    {preview.blockingErrors.map((msg, i) => (
+                    {routingErrors.map((msg, i) => (
                       <div key={i} className="ap-btn-inline">
                         <CircleAlert size={14} />
                         <span>{msg}</span>
@@ -308,7 +320,7 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
           <button
             type="button"
             className="ap-primary"
-            disabled={busy || !templateId || Boolean(preview?.blockingErrors.length)}
+            disabled={busy || !templateId || previewLoading || !preview || routingErrors.length > 0}
             onClick={submit}
           >
             {t("approvals.action.submit")}

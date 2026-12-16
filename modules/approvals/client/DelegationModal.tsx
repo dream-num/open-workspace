@@ -2,7 +2,7 @@ import { displayMoney, displayTimeZone } from "@open-workspace/client-core/local
 import { activityCalendar } from "@open-workspace/client-core/model";
 import { addDays, createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { useEffect, useId, useState } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
@@ -12,6 +12,8 @@ import type {
   ApprovalDelegateView,
   ApprovalTemplateView,
 } from "@open-workspace/core/approvals";
+import { savedStarterText } from "@open-workspace/core/approval-starters";
+import { DateField } from "./DateField";
 import { approvalsApi } from "./api";
 
 interface DelegationModalProps {
@@ -21,6 +23,7 @@ interface DelegationModalProps {
 
 export function DelegationModal({ templates, onClose }: DelegationModalProps) {
   const t = useT();
+  const locale = useLocale();
   const titleId = useId();
   const [tab, setTab] = useState<"away" | "agent">("away");
   const [away, setAway] = useState<ApprovalDelegateView | null>(null);
@@ -190,11 +193,11 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
           <div className="ap-row">
             <label className="ap-field" style={{ flex: 1 }}>
               <span>{t("approvals.delegation.startDate")}</span>
-              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} disabled={busy} />
+              <DateField value={startDate} onChange={(e) => setStartDate(e.target.value)} disabled={busy} />
             </label>
             <label className="ap-field" style={{ flex: 1 }}>
               <span>{t("approvals.delegation.endDate")}</span>
-              <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} disabled={busy} />
+              <DateField value={endDate} onChange={(e) => setEndDate(e.target.value)} disabled={busy} />
             </label>
           </div>
           <label className="ap-field">
@@ -228,7 +231,7 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
                 <SelectControl value={agentTemplateId} onChange={(e) => setAgentTemplateId(e.target.value)} disabled={busy}>
                   {published.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name}
+                      {savedStarterText(item.slug, "name", item.name, locale)}
                     </option>
                   ))}
                 </SelectControl>

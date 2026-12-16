@@ -115,11 +115,11 @@ test.describe("Durable runs in Flows", () => {
     await page.goto("/#/flows/activity");
     await expect(page.getByRole("region", { name: "Waiting for your approval" })).toContainText("Publish this draft?");
     const rail = page.getByRole("navigation", { name: "Studio" });
-    await rail.getByRole("link", { name: "Approvals" }).click();
+    await rail.getByRole("link", { name: "Awaiting me" }).click();
     const item = page.getByRole("article").filter({ hasText: "Publish this draft?" });
     await item.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(item).toHaveCount(0);
-    await expect(rail.getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page");
+    await expect(rail.getByRole("link", { name: "Awaiting me" })).toHaveAttribute("aria-current", "page");
     await rail.getByRole("link", { name: "Flows" }).click();
     await page.getByRole("link", { name: "Activity", exact: true }).click();
     await expect(page.getByRole("row").filter({ has: page.locator(`a[href="#/flows/r/${started.run}"]`) })).toContainText("Done");

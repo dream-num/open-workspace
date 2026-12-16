@@ -89,11 +89,10 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
   });
 
-  test("Studio opens approval starters from Discover in the same navigation rail", async ({ page }) => {
+  test("Studio opens approval starters from Discover in the Approval Center", async ({ page }) => {
     await page.goto("/#/flows");
-    await page.getByRole("link", { name: /Customize in Approvals: Expense Claim/i }).click();
-    await expect(page).toHaveURL(/#\/flows\/approvals\/templates\?starter=expense-claim$/);
-    await expect(page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page");
+    await page.getByRole("link", { name: /Customize in Approval Center: Expense Claim/i }).click();
+    await expect(page).toHaveURL(/#\/approvals\/templates\?starter=expense-claim$/);
     await expect(page.getByRole("heading", { name: "Approval templates" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Template name" })).toHaveValue(/expense claim/i);
   });

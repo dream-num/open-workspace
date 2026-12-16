@@ -15,7 +15,7 @@ registerMessages("approvals", {
  */
 export const approvals: AppManifest = {
   id: "approvals",
-  name: "Approvals",
+  name: "Approval Center",
   color: "#1a73e8",
   icon: CircleCheckBig,
   description: "Review and track every approval request, configure templates, conditional routes, and DoA chains.",

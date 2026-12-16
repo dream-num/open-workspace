@@ -134,6 +134,7 @@
   box-shadow: var(--ow-elevation-dialog); box-sizing: border-box;
 }
 .ap-modal::backdrop { background: var(--ow-color-scrim); }
+.ap-modal .ap-modal-grid > .ap-form { gap: 9px; }
 .ap-modal-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(240px, 0.95fr); gap: 20px; align-items: start; }
 .ap-form { display: grid; gap: 12px; }
 .ap-field { display: grid; gap: 5px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
@@ -160,3 +161,12 @@
   .ap-nav .ap-create { margin: 0; height: var(--ow-control-height-40); }
   .ap-detail-grid, .ap-modal-grid { grid-template-columns: 1fr; }
 }
+
+.ap-inbox .ap-panel-head a { color: var(--ow-color-primary); font-size: var(--ow-font-size-14); }
+.ap-date { display: grid; position: relative; min-width: 0; }
+.ap-date > span {
+  position: absolute; inset-inline: 10px 36px; top: 50%; transform: translateY(-50%);
+  pointer-events: none; white-space: nowrap; background: var(--ow-color-surface);
+}
+.ap-date input:focus + span { display: none; }
+.ap-date input:not(:focus):has(+ span)::-webkit-datetime-edit { color: transparent; }

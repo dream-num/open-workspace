@@ -280,11 +280,11 @@ export function pageBody(html: string): string {
   const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
   const all: string[] = [], main: string[] = [];
   const stack: { tag: string; skip: boolean; main: boolean }[] = [];
-  const tokens = /<!--[\s\S]*?-->|<("[^"]*"|'[^']*'|[^>"'])*>|[^<]+/g;
-  for (const match of html.matchAll(tokens)) {
+  const tokens = /<!--[\s\S]*?-->|<(?=[a-z!/?])(?:"[^"]*"|'[^']*'|[^<>"'])*>|[^<]+|</gi;
+  for (let match = tokens.exec(html); match; match = tokens.exec(html)) {
     const token = match[0];
     const parent = stack.at(-1);
-    if (!token.startsWith("<")) {
+    if (token === "<" || !token.startsWith("<")) {
       if (!parent?.skip) {
         all.push(token);
         if (parent?.main) main.push(token);
@@ -300,6 +300,14 @@ export function pageBody(html: string): string {
       continue;
     }
     if (voidTags.has(tag)) continue;
+    // Comparisons and markup-like strings inside raw text must never change the surrounding element stack.
+    if (tag === "script" || tag === "style" || tag === "iframe" || tag === "noscript" || tag === "title" || tag === "textarea") {
+      const end = new RegExp(`</${tag}\\s*>`, "gi");
+      end.lastIndex = tokens.lastIndex;
+      if (!end.exec(html)) break;
+      tokens.lastIndex = end.lastIndex;
+      continue;
+    }
     if (stack.length >= 256) break;
     const attrs = parseAttributes(token.slice(start[0].length, -1));
     const skip = Boolean(parent?.skip || hidden.has(tag) || "hidden" in attrs || attrs["aria-hidden"] === "true" ||

@@ -183,6 +183,14 @@ test("parseLinkPreviewHtml falls back from OG to Twitter Card to <title> and rej
   assert.deepEqual(plain, { title: "Plain Page", description: "Plain desc", siteName: "docs.example.org" });
 });
 
+test("the isolated page reader skips raw script and style text without consuming the article", async () => {
+  const html = `<body><script>if (i < 3) doStuff();</script>
+    <style>p::after { content: "</body><main>hidden"; }</style>
+    <main>Article<script>const s = "</main><article>fake";</SCRIPT> A < B</main></body>`;
+  const page = await parseHtmlInWorker(html, "https://news.example.com/article", undefined, true);
+  assert.equal(page?.body, "Article A < B");
+});
+
 test("extractFirstOutsideUrl skips workspace origin and http links and trims trailing punctuation", () => {
   assert.equal(
     extractFirstOutsideUrl("See http://insecure.example.com and https://ws.local/#/docs/1 then https://docs.example.org/a(b).", "https://ws.local"),

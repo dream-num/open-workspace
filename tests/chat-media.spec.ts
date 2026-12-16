@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationView } from "@open-workspace/chat-contracts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
+import { makeMinimalPdf } from "./support/pdf";
 
 /*
  * Chat inline media and composer upload queue (CL2: CHAT-042, CHAT-043, CHAT-151, CHAT-152):
@@ -119,6 +120,78 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
 
   test.afterAll(async () => {
     await closeAccounts(accounts ?? []);
+  });
+
+  test("CHAT-AT-151: preview local files and Drive documents without sending or changing the draft", async () => {
+    test.setTimeout(180_000);
+    const [, ada] = accounts;
+    const name = `Budget ${Date.now()}`;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+    try {
+      await make(ada, "sheet", name);
+      await openConversation(ada, room.id);
+      const box = ada.getByRole("textbox", { name: "Message", exact: true });
+      await box.fill("Check these files before sending");
+      const before = ada.url();
+      const queue = ada.getByRole("list", { name: "Queued attachments" });
+      await ada.locator('input[type="file"][aria-label="Upload from device"]').setInputFiles("tests/fixtures/prices.xlsx");
+      await ada.getByRole("button", { name: "Add", exact: true }).click();
+      await ada.getByRole("button", { name: "Add from Drive" }).click();
+      const picker = ada.getByRole("dialog", { name: "Add from Drive" });
+      await picker.getByRole("option", { name: new RegExp(name) }).click();
+      await picker.getByRole("button", { name: "Insert" }).click();
+      for (const file of ["prices.xlsx", name]) {
+        const button = queue.getByRole("button", { name: `Preview ${file}` });
+        await button.press("Enter");
+        const preview = ada.getByRole("dialog", { name: file, exact: true });
+        await expect(preview.locator(".ch-preview-office")).toHaveAttribute("data-state", "ready", { timeout: 45_000 });
+        await expect(preview.locator('canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
+        await expect(preview.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+        await preview.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(button).toBeFocused();
+        await expect(button).toHaveCSS("outline-style", "none");
+      }
+      await dispatchComposerDrag(ada, [
+        { name: "notes.txt", type: "text/plain", bytes: [...Buffer.from("Review this text")] },
+        { name: "report.pdf", type: "application/octet-stream", bytes: [...makeMinimalPdf(["Report"])] },
+        { name: "invalid.pdf", type: "text/html", bytes: [...Buffer.from("<h1>Not a PDF</h1>")] },
+        { name: "clip.ogg", type: "audio/ogg", bytes: [...readFileSync("tests/support/silent-microphone.ogg")] },
+      ], "drop");
+      await queue.getByRole("button", { name: "Preview report.pdf" }).click();
+      const pdf = ada.getByRole("dialog", { name: "report.pdf" });
+      await expect(pdf.locator("iframe")).toHaveAttribute("src", /^blob:/);
+      await pdf.getByRole("button", { name: "Close", exact: true }).click();
+      await queue.getByRole("button", { name: "Preview clip.ogg" }).click();
+      const audio = ada.getByRole("dialog", { name: "clip.ogg" });
+      await expect(audio.locator("audio[controls]")).toBeVisible();
+      await audio.getByRole("button", { name: "Close", exact: true }).click();
+      await ada.setViewportSize({ width: 390, height: 844 });
+      await queue.getByRole("button", { name: "Preview notes.txt" }).click();
+      await expect(ada.getByRole("dialog", { name: "notes.txt" })).toContainText("Review this text");
+      await expectNoHorizontalOverflow(ada, "draft text preview");
+      await ada.keyboard.press("Escape");
+      const notes = queue.locator('[data-file-name="notes.txt"]');
+      const opener = notes.getByRole("button", { name: "Preview notes.txt" });
+      await expect(opener).toBeFocused();
+      await expect(opener).toHaveCSS("outline-style", "none");
+      await expect(notes).toHaveCSS("outline-style", "none");
+      await ada.keyboard.press("Tab");
+      await ada.keyboard.press("Shift+Tab");
+      await expect(opener).toBeFocused();
+      await expect(notes).toHaveCSS("outline-style", "solid");
+      await queue.getByRole("button", { name: "Preview invalid.pdf" }).click();
+      const invalid = ada.getByRole("dialog", { name: "invalid.pdf" });
+      await expect(invalid).toContainText("No preview available");
+      await expect(invalid.locator("iframe")).toHaveCount(0);
+      await ada.keyboard.press("Escape");
+      await expect(box).toHaveValue("Check these files before sending");
+      await expect(queue.getByRole("listitem")).toHaveCount(6);
+      await expect(ada).toHaveURL(before);
+      await expect(timeline(ada).getByRole("article", { name: /^Message from / })).toHaveCount(0);
+    } finally {
+      await ada.setViewportSize({ width: 1440, height: 900 });
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
   });
 
   test("CHAT-AT-151: multi-file drag-and-drop queue, simulated failure with Retry & Remove, and clipboard image paste", async () => {
@@ -281,6 +354,13 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       await expect(queue.locator(`[data-file-name="${imageName}"]`)).toHaveAttribute("data-upload-state", "ready", { timeout: 15_000 });
       await expect(queue.locator(`[data-file-name="${textName}"]`)).toHaveAttribute("data-upload-state", "ready", { timeout: 15_000 });
 
+      // Editing the first image must not move it behind the other attachments.
+      await queue.getByRole("button", { name: `View image ${imageName}` }).click();
+      await ada.getByRole("dialog", { name: `Image viewer: ${imageName}` }).getByRole("button", { name: "Edit", exact: true }).click();
+      await ada.getByTestId("image-annotator").getByRole("button", { name: "Done" }).click();
+      await expect(queue.locator(".ch-queue-item.ready")).toHaveCount(2);
+      await expect(queue.locator(".ch-queue-name")).toHaveText([imageName, textName]);
+
       const anchorText = `Review diagram ${stamp}`;
       await ada.getByRole("textbox", { name: "Message", exact: true }).fill(anchorText);
       await ada.getByRole("button", { name: "Send message", exact: true }).click();
@@ -434,10 +514,12 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
         await expect(queue.locator(`[data-file-name="${name}"]`)).toHaveAttribute("data-upload-state", "ready", { timeout: 30_000 });
       }
       const draftVideo = queue.locator(`[data-file-name="${videoName}"]`);
-      await expect(draftVideo.getByText(videoName, { exact: true })).toHaveCount(0);
+      await expect(draftVideo.getByText(videoName, { exact: true })).toBeVisible();
       await draftVideo.getByRole("button", { name: `Play video ${videoName}` }).click();
-      await expect(draftVideo.locator("video")).toBeVisible();
-      await draftVideo.getByRole("button", { name: "Close video player" }).click();
+      const preview = ada.getByRole("dialog", { name: videoName });
+      await expect.poll(() => preview.locator("video").evaluate(video => video.videoWidth)).toBeGreaterThan(0);
+      await expect(preview.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+      await preview.getByRole("button", { name: "Close video player" }).click();
       const msgText = `Video showcase ${stamp}`;
       await ada.getByRole("textbox", { name: "Message", exact: true }).fill(msgText);
       await ada.getByRole("button", { name: "Send message", exact: true }).click();

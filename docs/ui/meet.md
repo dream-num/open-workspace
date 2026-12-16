@@ -77,6 +77,8 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 In OWS desktop Chrome at 1440 × 900, **In-call messages** measured 360 × 772 px. Its **Open workspace Chat** link has a 40 px target beneath the call-only notice. Choosing a shared space and addressing its organization agent happens in the new Chat tab. The meeting and its draft stay open.
 
+In the workspace participant menu at 1360px, the list had 247px of usable width. A focused row used 275px because its 14px of padding on each side was added to its full width. Both interface packs include that padding in the row width, so its focus ring stays inside the menu.
+
 ### Camera backgrounds (RTC-010, RAT-33)
 
 The supplied Google Meet screenshots at 2× scale show a 360 px dark panel, a 64 px header, a 334 × 188 preview with a 16 px radius, a 60 px tab row and 16 px rounded sections on #333537. The 68 px square controls have 8 px gaps. OWS keeps those dimensions for blur, reset, upload and color controls. The twelve photo thumbnails use two columns of 16:9 tiles so the preview shows the actual widescreen composition. The three collections are Cozy home, Professional and Scenery. The photos and their source records are in [Licenses](../licenses.md).

@@ -119,11 +119,11 @@ test("where no model serves it, describing a flow is shown disabled with the rea
   }
 });
 
-test("Studio keeps the same rail across Flows, Skills, Approvals and browser history", async ({ page }) => {
+test("Studio keeps the same rail across Flows, Skills, Approvals, Connections and browser history", async ({ page }) => {
   await page.goto("/#/flows/mine");
   const rail = page.getByRole("navigation", { name: "Studio", exact: true });
   const link = (name: string) => rail.getByRole("link", { name, exact: true });
-  await expect(rail.getByRole("link")).toHaveText(["Discover", "Flows", "Skills", "Approvals"]);
+  await expect(rail.getByRole("link")).toHaveText(["Discover", "Flows", "Skills", "Approvals", "Connections"]);
   await page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" }).click();
   await expect(link("Flows")).toHaveAttribute("aria-current", "page");
   await link("Skills").click();
@@ -146,6 +146,12 @@ test("Studio keeps the same rail across Flows, Skills, Approvals and browser his
   await expect(page.getByRole("navigation", { name: "Approvals navigation" })).toHaveCount(0);
   await page.getByRole("button", { name: "Close navigation rail" }).click();
   await expect(link("Approvals")).toHaveCSS("width", "44px");
+  await link("Connections").click();
+  await expect(page).toHaveURL(/#\/flows\/connections$/);
+  await expect(link("Connections")).toHaveAttribute("aria-current", "page");
+  await expect(link("Connections")).toHaveCSS("width", "44px");
+  await page.goBack();
+  await expect(link("Approvals")).toHaveAttribute("aria-current", "page");
   await page.goBack();
   await expect(link("Skills")).toHaveAttribute("aria-current", "page");
   await expect(link("Skills")).toHaveCSS("width", "44px");

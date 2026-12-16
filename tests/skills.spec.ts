@@ -107,7 +107,7 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   await expect(page.getByRole("listbox", { name: "Skills" })).toHaveCount(0);
 });
 
-test("Studio localizes all four sections and the skill flow picker in both packs on a phone", async ({ page, request }) => {
+test("Studio localizes all five sections and the skill flow picker in both packs on a phone", async ({ page, request }) => {
   const flow = await capability<{ id: string; draftRevision: number }>(request, "automation.flow.create", { definition: {
     document: { dsl: "1.0.0", namespace: "default", name: "daily", version: "1.0.0", title: "每日摘要" },
     input: { schema: { format: "json", document: { type: "object", properties: { topic: { type: "string" } } } } },
@@ -120,8 +120,10 @@ test("Studio localizes all four sections and the skill flow picker in both packs
     for (const pack of ["google", "slack"]) {
       await page.goto(`/?pack=${pack}#/flows`);
       const nav = page.getByRole("navigation", { name: "Studio", exact: true });
-      await expect(nav.getByRole("link")).toHaveText(["发现", "流程", "技能", "审批"]);
+      await expect(nav.getByRole("link")).toHaveText(["发现", "流程", "技能", "审批", "连接"]);
       await expect(nav.getByRole("link", { name: "发现" })).toHaveAttribute("aria-current", "page");
+      await nav.getByRole("link", { name: "连接", exact: true }).click();
+      await expect(nav.getByRole("link", { name: "连接", exact: true })).toHaveAttribute("aria-current", "page");
       await nav.getByRole("link", { name: "技能" }).click();
       await page.getByRole("main").getByRole("button", { name: "创建", exact: true }).click();
       const form = page.getByRole("form", { name: "新建技能" });

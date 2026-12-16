@@ -415,6 +415,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
+    knowledge: { bindings: [{ type: "Event", resource: "calendar.event", events: ["calendar.event.created", "calendar.event.updated", "calendar.event.deleted"] }] },
     id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [{ ...DOCUMENTS, lookup: "on-use" }, CALENDAR_COEXISTENCE_REPOSITORY, SECRETS, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY, RESOURCE_LINKS], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
     resourceLinks: [calendarResourceLinks],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),

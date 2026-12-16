@@ -118,7 +118,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     signal?.throwIfAborted();
     const extractionRevision = snapshot.extraction && passages.length ? snapshot.revision : undefined;
-    const citedFacts = snapshot.confirmedSpeech?.map(statement => {
+    const citedFacts: GraphFact[] | undefined = snapshot.confirmedSpeech?.map(statement => {
       const passage = { id: passageId(resource, statement.passageKey), revision: snapshot.revision, anchor: statement.anchor };
       const from = entityOf(resource.workspace, "Person", { principal: statement.speaker });
       const to = { id: keyOf([confirmedSpeechType, identityOf(resource), statement.segmentId]), type: confirmedSpeechType,
@@ -126,10 +126,27 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       return { id: relationId(resource.workspace, speakerRelation, from.id, to.id), type: speakerRelation, from, to, module: source.module,
         origin: "module" as const, evidence: { passage } };
     });
+    // Project current ownership and links from the same revision as the indexed text. A new
+    // snapshot replaces its predecessors, including an explicitly empty set after a removal.
+    const projected = citedFacts ?? (snapshot.links ? [] : undefined);
+    const first = passages[0]?.passage;
+    if (first && projected && snapshot.links) {
+      const passage = { id: first.id, revision: first.revision, anchor: first.anchor };
+      for (const link of snapshot.links) {
+        const target = link.target;
+        if ("resource" in target && target.resource.workspace !== resource.workspace) throw new Error("Cross-workspace knowledge link.");
+        const subject = entityOf(resource.workspace, link.subject, { resource });
+        const other = entityOf(resource.workspace, target.type, target);
+        const [from, to] = link.inverse ? [other, subject] : [subject, other];
+        const id = relationId(resource.workspace, link.relation, from.id, to.id);
+        if (from.id === to.id || projected.some(item => item.id === id)) continue;
+        projected.push({ id, type: link.relation, from, to, module: source.module, origin: "module", evidence: { passage } });
+      }
+    }
     const delta = changes && previous ? { previous, ids: [...changes].map(key => passageId(resource, key)) } : undefined;
     const published = await (store.publish ?? store.replace)(resource, generation, { module: source.module, resource, places: snapshot.places, passages,
       revision: snapshot.revision, documentVersion: snapshot.documentVersion ?? snapshot.revision, updatedAt: snapshot.updatedAt, recordedAt: now(),
-      checkpoint: snapshot.checkpoint, delta, facts, citedFacts, extractionRevision });
+      checkpoint: snapshot.checkpoint, delta, facts, citedFacts: projected, extractionRevision });
     // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.
     if (!published && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
     if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };
@@ -244,6 +261,8 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     const published = mapped ? await store.publishedMappings(context.workspace) : undefined;
     const term = published?.mappings.find(item => item.kind === "type" && item.id === requested);
     if (mapped && !term) throw new WorkspaceError("not_found", "No such published ontology mapping is available.");
+    // A connector-backed term must never widen to all local instances of its base type.
+    if (term?.outside) throw new WorkspaceError("invalid_input", "Use knowledge.entity.search for connected business records.");
     const type = term?.source ?? requested;
     async function matches(refs: readonly ResourceRef[]): Promise<(ref: ResourceRef, passage?: string) => boolean> {
       // Only the policy source can attest that a policy is in force. An incidental graph mention cannot.

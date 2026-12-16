@@ -93,6 +93,7 @@ export const todoResourceLinks: ResourceLinkDeclaration = {
 
 export const todos: ServerModule = {
   manifest: {
+    knowledge: { bindings: [{ type: "Todo", resource: "todos.item", events: ["todos.item.created", "todos.item.assigned", "todos.item.completed", "todos.item.reopened"] }] },
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
     provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, RESOURCE_LINKS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
     resourceLinks: [todoResourceLinks],

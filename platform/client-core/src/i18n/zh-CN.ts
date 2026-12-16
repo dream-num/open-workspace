@@ -39,6 +39,8 @@ export default {
   "workspace.capability.drive.folder.create": "创建文件夹或共享云端硬盘",
   "workspace.capability.drive.folder.create.folder": "创建文件夹",
   "workspace.capability.drive.folder.create.sharedDrive": "创建共享云端硬盘",
+  "workspace.capability.drive.archive.read": "读取 ZIP 压缩包内的文件",
+  "workspace.capability.drive.image.read": "识别图片中的文字",
   "workspace.capability.drive.pdf.read": "读取 PDF 文件",
   "workspace.capability.mail.draft.save": "保存邮件草稿",
   "workspace.capability.mail.draft.suggest": "起草邮件",

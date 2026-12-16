@@ -423,6 +423,7 @@ export default {
   "workspace.capability.chat.join.admit": "同意入群申请",
   "workspace.capability.chat.join.request": "申请加入请求",
   "workspace.capability.chat.link.preview": "预览聊天链接",
+  "workspace.capability.chat.link.read": "读取公开网页正文",
   "workspace.capability.chat.link.resolve": "解析聊天链接",
   "workspace.capability.chat.meeting.confirm": "确认群聊会议",
   "workspace.capability.chat.meeting.get": "查看群聊会议",

@@ -39,6 +39,8 @@ export default {
   "workspace.capability.drive.folder.create": "Create a folder or shared drive",
   "workspace.capability.drive.folder.create.folder": "Create a folder",
   "workspace.capability.drive.folder.create.sharedDrive": "Create a shared drive",
+  "workspace.capability.drive.archive.read": "Read files in a ZIP archive",
+  "workspace.capability.drive.image.read": "Read text from an image",
   "workspace.capability.drive.pdf.read": "Read a PDF",
   "workspace.capability.mail.draft.save": "Save an email draft",
   "workspace.capability.mail.draft.suggest": "Draft an email",

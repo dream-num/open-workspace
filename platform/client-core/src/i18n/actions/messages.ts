@@ -423,6 +423,7 @@ export default {
   "workspace.capability.chat.join.admit": "Approve a request to join",
   "workspace.capability.chat.join.request": "Request join request",
   "workspace.capability.chat.link.preview": "Preview chat link",
+  "workspace.capability.chat.link.read": "Read a public web page",
   "workspace.capability.chat.link.resolve": "Resolve chat link",
   "workspace.capability.chat.meeting.confirm": "Confirm space meeting",
   "workspace.capability.chat.meeting.get": "View space meeting",

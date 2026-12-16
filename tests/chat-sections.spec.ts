@@ -323,16 +323,25 @@ test("CHAT-031: Home keeps covered messages unread until the timeline is visible
     const home = ada.getByRole("region", { name: "Home", exact: true });
     await home.getByRole("link", { name }).click();
     const panel = ada.locator(".ch-conversation");
+    const field = panel.getByRole("textbox", { name: "Message", exact: true });
+    await expect(field).toBeVisible();
+    await expect(panel.getByRole("log").getByRole("status")).toHaveCount(0);
     await panel.getByRole("button", { name: "Shared files", exact: true }).click();
     const files = panel.getByRole("complementary", { name: "Shared files" });
     await expect(files).toBeVisible();
-    await expect(panel.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+    const main = panel.locator(".ch-main");
+    await expect(main).toHaveAttribute("inert", "");
+    await main.locator('[role="textbox"]:visible, textarea:visible').evaluate(element => element.focus());
+    expect(await main.evaluate(element => element.contains(document.activeElement))).toBe(false);
     const text = "A message behind Shared files";
     await call(grace, "chat.message.send", { conversation: space.id, text });
-    await expect(panel.locator(".ch-main")).toContainText(text);
+    await expect(main).toContainText(text);
     await expect(home.getByRole("link", { name }).locator(".ch-badge")).toHaveText("1");
+    // Keep the panel open past both the normal and busy receipt delays.
+    await expect(ada.waitForRequest(api("capabilities/chat.read.mark"), { timeout: 1000 })).rejects.toThrow(/Timeout/);
     expect(await unread()).toBe(1);
     await files.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(field).toBeVisible();
     const entry = panel.getByRole("article").filter({ hasText: text });
     await expect(entry).toBeVisible();
     await expect.poll(unread).toBe(0);

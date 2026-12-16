@@ -636,7 +636,7 @@
 .fl-studio-discover .fl-describe { box-sizing: border-box; justify-self: center; width: min(100%, 680px); gap: 4px; padding: 12px 16px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-24); box-shadow: var(--ow-elevation-control); }
 .fl-studio-discover .fl-describe label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .fl-studio-discover .fl-describe textarea { box-sizing: border-box; min-height: 40px; padding: 8px 0; background: transparent; border: 0; outline: 0; box-shadow: none; resize: vertical; }
-.fl-studio-discover .fl-describe:focus-within { border-color: var(--ow-color-primary); }
+.fl-studio-discover .fl-describe:focus-within { border-color: var(--ow-color-primary); outline: 2px solid transparent; }
 .fl-studio-discover .fl-describe:focus-within textarea { min-height: 76px; }
 @media (max-width: 720px) {
   .fl-studio-discover .fl-describe textarea { min-height: calc(2lh + 16px); }

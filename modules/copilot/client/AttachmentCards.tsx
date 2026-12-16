@@ -124,7 +124,7 @@ function TurnImageAttachment({ att }: { att: RunAttachment }) {
   const [broken, setBroken] = useState(false);
   const href = `#${documentRoute(att.id)}`;
   if (broken) {
-    return <a className="cp-turn-att-card" role="listitem" href={href} title={att.name} aria-label={t("copilot.attachments.openFile", { name: att.name })}>
+    return <a className="cp-turn-att-card" role="listitem" href={href} target="_blank" rel="noopener noreferrer" title={att.name} aria-label={t("copilot.attachments.openFile", { name: att.name })}>
       <span className="cp-att-card-icon"><AttachmentIcon file={att} size={20}/></span>
       <span className="cp-att-card-body">
         <span className="cp-att-card-name"><UserText>{att.name}</UserText></span>
@@ -132,7 +132,7 @@ function TurnImageAttachment({ att }: { att: RunAttachment }) {
       </span>
     </a>;
   }
-  return <a className="cp-turn-att-image" role="listitem" href={href} title={att.name} aria-label={t("copilot.attachments.openFile", { name: att.name })}>
+  return <a className="cp-turn-att-image" role="listitem" href={href} target="_blank" rel="noopener noreferrer" title={att.name} aria-label={t("copilot.attachments.openFile", { name: att.name })}>
     <img src={routes.fileContent(att.id)} alt={att.name} loading="lazy" onError={() => setBroken(true)}/>
   </a>;
 }
@@ -160,6 +160,7 @@ export function TurnAttachments({ attachments }: { attachments?: RunAttachment[]
         className="cp-turn-att-card"
         role="listitem"
         href={`#${documentRoute(att.id)}`}
+        target="_blank" rel="noopener noreferrer"
         title={att.name}
         aria-label={t("copilot.attachments.openFile", { name: att.name })}
       >

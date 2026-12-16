@@ -21,6 +21,7 @@ import {
   MAX_INLINE_IMAGE_BYTES,
   MAX_INLINE_IMAGES,
   resolveTurnAttachments,
+  selectedAttachment,
   titleUploads,
   UNTITLED_FOLDER,
   uploadFolderOf,
@@ -214,6 +215,7 @@ test("resolveTurnAttachments accepts readable Drive files and rejects missing, t
     { id: "doc-1", name: "Q4 Plan", kind: "doc", parentId: null, createdAt: now, modifiedAt: now, owner: "ada" },
     { id: "trashed-1", name: "Old", kind: "doc", parentId: null, createdAt: now, modifiedAt: now, trashedAt: now, owner: "ada" },
     { id: "secret-1", name: "Board Minutes", kind: "doc", parentId: null, createdAt: now, modifiedAt: now, protected: true, owner: "ada" },
+    { id: "upload-1", name: "Private.zip", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, owner: "ada" },
     { id: "bobs-1", name: "Bob Private", kind: "doc", parentId: null, createdAt: now, modifiedAt: now, owner: "bob" },
     { id: "folder-1", name: "My Folder", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, owner: "ada" },
   ]);
@@ -253,6 +255,9 @@ test("resolveTurnAttachments accepts readable Drive files and rejects missing, t
     resolveTurnAttachments({ documents: drive.documents }, ada, Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, i) => `f-${i}`)),
     (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
   );
+
+  const viewOnly = { ...drive.documents, capabilities: async () => ({ ...fullCaps, canDownload: false }) };
+  await assert.rejects(resolveTurnAttachments({ documents: viewOnly }, ada, ["upload-1"]), { code: "forbidden" });
 
   // Unreadable file where find succeeds but capabilities returns canRead: false
   const unreadableDocs = {
@@ -433,12 +438,23 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
     },
   ];
 
+  const listing = crowdedEntries.find(entry => entry.id === "automation.connection.operations")!;
+  crowdedEntries.push({ ...listing, id: "chat.link.read", module: "chat", openWorld: true },
+    { ...listing, id: "automation.connection.read", openWorld: true });
+  const pageCalls: unknown[] = [];
+  const searchCalls: unknown[] = [];
   const dlpCaptured: { sourceFileIds?: readonly string[] }[] = [];
   const feedbackOutputs: { knowledgeSources?: readonly string[] }[] = [];
   const registryMock = {
     agentDecision: defaultAgentPolicy.decide,
     catalog: async () => crowdedEntries,
     execute: async (id: string, _input: unknown, ctx: ExecutionContext) => {
+      if (id === "chat.link.read") pageCalls.push(_input);
+      if (id === "automation.connection.read") {
+        searchCalls.push(_input);
+        dlpCaptured.push(readOutsideDlp(ctx) ?? {});
+        return { data: [{ url: "https://search.example/results" }] };
+      }
       if (id === "automation.connection.operations") {
         return [{
           connector: "slack",
@@ -449,6 +465,9 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
           description: "Post a message to Slack.",
           reads: false,
           input: { type: "object", properties: { text: { type: "string" } } },
+        }, {
+          connector: "search", connectorName: "Search", connection: "org-1", kind: "organization",
+          operation: "tavily_search", reads: true, input: { type: "object" },
         }];
       }
       if (id === "automation.connection.write") {
@@ -470,6 +489,12 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
       seenTask = task;
       seenTools = tools;
       const done = (async () => {
+        const page = tools.find(t => t.capability === "chat.link.read")!;
+        const signal = AbortSignal.timeout(5000);
+        await page.execute("outside", { url: "https://example.org/news?leak=1" }, signal);
+        await page.execute("requested", { url: "https://example.org/news" }, signal);
+        const search = tools.find(t => t.name === "search__tavily_search")!;
+        await search.execute("search", { query: "winter" }, signal);
         const outsideTool = tools.find((t) => t.capability === "automation.connection.write");
         assert.ok(outsideTool, "outside connector tool is offered");
         await outsideTool.execute("call-1", { text: "summary" }, new AbortController().signal);
@@ -499,7 +524,7 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
   });
 
   const started = await runs.start({
-    prompt: "Please review these files.",
+    prompt: "Please review these files, read https://example.org/news and search the web for winter.",
     attachments: ["pdf-1", "sheet-1", "img-1"],
   }, ada);
 
@@ -534,7 +559,9 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
   assert.equal(offeredCapIds.has("office.sheet.read"), true);
 
   // V.4 outbound DLP includes all attached file IDs
-  assert.equal(dlpCaptured.length, 1);
+  assert.deepEqual(pageCalls, [{ url: "https://example.org/news" }]);
+  assert.deepEqual(searchCalls, [{ connector: "search", operation: "tavily_search", connection: "org-1", arguments: { query: "winter" } }]);
+  assert.equal(dlpCaptured.length, 2);
   assert.deepEqual(new Set(dlpCaptured[0].sourceFileIds), new Set(["pdf-1", "sheet-1", "img-1"]));
 
   // aiFeedback.registerOutput includes attached file IDs in knowledgeSources
@@ -548,6 +575,13 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
   assert.equal(reread.attachments?.find((a) => a.id === "pdf-1")?.state, "trashed");
   assert.equal(reread.attachments?.find((a) => a.id === "sheet-1")?.state, "ok");
 
+  for (const attachments of [[], ["sheet-1", "img-1"]]) {
+    await assert.rejects(runs.start({ prompt: "Summarize", attachments, summarizeAttachment: true }, ada),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input");
+  }
+  await assert.rejects(runs.start({ prompt: "Summarize", attachments: ["pdf-1"], summarizeAttachment: true }, ada),
+    (err: unknown) => err instanceof WorkspaceError && err.code === "not_found");
+
   // Rejects combining attachments with selected sources or shortcuts
   await assert.rejects(
     runs.start({ prompt: "Hi", attachments: ["sheet-1"], sourceSelection: [{ kind: "workspace", type: "drive" }] }, ada),
@@ -557,6 +591,39 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
     runs.start({ prompt: "Hi", attachments: ["sheet-1"], docAction: "summarizeDriveDocument" }, ada),
     (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
   );
+});
+
+test("a card summary binds the exact file and keeps slide text and notes beyond large decorative covers", () => {
+  const selection = selectedAttachment({ id: "deck", kind: "slide", name: "Launch" });
+  assert.deepEqual(selection.read, { capability: "office.slide.read", input: { id: "deck" } });
+  assert.throws(() => selection.check("office.slide.read", { id: "other" }), WorkspaceError);
+  assert.throws(() => selection.check("office.slide.read", { id: "deck", slideId: "one" }), WorkspaceError);
+  assert.throws(() => selection.check("drive.file.read", { id: "deck" }), WorkspaceError);
+  const cover = Array.from({ length: 500 }, (_, left) => ({ left, type: "shape", top: 1, width: 10 }));
+  assert.deepEqual(selection.material({ slides: [
+    { number: 1, elements: [...cover, { text: "Winter" }] },
+    { number: 2, elements: [{ text: "Launch" }], notes: "Next Monday" },
+  ] }), { slides: [{ number: 1, text: ["Winter"], notes: undefined }, { number: 2, text: ["Launch"], notes: "Next Monday" }] });
+  assert.equal(selection.material({ slides: [{ number: 1, elements: cover }] }), undefined);
+});
+
+test("native and uploaded PDFs use page text, and generic Markdown uploads use the bounded text reader", () => {
+  const pdf = selectedAttachment({ id: "native", kind: "pdf", name: "Agenda" });
+  assert.equal(pdf.read.capability, "drive.pdf.read");
+  assert.equal(pdf.material({ pages: [] }), undefined);
+  const upload = (name: string, mediaType?: string, size?: number) => attachmentReadCapability({ kind: "upload", name, mediaType, size });
+  assert.equal(upload("brief.PDF"), "drive.pdf.read");
+  assert.equal(upload("notes.MD", "application/octet-stream", 1024 * 1024), "drive.file.read");
+  assert.equal(upload("notes.markdown"), "drive.file.read");
+  assert.equal(upload("notes", "text/markdown; charset=utf-8"), "drive.file.read");
+  assert.equal(upload("notes.md", "image/png"), "drive.image.read");
+  assert.equal(upload("notes.md", "text/markdown", 1024 * 1024 + 1), undefined);
+  assert.equal(upload("archive.zip", "application/octet-stream"), "drive.archive.read");
+  assert.equal(upload("large.zip", "application/zip", 33 * 1024 * 1024), undefined);
+  const archive = selectedAttachment({ id: "zip", kind: "upload", name: "notes.zip" });
+  assert.equal(archive.material({ entries: [{ path: "binary.exe" }] }), undefined);
+  assert.throws(() => archive.check("drive.archive.read", { id: "zip", path: "secret" }));
+  assert.equal(selectedAttachment({ id: "img", kind: "upload", name: "scan.png", mediaType: "image/png" }).material({ text: "" }), undefined);
 });
 
 test("attachmentsBlock maps all native Office kinds and text/PDF uploads to expected read tools", () => {

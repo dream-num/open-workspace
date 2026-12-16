@@ -243,7 +243,7 @@ export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
           <button type="button" className="ch-lightbox-btn ch-lightbox-reset" aria-label={t("chat.media.reset")} title={t("chat.media.reset")} onClick={resetView}>
             <Fit size={18} aria-hidden="true"/><span>{t("chat.media.reset")}</span>
           </button>
-          <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} title={t("chat.media.openInDrive")} onClick={onClose}>
+          <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer" title={t("chat.media.openInDrive")} onClick={onClose}>
             <ExternalLink size={18} aria-hidden="true"/><span>{t("chat.media.openInDrive")}</span>
           </a>
           <button ref={closeRef} type="button" className="ch-lightbox-btn ch-lightbox-close" aria-label={t("chat.media.closeViewer")} title={t("chat.media.closeViewer")} onClick={onClose}>
@@ -262,7 +262,7 @@ export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
         {failed ? (
           <div className="ch-lightbox-error" role="alert">
             <p>{t("chat.media.imageError")}</p>
-            <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} onClick={onClose}>
+            <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer" onClick={onClose}>
               <ExternalLink size={18} aria-hidden="true"/><span>{t("chat.media.openInDrive")}</span>
             </a>
           </div>
@@ -367,7 +367,7 @@ export function InlineVideoCard({ card, driveHref }: {
             <div className="ch-video-error" role="alert">
               <p>{t("chat.media.videoError")}</p>
               <div className="ch-video-error-actions">
-                <a className="text-button" href={driveHref}>{t("chat.media.openInDrive")}</a>
+                <a className="text-button" href={driveHref} target="_blank" rel="noopener noreferrer">{t("chat.media.openInDrive")}</a>
                 <a className="text-button" href={contentUrl} download={name}>{t("chat.media.download")}</a>
               </div>
             </div>
@@ -396,7 +396,7 @@ export function InlineVideoCard({ card, driveHref }: {
               {rangeUnsupported && (
                 <p className="ch-video-notice" role="status">
                   {t("chat.media.videoNoRange")}{" "}
-                  <a href={driveHref}>{t("chat.media.openInDrive")}</a>
+                  <a href={driveHref} target="_blank" rel="noopener noreferrer">{t("chat.media.openInDrive")}</a>
                 </p>
               )}
             </>

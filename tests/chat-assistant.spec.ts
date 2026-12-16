@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { knowledgePdf } from "../apps/api/src/knowledge-pdf.testing";
 import { expect, test, type Page } from "@playwright/test";
 import { turnOnWithDefaults } from "./support/features";
-import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
+import { freePort, freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { createHomeserver } from "./support/matrix-homeserver.mjs";
+import { createZipArchive } from "../platform/server-core/src/data-export.ts";
+import { makeMinimalPdf } from "./support/pdf";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 
 test("COP-03: read only the selected Chat and review a personal draft before sending", async ({ page, browser }, info) => {
@@ -250,5 +255,158 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     try { await member.close(); } finally {
       try { await server.stop(); } finally { await Promise.allSettled([model.close(), matrix.close()]); }
     }
+  }
+});
+
+test("CHAT-134, COP-03: a Chat card opens separately and immediately summarizes only its Drive file", async ({ page }) => {
+  test.setTimeout(150_000);
+  const key = randomUUID();
+  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const port = await matrix.listen(0);
+  const ocrPort = await freePort();
+  const ocr = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* Consume the fixture. */ }
+    const page = Number(req.headers["x-ocr-pages"]);
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ tier: "small", pages: [{ page, text: "Scanned inventory 293" }] }));
+  });
+  ocr.listen(ocrPort, "127.0.0.1");
+  await once(ocr, "listening");
+  const server = await freshServer(WITH_AI + ",chat,knowledge", "embedded", {
+    WORKSPACE_OCR_PORT: String(ocrPort),
+    WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${port}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
+  });
+  const model = await startModelStub();
+  const control = `http://127.0.0.1:${model.port}/stub/`;
+  const api = server.origin + "/workspace-api/";
+  const call = async (id: string, input: object = {}) => {
+    const response = await page.request.post(api + "capabilities/" + id, { data: input });
+    expect(response.status(), id + ": " + (response.ok() ? "" : await response.text())).toBe(200);
+    return response.json();
+  };
+  const upload = async (name: string, mediaType: string, data: Buffer) => {
+    const created = await page.request.post(api + "files", { data: { kind: "upload", name, mediaType, parentId: null, size: data.length } });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    expect((await page.request.put(api + "files/" + id + "/bytes", { data })).status()).toBe(200);
+    return id;
+  };
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
+    const connection = await call("models.connection.create", { preset: "openai-compatible", name: "Card summaries", address: model.url, key: STUB_KEY });
+    await call("models.connection.test", { id: connection.id });
+    await call("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
+    await turnOnWithDefaults(call, ["copilot.assistant", "drive.ai"]);
+    const room = await call("chat.conversation.create", { kind: "space", name: "Presentation review", people: [] });
+    const deck = await call("office.document.create", { kind: "slide", name: "Winter launch" });
+    await call("office.slide.add", { id: deck.id, slides: [
+      { layout: "title", title: "Launch 492" }, { layout: "title", title: "Stores", notes: "Pilot location 863" },
+    ] });
+    const pdf = await upload("Agenda.pdf", "application/pdf", makeMinimalPdf(["PDF agenda 724"]));
+    const native = await page.request.post(api + "files", { data: { kind: "pdf", name: "Minutes", parentId: null } });
+    expect(native.status()).toBe(201);
+    const { id: minutes } = await native.json();
+    const document = {
+      pages: [{ layers: [{ objectIds: ["note"] }] }],
+      objects: { note: { runs: [{ text: "Native minutes 682" }] } },
+    };
+    expect((await page.request.put(api + "files/" + minutes + "/content", { data: { content: { document }, preview: "Minutes" } })).status()).toBe(200);
+    const md = await upload("Notes.MD", "application/octet-stream", Buffer.from("# Markdown plan 615"));
+    await call("admin.setting.change", { key: "knowledge.ocrMode", value: "local", expectedVersion: 0 });
+    const mixed = await upload("Mixed.pdf", "application/pdf", Buffer.from(knowledgePdf()));
+    const archive = await upload("Report.zip", "application/zip", createZipArchive([
+      { path: "launch/brief.md", data: Buffer.from("Launch plan 882") },
+      { path: "agenda.pdf", data: makeMinimalPdf(["Budget 109"]) },
+    ]));
+    await call("chat.message.send", { conversation: room.id, text: "Unrelated chat 314", files: [deck.id, pdf, minutes, md, archive, mixed] });
+    const chat = server.origin + "/#/chat/c/" + room.id;
+    await page.goto(chat);
+    const card = (name: string) => page.getByTestId("resource-card").filter({ hasText: name });
+    const draft = page.getByRole("textbox", { name: "Message", exact: true });
+    await draft.fill("Unsent draft");
+    for (const selector of [".ow-rc-title", ".ow-rc-well"]) {
+      const opening = page.waitForEvent("popup");
+      await card("Winter launch").locator(selector).click();
+      const file = await opening;
+      await expect(file).toHaveURL(new RegExp("#/file/" + deck.id + "\\?from="));
+      await file.close();
+      await expect(page).toHaveURL(chat);
+      await expect(draft).toHaveValue("Unsent draft");
+    }
+    const cases = [
+      { id: deck.id, name: "Winter launch", evidence: ["Launch 492", "Pilot location 863"] },
+      { id: pdf, name: "Agenda.pdf", evidence: ["PDF agenda 724"] },
+      { id: minutes, name: "Minutes", evidence: ["Native minutes 682"] },
+      { id: mixed, name: "Mixed.pdf", evidence: ["February contract", "Scanned inventory 293"] },
+      { id: archive, name: "Report.zip", evidence: ["launch/brief.md", "Launch plan 882", "Budget 109"] },
+      { id: md, name: "Notes.MD", evidence: ["Markdown plan 615"] },
+    ];
+    for (const item of cases) {
+      if (item.id === md) {
+        const prefs = await call("localization.preferences.get");
+        await call("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: prefs.preferences.uiLocale.version } } });
+        await page.reload();
+        await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+      }
+      await page.request.post(control + "reset");
+      const answer = "Summary of " + item.name;
+      await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text: answer }] } });
+      const release = Promise.withResolvers<void>();
+      const start = "**/capabilities/copilot.run.start";
+      await page.route(start, async route => { await release.promise; await route.continue(); }, { times: 1 });
+      try {
+        const sent = page.waitForRequest(start);
+        await card(item.name).getByRole("button", { name: item.id === md ? "总结此文件" : "Summarize this file" }).click();
+        const input = (await sent).postDataJSON();
+        expect(input.attachments).toEqual([item.id]);
+        expect(input.context).toBeUndefined();
+        await expect(page.locator(".cp-turn[aria-busy=true] .cp-thinking")).toBeVisible();
+      } finally {
+        release.resolve();
+      }
+      await expect(page.locator(".cp-text").last()).toHaveText(answer, { timeout: 15000 });
+      const link = page.locator(".cp-turn-att-card").last();
+      await expect(link).toHaveAttribute("href", "#/file/" + item.id);
+      await expect(link).toHaveAttribute("target", "_blank");
+      const requests = (await (await page.request.get(control + "requests")).json()).filter((row: { path: string }) => row.path === "/v1/chat/completions");
+      expect(requests).toHaveLength(1);
+      expect(requests[0].tools).toEqual([]);
+      const content = JSON.stringify(requests[0].messages);
+      for (const other of cases) for (const text of other.evidence) expect(content.includes(text)).toBe(other === item);
+      expect(content).not.toContain("Unrelated chat 314");
+      if (item.id === deck.id) {
+        const prompt = "Translate the summary to English";
+        const composer = page.locator(".cp-composer textarea");
+        const resume = Promise.withResolvers<void>();
+        await page.route(start, async route => { await resume.promise; await route.continue(); }, { times: 1 });
+        await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text: "Translated summary" }] } });
+        try {
+          await composer.fill(prompt);
+          await page.locator(".cp-send").click();
+          await expect(page.locator(".cp-turn[aria-busy=true] .cp-prompt")).toHaveText(prompt);
+          await composer.fill("Next question");
+          await expect(page.locator(".cp-send")).toBeDisabled();
+        } finally {
+          resume.resolve();
+        }
+        await expect(page.locator(".cp-text").last()).toHaveText("Translated summary", { timeout: 15000 });
+        await expect(composer).toHaveValue("Next question");
+      }
+    }
+    // A PDF without selectable text must never produce a summary guessed from its name.
+    await call("admin.setting.change", { key: "knowledge.ocrMode", value: "off", expectedVersion: 1 });
+    const scan = await upload("scan.pdf", "application/pdf", makeMinimalPdf([""]));
+    await page.request.post(control + "reset");
+    await call("chat.message.send", { conversation: room.id, text: "Scan", files: [scan] });
+    await page.reload();
+    await card("scan.pdf").getByRole("button", { name: "总结此文件" }).click();
+    await expect(page.locator(".cp-failed").last()).toContainText("文件中没有可读取的文字", { timeout: 15000 });
+    const log = await (await page.request.get(control + "requests")).json();
+    expect(log.filter((row: { path: string }) => row.path === "/v1/chat/completions")).toEqual([]);
+  } finally {
+    ocr.close();
+    try { await server.stop(); } finally { await Promise.allSettled([model.close(), matrix.close()]); }
   }
 });

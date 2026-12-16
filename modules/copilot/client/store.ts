@@ -20,7 +20,7 @@ import { visibleAnswers } from "./visible-answers";
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep; labelKey?: string };
 export interface Turn { box?: ReturnType<typeof slideTextBox>; /** The reworded paragraphs are applied as bullets (BP19). */ bullets?: boolean; summary?: ReturnType<typeof inlineDocument>; summaryDiscarded?: boolean; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
-export interface Conversation { session?: string; turns: Turn[]; error?: string }
+export interface Conversation { session?: string; turns: Turn[]; error?: string; pending?: { prompt: string; attachments?: RunAttachment[] } }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -179,8 +179,12 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[]; attachments?: RunAttachment[] }) {
+  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[]; attachments?: RunAttachment[]; summarizeAttachment?: boolean }) {
     const text = prompt.trim();
+    const summaryRequest = options?.summarizeAttachment;
+    if (state.pending && (!summaryRequest || state.pending.attachments?.[0]?.id === options.attachments?.[0]?.id)) return;
+    // A file shortcut cannot steer an unrelated run. That run remains available in history.
+    if (summaryRequest && (state.pending || running(state))) startOver();
     const revision = generation;
     const sourceSelection = options?.sourceSelection?.length ? options.sourceSelection : undefined;
     if (sourceSelection && (action || mode === "setup" || mode === "identity")) return;
@@ -195,11 +199,13 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
         await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
         return;
       }
+      const attachments = options?.attachments?.length ? options.attachments : undefined;
+      set({ ...state, error: undefined, pending: { prompt: text, attachments } });
       const setup = setupContext(state.turns[0]?.run.context?.providerId)
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
       // A question limited to chosen sources must never include the open app.
-      const context = mode === "private" || sourceSelection ? undefined : await captureContext(setup);
+      const context = mode === "private" || sourceSelection || summaryRequest ? undefined : await captureContext(setup);
       if (revision !== generation || (action && surfaceGeneration() !== checkedGeneration)) return;
       if (action === "referenceDocuments" && options?.documents) {
         if (!context) return;
@@ -216,11 +222,11 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const box = action === "reviseSlideText" || action === "bulletSlideText" ? slideTextBox(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
-      const attachments = options?.attachments?.length ? options.attachments : undefined;
       const run = await callCapability<RunView>("copilot.run.start", {
         prompt: text,
         ...how,
         ...shortcut,
+        ...(summaryRequest && { summarizeAttachment: true }),
         ...(sourceSelection && { sourceSelection }),
         ...(attachments ? { attachments: attachments.map((item) => item.id) } : {}),
         ...(state.session ?? upcoming ? { session: state.session ?? upcoming } : {}),
@@ -234,6 +240,8 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       return true;
     } catch (error) {
       if (revision === generation) set({ ...state, error: messageOf(error) });
+    } finally {
+      if (revision === generation && state.pending) set({ ...state, pending: undefined });
     }
   }
 
@@ -301,7 +309,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       // A typed or spoken turn may have been accepted while the private thread was reloading.
       if (mode === "private") turns.push(...state.turns.filter(turn => !before.includes(turn) && !turns.some(each => each.run.id === turn.run.id)));
       upcoming = undefined;
-      set({ session: kept.id, turns });
+      set({ session: kept.id, turns, ...(mode === "private" && { pending: state.pending }) });
       for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
     } catch (error) {
       if (revision === generation) set({ ...state, error: messageOf(error) });

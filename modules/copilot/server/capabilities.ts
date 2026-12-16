@@ -318,6 +318,7 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
           chatAction: { type: "string", enum: [...chatActions], description: "Read only the selected unencrypted Chat conversation or thread to summarize it or suggest a reply for personal review. summarizeChatWithDocuments includes readable Docs and Smart Docs attached to the selected conversation or thread. summarizeUnreadChat reads only the caller’s unread messages in the chosen Chat Home conversation. No message is posted." },
           mailAction: { type: "string", enum: [...mailActions], description: "Limit this run to reading the selected conversation, or also saving a new reply in its Drafts. Sending and other tools are unavailable." },
           skills: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", maxLength: 100 }, description: "Skills of the caller's to apply, by id, as copilot.skill.list answers them; one off or not theirs is left out. A skill named in the prompt with @ and its name is applied too." },
+          summarizeAttachment: { type: "boolean", description: "Summarize exactly one attachment using its native reader. Omit context and other shortcuts." },
           attachments: {
             type: "array", maxItems: MAX_ATTACHMENTS, uniqueItems: true,
             items: { type: "string", minLength: 1, maxLength: 100 },

@@ -54,6 +54,8 @@ The **Awaiting my reply** thread filter lists direct messages, personal mentions
 
 **Emoji in discussions (CHAT-010, CHAT-012, CHAT-139, CHAT-146).** The composer and message reactions share a searchable [emoji picker](../../docs/ui/chat.md#emoji-in-discussions). Unicode keeps its chosen skin tone. Animated and 3D each offer 80 emoji grouped by expression and occasion. They and the organization emoji use stable shortcodes. Admin › Apps › Chat controls member uploads (off by default) and review (on by default). Administrators can upload directly, approve, reject and remove emoji. Members submit a PNG, GIF, WebP or JPEG up to 256 KB and 1024 pixels per side in the picker's Custom tab. The [client design](DESIGN.md#emoji-in-discussions) describes how to update the catalog or add a drawing.
 
+Chat file titles and covers open in a new browser tab, keeping the conversation, scroll position and draft in the current tab (CHAT-043, CHAT-134). **Summarize this file** sends the linked file directly to the reader's assistant. It posts nothing to the conversation.
+
 ## Owns
 
 - Conversations as resources of the workspace, with messages, members and rooms behind a provider
@@ -63,6 +65,8 @@ The **Awaiting my reply** thread filter lists direct messages, personal mentions
 - Calls from a conversation: starting one, ringing, missed calls, the call card, on the shared calls of `modules/rtc`
 
 ## Offers to others
+
+For discussion (CHAT-131 to CHAT-133, COP-03), `chat.link.read` reads a public HTTPS page as text under the outside preview, domain and region policies. Guests cannot use it. The reader accepts HTML, plain text and Markdown up to 512 KiB and returns up to 12,000 characters. It runs no page code, uses no cookies and downloads no embedded resources.
 
 - The Chat contract and the provider behind it. Posting a file link requires `post` on the conversation. A text reply also requires `reply` on the thread. Voice posts can start model transcription automatically and require `spend` on `models.use`. Giving others access to the file requires `share` on the Drive file (AGP-024, AGP-025).
 - `chat.conversation.*`, `chat.member.*`, `chat.message.*`, `chat.thread.*`, `chat.read.mark`, `chat.receipt.list` and the rest of `chat.*` for the API, MCP, the command line and flows; the `chat.*` events, on a conversation or on the reader's inbox, for audit, flows, subscriptions and phone notifications (K3); scoped app grants in the [integration plan](PLAN.md#optional-integration-pilots-after-the-first-release)

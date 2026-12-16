@@ -1,4 +1,6 @@
+import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { attachmentReadCapability, type PdfReadResult } from "@open-workspace/core/drive-ai";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isContainer } from "@open-workspace/core/files";
 import type { RunAttachment } from "@open-workspace/copilot-contracts";
@@ -23,29 +25,6 @@ const RASTER_IMAGE_TYPES = new Set([
   "image/gif",
 ]);
 
-const TEXT_MEDIA_TYPES = new Set([
-  "application/json",
-  "application/ld+json",
-  "application/xml",
-  "application/javascript",
-  "application/typescript",
-  "application/x-javascript",
-  "application/x-typescript",
-  "application/yaml",
-  "application/x-yaml",
-  "application/toml",
-  "application/sql",
-  "application/x-sh",
-  "image/svg+xml",
-]);
-
-const TEXT_EXTENSIONS = new Set([
-  "txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "xml", "yaml", "yml",
-  "svg", "html", "htm", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx",
-  "py", "rb", "rs", "go", "java", "kt", "c", "h", "cc", "cpp", "hpp", "cs",
-  "sh", "bash", "zsh", "sql", "log", "ini", "toml", "conf", "env",
-]);
-
 export interface InlineImagePart {
   type: "image";
   data: string;
@@ -65,45 +44,47 @@ function normalizeMediaType(mediaType?: string): string | undefined {
   return normalized || undefined;
 }
 
-function fileExtension(name: string): string | undefined {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0 || dot === name.length - 1) return undefined;
-  return name.slice(dot + 1).toLowerCase();
-}
-
 /** True only for raster image types sent to vision models; explicitly excludes SVG. */
 export function isRasterImageType(mediaType?: string): boolean {
   const normalized = normalizeMediaType(mediaType);
   return Boolean(normalized && RASTER_IMAGE_TYPES.has(normalized));
 }
 
-function isPdfAttachment(att: Pick<RunAttachment, "kind" | "mediaType" | "name">): boolean {
-  if (att.kind !== "upload") return false;
-  return normalizeMediaType(att.mediaType) === "application/pdf" || fileExtension(att.name) === "pdf";
-}
+export { attachmentReadCapability };
 
-function isTextUpload(att: Pick<RunAttachment, "kind" | "mediaType" | "name">): boolean {
-  if (att.kind !== "upload") return false;
-  const mediaType = normalizeMediaType(att.mediaType);
-  if (mediaType) {
-    if (mediaType.startsWith("text/")) return true;
-    if (TEXT_MEDIA_TYPES.has(mediaType)) return true;
-    if (RASTER_IMAGE_TYPES.has(mediaType) || mediaType === "application/pdf") return false;
+/** Keep a deck's text in page order. Decorative shapes and coordinates can exhaust the tool budget before page two. */
+function summaryMaterial(capability: string, output: unknown) {
+  if (capability === "office.slide.read") {
+    const deck = output as { slides: { number: number; elements: { text?: string }[]; notes?: string }[] };
+    const slides = deck.slides.map(page => ({
+      number: page.number, text: page.elements.map(element => element.text).filter(Boolean), notes: page.notes,
+    }));
+    return slides.some(page => page.text.length || page.notes?.trim()) ? { slides } : undefined;
   }
-  const ext = fileExtension(att.name);
-  return Boolean(ext && TEXT_EXTENSIONS.has(ext));
+  if (capability === "drive.archive.read" && !(output as { entries: { text?: string }[] }).entries.some(entry => entry.text?.trim())) return undefined;
+  if (capability === "drive.image.read" && !(output as { text: string }).text.trim()) return undefined;
+  if (capability === "drive.pdf.read" && !(output as PdfReadResult).pages.some(page => page.text.trim())) return undefined;
+  if (typeof output === "string" && !output.trim()) return undefined;
+  return output;
 }
 
-/** Maps a Drive attachment to the read capability Copilot should call on demand. */
-export function attachmentReadCapability(att: Pick<RunAttachment, "kind" | "mediaType" | "name">): string | undefined {
-  if (att.kind === "doc" || att.kind === "smartdoc") return "office.doc.read";
-  if (att.kind === "sheet") return "office.sheet.read";
-  if (att.kind === "slide") return "office.slide.read";
-  if (att.kind === "board") return "office.board.read";
-  if (att.kind === "base") return "office.base.read";
-  if (isPdfAttachment(att)) return "drive.pdf.read";
-  if (isTextUpload(att)) return "drive.file.read";
-  return undefined;
+/** A card summary can read only the server-resolved file with the reader for its actual kind. */
+export function selectedAttachment(file: RunAttachment) {
+  const capability = attachmentReadCapability(file);
+  if (!capability) throw new WorkspaceError("unsupported", "This file has no supported text reader.");
+  const input = { id: file.id };
+  return {
+    read: { capability, input },
+    omitReadSummary: true,
+    material(output: unknown) { return summaryMaterial(capability, output); },
+    allows(entry: CatalogEntry) { return entry.id === capability; },
+    check(id: string, given: Record<string, unknown>): Record<string, unknown> {
+      if (id !== capability || given.id !== file.id || Object.keys(given).length !== 1) {
+        throw new WorkspaceError("forbidden", "This summary can read only the attached file.");
+      }
+      return input;
+    },
+  };
 }
 
 /** Extracts stored turn attachments from `StoredRun.context` (zero-migration JSON storage). */
@@ -211,6 +192,9 @@ export async function resolveTurnAttachments(
     const caps = await deps.documents.capabilities(caller, id);
     if (!caps || !caps.canRead) {
       throw new WorkspaceError("forbidden", `You do not have permission to read "${file.name}".`);
+    }
+    if (file.kind === "upload" && !caps.canDownload) {
+      throw new WorkspaceError("forbidden", "The upload cannot be copied to the assistant.");
     }
     attachments.push({
       id: file.id,

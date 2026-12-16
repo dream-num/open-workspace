@@ -1069,6 +1069,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
               <div key={key} className="ch-composer-link-item">
                 <ResourceCard
                   card={card ?? { ref: link.ref, state: "restricted", url: link.url }}
+                  openInNewTab={isDriveFileCardType(link.ref.type)}
                   loading={!card}
                 />
                 <button

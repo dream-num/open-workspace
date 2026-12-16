@@ -190,7 +190,7 @@ export function MessageResourceCard({
     : undefined;
   return (
     <div className="ch-rc-wrap" onClick={(event) => event.stopPropagation()}>
-      <ResourceCard card={live} href={href} accessControl={accessControl}/>
+      <ResourceCard card={live} href={href} openInNewTab={isDriveFileCardType(live.ref.type)} accessControl={accessControl}/>
       {aiDisclosure?.containsAiGenerated && (
         <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>
           {t("chat.aiDisclosure.containsAi")}

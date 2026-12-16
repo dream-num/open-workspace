@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { attentionCardHost } from "@open-workspace/client-core/attention";
@@ -218,6 +218,13 @@ function ReadAloud({ run, owner }: { run: RunView; owner: symbol }) {
   </p>;
 }
 
+const answerComponents: Components = {
+  a: ({ href, children, title }) => {
+    const file = href?.startsWith("#/file/") || href?.startsWith("/#/file/") || href?.startsWith(window.location.origin + "/#/file/");
+    return <a href={href} title={title} {...(file && { target: "_blank", rel: "noopener noreferrer" })}>{children}</a>;
+  },
+};
+
 function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { turn: Turn; target: boolean; store: typeof conversationStore; sourceLabels?: ReadonlyMap<string, SourceOption>; showFeedbackRequest?: boolean }) {
   const { say, answer } = store;
   const t = useT();
@@ -295,7 +302,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
-        : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title || box || summary ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]} disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{part.text}</Markdown>}</div>)}
+        : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title || box || summary ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]} components={answerComponents} disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
     {run.flowDraft && <a className="cp-chip cp-flow-preview" href={`#/flows/f/${encodeURIComponent(run.flowDraft)}`}>{t("copilot.flow.previewDraft")}</a>}
@@ -593,10 +600,11 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   );
   const promptLabel = going ? t("copilot.steerPlaceholder") : agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.askPlaceholder");
   const last = conversation.turns.at(-1);
-  useEffect(() => { if (!privateThread || atEnd.current) end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length, privateThread?.notices.at(-1)?.id]);
+  useEffect(() => { if (!privateThread || atEnd.current) end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length, conversation.pending, privateThread?.notices.at(-1)?.id]);
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
   const driveSelection = active.provider === providerId("drive", "documents");
-  const blocked = Boolean(available) || (!going && driveSelection && !hasDriveDocuments(active.resolved));
+  const unavailable = Boolean(available) || (!going && driveSelection && !hasDriveDocuments(active.resolved));
+  const blocked = unavailable || Boolean(conversation.pending);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const attachmentsRef = useRef<PendingAttachment[]>(attachments);
   attachmentsRef.current = attachments;
@@ -658,7 +666,10 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     const take = () => {
       const prompt = consumeSecretaryPrompt();
       if (prompt !== undefined) {
-        if (typeof prompt === "object") setDraft(current => current || prompt.starter);
+        if (typeof prompt === "object" && "summarize" in prompt) {
+          atEnd.current = true;
+          void say(prompt.prompt, "text", undefined, undefined, { attachments: [prompt.summarize], summarizeAttachment: true });
+        } else if (typeof prompt === "object") setDraft(current => current || prompt.starter);
         else if (prompt) resetComposer(prompt);
         requestAnimationFrame(() => field.current?.focus());
       }
@@ -666,7 +677,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     take();
     const stopWatch = watchSecretaryRequests(take);
     return () => { stopWatch(); clearSecretaryFocus(); };
-  }, [setupStore, privateThread, sessionReady, setSelected]);
+  }, [setupStore, privateThread, sessionReady, setSelected, say]);
 
   const sessionKey = `${privateThread?.session ?? conversation.session ?? ""}:${privateThread?.generation ?? 0}`;
   const prevSessionKey = useRef(sessionKey);
@@ -1012,14 +1023,14 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     for (const notice of privateThread.notices) entries.push({ at: notice.at, node: <article key={`notice-${notice.id}`} className="cp-agent-notice" aria-label={t("copilot.private.notice")}>
       <p><UserText>{notice.title}</UserText></p>
       {notice.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(notice.todo.id)}`}><UserText>{notice.todo.title}</UserText></a>}
-      {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`}><UserText>{notice.report.name}</UserText></a>}
+      {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`} target="_blank" rel="noopener noreferrer"><UserText>{notice.report.name}</UserText></a>}
       {notice.highlight && <HighlightCard key={notice.highlightRevision} id={notice.id} items={notice.highlight} revision={notice.highlightRevision} outputs={notice.highlightOutputs} refresh={privateThread.refresh}/>}
       {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
       {notice.preparation && <MeetingPreview preview={notice.preparation}/>}
       {notice.minutes && <>
         {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}
         {notice.minutes.todos?.map(todo => <a key={todo.id} href={`#/calendar/tasks/item/${encodeURIComponent(todo.id)}`}><UserText>{todo.title}</UserText></a>)}
-        <a href={`#/file/${encodeURIComponent(notice.minutes.recording)}`}>{t("copilot.private.meetingRecord")}</a>
+        <a href={`#/file/${encodeURIComponent(notice.minutes.recording)}`} target="_blank" rel="noopener noreferrer">{t("copilot.private.meetingRecord")}</a>
       </>}
       {notice.meetingRecap && <div className="cp-meeting-recap" data-testid="meeting-recap">
         {notice.meetingRecap.title && <p className="cp-recap-title"><strong><UserText>{notice.meetingRecap.title}</UserText></strong></p>}
@@ -1102,7 +1113,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       </div>
     </div>}
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
-      {!entries.length && <div className="cp-empty">
+      {!entries.length && !conversation.pending && <div className="cp-empty">
         {!setupStore && !privateThread && <AgentIntro/>}
         {!setupStore && privateThread && <div className="cp-agent-welcome-mark"><AgentMark store={store} size={56}/></div>}
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
@@ -1215,6 +1226,11 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         </div>}
       </div>}
       {entries.map(entry => entry.node)}
+      {conversation.pending && <article className="cp-turn" aria-busy="true">
+        <TurnAttachments attachments={conversation.pending.attachments}/>
+        <p className="cp-prompt">{conversation.pending.prompt}</p>
+        <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>
+      </article>}
       {conversation.turns.length > 0 && !blocked && !going && !setupStore && inlineDocument(active.resolved) && active.resolved?.resources[0]?.may.edit && <div className="cp-suggestions">
         <button type="button" className="cp-chip" onClick={() => {
           if (last?.run.id) void recordImplicitFeedbackSignal(last.run.id, "regenerated", "copilot_answer");
@@ -1274,7 +1290,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       />
       <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
         <PendingAttachmentTray items={attachments} onRemove={removeAttachment} disabled={submitting}/>
-        <textarea ref={field} rows={1} value={draft} disabled={blocked || submitting} aria-label={promptLabel}
+        <textarea ref={field} rows={1} value={draft} disabled={unavailable || submitting} aria-label={promptLabel}
           aria-autocomplete="list" aria-controls={mention.options.length ? mention.id : undefined}
           aria-activedescendant={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
           placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onPaste={handlePaste} onSelect={mention.follow}/>

@@ -59,6 +59,8 @@ The Chat account menu offers Do not disturb below the reader’s identity. Reade
 
 ## Files from Drive (OD3)
 
+The title and cover of a file in Chat open a new tab. The file keeps its return link to the original message or thread. **Summarize this file** opens the assistant and sends the selected attachment immediately. The prompt and link appear while the server starts the turn. These interaction changes keep the existing card dimensions (CHAT-043, CHAT-134).
+
 Add from Drive opens the workspace's one picker ([drive.md](drive.md#the-shared-picker-od3)) with Upload into the conversation's folder, and the question before sending files some members cannot open is the platform's dialog with Chat's words and its two ways of sharing. Neither was measured against Google Chat's own picker, which is Google's file picker.
 
 ## Desktop message actions, checked on 2026-11-30

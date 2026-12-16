@@ -20,6 +20,26 @@ import type { SelectedConnection } from "./selected-sources.ts";
 
 export type ConnectorRunRequest = Extract<AgentRunRequest, { connector: string }>;
 
+/** Only the person's current message can authorize a URL. Never expand a link from a file or a tool result. */
+export function requestedPages(prompt: string) {
+  const urls = new Set<string>();
+  for (const match of prompt.matchAll(/https:\/\/[^\s<>"'\u0060\u3002\uff0c\uff01\uff1f\uff09]+/gi)) {
+    if (match[0].length > 2048) continue;
+    let raw = match[0].replace(/[.,;:!?]+$/, "");
+    if (raw.endsWith(")") && !raw.includes("(")) raw = raw.slice(0, -1);
+    const url = URL.parse(raw);
+    if (!url || url.username || url.password || url.protocol !== "https:") continue;
+    if (url.href.length <= 2048) urls.add(url.href);
+  }
+  return urls;
+}
+
+/** Rank approved read operations from the search presets without granting or calling any new connector. */
+export function webSearch(tool: OutsideTool) {
+  return tool.entry.id === "automation.connection.read" &&
+    /^(?:(?:web|brave_web|tavily|exa|parallel|ai|unified)[_-]search|web_search_exa)$/i.test(tool.operation);
+}
+
 export const OPERATIONS = "automation.connection.operations";
 export const CALLS = new Set(["automation.connection.read", "automation.connection.write"]);
 

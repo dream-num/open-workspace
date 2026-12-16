@@ -838,20 +838,20 @@ test("CAT-10, CAT-11 and CAT-12: a mention on a reply with a workbook leads to t
   await expect(shown).toBeVisible();
   await expect(shown.getByRole("group", { name: `Q3 budget ${stamp}` })).toBeVisible();
 
-  // A reply started and left unsent comes back after the workbook (CAT-12).
+  // Opening a workbook leaves the thread and its unsent reply in place (CAT-12).
   await thread(grace).getByRole("textbox", { name: "Reply in thread" }).fill("Looking now");
-  await shown.getByRole("link", { name: /Q3 budget/ }).click();
-  await expect(grace.getByRole("link", { name: "Back to thread" })).toBeVisible();
-  await grace.goBack();
-  await expect(thread(grace)).toBeVisible();
+  const opening = grace.waitForEvent("popup");
+  await shown.getByRole("link", { name: `Q3 budget ${stamp}`, exact: true }).click();
+  const workbook = await opening;
+  await expect(workbook).toHaveURL(new RegExp(`#/file/${book}\\?from=`));
   await expect(thread(grace).getByRole("textbox", { name: "Reply in thread" })).toHaveValue("Looking now");
 
-  // The workbook is the original; after a reload Back to thread still finds the reply, and the answer goes there (CAT-11).
-  await shown.getByRole("link", { name: /Q3 budget/ }).click();
-  await expect(grace).toHaveURL(new RegExp(`#/file/${book}\\?from=`));
-  await grace.reload();
-  await expect(grace.getByRole("textbox", { name: "File name" })).toHaveValue(`Q3 budget ${stamp}`);
-  await grace.getByRole("link", { name: "Back to thread" }).click();
+  // The workbook still links back to the original thread after a reload (CAT-11).
+  await workbook.reload();
+  await expect(workbook.getByRole("textbox", { name: "File name" })).toHaveValue(`Q3 budget ${stamp}`);
+  await workbook.getByRole("link", { name: "Back to thread" }).click();
+  await expect(message(thread(workbook), `the workbook ${stamp}`)).toBeVisible();
+  await workbook.close();
   await expect(thread(grace)).toBeVisible();
   await expect(shown).toBeVisible();
   await thread(grace).getByRole("textbox", { name: "Reply in thread" }).fill("Numbers look right");

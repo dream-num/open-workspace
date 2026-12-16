@@ -402,6 +402,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(midRunSteps.some((s) => s.capability === "automation.connection.read" && s.outcome !== "done"), `Turn 2 outside call must be blocked: ${JSON.stringify(lastState)}`);
     assert.equal(fakeSearch.requests.length, reqCountBeforeMidRun, `Mid-run Confidential file read must block Turn 2 outside search: ${JSON.stringify(lastState)}`);
 
+    // A regular conversation can also search through the caller's approved HTTP connector.
+    await fetch(`${model.base}/stub/reset`, { method: "POST" });
+    await fetch(`${model.base}/stub/script`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses: [
+        { toolCalls: [{ name: "alibaba_iqs_search__unified_search", arguments: { query: "enterprise AI benchmarks" } }] },
+        { text: "See https://benchmarks.example.cn/2026-ai" },
+      ] }),
+    });
+    const web = await ok<{ id: string }>("copilot.run.start", { prompt: "Search the web for enterprise AI benchmarks" });
+    await t.waitFor(async () => {
+      const { run } = await ok<{ run: { state: string; steps: { capability: string; outcome: string }[] } }>("copilot.run.read", { id: web.id });
+      assert.equal(run.state, "done");
+      assert.ok(run.steps.some(step => step.capability === "automation.connection.read" && step.outcome === "done"));
+    }, { timeout: 15000 });
+    assert.equal(fakeSearch.requests.at(-1)?.body.query, "enterprise AI benchmarks");
+    const transcript = await fetch(`${model.base}/stub/requests`).then(response => response.text());
+    assert.match(transcript, /2026 Enterprise AI Benchmark/);
+    assert.doesNotMatch(transcript, /search-secret-never-leaked/);
+
     // --- (3) V.5: Part N.5 Outside-Content Containment ---
     fakeSearch.mode = "poisoned";
     const poisonedSearch = await outsidePort.search({

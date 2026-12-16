@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, Fragment, lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { isSuiteEnabled, linkRoute, sessionScope, useSession } from "./account";
 import { apps, appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
@@ -143,7 +143,10 @@ function WorkspaceAppShell({
     <Shell
       mode={mode}
       currentAppId={activeAppId}
-      banner={<><EmergencyStopBanner/>{extraBanner}</>}
+      banner={<>
+        <EmergencyStopBanner/>{extraBanner}
+        {mobile && <div className="ow-app-notices" data-inline="" ref={workspaceAttentionHost}/>}
+      </>}
       panels={<PanelButtons/>}
       status={<HeaderStatusWidgets/>}
       help={<WorkspaceHelpPlace/>}
@@ -151,12 +154,12 @@ function WorkspaceAppShell({
       account={<WorkspaceAccountPlace/>}
       theme={<Suspense fallback={null}><LazyThemeButton/></Suspense>}
       aside={<PanelHost/>}
-      overlays={<>
+      overlays={<Fragment key="overlays">
         <div className="ow-app-progress" data-active={pending || undefined} role="progressbar" aria-label={t("workspace.loadingPage")}/>
+        {!mobile && <div style={{ display: "contents" }} ref={workspaceAttentionHost}/>}
         <AttentionHost/><FeedbackHost/><TooltipHost/>
-      </>}
+      </Fragment>}
     >
-      {mobile && mode === "workspace" && <div className="ow-app-notices" ref={workspaceAttentionHost}/>}
       <PageBoundary route={route} fallback={<main className="message" role="alert">
         <p>{t("workspace.pageLoadFailed")}</p>
         <button type="button" className="primary" onClick={() => location.reload()}>{t("workspace.interface.reloadNow")}</button>

@@ -17,35 +17,30 @@ export interface AttentionSnackbarNotice {
 
 export type AttentionDetailRenderer = (item: AttentionItemView) => ReactNode;
 
-// A conversation can make room for the card beside a decision or above its composer.
-const cardHosts = new Set<HTMLElement>();
+// Only the workspace owns the card's destination. Changing pages must preserve the same portal.
 const hostListeners = new Set<() => void>();
-export function attentionCardHost(node: HTMLElement | null) {
-  if (!node) return;
-  cardHosts.add(node);
-  for (const listener of hostListeners) listener();
-  return () => {
-    cardHosts.delete(node);
-    for (const listener of hostListeners) listener();
-  };
-}
-
-// On phones, leave the bottom of the page available for primary actions. A conversation's own host takes priority.
-let workspaceHost: HTMLElement | undefined;
+let workspaceHost: { element: HTMLElement; inline: boolean } | undefined;
 export function workspaceAttentionHost(node: HTMLElement | null) {
   if (!node) return;
-  workspaceHost = node;
+  const inline = node.hasAttribute("data-inline");
+  workspaceHost = { element: node, inline };
   for (const listener of hostListeners) listener();
-  const body = node.parentElement!;
-  const observer = new ResizeObserver(() => {
+  const shell = node.parentElement!;
+  function clearNoticeSpace() {
+    shell.style.removeProperty("--ow-notice-height");
+    shell.style.removeProperty("--ow-frame-height");
+  }
+  const observer = inline ? new ResizeObserver(() => {
     const height = node.offsetHeight;
-    if (height) body.style.setProperty("--ow-frame-height", `calc(100dvh - var(--ow-frame-top, 0px) - ${height}px)`);
-    else body.style.removeProperty("--ow-frame-height");
-  });
-  observer.observe(node);
+    if (!height) return clearNoticeSpace();
+    shell.style.setProperty("--ow-notice-height", `${height}px`);
+    shell.style.setProperty("--ow-frame-height", "calc(100dvh - var(--ow-frame-top, 0px) - var(--ow-notice-height))");
+  }) : undefined;
+  observer?.observe(node);
   return () => {
-    observer.disconnect();
-    body.style.removeProperty("--ow-frame-height");
+    observer?.disconnect();
+    if (inline) clearNoticeSpace();
+    if (workspaceHost?.element !== node) return;
     workspaceHost = undefined;
     for (const listener of hostListeners) listener();
   };
@@ -54,7 +49,7 @@ export function workspaceAttentionHost(node: HTMLElement | null) {
 export function useAttentionCardHost() {
   return useSyncExternalStore(
     listener => { hostListeners.add(listener); return () => { hostListeners.delete(listener); }; },
-    () => [...cardHosts].at(-1) ?? workspaceHost,
+    () => workspaceHost,
   );
 }
 

@@ -17,7 +17,7 @@ import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -568,8 +568,10 @@ function formatMessageWindowReason(action: "edit" | "delete", windowMinutes: num
   return t(`chat.${action}.expiredMinutes`, { count: windowMinutes });
 }
 
+export type DisplayMessage = ChatMessage & { delivery?: "sending" | { retry(): void } };
+
 interface MessageProps {
-  message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
+  message: DisplayMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void;
   stanceTarget?: DecisionStanceProposalTarget; children?: ReactNode;
 }
@@ -702,11 +704,24 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const [reacting, setReacting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [readersOpen, setReadersOpen] = useState(false);
+  const { delivery } = message;
   const removed = Boolean(message.removed);
+  const interactive = !delivery && !removed;
   const group = conversation.kind === "group" || conversation.kind === "space";
   const receipts = conversation.receiptsAvailable !== false && !message.unavailable && !message.notice && !removed;
-  const marker = receipts && mine && (group || conversation.kind === "direct")
-    ? <MessageReceipt message={message} direct={!group} open={() => setReadersOpen(true)}/> : null;
+  let marker: ReactNode;
+  if (delivery === "sending") {
+    marker = <span className="ch-receipt" data-group={group} aria-hidden>
+      <span className="ch-receipt-ring ch-spin"/>
+    </span>;
+  } else if (delivery) {
+    // Material refresh fills two thirds of its viewBox, so the arrow matches the 16px or 20px ring.
+    marker = <button type="button" className="ch-receipt ch-retry" data-group={group} aria-label={t("chat.retry")} title={t("chat.retry")} onClick={delivery.retry}>
+      <RefreshCw size={group ? 30 : 24} aria-hidden/>
+    </button>;
+  } else if (receipts && mine && (group || conversation.kind === "direct")) {
+    marker = <MessageReceipt message={message} direct={!group} open={() => setReadersOpen(true)}/>;
+  }
   const hasBubble = Boolean(message.text || message.quote || message.voice);
   const [sheetOpen, setSheetOpen] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
@@ -925,7 +940,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLElement>) {
-    if (removed || !(event.target as Element).closest("[data-message-content]")) return;
+    if (!interactive || !(event.target as Element).closest("[data-message-content]")) return;
     if (event.pointerType === "mouse" && !(window.matchMedia?.("(max-width: 600px)").matches)) return;
     if ((event.target as HTMLElement | null)?.closest("button, a, input, textarea, [role='menu'], [role='dialog']")) return;
     clearLongPress();
@@ -951,7 +966,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const files = message.files.filter(card => !app || message.agentAnswer || card.shared);
   const pending = message.pendingCards;
   const attachments = !removed && (pending || files.length > 0 || (message.links?.length ?? 0) > 0) && (
-    <div className="ch-cards" data-message-content={!hasBubble || undefined} data-pending-cards={pending && message.id}>
+    <div className="ch-cards" data-message-content={!hasBubble || undefined} data-pending-cards={pending && !delivery ? message.id : undefined}>
       {pending && <div className="ch-card-slots" role="status" aria-label={t("chat.loading")}>
         {Array.from({ length: pending.files + pending.links }, (_, index) => (
           <div key={index} aria-hidden="true" className="ch-card-slot" data-kind={index >= pending.files ? "link" : message.clip ? "video" : "file"}/>
@@ -993,12 +1008,14 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
     </div>
   );
-  return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: senderDisplayName, time })}
+  const label = delivery ? t(delivery === "sending" ? "chat.sending" : "chat.notSent")
+    : t("chat.messageFrom", { name: senderDisplayName, time });
+  return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={delivery ? undefined : `message-${message.id}`}
+    tabIndex={interactive ? 0 : undefined} data-message={delivery ? undefined : message.id} data-starred={message.starred ? "true" : undefined} aria-label={label}
     onFocus={refreshClock}
     onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={clearLongPress} onPointerCancel={clearLongPress}
     onContextMenu={(event) => {
-      if (removed || !window.matchMedia?.("(max-width: 600px)").matches) return;
+      if (!interactive || !window.matchMedia?.("(max-width: 600px)").matches) return;
       if (!(event.target as Element).closest("[data-message-content]") || (event.target as Element).closest("a, input, textarea")) return;
       event.preventDefault();
       refreshClock();
@@ -1058,7 +1075,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       </>}
       {children}
     </div>
-    {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")} data-menu-open={moreOpen || reacting ? "true" : undefined}>
+    {interactive && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")} data-menu-open={moreOpen || reacting ? "true" : undefined}>
       <div className="ch-actions-pill ch-actions-reactions" role="group" aria-label={t("chat.quickReactions")}>
         {quickEmojis.map((emoji) => {
           const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
@@ -1101,7 +1118,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       </div>
       {reacting && <EmojiPicker trigger={emojiTrigger} onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
     </div>}
-    {!removed && sheetOpen && <div className="ch-sheet-backdrop" onClick={() => setSheetOpen(false)}>
+    {interactive && sheetOpen && <div className="ch-sheet-backdrop" onClick={() => setSheetOpen(false)}>
       <div className="ch-message-sheet" role="dialog" aria-modal="true" aria-label={t("chat.messageActions")} data-testid="chat-message-sheet" onClick={(event) => event.stopPropagation()}>
         <div className="ch-sheet-handle" aria-hidden/>
         <div className="ch-sheet-reactions" role="group" aria-label={t("chat.quickReactions")}>

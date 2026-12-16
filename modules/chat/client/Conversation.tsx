@@ -55,7 +55,7 @@ import { CreateSurveyDialog } from "./SpaceSurveys";
 import { StandupDialog } from "./SpaceStandup";
 import { nameOf } from "./conversation-name";
 import { messageId, type ChatStorage, type Pending } from "./local";
-import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type MessageActions, type Translation } from "./Message";
+import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type DisplayMessage, type MessageActions, type Translation } from "./Message";
 import { ProposeForDecisionDialog } from "./ProposeForDecisionDialog";
 import { buildChatMessageEvidenceTarget } from "./evidence-anchor";
 
@@ -103,10 +103,27 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ readingSummary, messages, gap, fillGap, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
+// Only the view includes local sends. Server positions, read marks and the timeline cache stay authoritative.
+function withPending(messages: ChatMessage[], pending: Pending[], sender: ChatPerson, onRetry: (entry: Pending) => void, root?: ChatMessage): DisplayMessage[] {
+  if (!pending.length) return messages;
+  const rows: DisplayMessage[] = [...messages];
+  for (const entry of pending) {
+    const source = entry.quote && (root?.id === entry.quote ? root : messages.find(message => message.id === entry.quote));
+    rows.push({
+      id: entry.id, conversation: entry.conversation, thread: entry.thread, sentAt: entry.at, position: 0,
+      sender: { ...sender, kind: "person" }, text: entry.text, mentions: entry.mentions ?? [], everyone: entry.everyone ?? false,
+      quote: source ? quoteOf(source) : undefined, files: [], reactions: [], meeting: entry.meeting,
+      pendingCards: entry.files?.length ? { files: entry.files.length, links: 0 } : undefined, clip: entry.clip,
+      delivery: entry.failed ? { retry: () => onRetry(entry) } : "sending",
+    });
+  }
+  return rows;
+}
+
+function Timeline({ readingSummary, messages, gap, fillGap, formatTime, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
   gap?: HistoryGap; fillGap(): void;
-  messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
-  highlight?: string; unreadFrom?: number; unreadExplicit?: boolean; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
+  messages: DisplayMessage[]; formatTime(time: number): string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
+  highlight?: string; unreadFrom?: number; unreadExplicit?: boolean; meetReady: boolean; threadLink?(message: ChatMessage): string;
   readingSummary?: (active: boolean) => void;
   canReedit(message: ChatMessage): boolean; onReedit(message: ChatMessage): void;
   stanceTargets: ReadonlyMap<string, DecisionStanceProposalTarget>;
@@ -119,7 +136,7 @@ function Timeline({ readingSummary, messages, gap, fillGap, formatTime, pending,
   let previous: ChatMessage | undefined;
   let marked = false;
   for (const message of messages) {
-    if (gap && previous && previous.position < gap.before && message.position >= gap.before) {
+    if (!message.delivery && gap && previous && previous.position < gap.before && message.position >= gap.before) {
       shown.push(<Button key="gap" size="sm" className="ch-older" onClick={fillGap}>{t("chat.loadNewer")}</Button>);
       previous = undefined;
     }
@@ -128,7 +145,7 @@ function Timeline({ readingSummary, messages, gap, fillGap, formatTime, pending,
       shown.push(<div key={`day-${today}-${message.id}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
       previous = undefined;
     }
-    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (unreadExplicit || message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
+    if (!message.delivery && !marked && unreadFrom !== undefined && message.position > unreadFrom && (unreadExplicit || message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
       marked = true;
       shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
       // A space whose agent makes summaries offers each reader a private catch-up here (AGH-240).
@@ -149,15 +166,6 @@ function Timeline({ readingSummary, messages, gap, fillGap, formatTime, pending,
       </a>}
     </MessageView>);
     previous = message;
-  }
-  for (const entry of pending) {
-    shown.push(<article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
-      <div className="ch-gutter"/>
-      <div className="ch-body">
-        <div className="ch-text"><p>{entry.text}</p></div>
-        <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => onRetry(entry)}>{t("chat.retry")}</button></> : t("chat.sending")}</span>
-      </div>
-    </article>);
   }
   return <>{shown}</>;
 }
@@ -1012,7 +1020,10 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
     const pending: Pending = entry ?? { ...draft, id: messageId(), conversation: id, at: Date.now(), ...(which ? { thread: which } : {}) };
     outbox.put({ ...pending, failed: false });
     (which ? threadPending : main).refresh();
-    if (!which) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
+    requestAnimationFrame(() => {
+      const element = which ? threadScroller.current : scroller.current;
+      if (element && (!which || which === activeThread.current)) element.scrollTop = element.scrollHeight;
+    });
     try {
       const { id: _id, conversation: _conversation, at: _at, failed: _failed, ...rest } = pending;
       const sent = await chatApi.send(id, { ...rest, id: pending.id }, storage.workspace, storage.user);
@@ -1233,6 +1244,8 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
     {loading ? <ChatLoading/> : <p className="ch-empty" role="alert">{error}</p>}
   </section>;
   const formatTime = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
+  const sender = people.get(me) ?? { id: me, name: t("chat.you") };
+  const retry = (entry: Pending) => void send(entry, entry.thread, entry).catch(() => {});
   const name = nameOf(view, me, t);
   const memberList = view.people;
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
@@ -1401,10 +1414,10 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           }}>
           {loading && <ChatLoading/>}
           {older && <Button size="sm" className="ch-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "chat.loading" : "chat.loadOlder")}</Button>}
-          {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
+          {!loading && !messages.length && !main.pending.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <div ref={timelineContent}>
-            <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
-              unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+            <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={withPending(messages, main.pending, sender, retry)} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
+              unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets}/>
           </div>
         </div>
         {peerDeparted
@@ -1434,17 +1447,13 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(root)} onReedit={handleReedit} stanceTarget={stanceTargets.get(root.id)}/>
             : <p className="ch-notice">{t("chat.rootNotShared")}</p>}
           <div className="ch-reply-count">{t("chat.replies", { count: root?.replies?.replies ?? replies.length })}</div>
-          {replies.map((reply, index) => <Fragment key={reply.id}>
-            {replyGap && index > 0 && replies[index - 1].position < replyGap.before && reply.position >= replyGap.before &&
+          {withPending(replies, threadPending.pending, sender, retry, root).map((reply, index) => <Fragment key={reply.id}>
+            {!reply.delivery && replyGap && index > 0 && replies[index - 1].position < replyGap.before && reply.position >= replyGap.before &&
               <Button size="sm" className="ch-older" onClick={() => void fillGap(openThread)}>{t("chat.loadNewer")}</Button>}
             <div id={`reply-${reply.id}`}>
               <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit} stanceTarget={stanceTargets.get(reply.id)}/>
             </div>
           </Fragment>)}
-          {threadPending.pending.map((entry) => <article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
-            <div className="ch-gutter"/><div className="ch-body"><div className="ch-text"><p>{entry.text}</p></div>
-              <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
-          </article>)}
         </div>
         {peerDeparted
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">

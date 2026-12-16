@@ -1001,6 +1001,86 @@ test("an employee filters Chat threads still awaiting their reply", async () => 
   await expect(panel.getByText(title, { exact: true })).toHaveCount(0);
 });
 
+test("CHAT-010, CHAT-174: outgoing bubbles keep their place through sending, retry and receipt", async () => {
+  const [, ada] = accounts;
+  const sendUrl = api("capabilities/chat.message.send");
+  async function checkSend(scope: Locator, text: string, diameter: number, field = "Message") {
+    const release = Promise.withResolvers<void>();
+    const ids: string[] = [];
+    await ada.route(sendUrl, async route => {
+      ids.push(route.request().postDataJSON().id);
+      if (ids.length === 1) {
+        await route.fulfill({ status: 503, json: { code: "unavailable", message: "Temporarily unavailable" } });
+        return;
+      }
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await send(ada, text, field);
+      const failed = scope.getByRole("article", { name: "Not sent" }).filter({ hasText: text });
+      const retry = failed.getByRole("button", { name: "Try again" });
+      await expect(retry.locator("svg")).toBeVisible();
+      await expect(failed).not.toContainText(/Not sent|Try again/);
+      const slot = await retry.boundingBox();
+      await retry.hover();
+      await expect(ada.getByRole("tooltip")).toHaveText("Try again");
+      if (field === "Message") await retry.click();
+      else await retry.press("Enter");
+      const row = scope.getByRole("article", { name: "Sending…" }).filter({ hasText: text });
+      const bubble = row.locator(".ch-bubble");
+      await expect(bubble).toBeVisible();
+      await expect(row).toHaveClass(/\bown\b/);
+      await expect(row).not.toContainText("Sending…");
+      await expect(row.locator("[data-receipt], [role=toolbar]")).toHaveCount(0);
+      const spinner = row.locator(".ch-receipt-line .ch-receipt .ch-spin");
+      await expect(spinner).toBeVisible();
+      await expect(spinner).toHaveCSS("animation-name", "ch-spin");
+      expect(await row.locator(".ch-receipt").boundingBox()).toEqual(slot);
+      const before = (await bubble.boundingBox())!;
+      // A rotating square's bounding box grows at an angle. Measure the ring before the transform.
+      const ring = (locator: Locator) => locator.evaluate((node: HTMLElement) => {
+        const box = node.getBoundingClientRect();
+        return { width: node.offsetWidth, height: node.offsetHeight, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      });
+      const marker = await ring(spinner);
+      expect(marker).toMatchObject({ width: diameter, height: diameter });
+      expect(marker.x + marker.width / 2).toBeLessThanOrEqual(before.x);
+      release.resolve();
+      const sent = message(scope, text);
+      const receipt = sent.locator("[data-receipt] .ch-receipt-ring");
+      await expect(receipt).toBeVisible();
+      const id = await sent.getAttribute("data-message");
+      expect(ids).toEqual([id, id]);
+      const confirmed = await ring(receipt);
+      expect(marker.width).toBe(confirmed.width);
+      expect(marker.height).toBe(confirmed.height);
+      expect(marker.x).toBeCloseTo(confirmed.x, 0);
+      expect(marker.y).toBeCloseTo(confirmed.y, 0);
+      await expect(scope.locator(".ch-bubble").filter({ hasText: text })).toHaveCount(1);
+      await expect(sent.locator(".ch-spin")).toHaveCount(0);
+      const after = (await sent.locator(".ch-bubble").boundingBox())!;
+      expect(after.x).toBeCloseTo(before.x, 0);
+      expect(after.width).toBeCloseTo(before.width, 0);
+    } finally {
+      release.resolve();
+      await ada.unroute(sendUrl);
+    }
+  }
+  const direct = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  await openConversation(ada, direct.id);
+  await checkSend(timeline(ada), `Direct update ${Date.now()}`, 16);
+  const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
+  await openConversation(ada, group.id);
+  const topic = `Group update ${Date.now()}`;
+  await checkSend(timeline(ada), topic, 20);
+  const root = message(timeline(ada), topic);
+  await root.focus();
+  await root.getByRole("button", { name: "More options" }).press("Enter");
+  await root.getByRole("menuitem", { name: "Reply in thread" }).press("Enter");
+  await checkSend(thread(ada), "Thread update", 20, "Reply in thread");
+});
+
 test("CAT-04: a message written offline is sent once the connection returns, and arrives once", async () => {
   test.setTimeout(120_000);
   const [, ada, grace] = accounts;
@@ -1009,7 +1089,10 @@ test("CAT-04: a message written offline is sent once the connection returns, and
   const text = `Written on the train ${Date.now()}`;
   await ada.context().setOffline(true);
   await send(ada, text);
-  await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toBeVisible();
+  const failed = timeline(ada).getByRole("article", { name: "Not sent" });
+  await expect(failed.locator(".ch-bubble")).toHaveText(text);
+  await expect(failed.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(failed.locator(".ch-spin")).toHaveCount(0);
   await ada.context().setOffline(false);
   await expect(message(timeline(ada), text)).toBeVisible();
   await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);

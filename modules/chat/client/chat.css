@@ -173,7 +173,7 @@
 .ch-setup h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ch-wait { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; padding: 24px; color: var(--ow-color-on-surface-variant); }
 .ch-wait .ch-spin { color: var(--ow-color-primary); }
-@media (prefers-reduced-motion: reduce) { .ch-wait .ch-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ch-wait .ch-spin, .ch-receipt .ch-spin { animation: none; } }
 .ch-list { overflow-y: auto; }
 .ch-list-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px 8px; }
 .ch-list-head h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
@@ -314,7 +314,6 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 [data-message-content]:not(.ch-cards) { width: fit-content; max-width: 100%; }
 .ch-cards[data-message-content] { width: min(440px, 100%); }
 .ch-message.highlighted { background: var(--ow-color-primary-container); }
-.ch-message.pending { opacity: .7; }
 .ch-gutter { display: flex; justify-content: center; padding-top: 2px; }
 .ch-hover-time { visibility: hidden; font-size: var(--ow-font-size-11); color: var(--ow-color-on-surface-variant); }
 .ch-message:has([data-message-content]:hover) .ch-hover-time { visibility: visible; }
@@ -394,10 +393,13 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-body > .ch-receipt { display: flex; width: fit-content; }
 .ch-receipt[data-read="true"] { color: var(--ow-color-success); }
 .ch-receipt button, .ch-readers-more { color: inherit; font: inherit; cursor: pointer; border: 0; background: transparent; }
-.ch-receipt button { min-width: 32px; min-height: 32px; border-radius: 50%; padding: 3px; }
-.ch-receipt button:is(:hover, :focus-visible), .ch-reader > .pc-trigger:is(:hover, :focus-visible) { background: var(--ow-color-state-hover); }
+.ch-receipt[data-group="true"], .ch-receipt button { min-width: 32px; min-height: 32px; }
+.ch-receipt button { border-radius: 50%; padding: 3px; }
+.ch-receipt.ch-retry { padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-error); cursor: pointer; }
+.ch-receipt.ch-retry:is(:hover, :focus-visible), .ch-receipt button:is(:hover, :focus-visible), .ch-reader > .pc-trigger:is(:hover, :focus-visible) { background: var(--ow-color-state-hover); }
 .ch-receipt-ring { box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; width: 16px; height: 16px; }
-.ch-receipt button .ch-receipt-ring { width: auto; height: auto; aspect-ratio: 1; min-width: 20px; padding: 2px; font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: 1; font-variant-numeric: tabular-nums; }
+.ch-receipt-ring.ch-spin { border-top-color: transparent; }
+.ch-receipt[data-group="true"] .ch-receipt-ring, .ch-receipt button .ch-receipt-ring { width: auto; height: auto; aspect-ratio: 1; min-width: 20px; padding: 2px; font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: 1; font-variant-numeric: tabular-nums; }
 .app-dialog.ch-readers { display: flex; overflow: visible; flex-direction: column; width: min(360px, calc(100vw - 32px)); max-height: min(520px, 80dvh); padding: 0 0 12px; }
 .ch-readers .ch-settings-head h2 { margin: 0; font-size: 20px; line-height: 28px; }
 .ch-readers > ul { list-style: none; margin: 0; padding: 4px 12px; overflow-y: auto; }
@@ -419,9 +421,6 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-task-content ul { margin: 0; padding-inline-start: 20px; }
 .ch-task-content form { display: grid; justify-items: start; gap: 8px; margin-top: 12px; }
 .ch-task-content textarea { width: 100%; resize: vertical; padding: 12px; font: inherit; color: inherit; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); }
-.ch-state { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
-.ch-state.failed { color: var(--ow-color-error); }
-.ch-state button { padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); text-decoration: underline; }
 .ch-actions { position: absolute; top: -24px; inset-inline-end: 12px; z-index: 20; display: flex; visibility: hidden; max-width: calc(100% - 16px); flex-wrap: nowrap; align-items: center; gap: 6px; }
 /* Keep the toolbar reachable across the gap above the bubble without laying out the timeline on each hover. */
 .ch-message:where(:hover) > .ch-actions { transition: visibility 0s var(--ow-motion-duration-short); }

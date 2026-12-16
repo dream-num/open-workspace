@@ -311,3 +311,7 @@ Attachment previews follow Google Workspace's compact thumbnail and file-card pa
 | `.cp-drop-overlay` | Full-conversation overlay with `8px` inset, `2px` dashed primary border, `16px` radius, `blur(2px)` translucent surface | Centers `.cp-drop-card` (`16px 24px` padding, `28px` upload icon, `15px/22px` title, `12px/16px` hint that the files are saved to Copilot in the person's Drive) during file drag |
 
 Covered by [copilot.spec.ts](../../tests/copilot.spec.ts), [workspace-agent.spec.ts](../../tests/workspace-agent.spec.ts), and [place-memory.spec.ts](../../tests/place-memory.spec.ts).
+
+### Saving a proposed flow
+
+On the Agent page, a flow creation request explains that approval saves an inactive draft in Studio. The row retains the request link and decline action. In desktop Chrome the 792 px row showed a 40 px high information strip and adjacent 40 px high **Save as draft** and **Decline** buttons. Other requests keep their usual approval wording.

@@ -14,7 +14,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Star, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
+import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Clock3, Play, Search, Sparkles, Star, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { FlowMarks } from "./FlowMarks";
@@ -113,7 +113,8 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
   const suggestions = featured.length ? featured : templates;
   const currentIndex = suggestions.length ? featuredIndex % suggestions.length : 0;
   const current = suggestions[currentIndex];
-  const FeaturedIcon = current?.category === "ai" ? AgentEntryMark : Star;
+  const businessReview = current?.id === "business-review";
+  const FeaturedIcon = businessReview ? Sparkles : current?.category === "ai" ? AgentEntryMark : Star;
   const upcoming = [1, 2].filter((offset) => offset < suggestions.length)
     .map((offset) => (currentIndex + offset) % suggestions.length);
   const categoryName = (key: string) => t(`flows.templates.${key === "ai" || key === "files" || key === "approvals" ? key : "other"}`);
@@ -141,13 +142,21 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
         {drafting && <p className="fl-loading" role="status">{t("flows.describe.creating")}</p>}
       </form>
       {!compact && current && <section className="fl-featured" aria-label={t("flows.studio.featured")}>
-        <div className="fl-featured-content">
-          <span className="fl-featured-label"><FeaturedIcon size={18}/>{categoryName(current.category)}</span>
+        <div className={`fl-featured-content${businessReview ? " fl-business-review" : ""}`}>
+          <span className="fl-featured-label"><FeaturedIcon size={18}/>{businessReview ? t("flows.studio.personalReview") : categoryName(current.category)}</span>
           <h2>{nameOf(current)}</h2>
-          <p>{templateText(current, "description", current.description)}</p>
+          {businessReview ? <>
+            <p>{t("flows.studio.reviewReason")}</p>
+            <ol className="fl-review-steps">
+              <li><Clock3 size={16}/>{current.steps[0]}</li>
+              <li><Search size={16}/>{t("flows.studio.reviewCheck")}</li>
+              <li><Check size={16}/>{t("flows.studio.reviewTask")}</li>
+            </ol>
+          </> : <p>{templateText(current, "description", current.description)}</p>}
           {!current.definition && <p className="fl-field-hint">{current.missing?.[0] ?? t("flows.templates.unavailable")}</p>}
           <div className="fl-featured-footer">
-            {current.definition && <FlowMarks definition={current.definition} strip/>}
+            {businessReview ? <span className="fl-review-off"><CirclePause size={16}/>{t("flows.studio.inactive")}</span>
+              : current.definition && <FlowMarks definition={current.definition} strip/>}
             <button type="button" className="fl-button primary" disabled={!current.definition || Boolean(starting)} onClick={() => start(current)}>{t("flows.templates.use")}</button>
           </div>
         </div>

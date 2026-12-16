@@ -679,6 +679,8 @@ export default {
   "copilot.work.settings": "Agent settings",
   "copilot.work.now": "Now",
   "copilot.work.nothingNow": "Nothing in progress.",
+  "copilot.work.saveDraft": "Save as draft",
+  "copilot.work.approveDraft": "Approval saves this flow in Studio. It stays off until you turn it on.",
   "copilot.work.proposals": "Waiting for you",
   "copilot.work.noProposals": "Nothing waits for your decision.",
   "copilot.work.openRequest": "Open the request",

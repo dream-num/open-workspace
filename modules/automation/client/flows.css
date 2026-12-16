@@ -789,3 +789,11 @@
   .fl-library .fl-flow-no-run { display: none; }
   .fl-library .fl-mobile-label { display: inline; margin-inline-end: 8px; color: var(--ow-color-on-surface-variant); }
 }
+
+.fl-featured .fl-business-review { border-color: var(--ow-color-primary-container); }
+.fl-business-review .fl-featured-label { color: var(--ow-color-primary); }
+.fl-business-review .fl-review-steps { display: grid; gap: 8px; padding: 12px 16px; margin: 0 0 16px; list-style: none; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); }
+.fl-business-review .fl-review-steps li, .fl-review-off { display: flex; align-items: center; gap: 10px; line-height: 20px; }
+.fl-business-review .fl-review-steps svg { flex: none; color: var(--ow-color-primary); }
+.fl-review-off { gap: 6px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.fl-business-review .fl-featured-footer { flex-wrap: wrap; }

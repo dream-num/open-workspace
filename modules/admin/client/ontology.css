@@ -1,0 +1,112 @@
+/* Admin uses a content container so opening its rail also adapts the editor. */
+.ad-knowledge-jump, .ad-map-tools, .ad-map-row, .ad-map-version, .ad-map-toggle, .ad-map-states, .ad-map-bottom, .ad-map-note, .ad-map-vocabulary summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.ad-knowledge-jump { margin: 12px 0 20px; }
+.ad-knowledge-jump .ad-button { text-decoration: none; }
+.ad-mappings, .ad-map-catalog { margin-block: 24px; display: grid; min-width: 0; gap: 16px; scroll-margin: 20px; }
+.ad-mappings { grid-template-columns: minmax(0, 1fr); }
+.ad-map-row { justify-content: space-between; gap: 12px; }
+.ad-map-row h2, .ad-map-catalog h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); }
+.ad-mappings h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.ad-map-note { margin: 4px 0 0; line-height: 20px; color: var(--ow-color-on-surface-variant); }
+.ad-map-frame { min-width: 0; margin: 0; padding: 0; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
+.ad-map-bar { padding: 16px 20px; }
+.ad-map-version { font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); gap: 12px; }
+.ad-map-version span, .ad-map-states span { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--ow-radius-pill); padding: 4px 10px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.ad-map-version span { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.ad-map-version .empty { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.ad-map-version .pending, .ad-map-states .watched { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
+.ad-map-workspace { display: grid; grid-template-columns: minmax(216px, 25%) minmax(0, 1fr); border-top: 1px solid var(--ow-color-outline-variant); }
+.ad-map-list { padding: 16px 12px; border-inline-end: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); min-width: 0; }
+.ad-map-filter { display: flex; gap: 8px; align-items: center; border-radius: var(--ow-radius-pill); padding: 0 14px; height: var(--ow-control-height-default); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); border: 1px solid var(--ow-color-outline-variant); }
+.ad-map-filter:focus-within { outline: 2px solid var(--ow-color-primary); }
+.ad-map-filter input { flex: 1; width: 0; font: inherit; color: inherit; background: transparent; border: 0; outline: none; }
+.ad-map-terms { display: grid; align-content: start; gap: 4px; margin-top: 12px; max-height: 440px; overflow-y: auto; }
+.ad-map-terms button { display: flex; gap: 12px; align-items: center; text-align: start; padding: 12px; background: transparent; color: var(--ow-color-on-surface); font: inherit; border: 0; border-radius: var(--ow-radius-12); cursor: pointer; }
+.ad-map-terms button:hover { background: var(--ow-color-state-hover); }
+.ad-map-terms button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-map-terms button:focus-visible { outline-offset: -2px; }
+.ad-map-terms span, .ad-map-terms button { min-width: 0; }
+.ad-map-terms svg { flex: none; }
+.ad-map-terms strong, .ad-map-terms small { display: block; overflow-wrap: anywhere; line-height: 20px; }
+.ad-map-terms strong { font-weight: var(--ow-font-weight-medium); }
+.ad-map-terms small { font-size: var(--ow-font-size-12); }
+.ad-map-editor, .ad-map-preview, .ad-map-options { display: grid; min-width: 0; gap: 16px; align-content: start; }
+.ad-map-editor { padding: 16px 24px 20px; grid-template-columns: minmax(0, 1fr); }
+.ad-map-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.ad-map-grid label, .ad-map-field label, .ad-map-bottom label, .ad-map-catalog label { display: grid; gap: 6px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); min-width: 0; }
+.ad-map-frame .ad-input, .ad-map-catalog .ad-input, .ad-onto-graph .ad-input { width: 100%; max-width: none; min-width: 0; border-radius: var(--ow-radius-8); }
+.ad-map-frame .ad-input[aria-invalid="true"] { border-color: var(--ow-color-error); }
+.ad-map-wide { grid-column: 1 / -1; }
+.ad-map-vocabulary { border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
+.ad-map-vocabulary summary { padding: 14px 16px; flex-wrap: nowrap; cursor: pointer; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); list-style: none; }
+.ad-map-vocabulary summary::-webkit-details-marker { display: none; }
+.ad-map-vocabulary summary svg:last-child { margin-inline-start: auto; }
+.ad-map-vocabulary[open] summary svg:last-child { transform: rotate(180deg); }
+.ad-map-options { padding: 0 16px 16px; }
+.ad-map-connection { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.ad-map-connection a { grid-column: 2; justify-self: start; }
+.ad-map-options .ad-map-note { margin: 0; font-size: var(--ow-font-size-13); }
+.ad-map-options > .ad-map-grid:first-of-type { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); }
+.ad-map-states span { background: var(--ow-color-surface-container); overflow-wrap: anywhere; }
+.ad-map-states small { font-size: inherit; }
+.ad-map-toggle { border-top: 1px solid var(--ow-color-outline-variant); padding-top: 16px; cursor: pointer; flex-wrap: nowrap; }
+.ad-map-toggle input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--ow-color-primary); }
+.ad-map-field { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+.ad-map-field > svg { color: var(--ow-color-on-surface-variant); margin-bottom: 11px; }
+.ad-button.ad-map-text { padding: 0 10px; border-color: transparent; background: transparent; justify-self: start; }
+.ad-map-row .ad-map-text, .ad-map-field .ad-map-text { color: var(--ow-color-on-surface-variant); }
+.ad-button.ad-map-remove { color: var(--ow-color-error); border-color: currentColor; }
+.ad-map-empty { display: flex; gap: 16px; padding: 32px 24px; align-items: center; border-top: 1px solid var(--ow-color-outline-variant); }
+.ad-map-empty svg { flex: none; box-sizing: content-box; padding: 16px; border-radius: var(--ow-radius-12); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-map-bottom, .ad-map-preview { padding: 16px 20px; border-top: 1px solid var(--ow-color-outline-variant); }
+.ad-map-bottom { align-items: end; gap: 16px; }
+.ad-map-bottom label { flex: 1 1 190px; }
+.ad-map-preview { gap: 10px; overflow-wrap: anywhere; background: var(--ow-color-surface-container-low); border-radius: 0 0 var(--ow-radius-12) var(--ow-radius-12); }
+.ad-map-preview p, .ad-map-preview h4 { margin: 0; }
+.ad-map-preview button { justify-self: end; }
+.ad-map-preview pre { max-height: 260px; max-width: 100%; overflow: auto; white-space: pre-wrap; }
+.ad-mappings > .ad-card { gap: 12px; }
+.ad-mappings > .ad-card > button { align-self: start; }
+.ad-map-catalog { gap: 12px; }
+.ad-map-catalog .ad-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px 32px; align-items: start; }
+.ad-map-catalog p { margin: 8px 0 0; line-height: 21px; overflow-wrap: anywhere; }
+.ad-map-catalog form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.ad-map-catalog form label { flex: 1 1 180px; }
+.ad-map-catalog .ad-map-example > label { margin-top: 12px; }
+.ad-map-catalog .ad-map-example li { flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.ad-map-basis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ad-map-basis p, .ad-map-editor > .ad-map-grid p { margin: -6px 0 0; font-size: var(--ow-font-size-12); }
+.ad-map-terms button[aria-invalid="true"] { color: var(--ow-color-error); }
+.ad-map-sample { border-radius: var(--ow-radius-8); background: var(--ow-color-surface); padding: 16px; min-width: 0; }
+.ad-map-sample dl > div { display: flex; gap: 12px; margin-bottom: 6px; }
+.ad-map-sample dt { color: var(--ow-color-on-surface-variant); }
+.ad-map-sample dd { margin: 0; }
+.ad-map-sample summary { color: var(--ow-color-primary); cursor: pointer; }
+.ad-onto-graph, .ad-onto-filter, .ad-onto-selection > * { min-width: 0; overflow-wrap: anywhere; }
+.ad-onto-connections { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; max-height: 128px; overflow-y: auto; }
+.ad-onto-connections button {
+  background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  border-radius: var(--ow-radius-8); min-height: 36px; padding: 6px 12px; cursor: pointer; overflow-wrap: anywhere;
+}
+.ad-onto-connections button:is(:hover, :focus-visible) { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+
+@container admin-content (max-width: 760px) {
+  .ad-map-workspace, .ad-map-catalog .ad-card { grid-template-columns: minmax(0, 1fr); }
+  .ad-map-list { border-inline-end: none; border-bottom: 1px solid var(--ow-color-outline-variant); }
+  .ad-map-terms { display: flex; overflow-x: auto; }
+  .ad-map-terms button { flex: 0 0 auto; max-width: 210px; }
+  .ad-map-bar, .ad-map-editor, .ad-map-bottom, .ad-map-catalog .ad-card { padding: 16px; }
+}
+@container admin-content (max-width: 520px) {
+  .ad-map-grid, .ad-map-options > .ad-map-grid:first-of-type { grid-template-columns: minmax(0, 1fr); }
+  .ad-map-field { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+  .ad-map-field > svg { display: none; }
+  .ad-map-field > label:first-child { grid-column: 1 / -1; }
+  .ad-map-row .ad-map-tools { flex: auto; }
+  .ad-map-tools button { flex: 1 1 auto; }
+  .ad-map-frame .ad-button, .ad-mappings > .ad-map-row .ad-button, .ad-knowledge-jump .ad-button { height: auto; min-height: 40px; padding: 8px 12px; }
+  .ad-map-empty { align-items: start; padding: 20px 16px; }
+}

@@ -234,6 +234,11 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await expect(graph.locator('[data-node-id="Person"]')).toBeVisible();
   await expect(graph.locator('[data-node-id="Document"]')).toBeVisible();
 
+  await graph.locator('[data-node-id="Person"]').click();
+  await graph.getByRole("group", { name: "Relations" }).getByRole("button", { name: /memberOf/ }).first().press("Enter");
+  await expect(graph.getByRole("status")).toContainText("memberOf");
+  await graph.getByRole("status").getByRole("button", { name: "Person", exact: true }).click();
+
   // Create and publish an organization type `org.Contract` (resilient to any pre-existing org.* mappings).
   await editor.getByRole("button", { name: "Add entity type" }).click();
   await editor.getByLabel("Organization term").last().fill(contract);
@@ -290,6 +295,7 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await editor.getByRole("button", { name: "Publish this draft" }).click();
 
   await page.reload();
+  await editor.getByRole("button").filter({ hasText: contract }).click();
   await expect(page.getByRole("region", { name: "Organization ontology mappings" }).locator(`[data-mapping-id="${contract}"]`).getByLabel("Meaning"))
     .toHaveValue("Contract updated from ontology graph view.");
 });

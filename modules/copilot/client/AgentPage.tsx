@@ -13,7 +13,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
-import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
+import { Check, CirclePause, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
 import { CALENDAR_EVENT_RESOURCE, type FailureView, type WakePreview } from "@open-workspace/copilot-contracts";
 import { requestOperations, requestPage, type WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -372,6 +372,7 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
     // Stored agent proposals carry the flow name in their title. The input only has the flow id.
     title = t("copilot.work.runFlow", { name: request.description.slice(4) });
   }
+  const savesFlow = request.capability === "automation.flow.create";
   return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
       <strong><UserText>{title}</UserText></strong>
@@ -379,10 +380,11 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
       {to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: to.join(", ") })}</span>}
       {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
       {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}
+      {savesFlow && <span className="ag-draft-note"><CirclePause size={17}/>{t("copilot.work.approveDraft")}</span>}
       <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>
     </div>
     <div className="ag-buttons">
-      <Button variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t("copilot.work.accept")}</Button>
+      <Button variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t(savesFlow ? "copilot.work.saveDraft" : "copilot.work.accept")}</Button>
       <Button variant="outlined" icon={X} disabled={busy} onClick={onDecline}>{t("copilot.work.decline")}</Button>
     </div>
   </li>;

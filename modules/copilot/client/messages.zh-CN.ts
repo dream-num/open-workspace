@@ -682,6 +682,8 @@ export default {
   "copilot.work.settings": "智能体设置",
   "copilot.work.now": "当前",
   "copilot.work.nothingNow": "没有进行中的工作。",
+  "copilot.work.saveDraft": "保存为草稿",
+  "copilot.work.approveDraft": "批准后将在 Studio 中保存此流程。只有你手动开启后，它才会运行。",
   "copilot.work.proposals": "等待你处理",
   "copilot.work.noProposals": "没有等待你决定的事项。",
   "copilot.work.openRequest": "打开该请求",

@@ -84,7 +84,7 @@ export default function Ontology({ workspace, revision, onOpenMapping, onDraftCr
   }, [revision]);
   const entry = catalog?.types.find(item => item.id === chosen) ?? catalog?.relations.find(item => item.id === chosen);
   return <>
-    {workspace && <div className="ad-onto-head">
+    {workspace && <div className="ad-onto-head" id="knowledge-ontology" tabIndex={-1}>
       <h2>{t("admin.ontology.graph.title")}</h2>
       <div className="ad-family-tabs" role="tablist" aria-label={t("admin.ontology.viewMode")}>
         <button type="button" role="tab" aria-selected={viewMode === "graph"} className={`ad-family-tab${viewMode === "graph" ? " active" : ""}`} onClick={() => setViewMode("graph")}>
@@ -105,11 +105,11 @@ export default function Ontology({ workspace, revision, onOpenMapping, onDraftCr
         onDraftCreated={(rev) => onDraftCreated?.(rev)}
       />
     )}
-    <section aria-label={t("admin.ontology.title")}>
+    <section className="ad-map-catalog" aria-label={t("admin.ontology.title")}>
       <h2>{t("admin.ontology.title")}</h2>
       {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
       {catalog && <div className="ad-card">
-        <label>{t("admin.ontology.term")} <SelectControl className="ad-input" value={chosen} onChange={event => setChosen(event.target.value)}>
+        <div><label>{t("admin.ontology.term")} <SelectControl className="ad-input" value={chosen} onChange={event => setChosen(event.target.value)}>
           <optgroup label={t("admin.ontology.types")}>{catalog.types.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
           <optgroup label={t("admin.ontology.relations")}>{catalog.relations.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
         </SelectControl></label>
@@ -118,8 +118,9 @@ export default function Ontology({ workspace, revision, onOpenMapping, onDraftCr
           <p>{t("admin.ontology.declared", { module: pickLocalized(entry.moduleDisplay?.name ?? entry.module, entry.moduleDisplay?.translations, locale, `admin.module.${entry.module}`) })}</p>
           {"resources" in entry && entry.resources.length > 0 && <p>{t("admin.ontology.resources", { names: entry.resources.join(", ") })}</p>}
           {"events" in entry && entry.events.length > 0 && <p>{t("admin.ontology.events", { names: entry.events.join(", ") })}</p>}
-          <Examples key={entry.id} entry={entry}/>
-        </>}
+          {"lifecycle" in entry && !!entry.lifecycle?.length && <p>{t("admin.ontology.events", { names: entry.lifecycle.join(", ") })}</p>}
+        </>}</div>
+        {entry && <div className="ad-map-example"><Examples key={entry.id} entry={entry}/></div>}
       </div>}
     </section>
   </>;

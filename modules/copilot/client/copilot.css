@@ -1076,3 +1076,8 @@ a.cp-turn-att-card:focus-visible { outline: 2px solid var(--ow-color-focus-ring)
 }
 
 .cp-related-changes summary { cursor: pointer; color: var(--ow-color-primary); padding-block: 8px; }
+
+.ag-proposal[data-capability="automation.flow.create"] { border: 1px solid var(--ow-color-outline-variant); padding: 16px; margin-block: 8px; border-radius: var(--ow-radius-12); gap: 16px; }
+.ag-proposal[data-capability="automation.flow.create"] .ag-detail { font-size: var(--ow-font-size-14); line-height: 20px; }
+.ag-draft-note { display: flex; align-items: center; gap: 8px; background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); padding: 10px 12px; border-radius: var(--ow-radius-8); margin-block: 6px; font-size: var(--ow-font-size-13); line-height: 20px; }
+.ag-draft-note svg { flex: none; color: var(--ow-color-primary); }

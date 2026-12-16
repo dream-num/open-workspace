@@ -313,7 +313,7 @@ function fixedPosition(trigger: HTMLElement, left: number, top: number, width: n
       break;
     }
   }
-  return { top, left, width, ...(popup ? { maxHeight: "calc(100dvh - 16px)", overflowY: "auto" } : {}) };
+  return { top, left, width };
 }
 
 /** Keep the detail inside the hover target and switch views in place when neither side fits. */

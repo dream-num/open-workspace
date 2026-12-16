@@ -40,7 +40,8 @@ test("Admin organization records, directory settings and access review fit the a
     for (const width of [1024, 768, 320]) {
       await admin.setViewportSize({ width, height: 844 });
       const content = admin.locator(".ad-main, .og-table-wrap, .ad-setting, .og-orgchart-controls").filter({ visible: true });
-      expect(await content.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), `${route} at ${width}px`).toBe(true);
+      // Wait for the responsive shell to switch layouts after a viewport change.
+      await expect.poll(() => content.evaluateAll(nodes => nodes.length > 0 && nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), { message: `${route} at ${width}px` }).toBe(true);
     }
   }
   await admin.setViewportSize({ width: 1440, height: 900 });

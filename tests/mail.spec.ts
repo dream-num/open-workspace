@@ -75,7 +75,12 @@ test("Mail search fits the Slack top bar after switching from Drive and keeps Go
     await page.getByRole("button", { name: "Show search options" }).click();
     const options = page.getByRole("dialog", { name: "Show search options" });
     await expect(options.getByRole("button", { name: "Cancel" })).toBeInViewport();
-    await options.getByRole("button", { name: "Cancel" }).click();
+    await options.getByRole("combobox").click();
+    await page.keyboard.press("Escape");
+    await expect(options).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(options).toBeHidden();
+    await expect(page.getByRole("button", { name: "Show search options" })).toBeFocused();
   } finally {
     await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: false }).catch(() => undefined);
     await setting(admin, "mail.native.mode", "off").catch(() => undefined);

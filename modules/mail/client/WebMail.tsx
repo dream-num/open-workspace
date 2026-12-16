@@ -19,7 +19,7 @@ import { capability, provideSurface, providerId } from "@open-workspace/client-c
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { extractMailMessageParagraphs, isSelfHostedProvider, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
-import { download, errorText, Popover } from "@open-workspace/client-core/shell";
+import { download, errorText, Modal, Popover } from "@open-workspace/client-core/shell";
 import { Select } from "@open-workspace/client-core/ui/Select";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import {
@@ -289,23 +289,21 @@ function LabelDialog({ title, initial: given, onDone, onClose }: { title: string
   const [name, setName] = useState(given ?? "");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <form className="ml-dialog ml-label-dialog" role="dialog" aria-modal="true" aria-label={title} onSubmit={(event) => {
+  return <Modal className="ml-label-dialog" labelledBy="ml-label-title" onClose={onClose}>
+    <form onSubmit={(event) => {
       event.preventDefault();
       setBusy(true);
       void onDone(name.trim()).then(onClose, (failure) => { setProblem(errorText(failure)); setBusy(false); });
     }}>
-      <header><h2>{title}</h2></header>
-      <div className="ml-dialog-body">
-        <label className="ml-option"><span>{t("mail.label.nameField")}</span><input value={name} autoFocus maxLength={200} onChange={(event) => setName(event.target.value)}/></label>
-        {problem && <p className="ml-problem" role="alert">{problem}</p>}
-      </div>
+      <h2 id="ml-label-title">{title}</h2>
+      <label><span>{t("mail.label.nameField")}</span><input value={name} maxLength={200} onChange={(event) => setName(event.target.value)}/></label>
+      {problem && <p className="ml-problem" role="alert">{problem}</p>}
       <div className="ml-dialog-actions">
         <button type="button" className="ml-text-button" onClick={onClose}>{t("mail.web.cancel")}</button>
         <button type="submit" className="ml-filled" disabled={busy || !name.trim()}>{t(given === undefined ? "mail.label.create" : "mail.label.save")}</button>
       </div>
     </form>
-  </div>;
+  </Modal>;
 }
 
 /** E2: Gmail's Labels menu above a conversation: each label checked where every message of it carries it. */
@@ -329,7 +327,7 @@ function LabelsMenu({ labels, carried, onToggle, onCreate }: { labels: MailLabel
         <span className="ml-check-box" aria-hidden="true">{carried.has(label.id) && <Check size={16}/>}</span><span>{label.name}</span>
       </button>)}
       {!labels.length && <p className="ml-muted ml-menu-title">{t("mail.label.none")}</p>}
-      <button type="button" role="menuitem" onClick={() => { setOpen(false); onCreate(); }}><Plus size={16} aria-hidden="true"/><span>{t("mail.label.createNew")}</span></button>
+      <button type="button" role="menuitem" onClick={() => { holder.current?.querySelector("button")?.focus(); setOpen(false); onCreate(); }}><Plus size={16} aria-hidden="true"/><span>{t("mail.label.createNew")}</span></button>
     </div>}
   </div>;
 }
@@ -616,6 +614,21 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [anchorResolution, setAnchorResolution] = useState<{ key: string; result?: AnchorResolutionResult }>();
   const [typed, setTyped] = useState(place.view === "search" ? place.query : "");
   const [options, setOptions] = useState(false);
+  const searchPlace = useRef<HTMLDivElement>(null);
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const closeOptions = () => {
+    setOptions(false);
+    optionsButton.current?.focus();
+  };
+  useEffect(() => {
+    if (!options) return;
+    searchPlace.current?.querySelector<HTMLInputElement>(".ml-options input:enabled")?.focus();
+    const away = (event: PointerEvent) => {
+      if (!searchPlace.current?.contains(event.target as Node)) setOptions(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [options]);
   const [mailPath, mailQuery] = splitRouteQuery(route);
   const meetApp = inline && appById("meet");
   const requested = meetApp && !turnedOff(meetApp, who?.servicesOff) && !window.matchMedia(PHONE_DRAWER).matches
@@ -1106,14 +1119,20 @@ export default function WebMail({ app, route }: AppPageProps) {
     app,
     title: appName(app, locale),
     barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={expanded} onClick={toggleMenu}><Menu size={24}/></button>,
-    barSearch: <div className="ml-search-place">
+    barSearch: <div className="ml-search-place" ref={searchPlace} onKeyDown={(event) => {
+      if (options && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeOptions();
+      }
+    }}>
       <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed, readerZone)); }}>
         <button type="submit" className="ml-round" aria-label={t("mail.web.search")} title={t("mail.web.search")} disabled={!current}><Search size={24}/></button>
         <input type="search" value={typed} disabled={!current} placeholder={t("mail.web.searchMail")} aria-label={t("mail.web.searchMail")} onChange={(event) => setTyped(event.target.value)}/>
         {typed && <button type="button" className="ml-round" aria-label={t("mail.web.clearSearch")} title={t("mail.web.clearSearch")} onClick={() => { setTyped(""); if (address) go({ mailbox: address, view: "inbox", query: "" }); }}><X size={24}/></button>}
-        <button type="button" className="ml-round" aria-label={t("mail.web.searchOptions")} title={t("mail.web.searchOptions")} aria-expanded={options} disabled={!current} onClick={() => setOptions(!options)}><SlidersHorizontal size={24}/></button>
+        <button type="button" className="ml-round" ref={optionsButton} aria-haspopup="dialog" aria-label={t("mail.web.searchOptions")} title={t("mail.web.searchOptions")} aria-expanded={options} disabled={!current} onClick={() => setOptions(!options)}><SlidersHorizontal size={24}/></button>
       </form>
-      {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed, readerZone)} onSearch={search} onClose={() => setOptions(false)}/>}
+      {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed, readerZone)} onSearch={search} onClose={closeOptions}/>}
     </div>,
     barActions: <>
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}

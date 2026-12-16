@@ -15,6 +15,10 @@ const englishDefaults = {
   modelUnavailable: "No AI models service is available in this workspace.",
   writtenResponseRequired: "A summary needs at least one written response.",
   missingSummary: "The model did not return a response summary. Try again.",
+  invalidImage: "Invalid form image.",
+  invalidFormat: "Invalid form text formatting or link.",
+  invalidFiles: "Expected Drive file IDs and names.",
+  invalidStyle: "Invalid form text style.",
   titleRequired: "A form title is required.",
 };
 

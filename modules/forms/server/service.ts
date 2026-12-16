@@ -259,6 +259,24 @@ function sanitizeFormForReader(form: StoredForm): FormDefinition {
   };
 }
 
+// Form names are trimmed for Drive. Keep formatting offsets relative to the stored name.
+function trimTitleFormat(raw: string, theme: FormTheme) {
+  const format = theme.header?.titleFormat;
+  if (!format || raw === raw.trim()) return;
+  const leading = raw.slice(0, raw.length - raw.trimStart().length).split("\n");
+  const titleFormat = raw.trim().split("\n").map((line, index) => {
+    const offset = index === 0 ? leading.at(-1)!.length : 0;
+    const runs = [];
+    for (const run of format[leading.length - 1 + index]?.runs ?? []) {
+      if (run.end <= offset || !line.length) continue;
+      runs.push({ ...run, end: Math.min(line.length, run.end - offset) });
+      if (run.end >= line.length + offset) break;
+    }
+    return { runs };
+  });
+  theme.header = { ...theme.header, titleFormat };
+}
+
 function defaultSectionsAndQuestions(words: ReturnType<typeof starterDefaults>): { sections: FormSection[]; questions: FormQuestion[] } {
   return {
     sections: [{ id: "sec-1", title: words.section, description: "", order: 0, nextAction: { kind: "submit" } }],
@@ -736,10 +754,12 @@ export function createFormsService(options: FormsServiceOptions) {
       const publishing: FormPublishing = { ...defaultPublishing(), ...(tpl?.publishing ?? {}), ...(input.publishing ?? {}) };
       const postSubmit: FormPostSubmit = { ...defaultPostSubmit(), confirmationMessage: words.confirmation, ...(tpl?.postSubmit ?? {}), ...(input.postSubmit ?? {}) };
 
-      const structureIssues = validateFormStructure({ sections, questions, theme });
+      const structureIssues = validateFormStructure({ sections, questions, theme }, words);
       if (structureIssues.length) {
         throw new WorkspaceError("invalid_input", structureIssues.map((i) => i.message).join(" "));
       }
+
+      trimTitleFormat(input.title, theme);
 
       if (publishing.anonymousInternal) {
         const pol = await effectivePolicy(context.workspace, context.actor.id);
@@ -978,12 +998,23 @@ export function createFormsService(options: FormsServiceOptions) {
       };
       const nextQuizConfig: FormQuizConfig = { ...existing.quizConfig, ...(input.quizConfig ?? {}) };
       const nextTheme: FormTheme = { ...existing.theme, ...(input.theme ?? {}) };
+      // A plain-text update must not transfer old links to unrelated replacement text.
+      if (nextTheme.header && !input.theme?.header) {
+        nextTheme.header = { ...nextTheme.header };
+        if (nextTitle !== existing.title) delete nextTheme.header.titleFormat;
+        if (input.description !== undefined && input.description !== existing.description) delete nextTheme.header.descriptionFormat;
+      }
       const nextPostSubmit: FormPostSubmit = { ...existing.postSubmit, ...(input.postSubmit ?? {}) };
 
-      const issues = validateFormStructure({ sections: nextSections, questions: nextQuestions, theme: nextTheme });
+      const issues = validateFormStructure(
+        { sections: nextSections, questions: nextQuestions, theme: nextTheme },
+        starterDefaults(context.localization?.uiLocale),
+      );
       if (issues.length) {
         throw new WorkspaceError("invalid_input", issues.map((i) => i.message).join(" "));
       }
+
+      if (input.title && input.theme?.header) trimTitleFormat(input.title, nextTheme);
 
       if (nextPublishing.anonymousInternal) {
         const pol = await effectivePolicy(context.workspace, context.actor.id);

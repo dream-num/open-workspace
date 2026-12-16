@@ -12,6 +12,10 @@ export const chineseDefaults = {
   modelUnavailable: "此工作区没有可用的 AI 模型服务。",
   writtenResponseRequired: "至少有一条文字回答后才能生成摘要。",
   missingSummary: "模型没有返回回答摘要，请重试。",
+  invalidImage: "表单图片无效。",
+  invalidFormat: "表单文字格式或链接无效。",
+  invalidFiles: "请提供云端硬盘文件的 ID 和名称。",
+  invalidStyle: "表单文字样式无效。",
   titleRequired: "请输入表单标题。",
 };
 

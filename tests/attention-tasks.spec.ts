@@ -183,6 +183,24 @@ for (const pack of ["google", "slack"]) {
       await expect(card.getByRole("button", { name: "Tomorrow" })).toBeVisible();
       await later.click();
       await expect(card.getByRole("button", { name: "Tomorrow" })).toHaveCount(0);
+
+      // The same floating card must leave the HTML draft actions reachable across canvas sizes.
+      const site = await call<{ id: string }>(page, "sites.project.create", {
+        name: "Service guide", files: [{ path: "index.html", content: "<main>Guide</main>" }],
+      });
+      try {
+        await page.evaluate(id => { location.hash = "#/file/" + id; }, site.id);
+        await page.getByRole("button", { name: "Edit HTML", exact: true }).click();
+        const actions = page.locator(".ss-source");
+        for (const width of [1440, 760]) {
+          await page.setViewportSize({ width, height: 900 });
+          await expect(card).toBeVisible();
+          await actions.getByRole("button", { name: "Cancel", exact: true }).click({ trial: true });
+          await actions.getByRole("button", { name: "Save", exact: true }).click({ trial: true });
+        }
+      } finally {
+        await remove(page, site.id);
+      }
     } finally {
       await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours }).catch(() => undefined);
       await clearNotifications(page).catch(() => undefined);

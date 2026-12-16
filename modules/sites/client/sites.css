@@ -41,7 +41,14 @@ body:has(.ph-scrim) .ss-build { display: none; }
 .ss-canvas-bar .ow-ui-btn[data-active] { background: var(--ow-color-secondary-container); border-radius: var(--ow-radius-full); }
 .ss-canvas-frame, .ss-source, .ss-frame-message { flex: 1; width: 100%; border: 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .ss-frame-message { display: grid; place-items: center; color: var(--ow-color-on-surface-muted); padding: 24px; text-align: center; }
-.ss-source { display: flex; flex-direction: column; padding: 12px; }
+.ss-source { display: flex; flex-direction: column; padding: 12px; container: site-source / inline-size; }
+/* Keep the draft actions beside a floating notification, or above it when the canvas is narrow. */
+@container site-source (min-width: 800px) {
+  .ss-source .dialog-actions { margin-inline-end: var(--ow-attention-width, 0px); }
+}
+@container site-source (width < 800px) {
+  .ss-source .dialog-actions { margin-block-end: var(--ow-attention-height, 0px); }
+}
 .ss-source textarea { flex: 1; width: 100%; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 13px/20px var(--ow-font-family-mono); resize: none; }
 .ss-tabs { display: flex; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .ss-tabs button { flex: 1; height: 48px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--ow-color-on-surface-variant);

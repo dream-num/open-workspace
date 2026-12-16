@@ -49,6 +49,8 @@ The workspace keeps the 64px header, 707px settings dialog and 500px publish dia
 
 When the organization's Copilot chat is available, its conversation opens beside the draft and stays open while switching pages. Closing it returns the space to the canvas. On a phone the assistant docks below the canvas so the editor can still select an element. With chat off, Sites offers the page and HTML controls across the available width.
 
+In Edit HTML, Cancel and Save share the notification clearance used by Chat. At a source editor width of 800px or more, the actions move beside a floating card. In Chrome at 1440 × 900, the 384px card and its 16px inset reserved 400px, leaving 36px between Save and the card. Below 800px the actions move above the card by its measured height plus the inset. An inline phone notice needs no extra clearance. This overlap rule is specific to the workspace.
+
 ## The company home
 
 Built with S4 on 2026-11-24. Google has no company home: the nearest are a Google Site shared with the domain, which is shown bare ("A published site" above), and Google Sites' own settings in the Admin console. Neither was opened for this: the agent that built it had no access to a Google account. So nothing here is a measure of Google's, and the page follows what the workspace already has, which is measured elsewhere.

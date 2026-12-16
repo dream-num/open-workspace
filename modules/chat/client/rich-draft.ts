@@ -126,6 +126,8 @@ export function writeRich({ text, picked, styles }: RichDraft): ComposerDraft {
     at = end;
   }
   return { text: value, picked: picked.flatMap(entry => {
+    // Code is literal. A hidden pick must never notify a person or the whole conversation.
+    if (styles.slice(entry.start, entry.start + entry.length).some(style => style === "pre" || style.includes("`"))) return [];
     const start = offsets[entry.start];
     return value.slice(start, start + entry.length) === text.slice(entry.start, entry.start + entry.length) ? [{ ...entry, start }] : [];
   }) };

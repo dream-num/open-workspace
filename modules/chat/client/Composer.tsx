@@ -397,7 +397,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       setPending(withMark(style, mark, style.includes(mark)));
       return;
     }
-    if (!rich) {
+    if (!rich && mark !== "`") {
       const result = formatSelection(writing, start, end, mark);
       if (result) saveEdit(result.draft, { start, end, direction });
       return;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readRich, writeRich } from "./rich-draft.ts";
+import { readRich, toggleMark, writeRich } from "./rich-draft.ts";
 import { breakLine, formatLines } from "./rich-lines.ts";
 
 const draft = (text: string) => readRich({ text, picked: [] });
@@ -40,4 +40,15 @@ test("CHAT-010: a code block keeps list characters literal and a second Enter le
   assert.equal(writeRich(line.next).text, "Intro\n```\n- literal\n\n```");
   const exit = breakLine(readRich(writeRich(line.next)), line.caret, line.caret);
   assert.equal(writeRich(exit.next).text, "Intro\n```\n- literal\n```\n");
+});
+
+test("CHAT-011: code makes picked names literal without dropping mentions outside the selection", () => {
+  const ref = { kind: "person" as const, id: "ada", resource: { workspace: "default", type: "chat.conversation", id: "room" } };
+  const original = readRich({ text: "@all @Ada\n@Ada", picked: [
+    { start: 0, length: 4 }, { ref, start: 5, length: 4 }, { ref, start: 10, length: 4 },
+  ] });
+  for (const next of [formatLines(original, 0, 9, "pre").next, toggleMark(original, 0, 9, "`")]) {
+    const saved = writeRich(next);
+    assert.deepEqual(saved.picked, [{ ref, start: saved.text.lastIndexOf("@Ada"), length: 4 }]);
+  }
 });

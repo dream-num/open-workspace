@@ -1184,7 +1184,7 @@ test("CAT-25: a message is edited and removed in the page, and the thread under 
   await mine.locator("[data-message-content]").hover();
   await mine.getByRole("button", { name: "Edit" }).click();
   await ada.getByRole("textbox", { name: "Message", exact: true }).fill("*First* draft");
-  await ada.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
+  await ada.getByRole("textbox", { name: "Message", exact: true }).press("ControlOrMeta+Enter");
   const edited = message(timeline(ada), "First draft");
   await expect(edited.getByText("Edited")).toBeVisible();
   await expect(edited.locator("strong")).toHaveText("First");
@@ -1534,6 +1534,12 @@ test("CHAT-010: quotes, colored underlines, links and code blocks reach the read
   await expect(dialog.getByRole("button", { name: "Insert" })).toBeDisabled();
   await dialog.getByRole("textbox", { name: /Web address/ }).fill("https://example.com/guide");
   await dialog.getByRole("button", { name: "Insert" }).click();
+  await box.press("ControlOrMeta+a");
+  await box.press("ControlOrMeta+k");
+  await expect(dialog.getByRole("button", { name: "Insert" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await box.press("ControlOrMeta+a");
+  await box.press("ArrowRight");
   await box.press("Enter");
   await tool("Code block").click();
   await ada.keyboard.insertText("- literal");

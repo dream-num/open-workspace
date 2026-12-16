@@ -44,8 +44,9 @@ export function Formatting({ id, style, line, wrap, format, link }: {
 
 export function InsertLink({ initial, onClose, onInsert }: { initial: string; onClose(): void; onInsert(url: string): void }) {
   const t = useT();
-  const match = namedLinks(initial).next().value;
-  const address = /^https?:\/\//i.test(initial) ? initial : "";
+  const found = namedLinks(initial).next().value;
+  const match = found?.[0] === initial ? found : undefined;
+  const address = /^https?:\/\/\S+$/i.test(initial) ? initial : "";
   const [label, setLabel] = useState(match?.[1] ?? (address ? "" : initial));
   const [value, setValue] = useState(match?.[2] ?? address);
   const url = value.trim();

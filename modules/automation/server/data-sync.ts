@@ -40,7 +40,7 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import {
   assertWithinRunWindow, checkPostgresHost, ConnectionConcurrencyLimiter, detectSchemaDrift, executeDatabaseQuery,
-  executeHttpOperation, inferSchema, parsePostgresUrlSafe, testDataConnection, validateRunWindow, validateSqlQuery, validateSqlitePath,
+  executeHttpOperation, inferSchema, parsePostgresUrlSafe, probeSucceeded, sqlProbe, testDataConnection, validateRunWindow, validateSqlQuery, validateSqlitePath,
 } from "./data-sync-exec.ts";
 import { sqlEndpoint } from "./sql-services.ts";
 import type { OutsideTransport } from "./outside.ts";
@@ -2890,14 +2890,18 @@ export function startDataSync(options: DataSyncOptions) {
       const conn = await repository.dataConnection(context.workspace, id);
       if (!conn) throw new WorkspaceError("not_found", `Data connection "${id}" does not exist.`);
       if (conn.layer === "personal") await requirePersonalAccess(context, conn);
-      if (conn.layer === "department" && !isOrgAdmin(context)) {
-        const matched = conn.departmentId
-          ? await matchDeptScopePrivilege(context.workspace, context.actor.id, conn.departmentId, "departments.connections")
-          : undefined;
-        if (!matched) throw new WorkspaceError("forbidden", "You cannot test a department connection outside your scope.");
-      }
-      if (conn.layer === "organization" && !isOrgAdmin(context)) {
-        throw new WorkspaceError("forbidden", "Only organization administrators can test organization data connections.");
+      if (conn.layer !== "personal" && !isOrgAdmin(context)) {
+        const delegated = conn.layer === "department" && conn.departmentId
+          && await matchDeptScopePrivilege(context.workspace, context.actor.id, conn.departmentId, "departments.connections");
+        if (!delegated) {
+          if (conn.kind === "http" || !conn.allowAdhocSql) {
+            throw new WorkspaceError("forbidden", "You cannot test this shared connection.");
+          }
+          // A shared probe has the same grant, time window, concurrency and audit rules as a direct query.
+          const result = await executeAdhocSql(context, { connectionId: id, query: sqlProbe(conn.kind), rowLimit: 1 });
+          const ok = probeSucceeded(result.sampleRows);
+          return { ok, message: ok ? "Database connection succeeded." : "Unexpected database response." };
+        }
       }
       if (!conn.enabled) throw new WorkspaceError("not_enabled", "This connection is disabled.");
       if (conn.layer === "personal" && conn.kind === "sqlite") {

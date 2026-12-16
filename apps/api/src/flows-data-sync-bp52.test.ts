@@ -860,12 +860,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, 403, eastUser);
     // Enable allowAdhocSql on connection AND grant -> now works (read-only + parameterized + row-limited)!
     await ok("automation.dataconnection.admin.update", { id: orgConn.id, allowAdhocSql: true }, ada);
+    await fail("automation.dataconnection.test", { id: orgConn.id }, 403, eastUser);
     await ok("automation.datanode.grant.create", {
       nodeId: ordersNode.id,
       subjectKind: "user",
       subjectId: "eastuser",
       allowAdhocSql: true,
     }, ada);
+    const sharedProbe = await ok<{ ok: boolean }>("automation.dataconnection.test", { id: orgConn.id }, eastUser);
+    assert.equal(sharedProbe.ok, true);
+    assert.equal("sampleRows" in sharedProbe, false);
     const sqlNodes = await tool<{ nodes: UsableDataNode[] }>("automation_datanode_list", {}, eastUser);
     assert.equal(sqlNodes.value.nodes.find(node => node.id === ordersNode.id)?.adhocConnectionId, orgConn.id);
     const adhocRes = await ok<DataSyncStepSummary>("automation.datasync.adhoc", {

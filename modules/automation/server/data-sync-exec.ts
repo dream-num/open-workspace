@@ -1669,7 +1669,16 @@ export async function executeHttpOperation(options: {
   return { status: answer.status, ...projected, body: parsed };
 }
 
-/** Tests connectivity to a SQLite, PostgreSQL, or HTTP data connection without leaking secrets. */
+/** Oracle releases before 23 require a FROM clause even for constants. */
+export function sqlProbe(kind: StoredDataConnection["kind"]) {
+  return kind === "oracle" ? "SELECT 1 AS probe FROM dual" : "SELECT 1 AS probe";
+}
+
+export function probeSucceeded(rows: Record<string, unknown>[]) {
+  return rows.length === 1 && String(Object.values(rows[0])[0]) === "1";
+}
+
+/** Tests connectivity to a configured data connection without returning query results. */
 export async function testDataConnection(options: {
   connection: StoredDataConnection;
   secret?: string;
@@ -1722,12 +1731,12 @@ export async function testDataConnection(options: {
       }
     }
     if (isSqlService(connection.kind) || connection.kind === "mysql") {
-      const queryTemplate = connection.kind === "oracle" ? "SELECT 1 AS probe FROM dual" : "SELECT 1 AS probe";
+      const queryTemplate = sqlProbe(connection.kind);
       const result = await executeDatabaseQuery({
         connection, secret, rules, transport, readOnly: true, spec: { queryTemplate }, boundParams: {},
         allowedColumns: [], allowedTables: [], rowLimit: 1,
       });
-      if (result.rows.length !== 1 || String(Object.values(result.rows[0])[0]) !== "1") {
+      if (!probeSucceeded(result.rows)) {
         throw new WorkspaceError("unavailable", "The SQL connection check did not return the expected result.");
       }
       return { ok: true, message: "Database connection succeeded." };

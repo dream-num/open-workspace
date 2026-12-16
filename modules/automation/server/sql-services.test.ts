@@ -72,7 +72,7 @@ for (const kind of sqlServiceKinds) {
       assert.match(sql, /person = \?/);
     }
     assert.equal((await testDataConnection(options)).ok, true);
-    assert.match(calls[1].body!, /SELECT 1 AS probe/);
+    assert.match(calls[1].body!, kind === "oracle" ? /SELECT 1 AS probe FROM dual/ : /SELECT 1 AS probe/);
     await assert.rejects(executeDatabaseQuery({ ...options, readOnly: false }), /read-only/);
     assert.equal(calls.length, 2);
   });

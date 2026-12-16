@@ -630,11 +630,7 @@ function DataNodeStepForm({
       </SelectControl>
       <div className="fl-drive-actions">
         {mayAdd && <button type="button" className="fl-text-button" onClick={() => setAdding(true)}>{t("flows.datasync.personal.add")}</button>}
-        {selected && <ConnectionTest key={selected.id} check={async () => {
-          if (source) return (await api.testDataConnection(source.id)).ok;
-          await callCapability(DATA_ADHOC_SQL_STEP, { connectionId: selected.id, query: "SELECT 1", rowLimit: 1 });
-          return true;
-        }}/>}
+        {selected && <ConnectionTest key={selected.id} check={async () => (await api.testDataConnection(selected.id)).ok}/>}
       </div>
       {adding && <AddPersonalDataConnectionDialog sqlOnly onClose={() => setAdding(false)} onDone={conn => {
         personal.setValue(previous => [...(previous ?? []), conn]);
@@ -976,7 +972,7 @@ export function StepPanel(props: PanelProps) {
         {connector && <ConnectorChoice key={node.pointer} input={input} reads={capId === connectorCalls.read.id} variables={variables} onChange={change}
           problem={problemAt(`${node.pointer}/with/connector`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
         {outside && <ConnectionChoice key={"service:" + node.pointer} input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
-        {(dataNodeStep || adhoc) && <DataNodeStepForm key={node.pointer} capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/${adhoc ? "connectionId" : "nodeId"}`) ?? problemAt(node.pointer)}/>}
+        {(dataNodeStep || adhoc) && <DataNodeStepForm key={"data:" + node.pointer} capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/${adhoc ? "connectionId" : "nodeId"}`) ?? problemAt(node.pointer)}/>}
         {until && <div className="fl-field">
           <label htmlFor="fl-until">{t("flows.panel.waitUntil")}</label>
           {isExpression(input.at) ? <PiecesInput label={t("flows.panel.waitUntil")} value={input.at} variables={variables} onChange={(at) => change({ at })}/>

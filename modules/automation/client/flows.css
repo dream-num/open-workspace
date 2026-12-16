@@ -194,6 +194,8 @@
 .fl-field-problem { margin: 0; color: var(--ow-color-error); font-size: var(--ow-font-size-12); }
 .fl-pieces { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
 .fl-field .fl-pieces input, .fl-pieces input { flex: 1; min-width: 40px; height: var(--ow-control-height-28); padding: 0 4px; border: 0; }
+.fl-pieces:has(> input:focus) { outline: 2px solid var(--ow-color-primary); }
+.fl-pieces > input:focus { outline: 0; box-shadow: none; }
 /* The Studio variable selector stays reachable while the step panel scrolls. */
 .fl-variable-menu, .fl-variable-trigger { align-self: flex-start; }
 .fl-variable-menu > .popover-trigger, .fl-variable-trigger, .fl-editor .fl-chip { box-sizing: border-box; gap: 4px; min-height: var(--ow-control-height-32); padding: 0 10px; border: 0; border-radius: var(--ow-radius-12); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
@@ -253,6 +255,8 @@
 .fl-add-head h2 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
 .fl-add-search { display: flex; align-items: center; gap: 8px; margin: 12px 0; padding: 0 12px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-tonal); }
 .fl-add-search input { flex: 1; height: var(--ow-control-height-40); border: 0; background: transparent; font-size: var(--ow-font-size-14); }
+.fl-add-search:focus-within { outline: 2px solid var(--ow-color-primary); }
+.fl-add-search input:focus { outline: 0; box-shadow: none; }
 .fl-add-list { overflow-y: auto; }
 .fl-add-list section { display: flex; flex-direction: column; margin-bottom: 12px; }
 .fl-add-list h3 { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); text-transform: uppercase; }
@@ -631,8 +635,8 @@
 .fl-main .fl-discover-hero h1 { text-align: center; margin: 0; font: var(--ow-font-weight-medium) clamp(30px, 4vw, 45px)/1.16 var(--ow-font-family-display); }
 .fl-studio-discover .fl-describe { box-sizing: border-box; justify-self: center; width: min(100%, 680px); gap: 4px; padding: 12px 16px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-24); box-shadow: var(--ow-elevation-control); }
 .fl-studio-discover .fl-describe label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
-.fl-studio-discover .fl-describe textarea { box-sizing: border-box; min-height: 40px; padding: 8px 0; background: transparent; border: 0; resize: vertical; }
-.fl-studio-discover .fl-describe:focus-within { border-color: var(--ow-color-primary); }
+.fl-studio-discover .fl-describe textarea { box-sizing: border-box; min-height: 40px; padding: 8px 0; background: transparent; border: 0; outline: 0; box-shadow: none; resize: vertical; }
+.fl-studio-discover .fl-describe:focus-within { border-color: var(--ow-color-primary); outline: 2px solid transparent; }
 .fl-studio-discover .fl-describe:focus-within textarea { min-height: 76px; }
 @media (max-width: 720px) {
   .fl-studio-discover .fl-describe textarea { min-height: calc(2lh + 16px); }
@@ -734,8 +738,6 @@
 .fl-inset .fl-editor-bar { padding: 0; gap: 8px; }
 .fl-inset .fl-edit-tools { max-width: 100%; box-sizing: border-box; flex-wrap: wrap; }
 .fl-inset :is(.fl-edit-tools, .fl-zoom, .fl-add-search, .fl-name, .fl-side, .fl-run-controls, .fl-describe) { border-radius: var(--ow-radius-8); }
-.fl-inset .fl-add-search:focus-within { outline: 2px solid var(--ow-color-primary); }
-.fl-inset .fl-add-search input:focus { outline: 0; box-shadow: none; }
 .fl-inset .fl-add-list .fl-option { background: var(--ow-color-surface-container); }
 .fl-inset .fl-editor-bar .fl-name { background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
 .fl-inset .fl-main .fl-discover-hero h1 { font-size: clamp(28px, 3vw, 36px); }

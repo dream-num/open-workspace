@@ -151,6 +151,7 @@
   font: inherit;
   font-size: var(--ow-font-size-14, 14px);
   outline: none;
+  box-shadow: none;
 }
 
 .ow-help-filters {

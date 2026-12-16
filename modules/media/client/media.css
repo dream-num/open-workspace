@@ -58,10 +58,10 @@
 .mi-plain:hover { background: var(--ow-color-preview-hover); }
 
 .mi-ask { display: flex; align-items: flex-end; gap: 8px; width: min(658px, 100%); padding: 8px; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-28); }
-.mi-ask:focus-within { border-color: var(--ow-color-on-preview-stage); }
+.mi-ask:focus-within { border-color: var(--ow-color-on-preview-stage); outline: 2px solid transparent; }
 .mi-ask textarea, .mi-ask input { flex: 1; min-width: 0; padding: 10px 12px; border: 0; background: transparent; color: inherit; font: inherit; resize: none; field-sizing: content; max-height: 120px; }
 .mi-ask :is(textarea, input)::placeholder { color: var(--ow-color-on-preview-stage-variant); }
-.mi-ask :is(textarea, input):focus { outline: none; }
+.mi-ask :is(textarea, input):focus { outline: none; box-shadow: none; }
 .mi-ask button { display: grid; place-items: center; flex: 0 0 auto; width: 40px; padding: 0; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-pill); }
 
 .mi-text { display: flex; align-items: flex-end; gap: 12px; width: min(658px, 100%); }

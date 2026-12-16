@@ -11,6 +11,7 @@ import {
 import { administrationLeftOut, type Availability, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import {
@@ -59,7 +60,7 @@ const notificationTexts = {
     "approvals.notify.assigned": "待您审批：{title}（{step}）",
     "approvals.notify.summary": "{summary}",
     "approvals.notify.copied": "抄送审批：{title}",
-    "approvals.notify.completed": "审批结果（{outcome}）：{title}",
+    "approvals.notify.completed": "审批结果（{outcome, select, approved {已通过} declined {已拒绝} returned {已退回} expired {已过期} withdrawn {已撤回} other {已处理}}）：{title}",
     "approvals.notify.returned": "审批已退回修改：{title}",
     "approvals.notify.reminder": "审批提醒：{title}（{step}）待您处理",
   },
@@ -119,6 +120,7 @@ export const approvals: ServerModule = {
     provides: [APPROVAL_CARD_ACTIONS, AWAY_DELEGATE_PORT, APPROVAL_BASE_RECORD_LOCKS],
     optional: [
       AUTHORIZATION,
+      LOCALIZATION,
       MEMBERSHIPS,
       REQUESTS,
       NOTIFICATIONS,
@@ -223,6 +225,7 @@ export const approvals: ServerModule = {
       repository,
       events: services.get(EVENTS),
       authorization: services.find(AUTHORIZATION),
+      localization: services.find(LOCALIZATION),
       memberships: services.find(MEMBERSHIPS),
       requests: services.find(REQUESTS),
       notifications,

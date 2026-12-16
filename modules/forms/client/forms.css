@@ -915,8 +915,13 @@
 }
 
 .fm-format button[aria-pressed="true"] {
-  color: var(--fm-accent);
+  color: color-mix(in srgb, var(--fm-accent) 65%, var(--ow-color-on-surface));
   background: color-mix(in srgb, var(--fm-accent) 12%, transparent);
+}
+
+:root[data-theme="dark"] .fm-format button[aria-pressed="true"] {
+  color: var(--ow-color-primary);
+  background: var(--ow-color-primary-container);
 }
 
 .fm-text-style {
@@ -2165,6 +2170,21 @@ video.fm-media {
   .fm-topbar-link-label {
     display: none;
   }
+
+  /* Keep the option delete button beside the label and the image controls beside the picture. */
+  .fm-option-row:has(> .fm-media) .fm-clean-option {
+    flex-basis: calc(100% - 72px);
+  }
+
+  .fm-option-row:has(> .fm-media) > :is(.fm-media, .fm-image-actions) {
+    order: 1;
+  }
+
+  .fm-option-row .fm-media {
+    margin-inline-start: 26px;
+    max-width: calc(100% - 110px);
+    max-height: 84px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -2326,5 +2346,16 @@ video.fm-media {
 
   .fm-bar-label {
     width: 110px;
+  }
+}
+
+@media (max-width: 360px) {
+  .fm-rail-tools {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+
+  .fm-format button {
+    width: 32px;
   }
 }

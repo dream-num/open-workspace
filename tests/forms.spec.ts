@@ -797,6 +797,11 @@ test("question and option pictures and a Drive attachment remain visible on mobi
   await dialog.getByLabel("Alternative text").fill("North gate");
   await dialog.getByRole("button", { name: "Insert" }).click();
   await expect(card.getByRole("img", { name: "North gate" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect(page.locator(".fm-floating-rail")).toBeInViewport({ ratio: 1 });
+  const option = card.locator(".fm-clean-option").first();
+  await option.fill("Garden path");
+  expect(await option.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Question title").click();
   expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);

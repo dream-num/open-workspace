@@ -369,7 +369,7 @@
 @media (min-width: 1424px) {
   .mc-bar { margin-inline-end: var(--ow-attention-width, 0px); }
 }
-@media (max-width: 1423px) {
+@media (width < 1424px) {
   .mc-bar { margin-block-end: var(--ow-attention-height, 0px); }
 }
 .mc-bar-start, .mc-bar-end { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }

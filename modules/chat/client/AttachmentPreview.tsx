@@ -1,0 +1,160 @@
+import { kindById } from "@open-workspace/client-core/apps";
+import { useOfficePreview } from "@open-workspace/client-core/editor/office-preview";
+import { useT } from "@open-workspace/client-core/i18n";
+import { can, formatBytes, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { readContent } from "@open-workspace/client-core/storage";
+import { ExternalLink, Play, ProgressActivity, X } from "@open-workspace/client-core/ui/icons";
+import { editorsFor, isOfficePreviewable, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
+import { routes } from "@open-workspace/core/api";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ImageLightbox } from "./MediaViewer";
+import type { QueuedAttachment } from "./upload-queue";
+
+const TEXT_LIMIT = 2 * 1024 * 1024;
+const nativeOffice = new Set(["doc", "smartdoc", "sheet", "slide"]);
+
+type DocumentContent =
+  | { type: "office"; source: Blob | { snapshot: unknown }; kind: string }
+  | { type: "pdf"; url: string }
+  | { type: "text"; text: string; truncated: boolean }
+  | { type: "unavailable" };
+
+async function loadDocument(file: WorkspaceFile, local?: File): Promise<DocumentContent> {
+  const native = file.kind !== "upload";
+  let office: string | undefined;
+  if (native && nativeOffice.has(file.kind)) office = file.kind;
+  else if (!native && isOfficePreviewable(file)) office = editorsFor(file)[0];
+  const viewer = viewerFor(file);
+  if (!office && (native || !["text", "markdown", "pdf"].includes(viewer))) return { type: "unavailable" };
+  const content = local ?? await readContent(file.id);
+  if (office && (native || content instanceof Blob)) {
+    return { type: "office", kind: office, source: content instanceof Blob ? content : { snapshot: content } };
+  }
+  if (!(content instanceof Blob)) return { type: "unavailable" };
+  if (viewer === "pdf") {
+    // A filename is not a safe MIME type for an iframe. Only embed PDF bytes with an explicit PDF type.
+    if (await content.slice(0, 5).text() !== "%PDF-") return { type: "unavailable" };
+    return { type: "pdf", url: URL.createObjectURL(content.slice(0, content.size, "application/pdf")) };
+  }
+  return { type: "text", text: await content.slice(0, TEXT_LIMIT).text(), truncated: content.size > TEXT_LIMIT };
+}
+
+function OfficePreview({ file, content }: { file: WorkspaceFile; content: Extract<DocumentContent, { type: "office" }> }) {
+  const t = useT();
+  const { hostRef, state } = useOfficePreview(file, content.source, content.kind, t("chat.media.noPreview"));
+  return <>
+    <div ref={hostRef} className="ch-preview-office" data-state={state} hidden={state === "error"}/>
+    {state === "loading" && <p role="status">{t("chat.loading")}</p>}
+    {state === "error" && <p role="alert">{t("chat.media.noPreview")}</p>}
+  </>;
+}
+
+function DocumentPreview({ file, local }: { file: WorkspaceFile; local?: File }) {
+  const t = useT();
+  const [content, setContent] = useState<DocumentContent>();
+  useEffect(() => {
+    let live = true;
+    let url: string | undefined;
+    void loadDocument(file, local).then(result => {
+      if (result.type === "pdf") {
+        if (!live) { URL.revokeObjectURL(result.url); return; }
+        url = result.url;
+      }
+      if (live) setContent(result);
+    }, () => { if (live) setContent({ type: "unavailable" }); });
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [file, local]);
+  if (!content) return <p role="status">{t("chat.loading")}</p>;
+  if (content.type === "office") return <OfficePreview file={file} content={content}/>;
+  if (content.type === "pdf") return <iframe title={file.name} src={content.url}/>;
+  if (content.type === "text") return <article><pre>{content.text}</pre>{content.truncated && <p>{t("chat.media.truncated")}</p>}</article>;
+  return <p role="status">{t("chat.media.noPreview")}</p>;
+}
+
+function PreviewDialog({ file, local, src, driveHref, onClose }: {
+  file: WorkspaceFile; local?: File; src?: string; driveHref?: string; onClose(): void;
+}) {
+  const t = useT();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [failed, setFailed] = useState(false);
+  const video = src && viewerFor(file) === "video";
+  const close = t(video ? "chat.media.closeVideo" : "chat.close");
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return createPortal(<dialog ref={dialog} className="ch-file-preview" aria-label={file.name} onCancel={onClose}
+    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <header className="ch-lightbox-bar">
+      <span className="ch-lightbox-title" title={file.name}>{file.name}</span>
+      {file.size !== undefined && <small>{formatBytes(file.size)}</small>}
+      {driveHref && <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer"
+        aria-label={t("chat.media.openInDrive")} title={t("chat.media.openInDrive")}>
+        <ExternalLink size={18} aria-hidden="true"/><span>{t("chat.media.openInDrive")}</span>
+      </a>}
+      <button type="button" autoFocus className="ch-lightbox-btn" aria-label={close} title={close} onClick={onClose}><X size={20}/></button>
+    </header>
+    <div className="ch-file-stage">
+      {failed ? <p role="alert">{t(video ? "chat.media.videoError" : "chat.media.noPreview")}</p>
+        : !src ? <DocumentPreview file={file} local={local}/>
+        : video ? <video src={src} controls playsInline autoPlay onError={() => setFailed(true)}/>
+        : <audio src={src} controls autoPlay onError={() => setFailed(true)}/>}
+    </div>
+  </dialog>, document.body);
+}
+
+/** Drafts preview the exact local selection even while uploading. Drive bytes are requested only on open. */
+export function AttachmentButton({ entry, onEdit }: { entry: QueuedAttachment; onEdit(image: HTMLImageElement): void }) {
+  const t = useT();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [preview, setPreview] = useState<{ file: WorkspaceFile; src?: string }>();
+  // Escape can make a pointer-opened dialog restore :focus-visible. Keep focus without implying a selection.
+  const [pointerPreview, setPointerPreview] = useState(false);
+  const { drive, file, name } = entry;
+  const info = drive ?? { name, mediaType: file?.type };
+  const viewer = drive && drive.kind !== "upload" ? "none" : viewerFor(info);
+  const Icon = (drive && drive.kind !== "upload" ? kindById(drive.kind)?.icon : undefined) ?? uploadIcon(info);
+  const image = viewer === "image", video = viewer === "video";
+  const label = t(image ? "chat.media.viewImage" : video ? "chat.media.playVideo" : "chat.media.preview", { name });
+  const canEdit = !drive || (!drive.protected && !drive.watermark && can(drive, "canCopy") && can(drive, "canDownload") && can(drive, "canDuplicate"));
+
+  function open() {
+    const source = drive ?? { id: entry.key, kind: "upload", name, mediaType: file?.type, size: file?.size, parentId: null, createdAt: 0, modifiedAt: 0 };
+    const media = image || video || viewer === "audio";
+    const src = media ? (file ? URL.createObjectURL(file) : routes.fileContent(source.id)) : undefined;
+    setPreview({ file: source, src });
+  }
+  function close() {
+    setPreview(undefined);
+    // The native dialog keeps the rest of the page inert until React unmounts it.
+    if (!image) requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  }
+  useEffect(() => () => {
+    if (preview?.src && file) URL.revokeObjectURL(preview.src);
+  }, [preview, file]);
+
+  return <>
+    <button type="button" ref={trigger} className="ch-queue-open" aria-label={label} aria-haspopup="dialog" title={label}
+      data-pointer-preview={pointerPreview || undefined}
+      onClick={event => { setPointerPreview(event.detail > 0); open(); }}
+      onBlur={() => { if (!preview) setPointerPreview(false); }}>
+      <span className="ch-queue-thumb" aria-hidden="true">
+        {entry.preview ? <img src={entry.preview} alt="" draggable={false}/>
+          : entry.state === "uploading" ? <ProgressActivity size={16} className="ch-spin"/> : <Icon size={18}/>}
+        {video && entry.preview && <span className="ch-queue-play"><Play size={18} filled/></span>}
+      </span>
+      <span className="ch-queue-meta">
+        <span className="ch-queue-name">{name}</span>
+        {entry.state === "uploading" && <small className="ch-queue-status" role="status">{t("chat.uploading")}</small>}
+        {entry.state === "ready" && <small className="ch-queue-status ready">{t("chat.upload.ready")}</small>}
+        {entry.state === "failed" && <small className="ch-queue-status failed" role="alert">{entry.error || t("chat.upload.failed")}</small>}
+      </span>
+    </button>
+    {preview && (image && preview.src
+      ? <ImageLightbox name={name} src={preview.src} triggerRef={trigger} onClose={close}
+          onEdit={canEdit ? picture => { onEdit(picture); close(); } : undefined}/>
+      : <PreviewDialog file={preview.file} local={file} src={preview.src} driveHref={entry.id ? `#/file/${encodeURIComponent(entry.id)}` : undefined} onClose={close}/>)}
+  </>;
+}

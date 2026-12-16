@@ -1,7 +1,7 @@
 import type { FileCard } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { formatBytes } from "@open-workspace/client-core/model";
-import { Download, ExternalLink, Fit, Play, X, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
+import { Crop, Download, ExternalLink, Fit, Play, X, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -34,17 +34,20 @@ function releaseVideoElement(video: HTMLVideoElement | null) {
   }
 }
 
-export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
-  card: FileCard;
-  driveHref: string;
+export function ImageLightbox({ name, src, driveHref, triggerRef, onClose, onEdit }: {
+  name: string;
+  src: string;
+  driveHref?: string;
   triggerRef: RefObject<HTMLButtonElement | null>;
   onClose(): void;
+  onEdit?(image: HTMLImageElement): void;
 }) {
   const t = useT();
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState<HTMLImageElement>();
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -217,9 +220,7 @@ export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
     if (pointers.current.size < 2) pinchState.current = null;
   }
 
-  const name = card.name ?? "";
   const percent = Math.round(scale * 100);
-  const contentUrl = routes.fileContent(card.id);
 
   return createPortal(
     <div
@@ -243,9 +244,12 @@ export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
           <button type="button" className="ch-lightbox-btn ch-lightbox-reset" aria-label={t("chat.media.reset")} title={t("chat.media.reset")} onClick={resetView}>
             <Fit size={18} aria-hidden="true"/><span>{t("chat.media.reset")}</span>
           </button>
-          <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer" title={t("chat.media.openInDrive")} onClick={onClose}>
+          {onEdit && <button type="button" className="ch-lightbox-btn" title={t("chat.capture.editPicture", { name })} disabled={!loaded || failed} onClick={() => loaded && onEdit(loaded)}>
+            <Crop size={18} aria-hidden="true"/><span>{t("chat.media.edit")}</span>
+          </button>}
+          {driveHref && <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer" title={t("chat.media.openInDrive")} onClick={onClose}>
             <ExternalLink size={18} aria-hidden="true"/><span>{t("chat.media.openInDrive")}</span>
-          </a>
+          </a>}
           <button ref={closeRef} type="button" className="ch-lightbox-btn ch-lightbox-close" aria-label={t("chat.media.closeViewer")} title={t("chat.media.closeViewer")} onClick={onClose}>
             <X size={20} aria-hidden="true"/>
           </button>
@@ -262,14 +266,15 @@ export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
         {failed ? (
           <div className="ch-lightbox-error" role="alert">
             <p>{t("chat.media.imageError")}</p>
-            <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer" onClick={onClose}>
+            {driveHref && <a className="ch-lightbox-btn ch-lightbox-drive" href={driveHref} target="_blank" rel="noopener noreferrer" onClick={onClose}>
               <ExternalLink size={18} aria-hidden="true"/><span>{t("chat.media.openInDrive")}</span>
-            </a>
+            </a>}
           </div>
         ) : (
           <img
             className="ch-lightbox-image"
-            src={contentUrl}
+            src={src}
+            onLoad={onEdit ? event => setLoaded(event.currentTarget) : undefined}
             alt={name}
             draggable={false}
             data-scale={scale}

@@ -1,3 +1,5 @@
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+
 /*
  * Bounded concurrency runner and state helpers for the Chat composer's multi-file upload queue (CHAT-042, CHAT-151).
  * Keeps at most MAX_CONCURRENT_UPLOADS uploads (and their thumbnail generation) in flight at once so dropping many
@@ -17,6 +19,8 @@ export interface QueuedAttachment {
   state: UploadState;
   /** Original File kept in memory so Retry re-uploads the exact file without re-picking. */
   file?: File;
+  /** Drive picks can be native documents with no extension, or uploads with a known media type. */
+  drive?: WorkspaceFile;
   /** Optional local thumbnail data URL generated during upload. */
   preview?: string;
   /** Localized or server error text when state === "failed". */

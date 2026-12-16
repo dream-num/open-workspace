@@ -235,7 +235,7 @@ function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card
         <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
       </div>
     )}
-    {lightboxOpen && image && <ImageLightbox card={card} driveHref={driveHref} triggerRef={imageTriggerRef} onClose={() => setLightboxOpen(false)}/>}
+    {lightboxOpen && image && <ImageLightbox name={name} src={routes.fileContent(card.id)} driveHref={driveHref} triggerRef={imageTriggerRef} onClose={() => setLightboxOpen(false)}/>}
   </div>;
 }
 

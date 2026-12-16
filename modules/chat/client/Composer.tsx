@@ -18,9 +18,9 @@ import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/reso
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Check, ChevronDown, Copy, Crop, FolderOpen, Mic, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Type, Upload, VideoCall, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, Copy, FolderOpen, Mic, Paperclip, Plus, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Type, Upload, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
-import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
+import { viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
 import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type RefObject, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
@@ -30,7 +30,7 @@ import { sameRecordingPlace, screenRecording } from "./capture-recording";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { ConversationFileAccess } from "./Dialogs";
 import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
-import { InlineVideoCard } from "./MediaViewer";
+import { AttachmentButton } from "./AttachmentPreview";
 import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
 import { useEmojiCompletion } from "./EmojiCompletion";
 import { draftPattern, emojiDraft, emojiSpace } from "./emoji-draft";
@@ -508,7 +508,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     });
   }
 
-  function enqueueFiles(files: File[], captured?: QueuedAttachment["captured"]): string[] {
+  function enqueueFiles(files: File[], captured?: QueuedAttachment["captured"], replaces?: string): string[] {
     if (!files.length || isEphemeral || editing) return [];
     if (!shareFiles.allowed) {
       setError(shareFilesReason ?? shareFiles.reason);
@@ -528,7 +528,14 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
         ...(captured ? { captured } : {}),
       };
     });
-    setAttached((current) => [...current, ...entries]);
+    if (replaces) {
+      const runner = runnerRef.current;
+      if (!runner || runner.isCancelled(replaces)) return [];
+      runner.cancel(replaces);
+      setAttached(current => current.flatMap(entry => entry.key === replaces ? entries : [entry]));
+    } else {
+      setAttached(current => [...current, ...entries]);
+    }
     for (const entry of entries) {
       if (entry.file) scheduleUpload(entry.key, entry.file, entry.name);
     }
@@ -649,10 +656,12 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     if (!taken) return;
     if (taken.replaces) {
       const { key, name } = taken.replaces;
+      // Keep the old attachment until export succeeds and never send the original during export.
+      setBusy(true);
       void png.then((blob) => {
-        removeAttachment(key);
-        enqueueFiles([new File([blob], `${name.replace(/\.[^.]+$/, "")}.png`, { type: "image/png" })]);
-      }).catch(() => setError(t("chat.capture.problem.failed")));
+        const file = new File([blob], `${name.replace(/\.[^.]+$/, "")}.png`, { type: "image/png" });
+        enqueueFiles([file], taken.replaces?.captured, key);
+      }).catch(() => setError(t("chat.capture.problem.failed"))).finally(() => setBusy(false));
       return;
     }
     // Still inside the click that confirmed, which is when a browser lets a page write to the clipboard.
@@ -664,10 +673,9 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     focusEditor();
   }
 
-  async function editPicture(entry: QueuedAttachment) {
-    if (!entry.file) return;
+  async function editPicture(entry: QueuedAttachment, picture: HTMLImageElement) {
     try {
-      void annotate(await createImageBitmap(entry.file), entry);
+      void annotate(await createImageBitmap(picture), entry);
     } catch {
       setError(t("chat.capture.problem.failed"));
     }
@@ -1006,30 +1014,11 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       {dragging && <div className="ch-drop-banner" role="status"><Upload size={16} aria-hidden="true"/><span>{t("chat.dropFilesHint")}</span></div>}
       {(attached.length > 0 || meeting) && <div className="ch-attached" role="list" aria-label={t("chat.attachmentsQueue")}>
         {attached.map((entry) => {
-          const Icon = uploadIcon({ name: entry.name, mediaType: entry.file?.type });
-          const videoId = entry.state === "ready" && viewerFor({ name: entry.name, mediaType: entry.file?.type }) === "video" ? entry.id : undefined;
           return <div key={entry.key} role="listitem" className={`ch-queue-item ${entry.state}`} data-upload-state={entry.state} data-file-name={entry.name}>
-            {videoId ? <InlineVideoCard card={{ id: videoId, name: entry.name, preview: entry.preview }} driveHref={fileLink(videoId)}/> : <span className="ch-queue-thumb" aria-hidden="true">
-              {entry.preview
-                ? <img src={entry.preview} alt="" draggable={false}/>
-                : entry.state === "uploading"
-                  ? <ProgressActivity size={16} className="ch-spin"/>
-                  : <Icon size={16}/>}
-            </span>}
-            <span className="ch-queue-meta">
-              {!videoId && <span className="ch-queue-name" title={entry.name}>{entry.name}</span>}
-              {entry.state === "uploading" && <small className="ch-queue-status" role="status">{t("chat.uploading")}</small>}
-              {entry.state === "ready" && <small className="ch-queue-status ready">{t("chat.upload.ready")}</small>}
-              {entry.state === "failed" && <small className="ch-queue-status failed" role="alert">{entry.error || t("chat.upload.failed")}</small>}
-            </span>
+            <AttachmentButton entry={entry} onEdit={picture => void editPicture(entry, picture)}/>
             {entry.state === "failed" && entry.file && (
               <button type="button" className="ch-queue-retry" aria-label={t("chat.upload.retryAttachment", { name: entry.name })} title={t("chat.retry")} onClick={() => retryAttachment(entry.key)}>
                 <RefreshCw size={14} aria-hidden="true"/><span>{t("chat.retry")}</span>
-              </button>
-            )}
-            {entry.file?.type.startsWith("image/") && entry.state !== "uploading" && (
-              <button type="button" className="ch-queue-edit" aria-label={t("chat.capture.editPicture", { name: entry.name })} title={t("chat.capture.editPicture", { name: entry.name })} onClick={() => void editPicture(entry)}>
-                <Crop size={14} aria-hidden="true"/>
               </button>
             )}
             {entry.captured === "recording" && entry.state === "ready" && entry.id && (
@@ -1175,7 +1164,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
         ...files
           .filter((file) => !current.some((entry) => entry.id === file.id))
           .map((file): QueuedAttachment => ({
-            key: `drive-${file.id}`,
+            key: `drive-${crypto.randomUUID()}`,
+            drive: file,
             id: file.id,
             name: file.name,
             state: "ready",

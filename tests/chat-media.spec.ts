@@ -128,7 +128,7 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
     const name = `Budget ${Date.now()}`;
     const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
     try {
-      await make(ada, "sheet", name);
+      const sheet = await make(ada, "sheet", name);
       await openConversation(ada, room.id);
       const box = ada.getByRole("textbox", { name: "Message", exact: true });
       await box.fill("Check these files before sending");
@@ -151,6 +151,19 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
         await expect(button).toBeFocused();
         await expect(button).toHaveCSS("outline-style", "none");
       }
+      // The selection predates this watermark. Chat must check again before requesting any document content.
+      expect((await ada.request.patch(api(`files/${sheet}`), { data: { watermark: "Draft" } })).ok()).toBe(true);
+      const reads: string[] = [];
+      const content = api(`files/${sheet}/content`);
+      await ada.route(content, route => { reads.push(route.request().url()); return route.abort(); });
+      await queue.getByRole("button", { name: `Preview ${name}` }).click();
+      const restricted = ada.getByRole("dialog", { name, exact: true });
+      await expect(restricted).toContainText("No preview available");
+      await expect(restricted.getByRole("link", { name: "Open in Drive" })).toHaveAttribute("href", `#/file/${sheet}`);
+      await expect(restricted.locator(".ch-preview-office")).toHaveCount(0);
+      expect(reads).toHaveLength(0);
+      await ada.keyboard.press("Escape");
+      await ada.unroute(content);
       await dispatchComposerDrag(ada, [
         { name: "notes.txt", type: "text/plain", bytes: [...Buffer.from("Review this text")] },
         { name: "report.pdf", type: "application/octet-stream", bytes: [...makeMinimalPdf(["Report"])] },
@@ -519,7 +532,10 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       const preview = ada.getByRole("dialog", { name: videoName });
       await expect.poll(() => preview.locator("video").evaluate(video => video.videoWidth)).toBeGreaterThan(0);
       await expect(preview.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+      const player = await preview.locator("video").elementHandle();
       await preview.getByRole("button", { name: "Close video player" }).click();
+      await expect.poll(() => player.evaluate(video => video instanceof HTMLVideoElement && video.paused && !video.hasAttribute("src"))).toBe(true);
+      await player.dispose();
       const msgText = `Video showcase ${stamp}`;
       await ada.getByRole("textbox", { name: "Message", exact: true }).fill(msgText);
       await ada.getByRole("button", { name: "Send message", exact: true }).click();

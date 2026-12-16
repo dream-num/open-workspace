@@ -23,12 +23,12 @@ export function clampZoom(value: number): number {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * 100) / 100));
 }
 
-function releaseVideoElement(video: HTMLVideoElement | null) {
-  if (!video) return;
+export function releaseMediaElement(media: HTMLMediaElement | null) {
+  if (!media) return;
   try {
-    video.pause();
-    video.removeAttribute("src");
-    video.load();
+    media.pause();
+    media.removeAttribute("src");
+    media.load();
   } catch {
     // Ignore teardown errors when the element is already detached.
   }
@@ -331,7 +331,7 @@ export function InlineVideoCard({ card, driveHref }: {
     return () => {
       live = false;
       controller.abort();
-      releaseVideoElement(element ?? videoRef.current);
+      releaseMediaElement(element ?? videoRef.current);
     };
     // Only what the player plays is named here. `useT` answers a new function each time the bubble is drawn, and with it
     // among these every new drawing, a message arriving is enough, ended the effect and emptied the player mid-play.
@@ -344,7 +344,7 @@ export function InlineVideoCard({ card, driveHref }: {
   }
 
   function closePlayback() {
-    releaseVideoElement(videoRef.current);
+    releaseMediaElement(videoRef.current);
     setPlaying(false);
     setPlaybackError(false);
     setRangeUnsupported(false);
@@ -394,7 +394,7 @@ export function InlineVideoCard({ card, driveHref }: {
                   }
                 }}
                 onError={() => {
-                  releaseVideoElement(videoRef.current);
+                  releaseMediaElement(videoRef.current);
                   setPlaybackError(true);
                 }}
               />

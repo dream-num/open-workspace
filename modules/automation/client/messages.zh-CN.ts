@@ -291,7 +291,7 @@ export default {
   "flows.editor.tools": "流程工具",
   "flows.add.noMatches": "没有匹配的步骤",
   "flows.describe.title": "描述一个流程",
-  "flows.describe.disabled": "你的组织尚未开启用文字创建流程的功能。",
+  "flows.describe.disabled": "组织尚未启用文字生成流程。管理员可在“AI 模型与策略”的“功能”中启用。",
   "flows.describe.failed": "未能创建流程。请说明触发条件、操作和涉及的应用，然后重试。",
   "flows.describe.busy": "模型繁忙或暂时不可用，请稍后重试。",
   "flows.describe.forbidden": "你没有创建此流程的权限。",

@@ -307,7 +307,7 @@ export default {
   "flows.editor.tools": "Flow tools",
   "flows.add.noMatches": "No matching steps",
   "flows.describe.title": "Describe a flow",
-  "flows.describe.disabled": "Flows from words is turned off for your organization.",
+  "flows.describe.disabled": "Flows from words is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.",
   "flows.describe.failed": "Could not create the flow. Describe the trigger, actions and apps, then try again.",
   "flows.describe.busy": "The model is busy or unavailable. Try again later.",
   "flows.describe.forbidden": "You do not have permission to create this flow.",

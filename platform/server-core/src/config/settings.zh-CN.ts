@@ -38,9 +38,41 @@ export default {
     label: "品牌图片的宽度上限",
     description: "组织可使用的徽标或标记的宽度上限，以像素为单位。默认为 320，即 Google Workspace 显示自定义徽标的宽度。",
   },
+  "workspace.brand.sharedLogo": {
+    label: "浅色模式通用徽标",
+    description: "浏览器标签页、登录页、应用页眉和小图标默认使用此徽标。默认组织的通用徽标对外公开。",
+  },
+  "workspace.brand.sharedLogoDark": {
+    label: "深色模式通用徽标",
+    description: "用于深色模式。仅上传一张通用徽标时，深浅模式共用该图。默认组织的通用徽标对外公开。",
+  },
+  "workspace.brand.logoDark": {
+    label: "深色模式徽标",
+    description: "深色模式下显示的页眉徽标。未设置时使用普通徽标。",
+  },
+  "workspace.brand.markDark": {
+    label: "深色模式标记",
+    description: "深色模式下显示的小标记。未设置时使用普通标记。",
+  },
+  "workspace.brand.favicon": {
+    label: "浏览器标签页图标",
+    description: "显示在浏览器标签页中。默认组织的设置也用于公开登录页。",
+  },
+  "workspace.brand.signInLogo": {
+    label: "登录页徽标",
+    description: "显示在入口页面。默认组织的设置也用于公开登录页。",
+  },
+  "workspace.brand.signInLogoDark": {
+    label: "深色模式登录页徽标",
+    description: "深色模式下显示的入口页徽标。默认组织的设置也用于公开登录页。",
+  },
+  "workspace.brand.productName": {
+    label: "产品名称",
+    description: "显示在页面标题和入口页面。默认组织的设置也用于公开登录页。",
+  },
   "workspace.brand.logo": {
     label: "徽标",
-    description: "组织的徽标，显示在每个页眉中账号的旁边。它是对工作区所保存图片的引用，由 admin.brand.image.set 写入：PNG、JPEG、GIF 或 WebP 图片，绝不接受 SVG，并受下方限制约束。部署无法通过环境变量设置它。",
+    description: "组织的徽标，显示在每个页眉中账号的旁边。它是对工作区所保存图片的引用，由 admin.brand.image.set 写入：位图（静态 SVG 上传后转为 PNG），并受下方限制约束。部署无法通过环境变量设置它。",
   },
   "workspace.brand.mark": {
     label: "标记",

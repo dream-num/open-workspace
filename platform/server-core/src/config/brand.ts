@@ -210,10 +210,15 @@ export const BRAND_IMAGE = /^([0-9a-f]{64})\.(png|jpg|gif|webp)$/;
 export const brandKeys = {
   name: "workspace.brand.name", logo: "workspace.brand.logo", mark: "workspace.brand.mark", color: "workspace.brand.color",
   font: "workspace.brand.font", shape: "workspace.brand.shape", navigation: "workspace.brand.navigation",
+  productName: "workspace.brand.productName", favicon: "workspace.brand.favicon", logoDark: "workspace.brand.logoDark", markDark: "workspace.brand.markDark",
+  sharedLogo: "workspace.brand.sharedLogo", sharedLogoDark: "workspace.brand.sharedLogoDark",
+  signInLogo: "workspace.brand.signInLogo", signInLogoDark: "workspace.brand.signInLogoDark",
   imageKilobytes: "workspace.brand.imageKilobytes", imageWidth: "workspace.brand.imageWidth", imageHeight: "workspace.brand.imageHeight",
 } as const;
-export type BrandField = "name" | "logo" | "mark" | "color" | "font" | "shape" | "navigation";
-export const brandFields: readonly BrandField[] = ["name", "logo", "mark", "color", "font", "shape", "navigation"];
+export const signInImages = ["sharedLogo", "sharedLogoDark", "favicon", "signInLogo", "signInLogoDark"] as const;
+export const brandImages = ["logo", "mark", "logoDark", "markDark", ...signInImages] as const;
+export const brandFields = ["name", ...brandImages, "color", "font", "shape", "navigation", "productName"] as const;
+export type BrandField = (typeof brandFields)[number];
 /** Whether a setting is part of the brand. */
 export const isBrandKey = (key: string) => key.startsWith("workspace.brand.");
 
@@ -229,26 +234,60 @@ const image = (value: ConfigValue) => {
 const brand = (name: keyof typeof brandKeys, variable: string, more: Omit<ServerConfigDefinition, "key" | "version" | "env" | "scopes" | "effect">): ServerConfigDefinition =>
   ({ key: brandKeys[name], version: 1, env: `WORKSPACE_BRAND_${variable}`, scopes: ["organization"], effect: "live", ...more });
 
+function normalizeName(value: ConfigValue) {
+  const name = String(value).trim().replace(/\s+/g, " ");
+  if (!name || [...name].length > BRAND_NAME) throw new WorkspaceError("invalid_input", `A brand name has 1 to ${BRAND_NAME} characters.`);
+  return name;
+}
+
 /** The brand's settings: what an organization's administrators set in Admin › Account › Brand, and a deployment for all of its organizations. */
 export const brandSettings: ServerConfigDefinition[] = [
   brand("name", "NAME", {
     type: "string", label: "Brand name",
     description: `The name the workspace shows for the organization, beside its logo and in place of it where there is none. At most ${BRAND_NAME} characters. Not set, the workspace shows its own names only.`,
-    normalize(value) {
-      const name = String(value).trim().replace(/\s+/g, " ");
-      if (!name || [...name].length > BRAND_NAME) throw new WorkspaceError("invalid_input", `A brand name has 1 to ${BRAND_NAME} characters.`);
-      return name;
-    },
+    normalize: normalizeName,
+  }),
+  brand("productName", "PRODUCT_NAME", {
+    type: "string", label: "Product name", normalize: normalizeName,
+    description: "The product name in page titles and entry pages. The default organization also sets the public sign-in name.",
+  }),
+  brand("sharedLogo", "SHARED_LOGO", {
+    type: "string", label: "Shared light theme logo", normalize: image,
+    description: "Default for the browser tab, sign-in pages, headers and compact marks. The default organization's shared logos are public.",
+  }),
+  brand("sharedLogoDark", "SHARED_LOGO_DARK", {
+    type: "string", label: "Shared dark theme logo", normalize: image,
+    description: "Shared logo for dark mode. A single shared logo covers both themes. The default organization's shared logos are public.",
   }),
   brand("logo", "LOGO", {
     type: "string", label: "Logo",
-    description: "The organization's logo, shown in every header beside the account. It is a reference to an image the workspace keeps, written by admin.brand.image.set: a PNG, JPEG, GIF or WebP image, never SVG, within the limits below. A deployment cannot set it from its environment.",
+    description: "The organization's logo, shown in every header beside the account. It is a reference to an image the workspace keeps, written by admin.brand.image.set: a raster image (static SVG uploads are converted to PNG), within the limits below. A deployment cannot set it from its environment.",
     normalize: image,
   }),
   brand("mark", "MARK", {
     type: "string", label: "Mark",
     description: "The organization's small mark, about as wide as it is high, shown where the logo does not fit, as in a header on a phone. Kept and limited as the logo is.",
     normalize: image,
+  }),
+  brand("logoDark", "LOGO_DARK", {
+    type: "string", label: "Dark theme logo", normalize: image,
+    description: "Header logo for dark themes. Defaults to the regular logo.",
+  }),
+  brand("markDark", "MARK_DARK", {
+    type: "string", label: "Dark theme mark", normalize: image,
+    description: "Compact mark for dark themes. Defaults to the regular mark.",
+  }),
+  brand("favicon", "FAVICON", {
+    type: "string", label: "Browser tab icon", normalize: image,
+    description: "Icon for browser tabs. The default organization also sets the public sign-in icon.",
+  }),
+  brand("signInLogo", "SIGN_IN_LOGO", {
+    type: "string", label: "Sign-in logo", normalize: image,
+    description: "Entry page logo. The default organization also sets the public sign-in logo.",
+  }),
+  brand("signInLogoDark", "SIGN_IN_LOGO_DARK", {
+    type: "string", label: "Dark theme sign-in logo", normalize: image,
+    description: "Entry page logo for dark themes. The default organization also sets the public dark sign-in logo.",
   }),
   brand("color", "COLOR", {
     type: "string", label: "Brand color",

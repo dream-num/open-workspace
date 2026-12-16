@@ -57,7 +57,10 @@ import {
 import { formsApi } from "./api";
 import { OptionSuggestions, QuestionSuggestions } from "./FormAssistant";
 import { ImportDialog, MediaDialog, useQuestionTypeLabel } from "./BuilderDialogs";
-import { FormMedia, sectionItems } from "./FormMedia";
+import { showSection } from "./FormTypography";
+import { TextField } from "./FormText";
+import { AttachButton, FileField, ImageButton } from "./FieldMedia";
+import { Attachments, FormMedia, Picture, sectionItems } from "./FormMedia";
 import { useBuilderDrag } from "./useBuilderDrag";
 
 export const ACCENT_SWATCHES: [string, string][] = [
@@ -137,6 +140,11 @@ export function FormBuilder({
   const t = useT();
   const [title, setTitle] = useState(form.title);
   const [description, setDescription] = useState(form.description);
+  const header = liveTheme.header;
+  const changeHeader = (patch: FormTheme["header"]) => {
+    onThemeChange({ ...liveTheme, header: { ...header, ...patch } });
+    markDirty();
+  };
   const [sections, setSections] = useState<FormSection[]>(form.sections);
   const [questions, setQuestions] = useState<FormQuestion[]>(form.questions);
   const [activeId, setActive] = useState<string | null>(form.questions[0]?.id ?? null);
@@ -250,9 +258,12 @@ export function FormBuilder({
       const updated = await formsApi.update({
         id: form.id,
         expectedVersion: form.version,
-        title: title.trim() || form.title,
+        title: title.trim() ? title : form.title,
         description,
-        theme: liveTheme,
+        theme: title.trim() ? liveTheme : {
+          ...liveTheme,
+          header: { ...liveTheme.header, titleFormat: form.theme.header?.titleFormat },
+        },
         sections: normalizedSections,
         questions: normalizedQuestions,
       });
@@ -310,8 +321,9 @@ export function FormBuilder({
     requestAnimationFrame(() => {
       const card = column.current?.querySelector(`[data-builder-question-id="${id}"], [data-block-id="${id}"], [data-section-id="${id}"]`);
       card?.scrollIntoView({ block: "nearest" });
-      const input = card?.querySelector<HTMLTextAreaElement | HTMLInputElement>(".fm-clean-qtitle, .fm-clean-title");
-      input?.select();
+      const input = card?.querySelector<HTMLElement>(".fm-clean-qtitle, .fm-clean-title");
+      input?.focus();
+      if (input) window.getSelection()?.selectAllChildren(input);
     });
   };
 
@@ -335,7 +347,7 @@ export function FormBuilder({
       id: nextId("q"),
       baseFieldId: undefined,
       quiz: form.quizConfig.enabled ? q.quiz : undefined,
-      options: q.options?.map(({ id, label }) => ({ id, label })),
+      options: q.options?.map(({ id, label, image }) => ({ id, label, image })),
     }));
     insertItems(activeSectionId, copies);
   };
@@ -462,7 +474,7 @@ export function FormBuilder({
       patch.allowOther = undefined;
       patch.shuffleOptions = undefined;
     } else if (nextType === "checkboxes") {
-      patch.options = q.options?.map(({ id, label }) => ({ id, label }));
+      patch.options = q.options?.map(({ id, label, image }) => ({ id, label, image }));
     }
     if ((nextType === "multiple_choice" || nextType === "checkboxes" || nextType === "dropdown") && !q.options?.length) {
       patch.options = [
@@ -528,29 +540,31 @@ export function FormBuilder({
           {liveTheme.headerImageUrl && isSafeHttpUrl(liveTheme.headerImageUrl) && (
             <img className="fm-header-img" src={liveTheme.headerImageUrl} alt="" />
           )}
-          <input
+          <TextField
             className="fm-clean-title"
-            aria-label={t("forms.builder.formTitleLabel")}
             value={title}
             disabled={!canEdit}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              onTitlePreview?.(e.target.value);
-              markDirty();
+            label={t("forms.builder.formTitleLabel")}
+            format={header?.titleFormat}
+            onChange={(text, format) => {
+              setTitle(text);
+              onTitlePreview?.(text);
+              changeHeader({ titleFormat: format });
             }}
           />
-          <textarea
+          <TextField
             className="fm-clean-desc"
-            rows={Math.max(1, Math.min(4, description.split("\n").length))}
-            aria-label={t("forms.builder.formDescLabel")}
             placeholder={t("forms.builder.formDescPlaceholder")}
             value={description}
             disabled={!canEdit}
-            onChange={(e) => {
-              setDescription(e.target.value);
-              markDirty();
+            label={t("forms.builder.formDescLabel")}
+            format={header?.descriptionFormat}
+            onChange={(text, format) => {
+              setDescription(text);
+              changeHeader({ descriptionFormat: format });
             }}
           />
+          <FileField files={header?.attachments} disabled={!canEdit} onChange={(attachments) => changeHeader({ attachments })} />
 
           {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
           {error && <div className="fm-banner fm-banner-error" role="alert">{error}</div>}
@@ -562,7 +576,7 @@ export function FormBuilder({
           return (
             <div key={sec.id} className="fm-col" data-section-id={sec.id}>
               <div
-                hidden={orderedSections.length === 1 && !sec.description && (!sec.title || sec.title === "Section 1")}
+                hidden={activeId !== sec.id && !showSection(sec, orderedSections.length)}
                 onFocus={() => setActiveId(sec.id)}
                 onClick={(e) => { if (!(e.target as Element).closest("button")) setActiveId(sec.id); }}
                 className="fm-section-wrap"
@@ -575,13 +589,13 @@ export function FormBuilder({
                 )}
                 <div className="fm-card fm-card-section fm-col">
                   <div className="fm-row-nowrap" style={{ justifyContent: "space-between" }}>
-                    <input
+                    <TextField
                       className="fm-clean-title"
-                      style={{ fontSize: 19, paddingBlock: 2 }}
-                      aria-label={t("forms.builder.sectionTitleLabel")}
                       value={sec.title}
                       disabled={!canEdit}
-                      onChange={(e) => updateSection(sec.id, { title: e.target.value })}
+                      label={t("forms.builder.sectionTitleLabel")}
+                      format={sec.titleFormat}
+                      onChange={(text, format) => updateSection(sec.id, { title: text, titleFormat: format })}
                     />
                     {canEdit && orderedSections.length > 1 && (
                       <button
@@ -595,13 +609,17 @@ export function FormBuilder({
                       </button>
                     )}
                   </div>
-                  <input
+                  <TextField
                     className="fm-clean-desc"
                     placeholder={t("forms.builder.sectionDescPlaceholder")}
                     value={sec.description ?? ""}
                     disabled={!canEdit}
-                    onChange={(e) => updateSection(sec.id, { description: e.target.value })}
+                    label={t("forms.builder.sectionDescPlaceholder")}
+                    format={sec.descriptionFormat}
+                    onChange={(text, format) => updateSection(sec.id, { description: text, descriptionFormat: format })}
                   />
+                  <FileField files={sec.attachments} disabled={!canEdit}
+                    onChange={(attachments) => updateSection(sec.id, { attachments })} />
                   {orderedSections.length > 1 && (
                     <div className="fm-row" style={{ paddingBlockStart: 4 }}>
                       <label style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)", display: "inline-flex", alignItems: "center", gap: 4 }} htmlFor={`fm-sec-next-${sec.id}`}>
@@ -643,13 +661,14 @@ export function FormBuilder({
                       data-block-id={blk.id} onFocus={() => setActiveId(blk.id)} onClick={(e) => { if (!(e.target as Element).closest("button")) setActiveId(blk.id); }}>
                       {handle}
                       <div className="fm-row-nowrap" style={{ justifyContent: "space-between" }}>
-                        <input
+                        <TextField
                           className="fm-clean-title"
-                          style={{ fontSize: 17 }}
                           placeholder={t("forms.builder.blockTitlePlaceholder")}
                           value={blk.title ?? ""}
                           disabled={!canEdit}
-                          onChange={(e) => updateLayoutBlock(sec.id, blk.id, { title: e.target.value })}
+                          label={t("forms.builder.blockTitlePlaceholder")}
+                          format={blk.titleFormat}
+                          onChange={(text, format) => updateLayoutBlock(sec.id, blk.id, { title: text, titleFormat: format })}
                         />
                         {canEdit && (blk.kind === "image" || blk.kind === "video") && (
                           <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.builder.editMedia")} onClick={() => setDialog(blk)}>
@@ -668,13 +687,17 @@ export function FormBuilder({
                           </button>
                         )}
                       </div>
-                      <input
+                      <TextField
                         className="fm-clean-desc"
                         placeholder={t("forms.builder.blockDescPlaceholder")}
                         value={blk.description ?? ""}
                         disabled={!canEdit}
-                        onChange={(e) => updateLayoutBlock(sec.id, blk.id, { description: e.target.value })}
+                        label={t("forms.builder.blockDescPlaceholder")}
+                        format={blk.descriptionFormat}
+                        onChange={(text, format) => updateLayoutBlock(sec.id, blk.id, { description: text, descriptionFormat: format })}
                       />
+                      <FileField files={blk.attachments} disabled={!canEdit}
+                        onChange={(attachments) => updateLayoutBlock(sec.id, blk.id, { attachments })} />
                       <FormMedia block={blk} />
                     </div>
                   );
@@ -687,7 +710,6 @@ export function FormBuilder({
                 const showDescription = descriptions[q.id] ?? Boolean(q.description);
                 const showBranches = branches[q.id] ?? Boolean(q.options?.some((option) => option.branch));
                 const quizOpen = Boolean(openQuizKey[q.id]);
-                const qTitleRows = Math.max(1, Math.ceil((q.title.length || 1) / 48));
                 const showShortPreview = [
                   "short_answer", "email", "phone", "number", "date", "time", "file_upload", "person", "department",
                 ].includes(q.type);
@@ -704,14 +726,17 @@ export function FormBuilder({
                   >
                     {handle}
                     <div className="fm-q-head-row">
-                      <textarea
-                        className="fm-clean-qtitle"
-                        rows={qTitleRows}
-                        aria-label={t("forms.builder.questionTitleLabel")}
-                        value={q.title}
-                        disabled={!canEdit}
-                        onChange={(e) => updateQuestion(q.id, { title: e.target.value })}
-                      />
+                      <div className="fm-prompt">
+                        <TextField
+                          className="fm-clean-qtitle"
+                          value={q.title}
+                          disabled={!canEdit}
+                          label={t("forms.builder.questionTitleLabel")}
+                          format={q.titleFormat}
+                          onChange={(text, format) => updateQuestion(q.id, { title: text, titleFormat: format })}
+                        />
+                        {canEdit && <ImageButton image={q.image} onChange={(image) => updateQuestion(q.id, { image })} />}
+                      </div>
                       <SelectControl
                         className="fm-select fm-question-type"
                         aria-label={t("forms.builder.questionTypeLabel")}
@@ -731,15 +756,20 @@ export function FormBuilder({
                     </div>
 
                     {showDescription && (
-                      <input
+                      <TextField
                         className="fm-clean-desc"
-                        aria-label={t("forms.builder.questionDescLabel")}
                         placeholder={t("forms.builder.questionDescPlaceholder")}
                         value={q.description ?? ""}
                         disabled={!canEdit}
-                        onChange={(e) => updateQuestion(q.id, { description: e.target.value || undefined })}
+                        label={t("forms.builder.questionDescLabel")}
+                        format={q.descriptionFormat}
+                        onChange={(text, format) => updateQuestion(q.id, { description: text, descriptionFormat: format })}
                       />
                     )}
+
+                    {q.image && <Picture image={q.image} />}
+                    <Attachments files={q.attachments} onRemove={!canEdit ? undefined : (id) =>
+                      updateQuestion(q.id, { attachments: q.attachments?.filter((file) => file.id !== id) })} />
 
                     {/* Authentic visual answer previews for non-choice text/value fields */}
                     {showShortPreview && (
@@ -775,6 +805,14 @@ export function FormBuilder({
                                 updateQuestion(q.id, { options: next });
                               }}
                             />
+                            {q.type !== "dropdown" && opt.image && <Picture image={opt.image} />}
+                            {q.type !== "dropdown" && canEdit && (
+                              <ImageButton image={opt.image} onChange={(image) => {
+                                const options = [...(q.options ?? [])];
+                                options[oIdx] = { ...opt, image };
+                                updateQuestion(q.id, { options });
+                              }} />
+                            )}
                             {canBranch && showBranches && orderedSections.length > 1 && (
                               <SelectControl
                                 className="fm-select fm-branch-select"
@@ -1409,6 +1447,7 @@ export function FormBuilder({
                     {canEdit && (
                       <div className="fm-q-footer">
                         <div className="fm-row" style={{ gap: 6 }}>
+                          <AttachButton files={q.attachments} onChange={(attachments) => updateQuestion(q.id, { attachments })} />
                           {form.quizConfig.enabled && (
                             <button
                               type="button"

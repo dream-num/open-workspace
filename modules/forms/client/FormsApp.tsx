@@ -35,6 +35,7 @@ import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useFormList } from "./use-form-list";
 import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
 import { DraftDialog } from "./FormAssistant";
+import { TextStyles, typography } from "./FormTypography";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
 import { ResponsesTab } from "./ResponsesTab";
@@ -452,6 +453,7 @@ export function FormWorkspace({
       ? " fm-font-playful"
       : "";
   const style = {
+    ...typography(effectiveTheme),
     "--fm-accent": effectiveTheme.accentColor || "#673ab7",
     "--fm-bg": effectiveTheme.backgroundColor || "#f0ebf8",
   } as CSSProperties;
@@ -645,24 +647,7 @@ export function FormWorkspace({
               </div>
             </div>
 
-            <div className="fm-field" style={{ flex: "none" }}>
-              <label htmlFor="fm-theme-font">{t("forms.builder.fontStyle")}</label>
-              <SelectControl
-                id="fm-theme-font"
-                className="fm-select"
-                value={effectiveTheme.fontStyle ?? "default"}
-                onChange={(e) =>
-                  setLiveTheme((prev) => ({
-                    ...(prev ?? form.theme),
-                    fontStyle: e.target.value as FormTheme["fontStyle"],
-                  }))
-                }
-              >
-                <option value="default">{t("forms.builder.fontDefault")}</option>
-                <option value="formal">{t("forms.builder.fontFormal")}</option>
-                <option value="playful">{t("forms.builder.fontPlayful")}</option>
-              </SelectControl>
-            </div>
+            <TextStyles theme={effectiveTheme} onChange={setLiveTheme} />
 
             <div className="fm-field" style={{ flex: "none" }}>
               <label htmlFor="fm-header-img-url">{t("forms.builder.headerImageLabel")}</label>

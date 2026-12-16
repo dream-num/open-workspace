@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import { readPicture } from "@open-workspace/client-core/pictures";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { isSafeHttpUrl, type FormLayoutBlock, type FormQuestion, type FormQuestionType } from "@open-workspace/forms-contracts";
+import { isSafeHttpUrl, validImageData, type FormLayoutBlock, type FormQuestion, type FormQuestionType } from "@open-workspace/forms-contracts";
 import { formsApi, type FormListItem } from "./api";
 import { FormMedia } from "./FormMedia";
 
@@ -134,6 +136,24 @@ export function ImportDialog({ formId, onInsert, onClose }: {
   );
 }
 
+// A raster copy belongs to the form. Respondents need no permission on the source Drive image.
+async function imageCopy(blob: Blob) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1440 / Math.max(bitmap.width, bitmap.height));
+    for (const factor of [1, 0.75, 0.5, 0.25]) {
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale * factor));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale * factor));
+      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/webp", 0.86);
+      if (validImageData(data)) return data;
+    }
+  } finally {
+    bitmap.close();
+  }
+}
+
 interface MediaDialogProps {
   block: FormLayoutBlock;
   onSave: (block: FormLayoutBlock) => void;
@@ -145,22 +165,70 @@ export function MediaDialog({ block, onSave, onClose }: MediaDialogProps) {
   const [url, setUrl] = useState(block.url ?? "");
   const [alt, setAlt] = useState(block.alt ?? "");
   const input = useRef<HTMLInputElement>(null);
-  const valid = isSafeHttpUrl(url);
+  const [data, setData] = useState(block.data);
+  const [drive, setDrive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const selectImage = async (source: Blob | Promise<Blob | undefined>) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const blob = await source;
+      const copy = blob && await imageCopy(blob);
+      if (!copy) setFailed(true);
+      else {
+        setData(copy);
+        setUrl("");
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const valid = !busy && !failed && (isSafeHttpUrl(url) || validImageData(data));
   const image = block.kind === "image";
   const title = image ? t("forms.builder.addImage") : t("forms.builder.addVideo");
   const label = image ? t("forms.builder.imageUrl") : t("forms.builder.videoUrl");
-  const next = { ...block, url: url.trim(), alt: alt.trim() };
+  const next = { ...block, data, url: url.trim() || undefined, alt: alt.trim() };
+  if (drive) return (
+    <FilePicker title={title} kinds={["upload", "image"]} mediaTypes={["image/*"]}
+      onClose={() => setDrive(false)} onPick={({ files: [file] }) => {
+        setDrive(false);
+        void selectImage(readPicture(file));
+      }} />
+  );
   return (
     <Dialog open onOpenChange={onClose} title={title} closeLabel={t("forms.action.close")}
       initialFocus={input} className="fm-builder-dialog"
       actions={<button type="button" className="fm-btn fm-btn-primary fm-btn-pill" disabled={!valid}
-        onClick={() => onSave(next)}>{block.url ? t("forms.action.save") : t("forms.builder.insert")}</button>}>
+        onClick={() => onSave(next)}>{block.url || block.data ? t("forms.action.save") : t("forms.builder.insert")}</button>}>
       <div className="fm-col">
         <label className="fm-field">{label}
           <input ref={input} className="fm-input" type="url" value={url} aria-invalid={!!url && !valid}
-            onChange={(e) => setUrl(e.target.value)} />
+            disabled={busy} onChange={(e) => { setUrl(e.target.value); setData(undefined); setFailed(false); }} />
         </label>
         {url && !valid && <span role="alert">{t("forms.builder.invalidUrl")}</span>}
+        {image && (
+          <>
+            <div className="fm-row">
+              <label className="fm-btn fm-btn-pill">{t("forms.media.upload")}
+                <input type="file" className="fm-local-image" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void selectImage(file);
+                    e.target.value = "";
+                  }} />
+              </label>
+              <button type="button" className="fm-btn fm-btn-pill" disabled={busy} onClick={() => setDrive(true)}>
+                {t("forms.media.drive")}
+              </button>
+            </div>
+            <small>{t("forms.media.copy")}</small>
+            {busy && <span role="status">{t("forms.loading")}</span>}
+            {failed && <span role="alert">{t("forms.media.failed")}</span>}
+          </>
+        )}
         {image && (
           <label className="fm-field">{t("forms.builder.imageAlt")}
             <input className="fm-input" value={alt} onChange={(e) => setAlt(e.target.value)} />

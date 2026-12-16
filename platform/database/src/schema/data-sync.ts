@@ -147,6 +147,73 @@ export const dataSyncMigration: Migration = {
   postgres: tables("BIGINT"),
 };
 
+// Freeze this list with the migration. Adding a provider later requires a new migration.
+const connectionKinds = "'sqlite', 'postgres', 'http', 'mysql', 'oracle', 'clickhouse', 'databricks', 'snowflake'";
+
+export const dataProviderMigration: Migration = {
+  id: 856,
+  name: "support network database providers in Studio connections",
+  dataMigration: {
+    strategy: "copy-table",
+    description: "Preserve all connection fields, node versions and grant hierarchies while widening the connection kind check.",
+  },
+  postgres: `
+    ALTER TABLE automation_data_connections DROP CONSTRAINT automation_data_connections_kind_check;
+    ALTER TABLE automation_data_connections ADD CONSTRAINT automation_data_connections_kind_check CHECK (kind IN (${connectionKinds}));
+  `,
+  // SQLite cannot widen a CHECK in place. Dropping the parent cascades to nodes, versions and grants.
+  // Save all four tables in this transaction. EXCEPT also handles schema tools with foreign keys off.
+  sqlite: `
+  CREATE TEMP TABLE saved_connections AS SELECT * FROM automation_data_connections;
+  CREATE TEMP TABLE saved_nodes AS SELECT * FROM automation_data_nodes;
+  CREATE TEMP TABLE saved_versions AS SELECT * FROM automation_data_node_versions;
+  CREATE TEMP TABLE saved_grants AS SELECT * FROM automation_data_node_grants;
+  DROP TABLE automation_data_connections;
+
+  CREATE TABLE automation_data_connections (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    layer TEXT NOT NULL CHECK (layer IN ('organization', 'department', 'personal')),
+    department_id TEXT,
+    owner_user_id TEXT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN (${connectionKinds})),
+    address TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    secret_ref TEXT,
+    access_mode TEXT NOT NULL CHECK (access_mode IN ('read_only', 'read_write')),
+    allow_adhoc_sql INTEGER NOT NULL DEFAULT 0,
+    max_concurrent_queries INTEGER NOT NULL DEFAULT 2,
+    allowed_run_window_json TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    disabled_reason TEXT,
+    disabled_by TEXT,
+    disabled_at INTEGER,
+    last_used_at INTEGER,
+    run_count INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX automation_data_connections_layer ON automation_data_connections (workspace_id, layer);
+  CREATE INDEX automation_data_connections_owner ON automation_data_connections (workspace_id, owner_user_id);
+  CREATE INDEX automation_data_connections_dept ON automation_data_connections (workspace_id, department_id);
+
+  INSERT INTO automation_data_connections SELECT * FROM saved_connections;
+  INSERT INTO automation_data_nodes SELECT * FROM saved_nodes EXCEPT SELECT * FROM automation_data_nodes;
+  INSERT INTO automation_data_node_versions SELECT * FROM saved_versions EXCEPT SELECT * FROM automation_data_node_versions;
+  INSERT INTO automation_data_node_grants SELECT * FROM saved_grants EXCEPT SELECT * FROM automation_data_node_grants;
+  DROP TABLE saved_grants;
+  DROP TABLE saved_versions;
+  DROP TABLE saved_nodes;
+  DROP TABLE saved_connections;
+  `,
+};
+
 /** Ordered so parent tables copy before child tables during SQLite -> PostgreSQL move. */
 export const dataSyncTables = [
   "automation_data_connections",

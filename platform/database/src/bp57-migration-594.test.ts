@@ -83,6 +83,14 @@ async function seedPre594Chain(driver: SqlDriver) {
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     ["ws-594", "node-1", "conn-1", "organization", "Ledger", "database_query", "read", SEED_NOW, "u-owner", SEED_NOW, "u-owner"],
   );
+  // Migration 856 rebuilds the parent on SQLite. Seed its sealed reference and both child branches.
+  const credential = "UPDATE automation_data_connections SET secret_ref = 'sealed-ref' WHERE id = 'conn-1'";
+  await driver.run(credential, credential, []);
+  const snapshot = `INSERT INTO automation_data_node_versions (
+    workspace_id, node_id, version, spec_json, parameter_schema_json, caller_bindings_json,
+    allowed_tables_json, allowed_columns_json, created_at, created_by
+  ) VALUES ('ws-594', 'node-1', 1, '{}', '[]', '{}', '[]', '[]', 1, 'u-owner')`;
+  await driver.run(snapshot, snapshot, []);
   // Seed a 3-level parent_grant_id hierarchy (with intentionally out-of-lexicographic ids so recursive ordering matters).
   const grants = [
     ["ws-594", "z-root", "node-1", null, "department", "dept-sales", 1, 1, 0, "u-owner", SEED_NOW],
@@ -103,6 +111,15 @@ async function seedPre594Chain(driver: SqlDriver) {
 }
 
 async function verifyPost594(driver: SqlDriver) {
+  const saved = `SELECT c.secret_ref, c.kind, v.spec_json FROM automation_data_connections c
+    JOIN automation_data_nodes n ON n.workspace_id = c.workspace_id AND n.connection_id = c.id
+    JOIN automation_data_node_versions v ON n.workspace_id = v.workspace_id AND n.id = v.node_id
+    WHERE c.workspace_id = 'ws-594' AND c.id = 'conn-1'`;
+  assert.deepEqual(await driver.all(saved, saved), [{ secret_ref: "sealed-ref", kind: "sqlite", spec_json: "{}" }]);
+  for (const kind of ["mysql", "oracle", "clickhouse", "databricks", "snowflake"]) {
+    await driver.run("UPDATE automation_data_connections SET kind = ? WHERE id = 'conn-1'",
+      "UPDATE automation_data_connections SET kind = $1 WHERE id = 'conn-1'", [kind]);
+  }
   const rows = await driver.all<{
     id: string;
     parent_grant_id: string | null;
@@ -176,7 +193,7 @@ async function verifyPost594(driver: SqlDriver) {
 
 const pre590Migrations = workspaceMigrations.filter((m) => m.id <= PRE_BP57_ID);
 
-test("sqlite: migration 594 preserves multi-level parent_grant_id hierarchy and widens subject_kind", async () => {
+test("sqlite: migrations 594 and 856 preserve connections, versions and grant chains and widen the allowed kinds", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ow-mig594-sqlite-"));
   directories.push(dir);
   const pre = openDatabase(dir, pre590Migrations);
@@ -190,7 +207,7 @@ test("sqlite: migration 594 preserves multi-level parent_grant_id hierarchy and 
   await verifyPost594(sqliteDriver(post));
 });
 
-test("postgres: migration 594 preserves multi-level parent_grant_id hierarchy and widens subject_kind", async () => {
+test("postgres: migrations 594 and 856 preserve connections, versions and grant chains and widen the allowed kinds", async () => {
   pg ??= startTestPostgres();
   const url = await (await pg).database();
   const pre = await openPostgres(url, pre590Migrations);

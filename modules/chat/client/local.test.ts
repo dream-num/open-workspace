@@ -47,6 +47,12 @@ test("only the composing person in the same organization restores drafts and que
   assert.deepEqual(ada.outbox.all(), []);
   assert.equal(ada.drafts.get("space", "root"), undefined);
 
+  assert.equal(ada.splitPane.get(), true);
+  ada.splitPane.set(false);
+  assert.equal(chatStorage("acme", "ada").splitPane.get(), false);
+  assert.equal(chatStorage("acme", "grace").splitPane.get(), true);
+  assert.equal(chatStorage("studio", "ada").splitPane.get(), true);
+
   // A previous microphone mode must not affect a draft or reappear as a composer preference.
   const legacyMode = `open-workspace.chat.microphone.${ada.scope}`;
   values.set(legacyMode, JSON.stringify("message"));

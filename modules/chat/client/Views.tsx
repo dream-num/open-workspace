@@ -1,6 +1,7 @@
 import { CONVERSATION, chatRoute, searchMessageTypes, type ChatMessage, type ChatPerson, type ConversationView, type SearchMessageType, type StarredMessageView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
+import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { useOpenPanel, togglePanel } from "@open-workspace/client-core/panels";
@@ -8,7 +9,7 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Clock3, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Clock3, Columns2, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChatLoading } from "./ChatLoading";
@@ -68,8 +69,11 @@ export function ConversationRow({ view, me, split, active, onUnread }: { view: C
   </li>;
 }
 
-export function HomeList({ conversations, me, title, current, split }: { conversations: ConversationView[] | undefined; me: string; title: string; current?: string; split: boolean }) {
+export function HomeList({ conversations, me, current, split, onToggleSplit }: {
+  conversations: ConversationView[] | undefined; me: string; current?: string; split: boolean; onToggleSplit?(): void;
+}) {
   const t = useT();
+  const title = t("chat.home");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const session = useSession();
   const workspace = session?.principal?.workspace?.id;
@@ -96,6 +100,8 @@ export function HomeList({ conversations, me, title, current, split }: { convers
       <h1>{title}</h1>
       <label className="ch-switch"><span>{t("chat.unreadOnly")}</span>
         <input type="checkbox" role="switch" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)}/></label>
+      {onToggleSplit && <button type="button" className="ch-icon-button ch-split-toggle" aria-label={t("chat.splitPane")} title={t("chat.splitPane")}
+        aria-pressed={split} onClick={onToggleSplit}><Columns2 size={20} filled={split}/></button>}
     </header>
     {!conversations ? <ChatLoading/>
       : !shown.length ? <p className="ch-empty">{unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
@@ -174,10 +180,18 @@ export function StarredView({ conversations, me, refreshKey }: { conversations: 
 export function MentionsList({ conversations, me }: { conversations: ConversationView[]; me: string }) {
   const t = useT();
   const [found, setFound] = useState<ChatMessage[]>();
-  useEffect(() => { void chatApi.mentions().then(setFound, () => setFound([])); }, [conversations.length]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    void chatApi.mentions().then(
+      (messages) => { if (live) { setFound(messages); setError(""); } },
+      (failure) => { if (live) setError(errorText(failure)); },
+    );
+    return () => { live = false; };
+  }, [conversations.length]);
   return <section className="ch-panel ch-list" aria-label={t("chat.mentions")}>
     <header className="ch-list-head"><h1>{t("chat.mentions")}</h1></header>
-    {!found ? <ChatLoading/> : !found.length ? <p className="ch-empty">{t("chat.noMentions")}</p>
+    {error ? <p className="ch-error" role="alert">{error}</p> : !found ? <ChatLoading/> : !found.length ? <ChatEmptyState mentions/>
       : <ul className="ch-rows">{found.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
   </section>;
 }
@@ -293,6 +307,23 @@ export function SearchView({ place, conversations, me, people }: {
   </section>;
 }
 
+function ChatEmptyState({ mentions = false }: { mentions?: boolean }) {
+  const t = useT();
+  return <div className="ch-empty-state">
+    <div className="ch-empty-scene" aria-hidden="true">
+      <LazyHairlineStage variant={mentions ? "models" : "starter"} frameless alive/>
+      <span>{mentions ? <AtSign size={28}/> : <MessageSquare size={26}/>}</span>
+    </div>
+    <h2>{mentions ? t("chat.noMentions") : t("chat.noConversationOpen")}</h2>
+    <p>{mentions ? t("chat.noMentionsHint") : t("chat.noConversationHint")}</p>
+  </div>;
+}
+
 export function EmptyPanel({ text }: { text: string }) {
   return <section className="ch-panel ch-blank" aria-label={text}><span className="ch-blank-emblem" aria-hidden><MessageSquare size={48}/></span><p>{text}</p></section>;
+}
+
+export function HomeSelection() {
+  const t = useT();
+  return <section className="ch-panel ch-selection" aria-label={t("chat.noConversationOpen")}><ChatEmptyState/></section>;
 }

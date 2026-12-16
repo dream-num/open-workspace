@@ -31,14 +31,14 @@ import { ChatSettings } from "./Settings";
 import { inHomePane } from "./home-pane";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
-import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredView } from "./Views";
+import { BrowseSpaces, EmptyPanel, HomeList, HomeSelection, MentionsList, SearchView, StarredView } from "./Views";
 
 /*
  * Chat as Google Chat lays it out (docs/ui/chat.md): a bar with the product, the search field, the launcher and the
  * account; a drawer with New chat, the shortcuts Home, Mentions and Starred, then the agents (the person's own and the
  * organization's agents they may ask), the direct messages and the spaces;
- * and the panels: Home with its selection, or a full conversation and thread. Everything changes as the server tells of
- * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
+ * and the panels: Home with its selected conversation, or a full conversation with its thread. Live events (K2)
+ * update the lists, unread marks and browser notifications where the person allowed them (CHAT-033).
  */
 
 const DIRECT_PREVIEW_SIZE = 5;
@@ -109,8 +109,15 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const paused = useNotificationPause(pausedUntil);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
+  const [splitPane, setSplitPane] = useState(() => storage?.splitPane.get() ?? true);
   const inHome = place.view === "conversation" && inHomePane(route);
   const showHome = place.view === "home" || place.view === "threads" || inHome;
+  const split = !narrow && (inHome || splitPane);
+  function toggleSplitPane() {
+    storage?.splitPane.set(!split);
+    setSplitPane(!split);
+    if (inHome) location.hash = "#/chat";
+  }
   const [membershipVersion, setMembershipVersion] = useState(0);
   const [starredVersion, setStarredVersion] = useState(0);
   const [quickReactions, setQuickReactions] = useState<string[]>([...DEFAULT_QUICK_REACTIONS]);
@@ -188,6 +195,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   useEffect(() => {
     if (!storage) return;
     setShowAllDirect(false);
+    setSplitPane(storage.splitPane.get());
     try {
       const raw = window.localStorage.getItem(`ow.chat.sections.builtin:${storage.scope}`);
       if (raw) {
@@ -717,7 +725,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </>}
   >
       <div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
-        {showHome && <HomeList conversations={conversations} me={me} title={t("chat.home")} current={current} split={!narrow}/>}
+        {showHome && <HomeList conversations={conversations} me={me} current={current} split={split} onToggleSplit={narrow ? undefined : toggleSplitPane}/>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation inHome={inHome} key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
@@ -730,7 +738,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>
           : place.view === "search" ? <SearchView key={route} place={place} conversations={conversations ?? []} me={me} people={people}/>
-          : <EmptyPanel text={t("chat.noConversationOpen")}/>}
+          : split && <HomeSelection/>}
       </div>
   </PageSurface>;
 }

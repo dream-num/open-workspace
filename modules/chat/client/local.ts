@@ -43,6 +43,7 @@ export function chatStorage(workspace: string, user: string) {
   const scope = JSON.stringify([workspace, user]);
   const draftKey = (conversation: string, thread?: string) =>
     `open-workspace.chat.draft.${scope}.${JSON.stringify([conversation, thread ?? ""])}`;
+  const splitPaneKey = `open-workspace.chat.splitPane.${scope}`;
   const voiceKey = `open-workspace.chat.voiceMode.${scope}`;
   const prefix = `open-workspace.chat.pending.${scope}.`;
   function all(): Pending[] {
@@ -69,6 +70,10 @@ export function chatStorage(workspace: string, user: string) {
         else remove(key);
       },
       clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),
+    },
+    splitPane: {
+      get: () => read<boolean>(splitPaneKey) !== false,
+      set: (enabled: boolean) => write(splitPaneKey, enabled),
     },
     voiceMode: {
       get: (): VoiceMode => read<VoiceMode>(voiceKey) === "dictate" ? "dictate" : "record",

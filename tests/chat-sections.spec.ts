@@ -203,6 +203,31 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
   }
 });
 
+test("CHAT-011: an empty Mentions list explains where mentions appear", async ({}, info) => {
+  const [, ada] = accounts;
+  const size = ada.viewportSize()!;
+  const mentions = api("capabilities/chat.mention.list");
+  await ada.route(mentions, route => route.fulfill({ json: [] }));
+  try {
+    await visit(ada, "#/chat/mentions");
+    const panel = ada.getByRole("region", { name: "Mentions" });
+    await expect(panel.getByRole("heading", { name: "No mentions yet" })).toBeVisible();
+    await expect(panel.getByText(/When someone @mentions you/)).toBeVisible();
+    await expect(panel.locator(".atmo-hairline-svg")).toBeVisible();
+    await info.attach("Mentions", { body: await ada.screenshot(), contentType: "image/png" });
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await expect(panel.getByRole("heading", { name: "No mentions yet" })).toBeInViewport();
+
+    await ada.route(mentions, route => route.fulfill({ status: 503, json: { error: "unavailable" } }));
+    await visit(ada, "#/chat/mentions");
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "No mentions yet" })).toHaveCount(0);
+  } finally {
+    await ada.unroute(mentions);
+    await ada.setViewportSize(size);
+  }
+});
+
 test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replying in the right pane", async ({}, info) => {
   const [, ada, grace] = accounts;
   const size = ada.viewportSize()!;
@@ -217,7 +242,13 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     const row = home.getByRole("link", { name });
     const field = ada.getByRole("textbox", { name: "Message", exact: true });
     const panel = ada.locator(".ch-conversation");
+    const toggle = home.getByRole("button", { name: "Split pane" });
     const unread = home.getByRole("switch", { name: "Unread" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(ada.getByRole("heading", { name: "Select a conversation" })).toBeVisible();
+    await expect(ada.locator(".ch-selection .atmo-hairline-svg")).toBeVisible();
+    await expect(row).toBeVisible();
+    await info.attach("Home", { body: await ada.screenshot(), contentType: "image/png" });
     await row.click();
     await expect(row).toHaveAttribute("aria-current", "true");
     await expect(panel.getByRole("heading", { name })).toBeVisible();
@@ -256,10 +287,21 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     await field.fill("");
     await ada.goBack();
     await panel.getByRole("link", { name: "Close conversation" }).click();
-    await expect(ada.getByText("No conversation selected")).toBeVisible();
+    await expect(ada.getByRole("heading", { name: "Select a conversation" })).toBeVisible();
     await expect(home.locator("[aria-current]")).toHaveCount(0);
 
+    await toggle.click();
+    await ada.reload();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await row.click();
+    await expect(panel).toBeVisible();
+    await expect(home).toHaveCount(0);
+    await chatNav(ada).getByRole("link", { name: "Home", exact: true }).click();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+
     await ada.setViewportSize({ width: 390, height: 844 });
+    await expect(toggle).toBeHidden();
     await row.click();
     await expect(home).toBeHidden();
     await panel.getByRole("link", { name: "Back to Home" }).click();
@@ -270,19 +312,26 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
   }
 });
 
-test("Chat Home offers expand and close in Simplified Chinese", async () => {
+test("Chat Home and Mentions explain the empty views in Simplified Chinese", async () => {
   const [, ada] = accounts;
+  const mentions = api("capabilities/chat.mention.list");
   const dm = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
   const locale = async () => (await call<{ preferences: { uiLocale: { version: number } } }>(ada, "localization.preferences.get")).preferences.uiLocale;
   await call(ada, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: (await locale()).version } } });
   try {
     await visit(ada, "#/chat");
     const home = ada.getByRole("region", { name: "首页", exact: true });
+    await expect(home.getByRole("button", { name: "分栏模式" })).toBeVisible();
     await home.getByRole("link", { name: /Grace Hopper/ }).click();
     await expect(ada.getByRole("link", { name: "展开对话" })).toHaveAttribute("href", "#/chat/c/" + dm.id);
     await ada.getByRole("link", { name: "关闭对话" }).click();
-    await expect(ada.getByText("未选择对话")).toBeVisible();
+    await expect(ada.getByRole("heading", { name: "选择对话" })).toBeVisible();
+    await expect(ada.getByText("从左侧列表选择对话，即可在这里查看和回复消息。")).toBeVisible();
+    await ada.route(mentions, route => route.fulfill({ json: [] }));
+    await visit(ada, "#/chat/mentions");
+    await expect(ada.getByRole("heading", { name: "暂无提及" })).toBeVisible();
   } finally {
+    await ada.unroute(mentions);
     await call(ada, "localization.preferences.reset", { expectedVersions: { uiLocale: (await locale()).version } });
   }
 });

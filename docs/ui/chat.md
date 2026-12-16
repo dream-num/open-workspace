@@ -14,6 +14,10 @@ In the Google Chat desktop references from 2026-12-16, selecting a row keeps Hom
 
 In Open Workspace, [Home](../../tests/chat-sections.spec.ts) keeps the Unread filter and highlights the selected row (`#edf2fa` in the light Google pack). In Chrome at 1440×900 with the drawer open, both panels measured 542px wide. At 1920×960 with the assistant open, each measured 602px. The gap was 16px in both cases. A thread or tool panel uses the conversation's half. Expand opens the full conversation and Close clears the selection. Drawer and shared links open at full width. Below a 900px viewport or with less than 720px available for the panels, Chat shows one view at a time.
 
+The 40px split pane button beside Unread is on by default. Its setting is local to the member and workspace on this device. With split pane off, selecting a row opens the full conversation. The button is hidden when only one panel fits.
+
+Home and Mentions use the workspace's lazy Hairline illustrations above a 22px/28px heading and a short hint. Home shows a stack of cards with a chat bubble. Mentions shows a receiver with an @ sign. The illustration fits within 384×256px and respects reduced motion. A failed Mentions request shows an alert in place of the empty view.
+
 | Part | Google Chat |
 | --- | --- |
 | Page | `#f8fafd`, as Gmail |

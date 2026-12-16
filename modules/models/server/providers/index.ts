@@ -215,9 +215,9 @@ export function providerFor(endpoint: Endpoint): Provider {
         if (openRouter && body.data.length && !body.data.some(entry => entry.id === scribeRealtime)) {
           body.data.push({ id: scribeRealtime, name: "Scribe v2 Realtime (preview, live only)" });
         }
-        // Bailian's compatible HTTP catalog can omit its separate WebSocket models.
+        // Bailian can omit audio models from its compatible HTTP catalog.
         if (endpoint.preset === "qwen" && body.data.length) {
-          for (const id of ["qwen3.8-omni-flash-realtime", "qwen3.8-livetranslate-flash-realtime"]) {
+          for (const id of ["qwen3-asr-flash", "qwen3.8-omni-flash-realtime", "qwen3.8-livetranslate-flash-realtime"]) {
             if (!body.data.some(entry => entry.id === id)) body.data.push({ id, name: id });
           }
         }

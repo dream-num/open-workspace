@@ -21,6 +21,10 @@ For recorded meetings, the OpenRouter connection requests segment timestamps. Pr
 
 An administrator can set a monthly dollar limit per person for autonomous work and another for conversations in **AI models › Policies**. A zero pauses that line. Blank leaves it unlimited. An autonomous run must also fit the existing daily call count. Estimates are reserved at dispatch and settled against reported usage, including attempts made through an agent's tools. See [dispatch and settlement](DESIGN.md).
 
+## Speech recognition in calls and dictation
+
+The Alibaba Qwen (Bailian) connection offers Qwen3 ASR Flash even when the provider lists only its chat models. The speech engine uses [Bailian audio input](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference) on the connection's chat completions route. It wraps microphone PCM as WAV and sends Ogg utterances from the call voice service directly. This model returns text at the end of an utterance. It shares the connection's network policy, cancellation, metering and retry handling. Other compatible connections keep their own transcription route.
+
 ## Native meeting voice
 
 Google Gemini and Alibaba Qwen connections can expose `live-voice` models, initially disabled. Assign one to `meet.agentLive` separately from text-to-speech. Qwen LiveTranslate uses the separate `live-interpretation` capability assigned to `meet.liveInterpretation`. The server uses the same connection proxy, secret, queue, policy and budget checks. The [Live WebSocket protocol](https://ai.google.dev/gemini-api/docs/live-api/get-started-websocket) carries one gated 16 kHz microphone turn and a streamed 24 kHz answer. Each question opens a fresh socket. A disconnect before audio permits one reconnect with a new access check. No provider session or audio is stored for later reuse. See [Meet](../meet/DESIGN.md#optional-live-answers) for fallback.

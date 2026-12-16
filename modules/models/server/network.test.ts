@@ -10,6 +10,7 @@ import { liveSocket } from "./engines/live-socket.ts";
 import { localHttpsProxy } from "./mac-proxy.ts";
 import { memoryModels } from "./memory.ts";
 import { modelNetwork } from "./network.ts";
+import { providerFor } from "./providers/index.ts";
 
 test("only deployment admins choose a named route, and a legacy edit keeps it", async t => {
   const network = modelNetwork({ profiles: JSON.stringify({ office: "http://operator:private-password@127.0.0.1:8080" }) });
@@ -114,4 +115,42 @@ test("following the host reuses a local tunnel, follows port changes and never f
   await assert.rejects(connect("macos"), /unavailable/);
   assert.deepEqual(await network.availableRoutes(), ["default", "direct"]);
   assert.throws(() => modelNetwork().validate("macos", "https://example.org", false));
+});
+
+test("Bailian discovers ASR and sends both microphone PCM and call Opus through the selected route", async t => {
+  const network = modelNetwork({});
+  t.after(() => network.close());
+  const address = "https://speech.example.test/v1/";
+  const route = await network.transport({ private: false, limits: { route: "direct", concurrency: 1, timeoutMs: 1000 } }, address);
+  assert.ok(route);
+  const signal = AbortSignal.timeout(3000);
+  const model = "qwen3-asr-flash";
+  let reply = () => Response.json({ choices: [{ message: { content: " Hello ", annotations: [{ language: "en" }] } }] });
+  const sent: string[] = [];
+  const send: typeof fetch = async (url, init) => {
+    assert.equal(init?.signal, signal);
+    if (String(url) === address + "models") return Response.json({ data: [{ id: "qwen-plus" }] });
+    assert.equal(String(url), address + "chat/completions");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, model);
+    assert.equal(body.asr_options.language, "en");
+    const [audio] = body.messages[0].content;
+    assert.equal(audio.type, "input_audio");
+    sent.push(audio.input_audio.data);
+    return reply();
+  };
+  const endpoint = { address, family: "openai-compatible" as const, preset: "qwen", transport: { ...route, send } };
+  assert.ok((await providerFor(endpoint).listModels(signal)).some(entry => entry.id === model));
+  const engine = speechEngineFor(endpoint);
+  const input = { model, signal, language: "en-US" };
+  const pcm = Buffer.alloc(320);
+  const file = Buffer.from("OggS");
+  assert.deepEqual(await engine.transcribe({ ...input, pcm }), { text: "Hello", language: "en" });
+  assert.match(sent[0], /^data:audio\/wav;base64,UklGR/);
+  await engine.transcribe({ ...input, file, live: true });
+  assert.equal(sent[1], "data:audio/ogg;base64," + file.toString("base64"));
+  reply = () => Response.json({});
+  await assert.rejects(engine.transcribe({ ...input, pcm }), { kind: "invalid_output" });
+  reply = () => Response.json({}, { status: 429, headers: { "Retry-After": "2" } });
+  await assert.rejects(engine.transcribe({ ...input, pcm }), { kind: "rate_limited", retryAfterMs: 2000 });
 });

@@ -13,6 +13,7 @@ export const geminiLiveTranscriber = /^gemini-(?:transcribe-live-1|3\.5-transcri
 
 /** Native audio conversations cannot be used as text chat or as a verbatim TTS engine. */
 export const geminiConversation = /^gemini-(?:[\d.]+-(?:flash-)?live|live-[\d.]+-flash|[\d.]+-flash-native-audio)(?:-preview(?:-[\d-]+)?)?$/;
+export const qwenAsr = /^qwen(?:3|-audio-3\.1)-asr-flash(?:-(?:latest|\d{4}-\d{2}-\d{2}))?$/;
 export const qwenConversation = /^qwen3\.8-omni-flash-realtime(?:-\d{4}-\d{2}-\d{2})?$/;
 export const qwenInterpretation = /^qwen3\.8-livetranslate-flash-realtime(?:-\d{4}-\d{2}-\d{2})?$/;
 export const scribeRealtime = "elevenlabs/scribe-v2-realtime";

@@ -83,6 +83,7 @@
 .td-gov-hint { margin: 0; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .td-gov-designated { display: grid; gap: 8px; }
 .td-gov-designated .pp-field { width: 100%; min-width: 0; }
+.td-gov-designated .pp-popup { width: 100%; top: auto; bottom: calc(100% + 4px); max-height: min(240px, 34dvh); }
 .td-gov-approvers { display: flex; flex-wrap: wrap; gap: 6px; }
 .td-gov-approver-pill { display: inline-flex; align-items: center; gap: 4px; padding-block: 2px; padding-inline: 6px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container-low); }
 .td-gov-pill-remove { display: inline-grid; place-items: center; width: 20px; height: var(--ow-control-height-20); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }

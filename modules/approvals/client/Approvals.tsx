@@ -403,7 +403,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                 <p className="ap-muted">{t("approvals.loading")}</p>
               ) : items.length === 0 ? (
                 <div className="ap-empty">
-                  {embedded && <CircleCheckBig size={64}/>}
+                  {embedded && <CircleCheckBig size={48}/>}
                   <h2>{t(embedded && stateFilter === "pending" ? "approvals.inbox.noPending" : "approvals.empty.title")}</h2>
                   <p className="ap-muted">{t(embedded && stateFilter === "pending" ? "approvals.inbox.pendingHint" : "approvals.empty.body")}</p>
                 </div>

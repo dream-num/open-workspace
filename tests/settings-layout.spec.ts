@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { menuItem } from "./support/workspace";
+import { clearAttention, menuItem } from "./support/workspace";
 
 for (const pack of ["google", "slack"]) {
   test(`${pack} attention switches respond while saving and stay in place through success and failure`, async ({ page }) => {
@@ -68,7 +68,9 @@ for (const pack of ["google", "slack"]) {
     }
   });
 
-  test(`${pack} notification filters keep the previous result until its replacement is ready`, async ({ page }) => {
+  test(`${pack} notification filters keep the previous result until its replacement is ready`, async ({ page, request, baseURL }) => {
+    // A pending card from another test can mount above the inbox after the first measurement on phones.
+    await clearAttention(request, baseURL);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/?pack=${pack}#/notifications`);
     const inbox = page.getByRole("region", { name: "Notifications" });

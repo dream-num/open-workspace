@@ -9,6 +9,7 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { AtSign, Clock3, Columns2, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useEffect, useState, type FormEvent } from "react";
@@ -100,8 +101,8 @@ export function HomeList({ conversations, me, current, split, onToggleSplit }: {
       <h1>{title}</h1>
       <label className="ch-switch"><span>{t("chat.unreadOnly")}</span>
         <input type="checkbox" role="switch" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)}/></label>
-      {onToggleSplit && <button type="button" className="ch-icon-button ch-split-toggle" aria-label={t("chat.splitPane")} title={t("chat.splitPane")}
-        aria-pressed={split} onClick={onToggleSplit}><Columns2 size={20} filled={split}/></button>}
+      {onToggleSplit && <IconButton className="ch-icon-button ch-split-toggle" icon={Columns2} label={t("chat.splitPane")}
+        active={split} aria-pressed={split} onClick={onToggleSplit}/>}
     </header>
     {!conversations ? <ChatLoading/>
       : !shown.length ? <p className="ch-empty">{unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
@@ -312,7 +313,7 @@ function ChatEmptyState({ mentions = false }: { mentions?: boolean }) {
   return <div className="ch-empty-state">
     <div className="ch-empty-scene" aria-hidden="true">
       <LazyHairlineStage variant={mentions ? "models" : "starter"} frameless alive/>
-      <span>{mentions ? <AtSign size={28}/> : <MessageSquare size={26}/>}</span>
+      <span>{mentions ? <AtSign size={24}/> : <MessageSquare size={24}/>}</span>
     </div>
     <h2>{mentions ? t("chat.noMentions") : t("chat.noConversationOpen")}</h2>
     <p>{mentions ? t("chat.noMentionsHint") : t("chat.noConversationHint")}</p>

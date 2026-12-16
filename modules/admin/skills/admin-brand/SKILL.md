@@ -27,12 +27,17 @@ Open Workspace {{version}}. Use this when an organization wants the workspace to
 ## Steps
 
 1. **Name, color, font, shape and links**, together, all or none: `capability:admin.brand.update` with `changes`, each part with its `value` and the `expectedVersion` read (0 where the organization kept nothing of its own):
+   - `productName` (`setting:workspace.brand.productName`): the name for page titles and sign-in. The default organization controls the public sign-in page.
    - `name` (`setting:workspace.brand.name`): at most 200 characters, shown beside the logo and in its place where there is none.
    - `color` (`setting:workspace.brand.color`): becomes the interface's primary color, with lighter and darker steps worked out from it. Check it first: a color text cannot be read in, or on, is refused with the contrast measured and the nearest readable shade, which you offer the administrator instead.
    - `font` (`setting:workspace.brand.font`): `default` (the interface's own), `system` (the person's device's) or `serif`. Fonts are never fetched from another site.
    - `shape` (`setting:workspace.brand.shape`): `default`, `soft` or `square` corners; pictures of people stay round.
    - `navigation` (`setting:workspace.brand.navigation`): the links added to the apps launcher, in order, each `Label|address`, the address a page of the workspace (`#/…`) or `https`; at most 12.
-2. **The logo and the mark**: `capability:admin.brand.image.set` with `slot` `logo` (every header) or `mark` (small, about as wide as high, where the logo does not fit), the image's bytes in base64, the `expectedVersion` and `expectedWorkspace`, the organization's id. PNG, JPEG, GIF or WebP, told by its bytes; SVG is refused. They are kept as `setting:workspace.brand.logo` and `setting:workspace.brand.mark`, which no deployment sets from its environment. The administrator gives you the file; take it as given and change nothing in it.
+2. **Images** use `capability:admin.brand.image.set` with the slot, base64 content, expectedVersion and expectedWorkspace. Use PNG, JPEG, GIF, WebP or static SVG. SVG shapes are scaled to fit and stored as PNG.
+   - Start with `sharedLogo` (`setting:workspace.brand.sharedLogo`) and `sharedLogoDark` (`setting:workspace.brand.sharedLogoDark`). One image covers both themes if supplied alone. Both shared images of the default organization are public.
+   - Override a location only when requested. Its regular override covers both themes unless it has a dark variant. Remove the overrides to follow the shared logos again.
+   - Private header slots are `logo` (`setting:workspace.brand.logo`) and `mark` (`setting:workspace.brand.mark`). Dark variants are `logoDark` (`setting:workspace.brand.logoDark`) and `markDark` (`setting:workspace.brand.markDark`).
+   - The default organization's `favicon` (`setting:workspace.brand.favicon`), `signInLogo` (`setting:workspace.brand.signInLogo`) and `signInLogoDark` (`setting:workspace.brand.signInLogoDark`) are public. Use images intended for visitors. Other organizations apply their settings only after sign-in.
 3. **The limits on images**: `setting:workspace.brand.imageKilobytes` (10 KB, Microsoft 365's size for an organization's logo), `setting:workspace.brand.imageWidth` (320 pixels) and `setting:workspace.brand.imageHeight` (132 pixels, the size Google Workspace shows a custom logo at), changed with `capability:admin.setting.change`. An image beyond them is refused.
 
 ## Outside the workspace
@@ -49,7 +54,7 @@ The logo, the mark and the color come from whoever owns the company's brand. Not
 | What you see | What it means, and what to do |
 | --- | --- |
 | The color is refused with its contrast | Text cannot be read in it or on it: offer the nearest readable shade the answer gives |
-| An image is refused | SVG, another type, or beyond the size, width or height limits: ask for a smaller PNG, JPEG, GIF or WebP |
+| An image is refused | Unsupported SVG content, another type, or beyond the size, width or height limits: ask for a smaller PNG, JPEG, GIF or WebP |
 | A link is refused | Not a page of the workspace or an `https` address, more than 12, or not written as its label, a bar and its address |
 | `conflict` | Someone changed that part since it was read: read again. An update is all or none, so nothing was changed |
 | `forbidden` | The caller is not an owner or administrator of the organization |

@@ -148,7 +148,7 @@ test("a logo is checked, kept for its organization alone, referred to by its set
 
   // What is refused, each with its reason, and nothing of it kept.
   const refuse = (input: object, reason: RegExp, context = as("admin")) => assert.rejects(set({ slot: "logo", expectedVersion: 1, ...input }, context), refused("invalid_input", reason));
-  await refuse({ content: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64") }, /PNG, JPEG, GIF or WebP picture\. SVG is not taken/);
+  await refuse({ content: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64") }, /static SVG without scripts/);
   await refuse({ content: png(640, 48).toString("base64") }, /at most 320 by 132 pixels here, and this one is 640 by 48/);
   await refuse({ content: Buffer.concat([png(16, 16), Buffer.alloc(11 * 1024, 7)]).toString("base64") }, /at most 10 KB here, and this one is 12 KB/);
   await refuse({ content: Buffer.alloc(64 * 1024, 1).toString("base64") }, /at most 10 KB here, and this one is larger/);
@@ -176,4 +176,27 @@ test("a logo is checked, kept for its organization alone, referred to by its set
   // A version read before someone else's change is refused, and the picture sent with it is not left behind for good.
   await assert.rejects(set({ slot: "mark", content: png(40, 40).toString("base64"), expectedVersion: 0 }), refused("conflict"));
   assert.equal((await run<Brand>("admin.brand.get", {}, as("member"))).mark?.url, removed.brand.mark?.url);
+});
+
+test("static SVG is fitted to the brand limits, with only the rendered PNG kept across slots", async () => {
+  const { run, keys, clock } = workspace();
+  const set = (slot: string, body: string) => run<BrandSettings>("admin.brand.image.set", {
+    slot, expectedVersion: 0, content: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1081 1081">${body}</svg>`).toString("base64"),
+  }, as("admin"));
+  const drawing = '<path fill="white" d="M0 0h500v1081H0z"/>';
+  for (const extra of ['<image href="https://outside.example/file"/>', '<script/>', '<foreignObject/>', '<use href="#part"/>']) {
+    await assert.rejects(set("signInLogo", drawing + extra), refused("invalid_input", /static SVG/));
+  }
+  assert.deepEqual(await keys(), []);
+  const first = await set("signInLogoDark", drawing);
+  assert.equal(first.brand.signInLogoDark?.type, "image/png");
+  const second = await set("markDark", drawing);
+  assert.deepEqual(second.brand.markDark, first.brand.signInLogoDark);
+  assert.equal((await keys()).length, 1);
+  clock.now += 120_000;
+  const clear = (slot: string) => run("admin.brand.update", { changes: { [slot]: { expectedVersion: 1 } } }, as("admin"));
+  await clear("markDark");
+  assert.equal((await keys()).length, 1);
+  await clear("signInLogoDark");
+  assert.deepEqual(await keys(), []);
 });

@@ -103,7 +103,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>').toString("base64");
   const refusedSvg = await capability("admin.brand.image.set", { slot: "logo", content: svg, expectedVersion: 1 }, ada);
   assert.equal(refusedSvg.status, 400);
-  assert.match(refusedSvg.body.message, /SVG is not taken/);
+  assert.match(refusedSvg.body.message, /static SVG without scripts/);
   assert.equal((await capability("admin.brand.image.set", { slot: "mark", content: png(640, 640).toString("base64"), expectedVersion: 0 }, ada)).status, 400);
   assert.equal((await capability("admin.brand.update", { changes: { navigation: { value: [{ label: "Wiki", href: "javascript:alert(1)" }], expectedVersion: 1 } } }, ada)).status, 400);
   assert.equal((await capability("admin.brand.update", { changes: { name: { value: "Late", expectedVersion: 0 } } }, ada)).status, 409);
@@ -152,7 +152,45 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company
   // The brand's settings are listed with every other setting, each with its definition.
   const listed = (await capability("admin.setting.list", { scope: "organization" }, ada)).body as { key: string; variable: string }[];
   assert.deepEqual(listed.filter((setting) => setting.key.startsWith("workspace.brand.")).map((setting) => setting.variable).sort(), [
-    "WORKSPACE_BRAND_COLOR", "WORKSPACE_BRAND_FONT", "WORKSPACE_BRAND_IMAGE_HEIGHT", "WORKSPACE_BRAND_IMAGE_KILOBYTES", "WORKSPACE_BRAND_IMAGE_WIDTH",
-    "WORKSPACE_BRAND_LOGO", "WORKSPACE_BRAND_MARK", "WORKSPACE_BRAND_NAME", "WORKSPACE_BRAND_NAVIGATION", "WORKSPACE_BRAND_SHAPE",
+    "WORKSPACE_BRAND_COLOR", "WORKSPACE_BRAND_FAVICON", "WORKSPACE_BRAND_FONT", "WORKSPACE_BRAND_IMAGE_HEIGHT", "WORKSPACE_BRAND_IMAGE_KILOBYTES", "WORKSPACE_BRAND_IMAGE_WIDTH",
+    "WORKSPACE_BRAND_LOGO", "WORKSPACE_BRAND_LOGO_DARK", "WORKSPACE_BRAND_MARK", "WORKSPACE_BRAND_MARK_DARK", "WORKSPACE_BRAND_NAME",
+    "WORKSPACE_BRAND_NAVIGATION", "WORKSPACE_BRAND_PRODUCT_NAME", "WORKSPACE_BRAND_SHAPE", "WORKSPACE_BRAND_SHARED_LOGO", "WORKSPACE_BRAND_SHARED_LOGO_DARK",
+    "WORKSPACE_BRAND_SIGN_IN_LOGO", "WORKSPACE_BRAND_SIGN_IN_LOGO_DARK",
   ]);
+
+  // Signed-out visitors get only the explicitly published slots of the default organization.
+  const signIn = "/workspace-api/brand/sign-in";
+  assert.deepEqual((await picture({}, signIn)).json(), {});
+  const productName = { value: "Northstar Portal", expectedVersion: 0 };
+  assert.equal((await capability("admin.brand.update", { changes: { productName } }, ada)).status, 200);
+  const vector = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1081 1081"><path d="M0 0h1081v1081H0z"/></svg>').toString("base64");
+  const upload = await tool("admin_brand_image_set", { slot: "signInLogo", content: vector, expectedVersion: 0 }, administrator.headers);
+  assert.equal(upload.isError ?? false, false, upload.content[0].text);
+  const published = (await picture({}, signIn)).json();
+  assert.deepEqual(Object.keys(published).sort(), ["productName", "signInLogo"]);
+  assert.equal(published.productName, productName.value);
+  const image = await picture({}, published.signInLogo.url);
+  assert.equal(image.statusCode, 200);
+  assert.equal(image.headers["content-type"], "image/png");
+  assert.equal(image.rawPayload.readUInt32BE(16), 132);
+  assert.equal(image.rawPayload.readUInt32BE(20), 132);
+  assert.equal((await picture({}, signIn + "/signInLogo/" + reference)).statusCode, 404);
+  assert.equal((await picture({}, signIn + "/logo/" + reference)).statusCode, 400);
+  assert.equal((await capability("admin.brand.image.set", { slot: "favicon", content: vector, expectedVersion: 0 }, noor)).status, 200);
+  assert.deepEqual((await picture({}, signIn + "?workspace=harbor")).json(), published);
+  assert.equal((await capability("admin.brand.update", { changes: { signInLogo: { expectedVersion: 1 } } }, ada)).status, 200);
+  assert.equal((await picture({}, published.signInLogo.url)).statusCode, 404);
+
+  // Sharing a picture publishes only its new slot, even when its bytes also back a previous override.
+  const shared = await tool("admin_brand_image_set", { slot: "sharedLogo", content: vector, expectedVersion: 0 }, administrator.headers);
+  assert.equal(shared.isError ?? false, false, shared.content[0].text);
+  assert.equal((await capability("admin.brand.image.set", { slot: "sharedLogoDark", content: logo.toString("base64"), expectedVersion: 0 }, ada)).status, 200);
+  const defaults = (await picture({}, signIn)).json();
+  assert.deepEqual(Object.keys(defaults).sort(), ["productName", "sharedLogo", "sharedLogoDark"]);
+  assert.deepEqual((await picture({}, defaults.sharedLogo.url)).rawPayload, image.rawPayload);
+  assert.deepEqual((await picture({}, defaults.sharedLogoDark.url)).rawPayload, logo);
+  assert.equal((await picture({}, published.signInLogo.url)).statusCode, 404);
+  assert.equal((await capability("admin.brand.update", { changes: { sharedLogo: { expectedVersion: 1 } } }, ada)).status, 200);
+  assert.equal((await picture({}, defaults.sharedLogo.url)).statusCode, 404);
+  assert.equal((await picture({}, defaults.sharedLogoDark.url)).statusCode, 200);
 });

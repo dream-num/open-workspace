@@ -1,20 +1,23 @@
+import type { FastifyReply } from "fastify";
 import { createHash } from "node:crypto";
 import { API } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigLayer, ConfigValue } from "@open-workspace/core/configuration";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import {
-  BRAND_IMAGE, BRAND_IMAGE_TYPES, BRAND_LINKS, BRAND_LINK_LABEL, BRAND_NAME, BRAND_STEPS, TEXT_CONTRAST, brandFields, brandFonts, brandKeys, brandLinkText, brandLinks,
-  brandRamp, brandShapes, checkBrandColor, isBrandKey, ratioText, type BrandField, type BrandImageExtension, type BrandLink, type BrandRamp,
+  BRAND_IMAGE, BRAND_IMAGE_TYPES, BRAND_LINKS, BRAND_LINK_LABEL, BRAND_NAME, BRAND_STEPS, TEXT_CONTRAST, brandFields, brandFonts, brandImages, brandKeys,
+  brandLinkText, brandLinks, brandRamp, brandShapes, checkBrandColor, isBrandKey, ratioText, signInImages,
+  type BrandField, type BrandImageExtension, type BrandLink, type BrandRamp,
 } from "@open-workspace/server-core/config/brand";
 import type { ConfigReader, ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
+import { brandPng } from "./brand-svg.ts";
 
 /*
  * An organization's brand (U4; EXT-02, EXT-10): its name, logo and mark, its color, a font, the shape of corners and
@@ -37,10 +40,13 @@ export const BRAND_IMAGES = `${API}/brand/images`;
 /** The area of the workspace's storage the images are kept in. */
 export const BRAND_AREA = "brand";
 
-export type BrandSlot = "logo" | "mark";
+const SIGN_IN = `${API}/brand/sign-in`;
+export type BrandSlot = (typeof brandImages)[number];
+const isImage = (field: BrandField): field is BrandSlot => brandImages.some(slot => slot === field);
 export interface BrandPicture { url: string; type: string }
 /** The brand in effect for an organization, as a page applies it. */
-export interface Brand {
+export interface Brand extends Partial<Record<BrandSlot, BrandPicture | null>> {
+  productName?: string;
   name: string | null;
   logo: BrandPicture | null;
   mark: BrandPicture | null;
@@ -60,11 +66,11 @@ export interface BrandSettings {
 
 export const brandChanged: EventDefinition = {
   type: "admin.brand.changed", version: 1,
-  description: "An organization's brand changed: its name, logo, mark, color, font, corner shape, navigation links or the limits of its images. The event names the parts and their new versions, and admin.brand.get reads the brand.",
+  description: "An organization's brand changed: its names, images, color, font, corner shape, navigation links or image limits. The event names the parts and their new versions, and admin.brand.get reads the brand.",
   data: {
     type: "object", required: ["parts", "versions"], additionalProperties: false,
     properties: {
-      parts: { type: "array", items: { type: "string" }, description: "The parts that changed: name, logo, mark, color, font, shape, navigation, imageKilobytes, imageWidth or imageHeight." },
+      parts: { type: "array", items: { type: "string" }, description: "The names of the changed brand settings." },
       versions: { type: "object", additionalProperties: { type: "integer" }, description: "The organization's version of each changed part afterwards, which the next change of it names." },
     },
   },
@@ -92,6 +98,8 @@ const brandSchema: JsonSchema = {
   type: "object", required: ["name", "logo", "mark", "color", "ramp", "font", "shape", "navigation"],
   properties: {
     name: { type: ["string", "null"], description: "The organization's name as the workspace shows it; null when none is set." },
+    productName: { type: "string", description: "Product name on entry pages and browser tabs." },
+    ...Object.fromEntries(brandImages.map(slot => [slot, picture])),
     logo: { ...picture, description: "The logo shown in every header; null when there is none." },
     mark: { ...picture, description: "The small mark shown where the logo does not fit; null when there is none." },
     color: { anyOf: [{ type: "null" }, color], description: "The brand color; null when the interface keeps its own." },
@@ -165,7 +173,7 @@ const definitions = {
   },
   update: {
     ...command, id: "admin.brand.update", acts: [{ act: "edit", resource: "admin.brand", reaches: ["people"] }],
-    description: "Changes parts of the organization's brand together, all or none: its name, color, font, corner shape and navigation links, each from the version it was read at, and removes its logo or mark. A color text cannot be read in is refused with the contrast measured and the nearest shade that can. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
+    description: "Changes parts of the organization's brand together, all or none: its name, color, font, corner shape and navigation links, each from the version it was read at, and removes its images. The default organization’s product name appears on the public sign-in page. A color text cannot be read in is refused with the contrast measured and the nearest shade that can. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
     input: {
       type: "object", required: ["changes"], additionalProperties: false,
       properties: {
@@ -173,11 +181,14 @@ const definitions = {
           type: "object", additionalProperties: false, minProperties: 1,
           description: "The parts to change. A part left out stays as it is.",
           properties: {
+            productName: changeOf({ type: "string", minLength: 1, maxLength: BRAND_NAME }),
             name: changeOf({ type: "string", minLength: 1, maxLength: BRAND_NAME }), color: changeOf(color),
             font: changeOf({ enum: [...brandFonts] }), shape: changeOf({ enum: [...brandShapes] }),
             navigation: changeOf({ type: "array", maxItems: BRAND_LINKS, items: link }),
-            logo: { type: "object", required: ["expectedVersion"], additionalProperties: false, description: "Removes the logo. admin.brand.image.set sets one.", properties: { expectedVersion } },
-            mark: { type: "object", required: ["expectedVersion"], additionalProperties: false, description: "Removes the mark. admin.brand.image.set sets one.", properties: { expectedVersion } },
+            ...Object.fromEntries(brandImages.map(slot => [slot, {
+              type: "object", required: ["expectedVersion"], additionalProperties: false,
+              description: "Removes this image. Use admin.brand.image.set to replace it.", properties: { expectedVersion },
+            }])),
           },
         },
         expectedWorkspace: { type: "string", minLength: 1, maxLength: 128, description: "The organization shown when the brand was read; a change made after switching organization is refused." },
@@ -187,11 +198,11 @@ const definitions = {
   },
   image: {
     ...command, id: "admin.brand.image.set", acts: [{ act: "edit", resource: "admin.brand", reaches: ["people"] }],
-    description: "Sets the organization's logo or its small mark from an image sent in base64: a PNG, JPEG, GIF or WebP picture, told by its bytes and never by its name, within the organization's limits of size and of width and height. SVG is refused, since it can carry scripts. The workspace keeps the image itself and serves it from its own address. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
+    description: "Sets a brand image from base64 PNG, JPEG, GIF, WebP or static SVG. SVG is rendered to PNG within the configured dimensions. The default organization's shared logos, favicon and sign-in logos are public. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
     input: {
       type: "object", required: ["slot", "content", "expectedVersion"], additionalProperties: false,
       properties: {
-        slot: { enum: ["logo", "mark"], description: "logo is shown in every header; mark where the logo does not fit." },
+        slot: { enum: [...brandImages], description: "Use sharedLogo and sharedLogoDark for all locations. The other slots override one location. Its regular override covers both themes unless it has a dark variant." },
         content: { type: "string", description: "The image's bytes in base64." }, expectedVersion,
         expectedWorkspace: { type: "string", minLength: 1, maxLength: 128, description: "The organization shown when the brand was read." },
       },
@@ -258,20 +269,26 @@ export function brandService(options: BrandOptions) {
     return { url: `${BRAND_IMAGES}/${found[0]}`, type: BRAND_IMAGE_TYPES[found[2] as BrandImageExtension] };
   };
 
-  async function read(workspace: string, reader: ConfigReader = configuration): Promise<Brand> {
+  async function read(workspace: string, snapshot?: ConfigReader): Promise<Brand> {
+    const reader = snapshot ?? await configuration.snapshot(at(workspace), brandFields.map(field => brandKeys[field]));
     const value = async (field: BrandField) => (await reader.resolve(brandKeys[field], at(workspace))).value;
-    const [name, logo, mark, own, font, shape, navigation] = await Promise.all(brandFields.map(value));
+    const [name, productName, own, font, shape, navigation] = await Promise.all([
+      value("name"), value("productName"), value("color"), value("font"), value("shape"), value("navigation"),
+    ]);
+    const images = await Promise.all(brandImages.map(async slot => [slot, await pictureOf(workspace, await value(slot))] as const));
     // A color kept before the rule changed is shown only while it still passes.
     const checked = typeof own === "string" ? checkBrandColor(own) : undefined;
     return {
-      name: typeof name === "string" ? name : null, logo: await pictureOf(workspace, logo), mark: await pictureOf(workspace, mark),
+      name: typeof name === "string" ? name : null, logo: null, mark: null,
+      ...(typeof productName === "string" && { productName }),
+      ...Object.fromEntries(images.filter(([, image]) => image)),
       color: checked?.readable ? checked.color : null, ramp: checked?.readable ? checked.ramp : null,
       font: (font ?? "default") as Brand["font"], shape: (shape ?? "default") as Brand["shape"], navigation: brandLinks(navigation),
     };
   }
 
   async function settings(workspace: string): Promise<BrandSettings> {
-    const reader = await configuration.snapshot(at(workspace));
+    const reader = await configuration.snapshot(at(workspace), Object.values(brandKeys));
     const parts = Object.fromEntries(await Promise.all(brandFields.map(async (field) => {
       const effective = await reader.resolve(brandKeys[field], at(workspace));
       const own = await reader.stored(brandKeys[field], "organization", at(workspace));
@@ -296,7 +313,7 @@ export function brandService(options: BrandOptions) {
     if (!blobs) return;
     try {
       const kept = new Set<string>();
-      for (const slot of ["logo", "mark"] as const) {
+      for (const slot of brandImages) {
         const reference = await configuration.value<string>(brandKeys[slot], at(workspace));
         if (reference) kept.add(keyOf(workspace, reference));
       }
@@ -317,7 +334,7 @@ export function brandService(options: BrandOptions) {
   configuration.onChange("workspace.brand", async (scope, place, changes, _reader, context) => {
     if (scope !== "organization" || !place.organization) return;
     for (const { key, state } of changes) {
-      if (key !== brandKeys.logo && key !== brandKeys.mark) continue;
+      if (!brandImages.some(slot => key === brandKeys[slot])) continue;
       if (typeof state.value === "string" && !(blobs && await blobs.stat(keyOf(place.organization, state.value)))) {
         throw new WorkspaceError("invalid_input", "The workspace keeps no such image for this organization. Send the image with admin.brand.image.set, which writes its reference.");
       }
@@ -346,13 +363,13 @@ export function brandService(options: BrandOptions) {
         const change = changes[field];
         if (!change) return [];
         // The marks are set by sending an image; here they are only removed.
-        const asked = field === "logo" || field === "mark" || change.value === null ? undefined : change.value;
+        const asked = isImage(field) || change.value === null ? undefined : change.value;
         const value = field === "navigation" && Array.isArray(asked) ? (asked as BrandLink[]).map(brandLinkText) : asked;
         return [{ key: brandKeys[field], value, expectedVersion: change.expectedVersion, actor: context.actor.id }];
       });
       if (!requests.length) throw new WorkspaceError("invalid_input", "Name the parts of the brand to change.");
       await configuration.changeMany("organization", at(context.workspace), requests, context);
-      if (changes.logo || changes.mark) await sweep(context.workspace);
+      if (brandImages.some(slot => changes[slot])) await sweep(context.workspace);
       return settings(context.workspace);
     }),
     capability<{ slot: BrandSlot; content: string; expectedVersion: number; expectedWorkspace?: string }>(definitions.image, async ({ slot, content, expectedVersion: expected, expectedWorkspace }, context) => {
@@ -364,10 +381,16 @@ export function brandService(options: BrandOptions) {
       const [kilobytes, width, height] = await Promise.all([limit(brandKeys.imageKilobytes), limit(brandKeys.imageWidth), limit(brandKeys.imageHeight)]);
       // Base64 is a third longer than its bytes: what is far beyond the limit is not decoded at all.
       if (content.length > kilobytes * 2048 + 1024) throw new WorkspaceError("invalid_input", `A brand image is at most ${kilobytes} KB here, and this one is larger.`);
-      const bytes = Buffer.from(content, "base64");
-      const facts = imageFacts(bytes);
-      if (!facts) throw new WorkspaceError("invalid_input", "A brand image is a PNG, JPEG, GIF or WebP picture. SVG is not taken: it can carry scripts.");
+      let bytes: Buffer = Buffer.from(content, "base64");
       if (bytes.length > kilobytes * 1024) throw new WorkspaceError("invalid_input", `A brand image is at most ${kilobytes} KB here, and this one is ${Math.ceil(bytes.length / 1024)} KB.`);
+      let facts = imageFacts(bytes);
+      if (!facts) {
+        const png = await brandPng(bytes, width, height);
+        if (!png) throw new WorkspaceError("invalid_input", "Use a PNG, JPEG, GIF, WebP or static SVG without scripts or external resources.");
+        bytes = png;
+        facts = imageFacts(bytes);
+      }
+      if (!facts) throw new WorkspaceError("invalid_input", "The image could not be read.");
       if (!facts.width || !facts.height || facts.width > width || facts.height > height) {
         throw new WorkspaceError("invalid_input", `A brand image is at most ${width} by ${height} pixels here, and this one is ${facts.width} by ${facts.height}.`);
       }
@@ -394,8 +417,39 @@ export function brandService(options: BrandOptions) {
     }),
   ];
 
-  /** The route that serves an organization's own images to its people, as images and as nothing else. */
-  function serve(context: Pick<ServerContext, "app" | "allow">) {
+  /** Public entry artwork and the separate, authenticated image store. */
+  function serve(context: Pick<ServerContext, "app" | "allow" | "identify">) {
+    // Before sign-in no organization is selected. Never accept a tenant id or expose the private header images.
+    context.app.get(SIGN_IN, {
+      schema: { summary: "Public sign-in appearance of the default organization", tags: ["admin"] },
+    }, async (request, reply) => {
+      await context.identify(request.raw);
+      const place = at(DEFAULT_WORKSPACE);
+      const reader = await configuration.snapshot(place, [brandKeys.productName, ...signInImages.map(slot => brandKeys[slot])]);
+      const productName = (await reader.resolve(brandKeys.productName, place)).value;
+      const images: Partial<Record<BrandSlot, BrandPicture>> = {};
+      for (const slot of signInImages) {
+        const reference = (await reader.resolve(brandKeys[slot], place)).value;
+        const image = await pictureOf(DEFAULT_WORKSPACE, reference);
+        if (image) images[slot] = { ...image, url: `${SIGN_IN}/${slot}/${reference}` };
+      }
+      return reply.header("Cache-Control", "no-store").send({ productName, ...images });
+    });
+    context.app.get<{ Params: { slot: (typeof signInImages)[number]; name: string } }>(`${SIGN_IN}/:slot/:name`, {
+      schema: {
+        summary: "Current public sign-in image", tags: ["admin"],
+        params: { type: "object", required: ["slot", "name"], properties: {
+          slot: { enum: [...signInImages] }, name: { type: "string", pattern: BRAND_IMAGE.source },
+        } },
+      },
+    }, async (request, reply) => {
+      await context.identify(request.raw);
+      const { slot, name } = request.params;
+      const reference = await configuration.value<string>(brandKeys[slot], at(DEFAULT_WORKSPACE));
+      if (reference !== name) return reply.code(404).send();
+      return sendImage(reply, DEFAULT_WORKSPACE, name, "no-store");
+    });
+
     context.app.get<{ Params: { name: string } }>(`${BRAND_IMAGES}/:name`, {
       preHandler: context.allow("read"),
       schema: {
@@ -403,23 +457,25 @@ export function brandService(options: BrandOptions) {
         params: { type: "object", required: ["name"], properties: { name: { type: "string", pattern: BRAND_IMAGE.source } } },
       },
     }, async (request, reply) => {
-      const workspace = request.principal?.workspace?.id;
-      const found = BRAND_IMAGE.exec(request.params.name);
+      return sendImage(reply, request.principal?.workspace?.id, request.params.name, "private, max-age=31536000, immutable");
+    });
+
+    async function sendImage(reply: FastifyReply, workspace: string | undefined, name: string, cache: string) {
+      const found = BRAND_IMAGE.exec(name);
       const key = workspace && found ? keyOf(workspace, found[0]) : undefined;
       const stored = key && blobs ? await blobs.stat(key) : undefined;
       if (!key || !found || !stored || !blobs) return reply.code(404).send({ code: "not_found", message: "This organization has no such brand image." });
       return reply
         .type(BRAND_IMAGE_TYPES[found[2] as BrandImageExtension])
         .header("Content-Length", stored.size)
-        // The bytes are what their name says, so they are kept as long as a browser likes; a new image has a new name.
-        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .header("Cache-Control", cache)
         // An image and nothing else: never guessed to be a page, never run, never drawn into another site's page.
         .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", "default-src 'none'; sandbox")
         .header("Cross-Origin-Resource-Policy", "same-origin")
         .header("Content-Disposition", "inline")
         .send(await blobs.read(key));
-    });
+    }
   }
 
   return { capabilities, read, settings, serve };

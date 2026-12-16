@@ -283,6 +283,9 @@ const threadFilters = {
   unreadOnly: { type: "boolean" },
 } as const;
 
+const messagePreview = { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
+      sender: chatAuthorSchema, text: { type: "string" }, kind: { enum: ["text", "file", "voice", "meeting"] } } } as const;
+
 const message = {
   type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],
   properties: {
@@ -308,11 +311,10 @@ const message = {
     },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     threadMatch: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } } },
-    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, lastPosition: { type: "integer" }, following: { type: "boolean" } } },
+    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, lastPosition: { type: "integer" }, latestReply: messagePreview, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
     assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
-    quote: { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
-      sender: chatAuthorSchema, text: { type: "string" }, kind: { enum: ["text", "file", "voice", "meeting"] } }, description: "The quoted message as the current reader may see it. Unavailable quotes expose only their state." },
+    quote: { ...messagePreview, description: "The quoted message as the current reader may see it. Unavailable quotes expose only their state." },
     forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { platform: { type: "string", minLength: 1 }, conversationName: { type: "string" }, authorName: { type: "string" },
       sentAt: { type: "integer" }, source: { type: "object", properties: { conversation: { type: "string" }, message: { type: "string" } } } } },
     unavailable: { type: "boolean" },
@@ -1275,7 +1277,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({
       id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows, those whose replies mention them, or addressed messages they still have to answer. Awaiting replies include direct messages, personal mentions and followed threads, even after reading. A later reply clears the item.",
       acts: [{ act: "read", resource: "chat.thread" }],
-      input: object({ ...threadFilters, before: { type: "integer", minimum: 1, description: "For all threads in a conversation, page before replies.lastPosition." }, followedFirst: { type: "boolean", description: "Preview followed threads first without paging." }, conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions", "awaitingReply"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
+      input: object({ ...threadFilters, before: { type: "integer", minimum: 1, description: "For all threads in a conversation, page before replies.lastPosition." }, followedFirst: { type: "boolean", description: "Preview followed threads first without paging." }, includeLatestReply: { type: "boolean", description: "For a conversation, include a preview of the latest visible reply in replies.latestReply." }, conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions", "awaitingReply"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
       output: { type: "array", items: message },
     }, (input, context) => chat.threads(context, input as ThreadListInput)),
     query({

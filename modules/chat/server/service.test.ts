@@ -1132,6 +1132,35 @@ test("CAT-06: people added with no history, the last 20 messages and all of it r
   assert.deepEqual(notices.map((notice) => notice.kind === "added" && [notice.people, notice.history]), [[["bob"], { mode: "none" }], [["mei"], { mode: "last", count: 20 }], [["lee"], { mode: "all" }]]);
 });
 
+test("CHAT-032: Do not disturb applies to all chats until expiry and leaves muted conversations quiet", async () => {
+  let now = Date.now();
+  const setup = chatFor(homeserver.url, {}, { now: () => now });
+  const grace = as("grace");
+  const status = await setup.call<{ notificationPauseMinutes: number[] }>("chat.status.get", {}, grace);
+  assert.deepEqual(status.notificationPauseMinutes, [30, 60, 120, 240, 480, 1440]);
+  const room = await space(setup, ["grace"]);
+  const dm = await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const preferences = (input: object) => setup.call<{ pausedUntil: number | null }>("chat.preference.update", input, grace);
+  const alerts = () => setup.of("chat.notification.created").filter(event => event.subject === "grace")
+    .map(event => (event.data as { conversation: string }).conversation);
+  const send = (conversation: string) => setup.call("chat.message.send", { conversation, text: "hello" }, as("ada"));
+  await preferences({ conversation: room.id, notify: "all" });
+  const until = now + 60_000;
+  assert.equal((await preferences({ pausedUntil: until })).pausedUntil, until);
+  await send(dm.id);
+  await send(room.id);
+  assert.deepEqual(alerts(), []);
+  await preferences({ conversation: room.id, muted: true });
+  now = until;
+  assert.equal((await preferences({})).pausedUntil, null);
+  await send(dm.id);
+  await send(room.id);
+  assert.deepEqual(alerts(), [dm.id]);
+  await preferences({ conversation: room.id, muted: false });
+  await send(room.id);
+  assert.deepEqual(alerts(), [dm.id, room.id]);
+});
+
 test("a conversation pause suppresses only its alerts until the deadline and preserves the notification level", async () => {
   let now = Date.now();
   const setup = chatFor(homeserver.url, { "chat.notificationPauseMinutes": ["15", "90", "15", "invalid"] }, { now: () => now });
@@ -1392,6 +1421,16 @@ test("CA11: grouped search can resume beyond a busy thread and keeps removed roo
   await setup.call("chat.message.remove", { conversation, message: newer.id }, as("ada"));
   const list = await setup.call<ChatMessage[]>("chat.thread.list", { conversation }, as("grace"));
   assert.deepEqual(list.map(row => row.text), ["", "Earlier topic"]);
+  assert.equal(list[0].replies?.latestReply, undefined);
+  const home = await setup.call<ChatMessage[]>("chat.thread.list", { conversation, includeLatestReply: true }, as("grace"));
+  assert.deepEqual(home.map(root => root.text), ["", "Earlier topic"]);
+  for (const root of home) {
+    const reply = root.replies?.latestReply;
+    assert.ok(reply?.state === "available");
+    assert.equal(reply.thread, root.id);
+    assert.equal(reply.text, "Cobalt");
+    assert.equal(reply.sender.id, "ada");
+  }
   const query = { conversation, query: "Cobalt", groupBy: "thread", limit: 1 };
   // One hit per provider page takes the duplicate replies beyond the bounded lookahead.
   const search = setup.provider.search.bind(setup.provider);

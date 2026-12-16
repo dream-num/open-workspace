@@ -598,11 +598,11 @@ export function memoryChat(): ChatRepository {
       async threadRoots(workspace, user, conversation, from, now, options, limit) {
         const rows = messagesOf(workspace).filter(entry => entry.conversation === conversation && entry.position >= from
           && (!entry.thread || !entry.removedAt) && entry.removedBy !== "expiry" && !entry.notice && !isMessageExpired(entry, now));
-        const latest = new Map<string, number>();
+        const latest = new Map<string, StoredMessage>();
         const unread = new Set<string>();
         for (const reply of rows) {
           if (!reply.thread) continue;
-          latest.set(reply.thread, Math.max(reply.position, latest.get(reply.thread) ?? 0));
+          if (reply.position > (latest.get(reply.thread)?.position ?? 0)) latest.set(reply.thread, reply);
           const read = readEntryOf(workspace, user, conversation, reply.thread);
           if (unreadFor(reply, user, read?.position ?? 0, Boolean(read?.markedUnread))) unread.add(reply.thread);
         }
@@ -610,13 +610,13 @@ export function memoryChat(): ChatRepository {
         const roots = [];
         for (const root of rows) {
           const last = latest.get(root.id);
-          if (root.thread || !last || (options.before !== undefined && last >= options.before)) continue;
+          if (root.thread || !last || (options.before !== undefined && last.position >= options.before)) continue;
           if (options.followedOnly && !follows(root.id) || options.unreadOnly && !unread.has(root.id)) continue;
           if (options.resolution && Boolean(await repository.resolution(workspace, root.id)) !== (options.resolution === "resolved")) continue;
-          roots.push(root);
+          roots.push(options.includeLatestReply ? { ...root, latestReply: last } : root);
         }
         roots.sort((a, b) => (options.followedFirst ? Number(follows(b.id)) - Number(follows(a.id)) : 0)
-          || latest.get(b.id)! - latest.get(a.id)!);
+          || latest.get(b.id)!.position - latest.get(a.id)!.position);
         return copy(roots.slice(0, limit));
       },
       async threads(workspace, conversation, roots, from, now) {

@@ -657,6 +657,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await visible("grace"), true);
     assert.equal(await visible("bob"), false);
     assert.deepEqual(await list({}), ["m3", "m2", "m1"]);
+    await store.putMessage(message("new-expired", 10, { thread: "m2", expiresAt: 100 }));
+    await store.putMessage(message("new-removed", 11, { thread: "m1", removedAt: 99, removedBy: "author" }));
+    const page = await store.threadRoots("default", "grace", "c1", 0, 100, { includeLatestReply: true, before: 9 }, 2);
+    assert.deepEqual(page.map(root => [root.id, root.latestReply?.id]), [["m2", "r3"], ["m1", "r2"]]);
     assert.deepEqual(await list({ before: 8 }), ["m1"]);
     assert.deepEqual(await list({ resolution: "open", followedFirst: true }, 1), ["m1"]);
     assert.deepEqual(await list({ resolution: "resolved" }), ["m3"]);

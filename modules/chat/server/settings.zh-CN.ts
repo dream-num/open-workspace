@@ -199,7 +199,7 @@ export default {
     label: "预览我发送的外部链接",
     description: "个人偏好设置：关闭后，你发送的外部 https 链接保持为普通链接，不附带预览卡片。",
   },
-  "chat.notificationPauseMinutes": { label: "会话通知暂停时长", description: "暂停单个会话通知时可选的时长，以分钟为单位。" },
+  "chat.notificationPauseMinutes": { label: "聊天免打扰时长", description: "暂停所有聊天通知时可选的预设时长，以分钟为单位。" },
   "chat.quickReactions": {
     label: "快捷回应表情",
     description: "消息悬浮工具栏上显示的最近使用的 3 个表情，未满 3 个时由默认表情补足。",

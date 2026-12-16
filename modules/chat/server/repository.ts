@@ -878,7 +878,7 @@ export interface ChatRepository {
     replies: boolean; resolutions: boolean; follows: boolean; reactions: boolean; stars: boolean; meetings: boolean; forwards: boolean; polls: boolean; surveys: boolean;
   }>;
   /** Visible roots ordered by their latest reply, after applying this reader's filters. */
-  threadRoots(workspace: string, user: string, conversation: string, from: number, now: number, options: ThreadListInput, limit: number): Promise<StoredMessage[]>;
+  threadRoots(workspace: string, user: string, conversation: string, from: number, now: number, options: ThreadListInput, limit: number): Promise<(StoredMessage & { latestReply?: StoredMessage })[]>;
   /** What each of these roots' threads holds from `from` on, not counting removed or expired replies. */
   threads(workspace: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadStats[]>;
   /** Search page roots are unique within the workspace. Each keeps its conversation's readable floor. */

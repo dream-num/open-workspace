@@ -246,8 +246,11 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     const ensured = await todos.ensureSpaceList(context, conversation.id, conversation.name);
     const listed = await registry.execute("todos.item.list", { list: ensured.id, view: "all" }, context) as { items: SpaceTodoBoardItem[] };
     const pref = await repository.todoPreference(context.workspace, conversation.id, context.actor.id);
-    const items = listed.items.filter((item) => item.state === "open" || item.state === "done");
-    const pending = listed.items.filter((item) => item.state === "pending" && item.owner.id === context.actor.id);
+    // A pending hand-off is visible to the sender and recipient only. Only the latter can accept it.
+    const tasks = listed.items.filter((item) => !item.parent);
+    const items = tasks.filter((item) => item.state === "open" || item.state === "done"
+      || (item.state === "pending" && item.assignedTo && item.owner.id === context.actor.id));
+    const pending = tasks.filter((item) => item.state === "pending" && (item.assignedTo ?? item.owner).id === context.actor.id);
     return {
       conversation: conversation.id,
       list: ensured.id,
@@ -776,6 +779,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
     properties: {
       id: { type: "string" }, list: { type: "string" },
       owner: { type: "object", required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } },
+      assignedTo: { type: "object", required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } },
       title: { type: "string" }, notes: { type: "string" }, state: { type: "string", enum: ["pending", "open", "done", "dismissed"] },
       due: { type: "object", properties: { date: { type: "string" }, time: { type: "string" }, timeZone: { type: "string" }, at: { type: "string" } } },
       overdue: { type: "boolean" },

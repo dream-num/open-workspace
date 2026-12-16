@@ -210,9 +210,9 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many minutes each organization caches fetched outside link previews; 0 disables caching (default 60; CHAT-132)." }),
   setting({ key: "chat.linkPreviews.personal", scopes: ["user"], type: "boolean", default: true, label: "Preview outside links I send",
     description: "Personal preference: when off, outside https links you send stay plain links without preview cards (CHAT-132)." }),
-  // CHAT-139: per-person most recently used quick reactions, synced across devices via user-scoped settings.
-  setting({ key: "chat.notificationPauseMinutes", type: "list", default: DEFAULT_NOTIFICATION_PAUSE_MINUTES.map(String), label: "Conversation notification pause durations",
-    description: "Duration options in minutes for pausing notifications in one conversation." }),
+  setting({ key: "chat.notificationPauseMinutes", type: "list", default: DEFAULT_NOTIFICATION_PAUSE_MINUTES.map(String), label: "Chat Do not disturb durations",
+    description: "Preset durations in minutes for pausing all Chat notifications." }),
+  // CHAT-139: per-person most recently used emoji for quick reactions, synced across devices via user-scoped settings.
   setting({ key: "chat.quickReactions", scopes: ["user"], type: "list", default: [...DEFAULT_QUICK_REACTIONS], label: "Quick reactions",
     description: "The caller's three most recently used emoji shown on the message hover bar, filled with defaults until three have been used (CHAT-139)." }),
 ];

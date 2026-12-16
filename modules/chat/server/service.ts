@@ -4240,7 +4240,7 @@ export function createChat(deps: ChatDeps) {
 
     async threads(context: ExecutionContext, input: ThreadListInput) {
       const filter = input.filter ?? "all";
-      if (filter !== "all" && (input.resolution || input.followedOnly || input.unreadOnly || input.followedFirst || input.before !== undefined)) {
+      if (filter !== "all" && (input.resolution || input.followedOnly || input.unreadOnly || input.followedFirst || input.includeLatestReply || input.before !== undefined)) {
         throw new WorkspaceError("invalid_input", "Use thread filters on the conversation's all-threads list.");
       }
       const limit = Math.min(input.limit ?? 30, 100);
@@ -4261,7 +4261,16 @@ export function createChat(deps: ChatDeps) {
         const { conversation, member } = await within(context, input.conversation);
         if (input.followedFirst && input.before !== undefined) throw new WorkspaceError("invalid_input", "Use chronological order when paging through threads.");
         const page = await repository.threadRoots(context.workspace, context.actor.id, conversation.id, readableFloor(member), at, input, limit);
-        return messageViews(context, conversation, member, page);
+        if (!input.includeLatestReply) return messageViews(context, conversation, member, page);
+        // Resolve both sides in the same reader-scoped provider batch. Home only needs snippets.
+        const messages = await messageViews(context, conversation, member, page.flatMap(root =>
+          root.latestReply ? [root, root.latestReply] : [root]), true);
+        const previews = new Map(messages.filter(message => message.thread).map(reply => [reply.thread, reply]));
+        return messages.filter(message => !message.thread).map(root => {
+          const reply = previews.get(root.id);
+          if (root.replies && reply && reply.position === root.replies.lastPosition) root.replies.latestReply = quoteOf(reply);
+          return root;
+        });
       }
       const seen = new Set<string>();
       const out: ChatMessage[] = [];

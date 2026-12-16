@@ -765,7 +765,14 @@ export function todoService(options: {
     checkVersion(record, input.expectedVersion);
     if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, record.id), "edit");
     const owner = context.actor.id;
-    const { list } = await requireList(context, input.list ?? (record.assignedTo ? primaryList(owner) : record.list), "write");
+    // Keep a shared task in its space when the recipient accepts from Calendar or Chat.
+    // An assignee without access to the original list still receives it in their own list.
+    let destination = input.list ?? record.list;
+    if (record.assignedTo && !input.list) {
+      const space = spaceIdOfTodoList(record.list) && await listRecord(context.workspace, record.list);
+      if (!space || !["write", "manage"].includes(await listLevel(context, space) ?? "")) destination = primaryList(owner);
+    }
+    const { list } = await requireList(context, destination, "write");
     if (list.owner !== owner && !spaceIdOfTodoList(list.id)) invalid("A confirmed to-do goes into one of your own lists.");
     const title = input.title?.trim();
     if (input.title !== undefined && !title) invalid("A to-do needs a title.");

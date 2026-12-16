@@ -366,8 +366,7 @@ test("a notification stays visible without covering the agent's composer or inli
     await page.keyboard.press("Escape");
     await expect(card.getByRole("button", { name: "Tomorrow" })).toBeHidden();
     expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-    const dock = page.locator(".cp-agent-thread .cp-dock");
-    await expect(dock).toContainText("Delivery incident");
+    await expect(page.locator(".ow-app-notices").getByTestId("attention-card")).toBeVisible();
     const send = page.locator(".cp-agent-thread .cp-send");
     await field.fill("Create a folder for delivery notes.");
     await send.click();
@@ -380,7 +379,7 @@ test("a notification stays visible without covering the agent's composer or inli
     await technical.click();
     await expect(command).toBeVisible();
     await technical.click();
-    await expect(page.locator(".cp-turn").filter({ has: ask })).toContainText("Delivery incident");
+    await expect(card).toContainText("Delivery incident");
     await expect(card).toHaveAttribute("data-inline", "");
     const allow = ask.getByRole("button", { name: "Allow", exact: true });
     await expect(allow).toHaveCSS("color", "rgb(255, 255, 255)");
@@ -394,7 +393,7 @@ test("a notification stays visible without covering the agent's composer or inli
     const folderStep = folder.locator('.cp-step[data-capability="drive.folder.create"]');
     await expect(folderStep.locator("summary")).toHaveText("Create a folder");
     await expect(folderStep.locator("code")).toBeHidden();
-    await expect(dock).toContainText("Delivery incident");
+    await expect(card).toHaveCSS("position", "fixed");
     // A shared drive uses the same capability as a regular folder, but grants different access.
     await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Delivery team", project: true } }] }, { text: "Cancelled." }]);
     await field.fill("Create a shared drive called Delivery team.");

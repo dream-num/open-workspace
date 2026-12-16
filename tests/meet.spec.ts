@@ -1,5 +1,48 @@
 import { expect, test } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
+import { trackPosition } from "./support/track-position";
+
+for (const pack of ["google", "slack"]) {
+  for (const width of [1440, 1024, 390]) {
+    test(`${pack} keeps an urgent notification steady when joining and leaving a meeting at ${width}px`, async ({ browser }) => {
+      const pages = await prepareAccounts(browser);
+      const [host] = pages;
+      const prefs = await call<{ allowP0OutsideHours: boolean }>(host, "notifications.attention.preferences.get");
+      try {
+        await host.setViewportSize({ width, height: 844 });
+        await call(host, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+        const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+        await visit(host, "?pack=" + pack + "#/meet");
+        const code = host.getByRole("textbox", { name: "Enter a code or link" });
+        await expect(code).toBeVisible();
+        const { ids } = await call<{ ids: string[] }>(host, "notifications.attention.create", {
+          kind: "admin.incident.open", title: "Urgent meeting notice", level: "P0", levelReason: "Delivery is blocked", decision: false,
+        });
+        const card = host.getByTestId("attention-card");
+        await expect(card).toContainText("Urgent meeting notice");
+        const check = await trackPosition(card);
+        await code.fill(meeting.code);
+        await code.press("Enter");
+        await expect(host.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+        await host.getByRole("button", { name: "Join now" }).click();
+        await expect(host.getByTestId("tile")).toBeVisible();
+        await expect(card).toBeInViewport();
+        await host.getByRole("button", { name: "In-call messages", exact: true }).click({ trial: true });
+        await host.getByRole("button", { name: "Raise hand" }).click();
+        await expect(host.getByRole("button", { name: "Lower hand" })).toBeVisible();
+        await host.getByRole("button", { name: "Leave call" }).click();
+        await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
+        await host.getByRole("button", { name: "Return to home screen" }).click();
+        await expect(code).toBeVisible();
+        await check();
+        await call(host, "notifications.notification.remove", { ids });
+      } finally {
+        await call(host, "notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours });
+        await closeAccounts(pages);
+      }
+    });
+  }
+}
 
 test("the phone lobby shows when an active camera or microphone stops", async ({ browser }) => {
   const pages = await prepareAccounts(browser);

@@ -243,7 +243,7 @@
 .mg-other[aria-expanded=true] svg { transform: rotate(180deg); }
 .mg-present-hint { display: block; max-width: min(240px, 65vw); margin-top: 4px; white-space: normal; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .mg-wait, .me { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; text-align: center; }
-.mg-wait { min-height: 100dvh; }
+.mg-wait { min-height: var(--ow-frame-height, 100dvh); }
 .mg-wait h1, .me h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-36)/var(--ow-font-line-44) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .mg-wait p, .me p { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-16); }
 .me-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
@@ -255,7 +255,7 @@
 
 /* The call, as measured in docs/ui/meet.md ("The stage and the bar"): var(--ow-color-call-stage), tiles with a 24px radius, a shared
    screen with 8px, and the bar's buttons 48px high on var(--ow-color-call-control). */
-.mc { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--ow-color-call-stage); color: var(--ow-color-on-preview-stage); }
+.mc { position: fixed; inset: var(--ow-notice-height, 0px) 0 0; display: flex; flex-direction: column; background: var(--ow-color-call-stage); color: var(--ow-color-on-preview-stage); }
 .mc-banner { padding: 8px 16px; background: var(--ow-color-preview-control-hover); color: var(--ow-color-on-preview-stage); text-align: center; }
 .mc-banner-warn { background: var(--ow-color-on-error-container); }
 .mc-sound { margin-inline-start: 12px; border: 0; background: transparent; color: var(--ow-palette-primary-200); font-weight: 500 !important; }
@@ -365,6 +365,13 @@
 .mc-translation-note { padding-top: 10px; border-top: 1px solid var(--ow-color-divider-subtle); }
 @media (max-width: 600px) { .mc-caption-text { font-size: 18px; line-height: 24px; } .mc-translation-popover { position: fixed; top: 16px; left: 16px; right: 16px; bottom: auto; max-height: calc(100dvh - 184px); overflow-y: auto; transform: none; width: auto; } }
 .mc-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; min-height: 80px; padding: 10px 16px; }
+/* Fit the full control bar beside a desktop notice only when 1024px remain. */
+@media (min-width: 1424px) {
+  .mc-bar { margin-inline-end: var(--ow-attention-width, 0px); }
+}
+@media (max-width: 1423px) {
+  .mc-bar { margin-block-end: var(--ow-attention-height, 0px); }
+}
 .mc-bar-start, .mc-bar-end { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
 .mc-top { flex: none; display: flex; align-items: center; gap: 8px; height: 56px; padding: 8px 16px 0; }
 .mc-top > span { min-width: 0; font: 500 15px/22px var(--ow-font-family-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

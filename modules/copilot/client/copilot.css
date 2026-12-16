@@ -31,7 +31,12 @@
 
 .cp-conversation { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .cp-dock { flex: 0 0 auto; display: flex; flex-direction: column; padding-block-start: 4px; }
-.cp-thread-card { max-block-size: 32dvh; overflow: auto; }
+@container agent-thread (min-width: 800px) {
+  .cp-conversation { margin-inline-end: var(--ow-attention-width, 0px); }
+}
+@container agent-thread (width < 800px) {
+  .cp-conversation { margin-block-end: var(--ow-attention-height, 0px); }
+}
 .cp-context { display: flex; align-items: center; gap: 8px; margin-block: 0 6px; margin-inline: 16px; padding-block: 5px; padding-inline: 10px; box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 70%, transparent); border-radius: var(--ow-radius-8);
   background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
@@ -61,7 +66,7 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-agent-notice { margin-bottom: 16px; padding: 12px 16px; background: var(--ow-color-surface-container); border-radius: var(--ow-radius-16); }
 .cp-highlight-output { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .cp-agent-notice a { color: var(--ow-color-primary); }
-.cp-agent-thread { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ow-color-surface); border-radius: var(--ow-radius-28); overflow: hidden; }
+.cp-agent-thread { container: agent-thread / inline-size; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ow-color-surface); border-radius: var(--ow-radius-28); overflow: hidden; }
 .cp-agent-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--ow-control-height-64); padding-block: 8px; padding-inline: 24px 16px; box-sizing: border-box;
   border-block-end: 1px solid var(--ow-color-divider-subtle); }
 .cp-agent-heading-title { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }

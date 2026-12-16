@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { trackPosition } from "./support/track-position";
+import { call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * BP62 End-to-End (Chrome on production build):
@@ -85,9 +86,17 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
     // A notification must not cover the composer even while the person is editing.
     const self = await call<{ id: string }>(hedy, "chat.conversation.self");
     await visit(hedy, "#/chat/c/" + self.id);
-    await expect(hedy.locator(".ch-conversation").getByTestId("attention-card")).toBeVisible();
+    await expect(hedy.locator(".ch-conversation")).toBeVisible();
+    await expect(hedy.locator(".ch-conversation").getByTestId("attention-card")).toHaveCount(0);
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await expect(card).toHaveCSS("position", "fixed");
     const composer = hedy.locator(".ch-composer").getByRole("textbox", { name: "Message", exact: true });
     await composer.fill("Still reachable");
+    await expect.poll(async () => {
+      const bounds = (await card.boundingBox())!;
+      const field = (await composer.boundingBox())!;
+      return bounds.y + bounds.height <= field.y || field.x + field.width <= bounds.x;
+    }).toBe(true);
     await hedy.getByRole("button", { name: "Send message", exact: true }).click({ trial: true });
     await composer.fill("");
     await visit(hedy, "#/files");
@@ -120,8 +129,70 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
 });
 
 for (const pack of ["google", "slack"]) {
+  test(`${pack} keeps one notification in place across same-document navigation`, async ({ browser }) => {
+    const [page] = await prepareAccounts(browser);
+    const prefs = await call<{ allowP0OutsideHours: boolean }>(page, "notifications.attention.preferences.get");
+    try {
+      await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+      const self = await call<{ id: string }>(page, "chat.conversation.self");
+      await visit(page, "?pack=" + pack + "#/files");
+      await expect(page.locator(".dr-content")).toBeVisible();
+      await expect(page.getByTestId("slack-topbar")).toHaveCount(pack === "slack" ? 1 : 0);
+      await call(page, "notifications.attention.create", {
+        kind: "admin.incident.open", title: "Review service health", level: "P0", levelReason: "Delivery is blocked", decision: false,
+      });
+      const card = page.getByTestId("attention-card");
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await card.getByTestId("attention-card-later").click();
+      await expect(card.getByRole("button", { name: "Tomorrow" })).toBeVisible();
+
+      const checkPosition = await trackPosition(card);
+      const composer = page.locator(".ch-composer");
+      for (const hash of ["#/chat/c/" + self.id, "#/chat", "#/chat/c/" + self.id, "#/files"]) {
+        await page.evaluate(hash => { location.hash = hash; }, hash);
+        if (hash.includes("/c/")) {
+          await expect(composer).toBeVisible();
+          await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Still reachable");
+          await page.getByRole("button", { name: "Send message", exact: true }).click({ trial: true });
+          await composer.getByRole("textbox", { name: "Message", exact: true }).fill("");
+        } else {
+          await expect(composer).toHaveCount(0);
+          if (hash === "#/files") await expect(page.locator(".dr-content")).toBeVisible();
+        }
+        await expect(card).toHaveCount(1);
+        await expect(card.getByRole("button", { name: "Tomorrow" })).toBeVisible();
+      }
+      await checkPosition();
+
+      // The first click outside the drawer closes it without operating the notification underneath.
+      await page.evaluate(() => { location.hash = "#/pdf"; });
+      const menu = page.getByRole("button", { name: "Main menu", exact: true });
+      await menu.click();
+      await expect(menu).toHaveAttribute("aria-expanded", "true");
+      const later = card.getByTestId("attention-card-later");
+      const point = await later.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        const x = rect.x + rect.width / 2;
+        const y = rect.y + rect.height / 2;
+        const backdrop = document.elementFromPoint(x, y)!;
+        return { x, y, color: getComputedStyle(backdrop).backgroundColor };
+      });
+      expect(point.color).not.toBe("rgba(0, 0, 0, 0)");
+      await page.mouse.click(point.x, point.y);
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(card.getByRole("button", { name: "Tomorrow" })).toBeVisible();
+      await later.click();
+      await expect(card.getByRole("button", { name: "Tomorrow" })).toHaveCount(0);
+    } finally {
+      await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours }).catch(() => undefined);
+      await clearNotifications(page).catch(() => undefined);
+      await closeAccounts([page]);
+    }
+  });
+
   test(`${pack} keeps phone creation actions reachable while an urgent card is open`, async ({ browser }) => {
     const [page] = await prepareAccounts(browser);
+    const doc = await make(page, "doc", `Incident notes ${Date.now()}`);
     try {
       await clearNotifications(page);
       await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
@@ -139,12 +210,23 @@ for (const pack of ["google", "slack"]) {
       const card = page.getByTestId("attention-card");
       await expect(card).toHaveAttribute("data-inline", "", { timeout: 15_000 });
       await create.click({ trial: true });
+      const checkPosition = await trackPosition(card);
+      const self = await call<{ id: string }>(page, "chat.conversation.self");
+      await page.evaluate(id => { location.hash = "#/chat/c/" + id; }, self.id);
+      await expect(page.locator(".ch-composer")).toBeVisible();
+      await page.evaluate(id => { location.hash = "#/file/" + id; }, doc);
+      await expect(page.locator(".editor-shell.editor-mobile")).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator(".editor-shell.editor-mobile")).toBeInViewport({ ratio: 0.99 });
+      await page.evaluate(() => { location.hash = "#/sites"; });
+      await expect(create).toBeVisible();
+      await checkPosition();
       await page.setViewportSize({ width: 1024, height: 768 });
       await expect(card).toBeVisible();
       await expect(card).not.toHaveAttribute("data-inline", "");
     } finally {
       await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: false }).catch(() => undefined);
       await clearNotifications(page);
+      await remove(page, doc);
       await closeAccounts([page]);
     }
   });

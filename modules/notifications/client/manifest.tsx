@@ -38,7 +38,7 @@ function HeaderBell() {
  * Notifications: what each person is told, in their language and time zone. The bell stands in every product's
  * header, before the launcher, with the list under it; the page, opened from the bell or the account menu, has the
  * whole list and the settings: what each app may tell, desktop notifications in this browser, and the phones push
- * reaches. Everything loads when the header is drawn or the page opened, never with the first script.
+ * reaches. Delivery loads once per signed-in workspace session, independently of the header and page.
  */
 export const notifications: AppManifest = {
   id: "notifications",
@@ -47,6 +47,7 @@ export const notifications: AppManifest = {
   icon: Bell,
   account: () => true,
   header: HeaderBell,
+  sessionOverlay: lazy(() => import("./AttentionCard")),
   Page: lazy(() => import("./Notifications")),
   title: (route, _files, t) => route.split("/")[2] === "settings" ? t("notifications.settings") : undefined,
 };

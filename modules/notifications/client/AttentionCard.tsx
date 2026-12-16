@@ -6,7 +6,7 @@ import { attentionDefaultText, attentionSource, attentionText, notifyAttentionCh
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { getAppShellElement } from "@open-workspace/client-core/frames/shell-store";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { useT } from "@open-workspace/client-core/i18n";
 import { composing, UserText } from "@open-workspace/client-core/text";
 import { Bell, BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
@@ -17,14 +17,38 @@ import {
   actAttention,
   collapseAttention,
   dismissAttention,
+  getAttentionPreferences,
+  liveTypes,
   muteAttentionKind,
   nextAttentionCard,
   presentAttention,
+  readCount,
+  readPage,
   refresh,
+  setUnread,
   showOnDesktop,
   snoozeAttention,
   useVersion,
 } from "./data";
+import "./notifications.css";
+
+// Let actions beside the card make room for it without moving the card when the route changes.
+function reserveCardSpace(card: HTMLElement | null) {
+  const shell = card?.closest<HTMLElement>(".ow-app");
+  if (!card || !shell) return;
+  const update = () => {
+    shell.style.setProperty("--ow-attention-width", `${card.offsetWidth + 16}px`);
+    shell.style.setProperty("--ow-attention-height", `${card.offsetHeight + 16}px`);
+  };
+  const observer = new ResizeObserver(update);
+  observer.observe(card);
+  update();
+  return () => {
+    observer.disconnect();
+    shell.style.removeProperty("--ow-attention-width");
+    shell.style.removeProperty("--ow-attention-height");
+  };
+}
 
 /*
  * Part K.4: Bottom-right Single Attention Card.
@@ -47,24 +71,53 @@ export default function AttentionCard() {
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
   const presentedRef = useRef<Set<string>>(new Set());
-  const desktopNotifiedRef = useRef<Set<string>>(new Set());
+  const request = useRef(0);
+  const active = useRef(false);
+
+  // The session owns delivery even when a page replaces its header or has no bell.
+  useEffect(() => {
+    active.current = true;
+    void readCount().then(({ unread }) => { if (active.current) setUnread(unread); }, () => undefined);
+    return () => {
+      active.current = false;
+      setUnread(undefined);
+    };
+  }, []);
+  useLiveEvents(liveTypes, (event) => {
+    void refresh();
+    if (!event.type.endsWith(".created")) return;
+    const id = (event.data as { notification?: string }).notification;
+    if (!id) return;
+    void Promise.all([
+      readPage({ limit: 5, unread: true }),
+      getAttentionPreferences().catch(() => undefined),
+    ]).then(([page, prefs]) => {
+      if (!active.current) return;
+      const told = page.notifications.find((entry) => entry.id === id);
+      if (!told) return;
+      const isUrgentP0 = told.level === "P0" && !told.popupSuppressed;
+      const isChosenKind = Boolean(told.kind && prefs?.desktopKinds?.includes(told.kind));
+      if (isUrgentP0 || isChosenKind) void showOnDesktop(told);
+    }, () => undefined);
+  }, () => void refresh());
 
   const load = useCallback(async () => {
+    const current = ++request.current;
     try {
       const next = await nextAttentionCard();
+      if (!active.current || current !== request.current) return;
       setCard(next);
       if (next.item) {
         if (next.item.state === "new" && !presentedRef.current.has(next.item.id)) {
           presentedRef.current.add(next.item.id);
           void presentAttention(next.item.id).catch(() => undefined);
         }
-        if (next.item.level === "P0" && !next.item.popupSuppressed && !desktopNotifiedRef.current.has(next.item.id)) {
-          desktopNotifiedRef.current.add(next.item.id);
+        if (next.item.level === "P0" && !next.item.popupSuppressed) {
           void showOnDesktop(next.item);
         }
       }
     } catch {
-      setCard(undefined);
+      if (active.current && current === request.current) setCard(undefined);
     }
   }, []);
 
@@ -113,7 +166,7 @@ export default function AttentionCard() {
     return () => window.removeEventListener("keydown", onKey);
   }, [item, load, showSnooze]);
 
-  if (!item) return null;
+  if (!item || !host) return null;
 
   const primaryAction: AttentionAction | undefined = item.actions.find((a) => a.primary) ?? item.actions[0];
   // Strictly omit primary action on card when mandatory detail review hasn't been opened yet (K.4 / N.4).
@@ -210,12 +263,13 @@ export default function AttentionCard() {
   const factsText = formatFacts(item, t);
 
   const content = <section
+    ref={host.inline ? undefined : reserveCardSpace}
     className={`nt-at-card nt-at-card-${item.level.toLowerCase()}`}
     role={isP0 ? "alert" : "region"}
     aria-live={isP0 ? "assertive" : "polite"}
     aria-label={title}
     data-testid="attention-card"
-    data-inline={host ? "" : undefined}
+    data-inline={host.inline ? "" : undefined}
     data-level={item.level}
     data-item-id={item.id}
     onMouseEnter={() => setHovered(true)}
@@ -296,8 +350,7 @@ export default function AttentionCard() {
       <Button variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</Button>
     </div>}
   </section>;
-  // Floating cards belong to the page surface. The bell inherits the top bar's contrasting text colors.
-  return createPortal(content, host ?? getAppShellElement() ?? document.body);
+  return createPortal(content, host.element);
 }
 
 function formatFacts(item: AttentionItemView, t: ReturnType<typeof useT>): string {

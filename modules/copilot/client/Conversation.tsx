@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
-import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { appById, appName } from "@open-workspace/client-core/apps";
 import { requestPage } from "@open-workspace/core/request";
@@ -352,7 +351,6 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
         skillId={run.skills?.[0]?.id}
       />}
     </>}
-    {turn.ask && <div ref={attentionCardHost}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what">
@@ -1258,7 +1256,6 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <div className="cp-dock">
-      {privateThread && !conversation.turns.some(turn => turn.ask) && <div className="cp-thread-card" ref={attentionCardHost}/>}
       {limited && !going ? <p className="cp-context" role="status" data-sight="content">{t("copilot.source.only")}</p> : !privateThread && <ContextChip {...active}/>}
       <input
         ref={fileInputRef}

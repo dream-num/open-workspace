@@ -206,7 +206,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
     await visit(hedy, `#/decisions/${encodeURIComponent(autoDec.id)}`);
     await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
     await expect(hedy.getByTestId("agent-without-review-pill")).toContainText("Decided by an agent without review");
-    await expect(hedy.getByTestId("who-decides-section").getByTestId("attention-card")).toBeVisible();
+    await expect(hedy.getByTestId("attention-card")).toHaveCSS("position", "fixed");
     await hedy.getByTestId("agent-reopen-btn").click();
     await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Ready");
     await expect(hedy.getByTestId("decision-detail")).toContainText("Reopened 1×");

@@ -19,7 +19,7 @@ The list layout and the dialogs were not measured; they use the type sizes, colo
 
 | Google's entry | This application | Note |
 | --- | --- | --- |
-| Main menu button | Opens the drawer | A click outside it or Esc closes it |
+| Main menu button | Opens the drawer | A click outside it or Esc closes it. The desktop backdrop dims the page and its notifications by 8% in Google and 45% in Slack |
 | Search | Filters this product's files by name | While typing, the template strip hides and the heading becomes "Search results". `/` or Cmd/Ctrl+K focuses the field |
 | Start a new document | A blank file and templates | Docs has 7 entries, Sheets and Slides 6 each, as many as Google's first row. Smart Docs has 4. Base, Board and PDF have the blank file only |
 | Template gallery | Shows or hides all templates | Google opens a gallery by category. There are few templates here, so they unfold in place |

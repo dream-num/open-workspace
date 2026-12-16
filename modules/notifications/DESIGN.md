@@ -86,7 +86,7 @@ A held mention is dropped before that by its author (`notifications.mention.undo
 
 **Calls.** A ringing call is a notification with `call`. When ringing stops, the service removes the invitee’s entry under the same key, including one already marked as read, and queues `notifications.push.stop` for their devices. From `rtc.invitation.closed` a missed call is told, with when it rang.
 
-**The page.** The bell is the `header` part of the app's manifest, drawn before the launcher in every header. It counts with `notifications.notification.count`, listens to the two notification events on the live channel, and shows a new one through the browser's `Notification` where the person turned that on. The switch is kept in the browser, since the permission is the browser's.
+**The page.** The bell is the `header` part of the app's manifest. It shows the unread count and opens the list. The authenticated `sessionOverlay` owns the live subscription, unread count, desktop notifications and single card. The card stays in the workspace across routes, keeping its focus, snooze choices and collapse timer. Signing out or switching members or workspaces ends that session. The browser shows desktop notifications where the person turned them on. The switch is kept in the browser, since the permission is the browser's.
 
 The bell starts on All. For both the bell and the Notifications page, `notifications.attention.list` orders All and Done by notification time, newest first. To do puts priority first, then newest first. The server applies the same ordering within a kind and before pagination. In the bell, Show more loads the next page and enables loading on scroll until the reader changes filters or closes the panel. The Notifications page keeps a button for each page.
 

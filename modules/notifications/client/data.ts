@@ -145,7 +145,7 @@ export const addressOf = (notification: Pick<NotificationView, "link">) => safeA
 
 const desktopNotified = new Set<string>();
 
-/** Shows a notification on the desktop when allowed in this browser, deduplicated across Bell and AttentionCard. */
+/** Shows a notification on the desktop when allowed in this browser, deduplicated across live delivery and card refreshes. */
 export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent"> & Partial<Pick<AttentionItemView, "kind" | "facts" | "decision">>) {
   if (desktopState() !== "on") return;
   if (desktopNotified.has(notification.id)) return;

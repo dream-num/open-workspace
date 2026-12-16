@@ -1,7 +1,7 @@
 import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
-import { attentionCardHost } from "@open-workspace/client-core/attention";
+import { getAppShellElement } from "@open-workspace/client-core/frames/shell-store";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -30,6 +30,7 @@ import {
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTimelineCards } from "./timeline-cards";
 import { mergeTimeline } from "./timeline-cache";
 import { useNotificationPause } from "./useNotificationPause";
@@ -1355,7 +1356,6 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
         </>}
       </div>
     </header>
-    <div className="ch-attention" ref={attentionCardHost}/>
     <div className="ch-conversation-body">
       <div className="ch-main" inert={mainCovered}>
         {view.kind === "ephemeral" && view.ephemeral && (
@@ -1537,7 +1537,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
       }}/>}
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
-    {toast && <div className="ch-toast" role="status" aria-live="polite" data-testid="chat-toast">{toast}</div>}
+    {toast && createPortal(<div className="ch-toast" role="status" aria-live="polite" data-testid="chat-toast">{toast}</div>, getAppShellElement() ?? document.body)}
     {/* The message is delivered at once and only the mention's own alert is held (the owner, 2026-12-10); above the composer. */}
     <MentionNotice app="chat" resource={{ type: "chat.conversation", id }} delivered above={136}/>
     {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}

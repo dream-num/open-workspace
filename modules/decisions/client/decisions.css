@@ -229,7 +229,7 @@
 .dc-version-row.dc-anchor-focused { padding: 6px 10px; border: 1px solid var(--ow-color-primary); }
 
 .dc-rights-stack { display: grid; gap: 10px; }
-.dc-agent-attention:empty { display: none; }
+.dc-agent-card { margin-inline-end: min(var(--ow-attention-width, 0px), max(0px, 100% - 320px)); }
 .dc-agent-card .ow-ui-btn { scroll-margin-block-start: var(--ow-control-height-64); }
 .dc-rights-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;

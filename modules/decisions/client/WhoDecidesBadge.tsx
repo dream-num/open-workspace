@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useFeatureSuite } from "@open-workspace/client-core/account";
-import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, RotateCw, X } from "@open-workspace/client-core/ui/icons";
@@ -179,8 +178,6 @@ export function WhoDecidesBadge({
           </span>
         </div>
       )}
-
-      {(hasPendingReview || isWithoutReviewDecided) && <div className="dc-agent-attention" ref={attentionCardHost} />}
 
       {hasPendingReview && pendingAgent && (
         <section className="dc-agent-card dc-agent-pending" data-testid="agent-pending-review-card">

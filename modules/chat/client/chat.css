@@ -272,8 +272,6 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-conversation-menu summary:hover, .ch-conversation-menu details > button:hover:not(:disabled) { background: var(--ow-color-state-hover); }
 .ch-external-banner, .ch-banner { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 8px 24px 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
 .ch-banner button, .ch-error button { flex: 0 0 auto; margin-inline-start: auto; padding: 0; border: 0; background: transparent; }
-.ch-attention { flex: none; align-self: center; width: min(100% - 32px, 520px); max-height: 25%; overflow: auto; }
-.ch-attention:not(:empty) { margin-top: 8px; }
 .ch-conversation-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .ch-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
@@ -436,8 +434,8 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-actions-pill > button:hover, .ch-more-trigger:hover { background: var(--ow-color-state-hover); }
 .ch-actions-pill > button:focus-visible, .ch-more-trigger:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }
 .ch-more-wrap { position: relative; display: inline-flex; }
-.ch-more-menu { position: absolute; top: calc(100% + 4px); inset-inline-end: 0; z-index: 40; min-width: 210px; max-width: min(280px, calc(100vw - 24px)); padding: 8px 0; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-menu); }
-.ch-message:not(.own) .ch-more-menu, [data-presentation-message="flat"] .ch-message.own .ch-more-menu { inset-inline: 0 auto; }
+.ch-more-menu { position: fixed; inset: auto; margin: 0; z-index: 40; width: max-content; min-width: min(210px, 100vw - 24px); overflow-y: auto; overscroll-behavior: contain; --ch-more-align: end; max-width: min(280px, calc(100vw - 24px)); padding: 8px 0; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-menu); }
+.ch-message:not(.own) .ch-more-menu, [data-presentation-message="flat"] .ch-message.own .ch-more-menu { --ch-more-align: start; }
 .ch-more-group { display: flex; flex-direction: column; }
 .ch-more-divider { margin: 6px 0; border: 0; border-top: 1px solid var(--ow-color-outline-variant); }
 .ch-more-menu button[role="menuitem"] { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 12px; border: 0; background: transparent; color: var(--ow-color-on-surface); font: inherit; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); text-align: start; cursor: pointer; }
@@ -476,7 +474,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-sheet-items button:disabled { opacity: 0.55; cursor: default; }
 @media (max-width: 600px) {
   .ch-message:not(.own) .ch-actions { inset-inline: auto 8px; }
-  .ch-message:not(.own) .ch-more-menu { inset-inline: auto 0; }
+  .ch-message:not(.own) .ch-more-menu { --ch-more-align: end; }
 }
 .ch-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .ch-reactions button { display: inline-flex; align-items: center; gap: 4px; height: var(--ow-control-height-24); padding: 0 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
@@ -514,6 +512,14 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-preview img { display: block; margin-inline: auto; max-width: 100%; max-height: 240px; object-fit: contain; background: var(--ow-color-surface-tonal); }
 
 /* Composer */
+/* A narrow thread leaves space below its composer. A wide conversation keeps the full timeline height. */
+.ch-main:only-child, .ch-thread { container: chat-column / inline-size; }
+@container chat-column (min-width: 800px) {
+  .ch-composer { margin-inline-end: var(--ow-attention-width, 0px); }
+}
+@container chat-column (width < 800px) {
+  .ch-composer { margin-block-end: var(--ow-attention-height, 0px); }
+}
 .ch-composer { position: relative; flex: 0 0 auto; padding: 0 24px 16px; }
 .ch-editing { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-editing button { border: 0; background: transparent; color: var(--ow-color-primary); }

@@ -5,6 +5,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { ChevronDown, FolderOpen, Link, Pin, Plus, Users, X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState } from "react";
@@ -30,10 +31,8 @@ export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose 
     <header><h2>{t("chat.members", { count: members?.length ?? conversation.memberCount })}</h2>
       <IconButton icon={X} label={t("chat.close")} onClick={onClose}/></header>
     <div className="ch-member-actions">
-      <button className="text-button" type="button" disabled={!conversation.may.addMembers.allowed} title={addReason} onClick={onAdd}>
-        <Plus size={18}/>{t("chat.addPeople")}
-      </button>
-      <button className="text-button" type="button" onClick={onManage}><Users size={18}/>{t("chat.panel.manage")}</button>
+      <Button icon={Plus} disabled={!conversation.may.addMembers.allowed} title={addReason} onClick={onAdd}>{t("chat.addPeople")}</Button>
+      <Button icon={Users} onClick={onManage}>{t("chat.panel.manage")}</Button>
     </div>
     {error && <p role="alert" className="ch-error">{error}</p>}
     <ul>{members?.map(member => <li className="ch-person" key={member.id}>
@@ -124,21 +123,21 @@ export function Board({ conversation, workspace, me, onClose }: {
           <small>{displayDate(pin.pinnedAt, locale, { month: "short", day: "numeric" })}{pin.byAgent ? ` · ${t("chat.pin.byAgent")}` : ""}</small>
         </span>
       </a>
-      {(conversation.role === "manager" || pin.pinnedBy === me) && <button type="button" disabled={busy} className="text-button"
-        onClick={() => void change(() => chatApi.unpin(id, pin.message))}>{t("chat.pin.unpin")}</button>}
+      {(conversation.role === "manager" || pin.pinnedBy === me) && <Button disabled={busy}
+        onClick={() => void change(() => chatApi.unpin(id, pin.message))}>{t("chat.pin.unpin")}</Button>}
     </li>;
   }
   return <aside className="ch-side ch-board" aria-label={t("chat.pins")}>
     <header><h2>{t("chat.board")}</h2><IconButton icon={X} label={t("chat.close")} onClick={onClose}/></header>
     <div className="ch-board-content" aria-busy={busy}>
       {error && <p className="ch-error" role="alert">{error}</p>}
-      {retry && !busy && <button type="button" className="text-button" onClick={() => void change(async () => {
+      {retry && !busy && <Button onClick={() => void change(async () => {
         await chatApi.pin(id, retry);
         setRetry(undefined);
-      })}>{t("chat.board.retry")}</button>}
+      })}>{t("chat.board.retry")}</Button>}
       <details open>
         <summary>{t("chat.pins")}<ChevronDown size={18}/></summary>
-        {pins?.length === 0 && <div className="ch-board-empty"><Pin size={26} filled/><strong>{t("chat.noPins")}</strong>{t("chat.board.hint")}</div>}
+        {pins?.length === 0 && <div className="ch-board-empty"><Pin size={24} filled/><strong>{t("chat.noPins")}</strong>{t("chat.board.hint")}</div>}
         <ul>{pins?.map(row)}</ul>
       </details>
       <details open>
@@ -148,14 +147,14 @@ export function Board({ conversation, workspace, me, onClose }: {
           {pin.files?.map(file => <Card key={file.id} card={file}
             message={{ id: pin.message, conversation: id, thread: pin.thread } as ChatMessage}/>)}
         </div>)}
-        {canPin && conversation.may.post.allowed && !conversation.encrypted && <button type="button" className="text-button" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-          <Plus size={18}/>{t("chat.board.add")}</button>}
+        {canPin && conversation.may.post.allowed && !conversation.encrypted && <Button icon={Plus} expanded={adding} onClick={() => setAdding(!adding)}>
+          {t("chat.board.add")}</Button>}
         {adding && <form onSubmit={event => { event.preventDefault(); addLink(); }}>
           <small>{t("chat.board.disclose")}</small>
           <input aria-label={t("chat.board.link")} placeholder={t("chat.board.link")} value={url} onChange={event => setUrl(event.target.value)}/>
-          <button className="text-button" disabled={busy || !url.trim()}><Link size={16}/>{t("chat.board.post")}</button>
-          {conversation.may.shareFiles?.allowed !== false && <button type="button" className="text-button" disabled={busy} onClick={() => setPicking(true)}>
-            <FolderOpen size={16}/>{t("chat.addFromDrive")}</button>}
+          <Button type="submit" icon={Link} size="sm" disabled={busy || !url.trim()}>{t("chat.board.post")}</Button>
+          {conversation.may.shareFiles?.allowed !== false && <Button icon={FolderOpen} size="sm" disabled={busy} onClick={() => setPicking(true)}>
+            {t("chat.addFromDrive")}</Button>}
         </form>}
         <h3>{t("chat.board.suggestions")}</h3>
         {!suggestions.size && <small>{t("chat.board.empty")}</small>}

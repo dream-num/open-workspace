@@ -333,7 +333,7 @@ An unencrypted space with Tasks enabled shows a **Tasks** button next to Files. 
 
 | Element | Measured value | Notes |
 | --- | --- | --- |
-| Header toggle | 40 × 40px button with a 20px check icon | The active label has a pink background (#ffd8ef) and dark text (#9b005c) in the light theme. |
+| Header toggle | 40 × 40px button with a 20px check icon | The Google reference uses pink (#ffd8ef) with dark text (#9b005c). Both light packs mix the error and tertiary palette colors for the Tasks accent. |
 | Task panel | 50% width, 16px horizontal gutters and 20px list radius | Full width on phones. The header links to Tasks and contains the private reminder preference. |
 | Pending proposals | 12px radius, 10px 12px padding | A commitment proposal is private to its owner. The sender can also see an outgoing assignment awaiting acceptance. |
 | Inline editor | 16px padding, 10px gap | Add from the list or composer. Edit the title, details, due date and assignee. |

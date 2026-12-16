@@ -2287,11 +2287,15 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-tool small { position: absolute; line-height: 14px; inset-block-end: 0; inset-inline-end: 0; min-width: 14px; padding-inline: 3px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container-high); font-size: var(--ow-font-size-11); }
 .ch-tool[aria-pressed="true"] small { display: none; }
 .ch-conversation-head .ch-tool[aria-pressed="true"] { width: auto; padding-inline: 14px; border-radius: var(--ow-radius-pill); color: var(--ow-color-on-secondary-container); background: var(--ow-color-secondary-container); font-weight: var(--ow-font-weight-medium); }
-:root:not([data-theme="dark"]) .ch-tool[data-panel="pins"]:is(:hover, [aria-pressed="true"]) { background: #ffdcc4; color: #753400; }
-:root:not([data-theme="dark"]) .ch-tool[data-panel="files"]:is(:hover, [aria-pressed="true"]) { background: #efdbff; color: #5626a6; }
-:root:not([data-theme="dark"]) .ch-tool[data-panel="members"]:is(:hover, [aria-pressed="true"]) { background: #c4eed0; color: #146c2e; }
-:root:not([data-theme="dark"]) .ch-tool[data-panel="tasks"]:is(:hover, [aria-pressed="true"]) { background: #ffd8ef; color: #9b005c; }
-:root:not([data-theme="dark"]) .ch-task-new { color: #9b005c; }
+:root:not([data-theme="dark"]) .ch-tool[data-panel="pins"]:is(:hover, [aria-pressed="true"]) { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+:root:not([data-theme="dark"]) .ch-tool[data-panel="files"]:is(:hover, [aria-pressed="true"]) { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
+:root:not([data-theme="dark"]) .ch-tool[data-panel="members"]:is(:hover, [aria-pressed="true"]) { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+:root:not([data-theme="dark"]) .ch-tool[data-panel="tasks"]:is(:hover, [aria-pressed="true"]) {
+  background: color-mix(in oklch, var(--ow-color-error-container), var(--ow-color-tertiary-container));
+}
+:root:not([data-theme="dark"]) :is(.ch-tool[data-panel="tasks"]:is(:hover, [aria-pressed="true"]), .ch-task-new) {
+  color: color-mix(in oklch, var(--ow-color-on-error-container), var(--ow-color-tertiary));
+}
 .app-dialog.ch-manage { display: grid; grid-template-columns: minmax(190px, 26%) 1fr; gap: 0; width: min(900px, calc(100vw - 32px)); height: min(660px, calc(100dvh - 40px)); padding: 0; overflow: hidden; }
 .ch-manage-nav { background: var(--ow-color-page); display: flex; flex-direction: column; padding: 24px 12px; gap: 4px; overflow: auto; }
 .ch-manage-nav h2 { padding-inline: 16px; margin: 0 0 18px; }
@@ -2366,13 +2370,12 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-side.ch-board:not(:only-child) { flex-basis: clamp(360px, 42%, 760px); }
 .ch-board-content { flex: 1; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
 .ch-board-content details { margin-bottom: 4px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container); padding: 14px; }
-.ch-board-content summary, .ch-person, .ch-suggestion, .ch-board-content .text-button { display: flex; align-items: center; gap: 10px; }
+.ch-board-content summary, .ch-person, .ch-suggestion { display: flex; align-items: center; gap: 10px; }
 .ch-board-content summary { justify-content: space-between; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
 .ch-board-content details[open] summary svg { transform: rotate(180deg); }
 .ch-board-content h3 { font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); margin-block: 12px 6px; }
 .ch-member-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
-.ch-member-actions .text-button { display: inline-flex; align-items: center; gap: 6px; }
-.ch-board-content .text-button { margin-block: 8px; align-self: flex-start; }
+.ch-board-content .ow-ui-btn { margin-block: 8px; align-self: flex-start; }
 .ch-board-content ul { padding: 0; overflow: visible; }
 .ch-board-empty { display: grid; justify-items: center; gap: 8px; text-align: center; color: var(--ow-color-on-surface-variant); padding: 28px 12px; }
 .ch-board-empty svg { color: var(--ow-color-primary); margin-bottom: 6px; }

@@ -2,6 +2,8 @@ import { chatRoute, type ChatPerson, type ConversationView, type SpaceTodoBoardI
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { Check, CircleCheck, EllipsisVertical, MessageSquare, Trash2, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, X } from "@open-workspace/client-core/ui/icons";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ConfirmDialog } from "./Dialogs";
@@ -226,16 +228,16 @@ function TaskEditor({ item, people, me, busy, cancel, save }: {
     <textarea aria-label={t("chat.tasks.notes")} placeholder={t("chat.tasks.notes")} rows={2} value={notes} disabled={busy} onChange={event => setNotes(event.target.value)}/>
     <div className="ch-tasks-form-row">
       <input type="date" className="ch-tasks-date" value={due} disabled={busy} aria-label={t("chat.tasks.dueDate")} onChange={event => setDue(event.target.value)}/>
-      <select aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
+      <SelectControl aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
         <option value={me}>{t("chat.tasks.mine")}</option>
         {people.filter(person => person.id !== me && !person.external).map(person =>
           <option key={person.id} value={person.id}>{person.name}</option>)}
-      </select>
+      </SelectControl>
     </div>
     {to !== me && <small>{t("chat.tasks.assignHint")}</small>}
     <div className="dialog-actions">
-      <button type="button" className="text-button" disabled={busy} onClick={cancel}>{t("chat.cancel")}</button>
-      <button type="submit" className="text-button" disabled={busy || !title.trim()}>{t(item ? "chat.save" : "chat.tasks.add")}</button>
+      <Button disabled={busy} onClick={cancel}>{t("chat.cancel")}</Button>
+      <Button type="submit" disabled={busy || !title.trim()}>{t(item ? "chat.save" : "chat.tasks.add")}</Button>
     </div>
   </form>;
 }

@@ -79,7 +79,7 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
         {view.kind === "space" || view.kind === "group"
           ? <ConversationAvatar conversation={view} size={40}/>
           : <Avatar person={other ?? view.people[0]} size={40}/>}
-        {thread && <span className="ch-row-thread" role="img" aria-label={t("chat.thread")}><MessageCircleReply size={12}/></span>}
+        {thread && <span className="ch-row-thread" role="img" aria-label={t("chat.thread")}><MessageCircleReply size={14}/></span>}
       </span>
       <span className="ch-row-text">
         <span className="ch-row-name"><span title={name}>{name}</span>

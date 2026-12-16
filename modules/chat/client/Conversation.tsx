@@ -41,7 +41,7 @@ import { Composer } from "./Composer";
 import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, NotificationsDialog, SpaceSettingsDialog } from "./Dialogs";
-import { conversationHref } from "./home-pane";
+import { conversationHref, searchHref } from "./home-pane";
 import { FollowedStar } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ConversationRules } from "./ForwardRules";
@@ -1303,7 +1303,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
         {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
         {view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
           aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
-        {view.kind !== "ephemeral" && <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
+        {view.kind !== "ephemeral" && <a className="ch-icon-button" href={searchHref(new URLSearchParams({ conversation: id }), inHome)} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
         {view.kind !== "ephemeral" && <>
           <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20}/></button>
           <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.sharedFiles")} title={t("chat.sharedFiles")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><FolderOpen size={20} filled={side === "files"}/></button>

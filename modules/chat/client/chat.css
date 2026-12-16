@@ -208,6 +208,7 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-search-chip.active, .ch-search-chip[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ch-pin-badge { display: inline-flex; align-items: center; flex: 0 0 auto; color: var(--ow-color-primary); }
 .ch-search-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 24px 16px; }
+.ch-search-form > * { max-width: 100%; }
 .ch-search-form input:not([type="checkbox"]):not([type="radio"]), .ch-search-form select, .ch-search-field, .ch-label input:not([type="checkbox"]):not([type="radio"]), .ch-label select { height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background-color: var(--ow-color-surface); font: inherit; color: var(--ow-color-on-surface); }
 .ch-search-form label { display: inline-flex; align-items: center; gap: 6px; }
 
@@ -808,7 +809,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-content[data-home] .ch-conversation-tools { margin-inline-start: auto; gap: 0; flex-wrap: wrap; max-width: 100%; }
 .ch-content[data-home] .ch-back { display: none; }
 @container chat-home (width < 720px) {
-  .ch-selection, .ch-split-toggle, .ch-content[data-home="reading"] .ch-list, .ch-expand, .ch-close { display: none; }
+  .ch-selection, .ch-split-toggle, .ch-content[data-home="reading"] .ch-home, .ch-expand, .ch-close { display: none; }
   .ch-content[data-home] .ch-back { display: inline-grid; }
 }
 
@@ -821,7 +822,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch.drawer-open .ch-scrim { display: block; position: fixed; z-index: 39; inset: var(--ow-control-height-64) 0 0 0; background: var(--ow-color-scrim); }
   .ch-content, .ch:not(.drawer-open) .ch-content { padding: 0; }
   .ch-panel { border-radius: 0; }
-  .ch-blank:not(.ch-setup), .ch-content[data-home="reading"] .ch-list, .ch-expand, .ch-close { display: none; }
+  .ch-blank:not(.ch-setup), .ch-content[data-home="reading"] .ch-home, .ch-expand, .ch-close { display: none; }
   .ch-content[data-home] .ch-back { display: inline-grid; }
   .ch-bar { grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 8px; }
   .ch-logo > span:last-child { display: none; }

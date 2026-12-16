@@ -17,7 +17,7 @@ import { ChatLoading } from "./ChatLoading";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
 import { ConversationAvatar } from "./GroupAvatar";
-import { conversationHref } from "./home-pane";
+import { conversationHref, searchHref } from "./home-pane";
 import { AuthorName, Avatar, External } from "./Message";
 
 /*
@@ -96,7 +96,7 @@ export function HomeList({ conversations, me, current, split, onToggleSplit }: {
     if (panel !== "copilot") togglePanel("copilot");
   }
   const shown = (conversations ?? []).filter((view) => !unreadOnly || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0);
-  return <section className="ch-panel ch-list" aria-label={title}>
+  return <section className="ch-panel ch-list ch-home" aria-label={title}>
     <header className="ch-list-head">
       <h1>{title}</h1>
       <label className="ch-switch"><span>{t("chat.unreadOnly")}</span>
@@ -111,14 +111,14 @@ export function HomeList({ conversations, me, current, split, onToggleSplit }: {
 }
 
 /** A message found elsewhere, with where it is, opening it in its thread (Mentions, search). */
-function Found({ message, conversations, me }: { message: ChatMessage; conversations: ConversationView[]; me: string }) {
+function Found({ message, conversations, me, inHome }: { message: ChatMessage; conversations: ConversationView[]; me: string; inHome?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const view = conversations.find((entry) => entry.id === message.conversation);
   const fileNames = message.files.filter((card) => card.state === "ok" && card.name).map((card) => card.name).join(", ");
   const preview = snippet(message.text, 240) || fileNames || (message.files.length ? t("chat.attachment") : "");
   return <li>
-    <a className="ch-found" href={`#${chatRoute({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id })}`}>
+    <a className="ch-found" href={conversationHref({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id }, inHome)}>
       <Avatar person={message.sender} size={32}/>
       <span>
         <span className="ch-found-where">{view ? nameOf(view, me, t) : t("chat.conversation")}{message.thread ? ` · ${t("chat.inThread")}` : ""}</span>
@@ -223,7 +223,8 @@ export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
  * (`text`, `image`, `video`, `link`, `file`), in one conversation or all, by sender and dates.
  * The query and filters are in the address, so Back from a result finds them again.
  */
-export function SearchView({ place, conversations, me, people }: {
+export function SearchView({ place, conversations, me, people, inHome }: {
+  inHome: boolean;
   place: { query: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: string; before?: string }; conversations: ConversationView[]; me: string; people: ChatPerson[];
 }) {
   const t = useT();
@@ -262,7 +263,7 @@ export function SearchView({ place, conversations, me, people }: {
     if (sender) params.set("sender", sender);
     if (after) params.set("after", after);
     if (before) params.set("before", before);
-    location.hash = `#/chat/search?${params}`;
+    location.hash = searchHref(params, inHome);
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -300,7 +301,7 @@ export function SearchView({ place, conversations, me, people }: {
     </form>
     {error && <p className="ch-error" role="alert">{error}</p>}
     {!results ? <ChatLoading/> : !results.length ? <p className="ch-empty">{hasSearch ? t("chat.noResults") : t("chat.searchHint")}</p>
-      : <ul className="ch-rows" aria-label={t("chat.searchResults")}>{results.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
+      : <ul className="ch-rows" aria-label={t("chat.searchResults")}>{results.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me} inHome={inHome}/>)}</ul>}
     {cursor && <button type="button" className="text-button" onClick={() => void chatApi.search({ ...input, cursor }).then((found) => {
       setResults([...(results ?? []), ...found.results]);
       setCursor(found.cursor);

@@ -28,7 +28,7 @@ import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDial
 import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ChatSettings } from "./Settings";
-import { inHomePane } from "./home-pane";
+import { conversationHref, inHomePane, searchHref } from "./home-pane";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
 import { BrowseSpaces, EmptyPanel, HomeList, HomeSelection, MentionsList, SearchView, StarredView } from "./Views";
@@ -110,9 +110,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
   const [splitPane, setSplitPane] = useState(() => storage?.splitPane.get() ?? true);
-  const inHome = place.view === "conversation" && inHomePane(route);
+  const inHome = (place.view === "conversation" || place.view === "search") && inHomePane(route);
   const showHome = place.view === "home" || place.view === "threads" || inHome;
   const split = !narrow && (inHome || splitPane);
+  const searchInHome = inHome || (showHome && split);
   function toggleSplitPane() {
     storage?.splitPane.set(!split);
     setSplitPane(!split);
@@ -329,18 +330,18 @@ export default function Chat({ app, route, files }: AppPageProps) {
     };
   }
 
-  function found(id: string) {
+  function found(id: string, inPane = false) {
     setDialog(undefined);
     setOverlayOpen(false);
     load();
-    location.hash = `#${chatRoute({ conversation: id })}`;
+    location.hash = conversationHref({ conversation: id }, inPane);
   }
   function submit(search: string) {
     setOverlayOpen(false);
     const params = new URLSearchParams();
     if (search) params.set("q", search);
     if (place.view === "search" && place.type) params.set("type", place.type);
-    location.hash = `#/chat/search?${params}`;
+    location.hash = searchHref(params, searchInHome);
   }
   const pause = (minutes: number | null) => void chatApi.preference({ pausedUntil: minutes === null ? null : Date.now() + minutes * 60_000 }).then((answer) => setPausedUntil(answer.pausedUntil));
   const quietLabel = t(paused ? "chat.doNotDisturbOn" : "chat.doNotDisturb");
@@ -365,7 +366,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     title: appName(app, locale),
     barLeading: <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={hasDrawer ? drawer : false} disabled={!hasDrawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
     barSearch: ready ? <ChatSearch key={JSON.stringify([storage?.scope, route])} initial={place.view === "search" ? place.query : ""}
-      conversations={conversations} current={current} me={me} onFound={found} onSearch={submit}/> : undefined,
+      conversations={conversations} current={current} me={me} onFound={id => found(id, searchInHome)} onSearch={submit}/> : undefined,
     barActions: ready && <IconButton icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
     accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={14} filled/></span> } : undefined,
     accountItems: quietMenu,
@@ -729,7 +730,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </>}
   >
       <div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
-        {showHome && <HomeList conversations={conversations} me={me} current={current} split={split} onToggleSplit={narrow ? undefined : toggleSplitPane}/>}
+        {showHome && <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current} split={split} onToggleSplit={narrow ? undefined : toggleSplitPane}/>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation inHome={inHome} key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
@@ -741,7 +742,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>
-          : place.view === "search" ? <SearchView key={route} place={place} conversations={conversations ?? []} me={me} people={people}/>
+          : place.view === "search" ? <SearchView key={route} inHome={inHome} place={place} conversations={conversations ?? []} me={me} people={people}/>
           : split && <HomeSelection/>}
       </div>
   </PageSurface>;

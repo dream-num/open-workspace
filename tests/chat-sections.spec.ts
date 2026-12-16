@@ -316,6 +316,62 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
   }
 });
 
+test("CHAT-020, CHAT-031, CHAT-070: search follows the conversation pane through filters, results and Back", async ({}, info) => {
+  const [, ada] = accounts;
+  const size = ada.viewportSize()!;
+  const word = `panesearch${Date.now()}`;
+  const name = `Review ${word}`;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [] });
+  try {
+    await call(ada, "chat.message.send", { conversation: space.id, text: word });
+    await visit(ada, "#/chat");
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    const row = home.getByRole("link", { name });
+    const search = ada.getByRole("region", { name: "Search results" });
+    const words = search.getByRole("textbox", { name: "Words" });
+    const result = search.getByRole("link", { name: new RegExp(word) });
+    const openSearch = ada.getByRole("link", { name: "Search in this conversation" });
+    await row.click();
+    await openSearch.click();
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(search.getByRole("combobox", { name: "In", exact: true })).toHaveValue(space.id);
+    await words.fill(word);
+    await words.press("Enter");
+    await expect(result).toBeVisible();
+    const text = search.getByRole("button", { name: "Text", exact: true });
+    await text.click();
+    await expect(ada).toHaveURL(/type=text/);
+    // The URL changes before React replaces the previous results pane.
+    await expect(text).toHaveAttribute("aria-pressed", "true");
+    await expect(result).toBeVisible();
+    const list = await home.boundingBox();
+    const pane = await search.boundingBox();
+    expect(pane!.x - list!.x - list!.width).toBe(16);
+    expect(pane!.width).toBe(list!.width);
+    await info.attach("Search beside Home", { body: await ada.screenshot(), contentType: "image/png" });
+    await result.click();
+    await expect(openSearch).toBeVisible();
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await ada.goBack();
+    await expect(words).toHaveValue(word);
+    await expect(row).toBeVisible();
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await expect(home).toBeHidden();
+    await expect(result).toBeVisible();
+    await ada.setViewportSize(size);
+    await expect(row).toBeVisible();
+    const global = ada.getByRole("searchbox", { name: "Search in chat" });
+    await global.fill(word);
+    await global.press("Enter");
+    await expect(search.getByRole("combobox", { name: "In", exact: true })).toHaveValue("");
+    await expect(result).toBeVisible();
+    await expect(row).toBeVisible();
+  } finally {
+    await ada.setViewportSize(size);
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
 test("CHAT-031: Home keeps covered messages unread until the timeline is visible", async () => {
   const [, ada, grace] = accounts;
   const name = "Reading position " + Date.now();

@@ -252,3 +252,22 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
     }
   });
 }
+
+test("Dynamic group rules fit a phone and dismiss one layer at a time", async ({ page }) => {
+  await page.goto("/#/admin/p/organization.groups");
+  const trigger = page.getByRole("button", { name: "Create dynamic group" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Create dynamic group" });
+  const name = dialog.getByRole("textbox").first();
+  await name.fill("Europe");
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await dialog.locator("select").first().click();
+  await page.keyboard.press("Escape");
+  await expect(name).toHaveValue("Europe");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

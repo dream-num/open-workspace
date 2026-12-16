@@ -249,7 +249,9 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-table-wrap > .ad-table { margin-top: 0; border: 0; border-radius: 0; max-width: none; }
 /* Dynamic groups rule editor & Cross-app Access Review (BP57 Steps C & D). */
 .og-dynamic-group-badge { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
-.app-dialog.og-dynamic-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; }
+.app-dialog.og-dynamic-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto; }
+.og-dynamic-dialog h2 { display: flex; align-items: center; gap: 8px; }
+.og-dynamic-dialog h2 svg { flex-shrink: 0; }
 .og-dynamic-mode-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-block: 12px 8px; }
 .og-dynamic-section-label { font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
 .og-dynamic-builder { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); margin-bottom: 12px; }

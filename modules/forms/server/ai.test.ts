@@ -158,6 +158,7 @@ test("currency keys require one numeric answer and generation errors respect the
     { points: 1, manualGrading: true }, { points: 1, manualGrading: true }, { points: 1, correctAnswers: 0 },
   ]);
   const form = { questions, quizConfig: { enabled: true } } as FormDefinition;
+  await assert.rejects(draftFormWithModel(modelReturning({}), context, { prompt: "Fees", language: "en-US" }), /没有生成可用的新题目/);
   await assert.rejects(suggestQuestionsWithModel(model, context, form), /没有生成可用的新题目/);
   await assert.rejects(suggestOptionsWithModel(model, context, form, questions[0].id), /请选择已有的单选题/);
   await assert.rejects(draftFormWithModel(undefined, context, { prompt: "Fees" }), /没有可用的 AI 模型服务/);

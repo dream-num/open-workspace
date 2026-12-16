@@ -169,7 +169,7 @@ function questionKey(title: string): string {
   return title.normalize("NFKC").trim().toLowerCase().replace(/[?!.]+$/, "");
 }
 
-function sanitizeDraftedQuestions(rawList: unknown, quiz: boolean, locale?: string, form?: FormDefinition) {
+function sanitizeDraftedQuestions(rawList: unknown, quiz: boolean, locale?: string, form?: FormDefinition, errorLocale = locale) {
   const sections: FormSection[] = [];
   const questions: FormQuestion[] = [];
   const seen = new Set(form?.questions.map((q) => questionKey(q.title)));
@@ -253,7 +253,7 @@ function sanitizeDraftedQuestions(rawList: unknown, quiz: boolean, locale?: stri
     questions.push(q);
     seen.add(key);
   }
-  if (!questions.length) throw new WorkspaceError("unavailable", starterDefaults(locale).noQuestions);
+  if (!questions.length) throw new WorkspaceError("unavailable", starterDefaults(errorLocale).noQuestions);
   return { sections, questions };
 }
 
@@ -294,7 +294,7 @@ export async function draftFormWithModel(
   const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 160) : starterDefaults(language).title;
   const description = typeof raw.description === "string" && raw.description.trim() !== input.prompt.trim() ? raw.description.trim() : "";
   const isQuiz = Boolean(input.quiz);
-  const { sections, questions } = sanitizeDraftedQuestions(raw.questions, isQuiz, language);
+  const { sections, questions } = sanitizeDraftedQuestions(raw.questions, isQuiz, language, undefined, context.localization?.uiLocale ?? "en-US");
   if (sections.length === 1) {
     sections[0].title = "";
   } else {

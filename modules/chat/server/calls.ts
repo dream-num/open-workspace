@@ -28,7 +28,7 @@ const origin = (conversation: string): CallOrigin => ({ type: CONVERSATION, id: 
 export const callCard = (call: string) => `call-${call}`;
 
 export interface ChatCalls {
-  start(context: ExecutionContext, conversation: string): Promise<{ call: CallView; message: string }>;
+  start(context: ExecutionContext, conversation: string, huddle?: boolean): Promise<{ call: CallView; message: string }>;
   /** Whether calls can be started for the context's organization now: `not_enabled` where it turned them off (R8). */
   available(context: ExecutionContext): Promise<Availability>;
 }
@@ -71,6 +71,10 @@ export function chatCalls(deps: {
       }
       if (next.startedAt === notice.startedAt && next.endedAt === notice.endedAt) return;
       await store.putMessage({ ...message, notice: next });
+      // A delayed end event from an earlier room must not erase a new huddle.
+      if (next.mode === "huddle" && next.endedAt !== undefined && (await store.conversation(workspace, message.conversation))?.huddle === call) {
+        await store.setHuddle(workspace, message.conversation, null);
+      }
       await events?.publish(systemContext(workspace, cause), "chat.call.changed",
         { conversation: message.conversation, message: message.id, call, state: next.endedAt !== undefined ? "ended" : "active" }, { subject: message.conversation });
     });
@@ -81,9 +85,11 @@ export function chatCalls(deps: {
     await repository.atomically(context.workspace, async (store) => {
       if (await store.message(context.workspace, id)) return;
       const position = await store.nextPosition(context.workspace);
+      const mode = call.mode === "meeting" ? "huddle" : call.mode === "direct" ? "direct" : "group";
+      if (mode === "huddle") await store.setHuddle(context.workspace, conversation.id, call.id);
       await store.putMessage({
         workspace: context.workspace, conversation: conversation.id, id, eventId: `notice:${id}`, position, thread: "", sender: context.actor.id, sentAt: call.createdAt,
-        mentions: [], everyone: false, files: [], notice: { kind: "call", by: context.actor.id, call: call.id, mode: call.mode === "direct" ? "direct" : "group" },
+        mentions: [], everyone: false, files: [], notice: { kind: "call", by: call.createdBy, call: call.id, mode },
       });
       await events?.publish(context, "chat.message.created", { conversation: conversation.id, message: id, thread: null, sender: context.actor.id }, { subject: conversation.id });
     });
@@ -110,7 +116,7 @@ export function chatCalls(deps: {
   });
 
   return {
-    async start(context, id) {
+    async start(context, id, huddle = false) {
       const { conversation } = await chat.within(context, id);
       if (conversation.kind === "ephemeral") {
         throw new WorkspaceError("forbidden", "Calls aren't available in ephemeral conversations.");
@@ -118,11 +124,16 @@ export function chatCalls(deps: {
       // One call at a time in a conversation: starting again answers the one that runs.
       const running = await calls.running(context.workspace, origin(conversation.id));
       if (running) return { call: running, message: callCard(running.id) };
-      const others = (await repository.activeMemberIds(context.workspace, conversation.id)).filter((user) => user !== context.actor.id);
-      if (!others.length) throw new WorkspaceError("precondition_failed", "There is nobody else in this conversation to call.");
+      // A huddle opens without invitations. The ordinary empty-room grace covers an abandoned start.
       const direct = conversation.kind === "direct";
+      let invitees: string[] = [];
+      if (!huddle) {
+        const others = (await repository.activeMemberIds(context.workspace, conversation.id)).filter(user => user !== context.actor.id);
+        if (!others.length) throw new WorkspaceError("precondition_failed", "There is nobody else in this conversation to call.");
+        if (direct || others.length <= RING_LIMIT) invitees = others;
+      }
       const call = await calls.start(context, {
-        origin: origin(conversation.id), mode: direct ? "direct" : "group", invitees: direct || others.length <= RING_LIMIT ? others : [],
+        origin: origin(conversation.id), mode: huddle ? "meeting" : direct ? "direct" : "group", invitees, openImmediately: huddle,
         ...(conversation.name ? { title: conversation.name } : {}),
       });
       await post(context, conversation, call);

@@ -123,6 +123,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await http("chat.conversation.get", { conversation: direct.id }, bob)).may.call, { allowed: true });
     const again = await http("chat.call.start", { conversation: direct.id }, bob);
     assert.notEqual(again.call.id, first.call.id);
+    await http("rtc.call.leave", { call: again.call.id }, bob);
+    const huddle = await tool("chat.call.start", { conversation: direct.id, huddle: true }, program.headers);
+    assert.equal(huddle.refused, false, huddle.text);
+    assert.equal((await http("chat.conversation.get", { conversation: direct.id }, ada)).huddle, huddle.body.call.id);
+    assert.deepEqual((await http("rtc.call.ringing", {}, ada)).invitations, []);
   });
 
   test(`${engine}: with Meet and RTC, turning RTC off stops Meet's calls and keeps its meetings (RAT-01)`, async (t) => {

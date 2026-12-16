@@ -846,6 +846,7 @@ export function createChat(deps: ChatDeps) {
         ...((member.conversationPausedUntil ?? 0) > now() ? { conversationPausedUntil: member.conversationPausedUntil } : {}),
         unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
         ...(details.get(conversation.id)?.hasThreads && { hasThreads: true }),
+        ...(conversation.huddle && { huddle: conversation.huddle }),
         threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
         mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
         readPosition: mainRead?.position ?? 0, ...(mainRead?.markedUnread ? { markedUnread: true } : {}), createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
@@ -2018,7 +2019,7 @@ export function createChat(deps: ChatDeps) {
             fresh.position < readableFloor(member) || isMessageExpired(fresh, now()))) latest.delete(id);
         const count = conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined ? undefined : counts.get(id);
         return {
-          id, activity: true, lastActivityAt: conversation.lastActivityAt, hasThreads: Boolean(details.get(id)?.hasThreads),
+          id, activity: true, ...(conversation.huddle && { huddle: conversation.huddle }), lastActivityAt: conversation.lastActivityAt, hasThreads: Boolean(details.get(id)?.hasThreads),
           unread: count?.unread ?? 0, mentions: count?.mentions ?? 0, threadUnread: count?.threadUnread ?? 0,
           readPosition: read?.position ?? 0, markedUnread: Boolean(read?.markedUnread), last: latest.get(id),
         };
@@ -3152,7 +3153,7 @@ export function createChat(deps: ChatDeps) {
             item.position !== rows[i].position || item.eventId !== rows[i].eventId || item.editEvent !== rows[i].editEvent ||
             !canReadMessage(current.member, item, now()))) return;
       const activity = {
-        id, activity: true, lastActivityAt: current.conversation.lastActivityAt, hasThreads: Boolean(detail.hasThreads),
+        id, activity: true, ...(current.conversation.huddle && { huddle: current.conversation.huddle }), lastActivityAt: current.conversation.lastActivityAt, hasThreads: Boolean(detail.hasThreads),
         unread: counts?.unread ?? 0, mentions: counts?.mentions ?? 0, threadUnread: counts?.threadUnread ?? 0,
         readPosition: detail.read?.position ?? 0, markedUnread: Boolean(detail.read?.markedUnread),
         last: { id: body.id, sender: body.sender, sentAt: body.sentAt, snippet: snippet(body.text) },

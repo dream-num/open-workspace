@@ -31,7 +31,7 @@ async function homeserver(context: TestContext) {
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a conversation starts a call, its members join it, and one card follows its state (RAT-03, RAT-04, RTC-014, RTC-022, RTC-025)", async t => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const matrix = await homeserver(t);
-  const { capability, person } = await accountsServer(t, {
+  const { capability, person, database } = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,files,drive,rtc,chat", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-chat-call-tests",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: KEY,
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
@@ -86,6 +86,34 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a convers
   assert.equal((await card(direct.id, second.call.id, notice => notice.endedAt !== undefined, grace)).reason, "cancelled");
   assert.deepEqual(await ringing(grace), []);
   assert.deepEqual((await cards(direct.id, grace)).map(notice => notice.call), [first.call.id, second.call.id]);
+
+  // A huddle in a direct message has no invitations. Membership alone grants access, even after leaving the room.
+  const huddle = await call("chat.call.start", { conversation: direct.id, huddle: true }, bob);
+  const active = async () => (await call("chat.conversation.get", { conversation: direct.id }, grace)).huddle;
+  assert.deepEqual(await ringing(grace), []);
+  assert.equal(await active(), huddle.call.id);
+  assert.equal((await call("chat.call.start", { conversation: direct.id, huddle: true }, grace)).call.id, huddle.call.id);
+  assert.equal(await status("rtc.call.join", { call: huddle.call.id }, ada), 404);
+  await call("rtc.call.join", { call: huddle.call.id }, bob);
+  assert.equal((await database.rtc.call("default", huddle.call.id))?.emptySince, undefined);
+  await call("rtc.call.join", { call: huddle.call.id }, grace);
+  await call("rtc.call.leave", { call: huddle.call.id }, grace);
+  await call("rtc.call.join", { call: huddle.call.id }, grace);
+  assert.equal((await card(direct.id, huddle.call.id, notice => !!notice.startedAt, grace)).mode, "huddle");
+  await call("rtc.call.end", { call: huddle.call.id }, bob);
+  await card(direct.id, huddle.call.id, notice => !!notice.endedAt, grace);
+  assert.equal(await active(), undefined);
+
+  // The starter navigates away before joining. Advance the stored deadline as in the invitation tests.
+  const abandoned = await call("chat.call.start", { conversation: direct.id, huddle: true }, bob);
+  const vacant = await database.rtc.call("default", abandoned.call.id);
+  assert.ok(vacant?.emptySince);
+  await database.rtc.putCall({ ...vacant, emptySince: Date.now() - 31_000 });
+  await card(direct.id, abandoned.call.id, notice => notice.reason === "empty", grace);
+  assert.equal(await active(), undefined);
+  const resumed = await call("chat.call.start", { conversation: direct.id }, grace);
+  assert.equal(resumed.call.mode, "direct");
+  await call("rtc.call.answer", { call: resumed.call.id, accept: false }, bob);
 
   // A space: its members are rung, one declining leaves the call running, and the card shows it in progress (RTC-008, RAT-04).
   const space = await call("chat.conversation.create", { kind: "space", name: "Standup", people: ["grace", "bob"] }, ada);

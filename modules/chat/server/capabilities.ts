@@ -109,6 +109,7 @@ const conversation = {
     clearedBeforePosition: { type: "integer", description: "Monotonic personal clear floor: messages at or before this position are hidden for this reader." },
     muted: { type: "boolean" }, conversationPausedUntil: { type: "integer" }, notify: { type: "string", enum: [...notifyLevels] },
     hasThreads: { type: "boolean" },
+    huddle: { type: "string", description: "Active huddle call id. Members join with rtc.call.join without ringing." },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
     last: {
@@ -496,7 +497,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         type: "object", required: ["activity", "id", "lastActivityAt", "unread", "threadUnread", "mentions", "readPosition", "markedUnread"],
         properties: {
           activity: { const: true }, id: conversationId, lastActivityAt: { type: "integer" }, last: conversation.properties.last,
-          hasThreads: { type: "boolean" }, unread: { type: "integer" }, threadUnread: { type: "integer" }, mentions: { type: "integer" },
+          huddle: { type: "string" }, hasThreads: { type: "boolean" }, unread: { type: "integer" }, threadUnread: { type: "integer" }, mentions: { type: "integer" },
           readPosition: { type: "integer" }, markedUnread: { type: "boolean" },
         },
       }] } },
@@ -1611,9 +1612,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     ...(deps.calls ? [withCalls(command({
       id: "chat.call.start", idempotent: false,
       acts: [{ act: "host", resource: "rtc.call", reaches: ["people"] }],
-      description: "Starts a call from a conversation the caller is in and posts its card in the timeline. A direct message rings the other person; a group conversation or a space rings its members, up to 15, and beyond that the card offers to join. A call that already runs there is answered instead of a second one. Join with rtc.call.join; the others answer with rtc.call.answer. Refused as not_enabled, with the reason, where the organization turned calls off.",
-      input: object({ conversation: conversationId }, ["conversation"]),
+      description: "Starts a call from a conversation the caller is in and posts its card in the timeline. Set huddle to true for a voice room without ringing. Otherwise a direct message rings the other person and a group conversation or a space rings its members, up to 15, and beyond that the card offers to join. A call that already runs there is answered instead of a second one. Join with rtc.call.join; the others answer with rtc.call.answer. Refused as not_enabled, with the reason, where the organization turned calls off.",
+      input: object({ conversation: conversationId, huddle: { type: "boolean", description: "Open a voice room for members to join without ringing anyone." } }, ["conversation"]),
       output: { type: "object", required: ["call", "message"], additionalProperties: false, properties: { call: callViewSchema, message: { type: "string", description: "The card's message, as chat.message.get reads it." } } },
-    }, (input, context) => deps.calls!.start(context, id(input))))] : []),
+    }, (input, context) => deps.calls!.start(context, id(input), input.huddle === true)))] : []),
   ];
 }

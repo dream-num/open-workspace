@@ -154,7 +154,7 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
       await visit(hedy, "?pack=" + pack + "#/chat");
       const direct = chatNav(hedy).locator('[data-section="direct"]');
       const rows = direct.locator(".ch-nav-item");
-      const oldest = '.ch-row[href="#/chat/c/' + groups[0] + '"]';
+      const oldest = '.ch-row[href="#/chat/c/' + groups[0] + '?pane=home"]';
       await expect(hedy.locator(oldest)).toBeVisible();
       await expect(rows).toHaveCount(5);
       const more = direct.getByRole("button", { name: /Show more/ });
@@ -179,7 +179,8 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
       const spinner = await loading.locator("svg").boundingBox();
       expect(Math.abs(spinner!.x + spinner!.width / 2 - panel!.x - panel!.width / 2)).toBeLessThan(2);
       expect(Math.abs(spinner!.y + spinner!.height / 2 - panel!.y - panel!.height / 2)).toBeLessThan(24);
-      await expect(direct.locator('[aria-current="page"]')).toHaveAttribute("href", "#/chat/c/" + groups[0]);
+      await expect(chatNav(hedy).getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(direct.locator('[href="#/chat/c/' + groups[0] + '"]')).toBeVisible();
       gate.resolve();
       await expect(timeline.getByText("Update 0", { exact: true })).toBeVisible();
       await hedy.unroute(get);
@@ -199,5 +200,89 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
     for (const conversation of groups) {
       for (const page of accounts) await call(page, "chat.conversation.leave", { conversation });
     }
+  }
+});
+
+test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replying in the right pane", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const size = ada.viewportSize()!;
+  const name = "Design review " + Date.now();
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  try {
+    const dm = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+    await call(grace, "chat.message.send", { conversation: dm.id, text: "Review the draft" });
+    await call(grace, "chat.message.send", { conversation: space.id, text: "Ready to share?" });
+    await visit(ada, "#/chat");
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    const row = home.getByRole("link", { name });
+    const field = ada.getByRole("textbox", { name: "Message", exact: true });
+    const panel = ada.locator(".ch-conversation");
+    const unread = home.getByRole("switch", { name: "Unread" });
+    await row.click();
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(panel.getByRole("heading", { name })).toBeVisible();
+    const list = await home.boundingBox();
+    expect((await panel.boundingBox())!.x).toBeGreaterThanOrEqual(list!.x + list!.width);
+    await field.fill("Ready for review");
+    await field.press("Enter");
+    await expect(panel.getByRole("article").filter({ hasText: "Ready for review" })).toBeVisible();
+    await info.attach("Home conversation", { body: await ada.screenshot(), contentType: "image/png" });
+
+    const root = panel.getByRole("article").filter({ hasText: "Ready to share?" });
+    await root.focus();
+    await root.getByRole("button", { name: "More options" }).press("Enter");
+    await root.getByRole("menuitem", { name: "Reply in thread" }).press("Enter");
+    const thread = panel.getByRole("complementary", { name: "Thread" });
+    await expect(thread).toBeVisible();
+    await expect(row).toBeVisible();
+    await thread.getByRole("link", { name: "Close thread" }).click();
+    await expect(thread).toHaveCount(0);
+    await expect(row).toHaveAttribute("aria-current", "true");
+
+    await unread.check();
+    await home.getByRole("link", { name: /Review the draft/ }).click();
+    await expect(panel.getByRole("heading", { name: "Grace Hopper" })).toBeVisible();
+    await expect(unread).toBeChecked();
+    await unread.uncheck();
+    await field.fill("Unsent reply");
+    await ada.setViewportSize({ width: 920, height: 800 });
+    await expect(home).toBeHidden();
+    await expect(panel.getByRole("link", { name: "Back to Home" })).toBeVisible();
+    await ada.setViewportSize(size);
+    await expect(home.getByRole("link", { name: /Grace Hopper/ })).toHaveAttribute("aria-current", "true");
+    await panel.getByRole("link", { name: "Expand conversation" }).click();
+    await expect(home).toHaveCount(0);
+    await expect(field).toHaveText("Unsent reply");
+    await field.fill("");
+    await ada.goBack();
+    await panel.getByRole("link", { name: "Close conversation" }).click();
+    await expect(ada.getByText("No conversation selected")).toBeVisible();
+    await expect(home.locator("[aria-current]")).toHaveCount(0);
+
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await row.click();
+    await expect(home).toBeHidden();
+    await panel.getByRole("link", { name: "Back to Home" }).click();
+    await expect(row).toBeVisible();
+  } finally {
+    await ada.setViewportSize(size);
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
+test("Chat Home offers expand and close in Simplified Chinese", async () => {
+  const [, ada] = accounts;
+  const dm = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const locale = async () => (await call<{ preferences: { uiLocale: { version: number } } }>(ada, "localization.preferences.get")).preferences.uiLocale;
+  await call(ada, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: (await locale()).version } } });
+  try {
+    await visit(ada, "#/chat");
+    const home = ada.getByRole("region", { name: "首页", exact: true });
+    await home.getByRole("link", { name: /Grace Hopper/ }).click();
+    await expect(ada.getByRole("link", { name: "展开对话" })).toHaveAttribute("href", "#/chat/c/" + dm.id);
+    await ada.getByRole("link", { name: "关闭对话" }).click();
+    await expect(ada.getByText("未选择对话")).toBeVisible();
+  } finally {
+    await call(ada, "localization.preferences.reset", { expectedVersions: { uiLocale: (await locale()).version } });
   }
 });

@@ -369,6 +369,8 @@ export default {
   "chat.pausedThrough": "Until {time}",
   "chat.navigation": "Chat",
   "chat.newChat": "New chat",
+  "chat.expandConversation": "Expand conversation",
+  "chat.closeConversation": "Close conversation",
   "chat.noConversationOpen": "No conversation selected",
   "chat.noConversations": "Start a conversation with New chat.",
   "chat.noDirectMessages": "No direct messages yet",

@@ -15,6 +15,7 @@ import { ChatLoading } from "./ChatLoading";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
 import { ConversationAvatar } from "./GroupAvatar";
+import { conversationHref } from "./home-pane";
 import { AuthorName, Avatar, External } from "./Message";
 
 /*
@@ -23,7 +24,7 @@ import { AuthorName, Avatar, External } from "./Message";
  * thread have badges of their own; a conversation with guests is marked External (CHAT-063).
  */
 
-export function ConversationRow({ view, me, onUnread }: { view: ConversationView; me: string; onUnread?(): void }) {
+export function ConversationRow({ view, me, split, active, onUnread }: { view: ConversationView; me: string; split?: boolean; active?: boolean; onUnread?(): void }) {
   const t = useT();
   const locale = useLocale();
   const name = nameOf(view, me, t);
@@ -31,7 +32,7 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
   const other = view.kind === "direct" || view.kind === "ephemeral" ? view.people.find((person) => person.id !== me) : undefined;
   const { last } = view;
   return <li className={onUnread ? "ch-row-with-summary" : undefined} data-pinned={view.pinned ? "true" : undefined}>
-    <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`}>
+    <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} aria-current={active || undefined} href={conversationHref({ conversation: view.id }, split)}>
       {view.kind === "space" || view.kind === "group"
         ? <ConversationAvatar conversation={view} size={40}/>
         : <Avatar person={other ?? view.people[0]} size={40}/>}
@@ -67,14 +68,14 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
   </li>;
 }
 
-export function HomeList({ conversations, me, title, starred }: { conversations: ConversationView[] | undefined; me: string; title: string; starred?: boolean }) {
+export function HomeList({ conversations, me, title, current, split }: { conversations: ConversationView[] | undefined; me: string; title: string; current?: string; split: boolean }) {
   const t = useT();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const session = useSession();
   const workspace = session?.principal?.workspace?.id;
   const panel = useOpenPanel();
   const assistant = appById("copilot");
-  const offered = !starred && assistant?.sidePanel && assistant.state !== "planned" && !turnedOff(assistant, session?.servicesOff);
+  const offered = assistant?.sidePanel && assistant.state !== "planned" && !turnedOff(assistant, session?.servicesOff);
   const [selected, setSelected] = useState<string>();
   const eligible = (view: ConversationView) => !view.encrypted && view.kind !== "ephemeral" && (view.unread > 0 || view.threadUnread > 0);
   const source = offered && conversations?.find(view => view.id === selected && eligible(view))?.id;
@@ -89,7 +90,7 @@ export function HomeList({ conversations, me, title, starred }: { conversations:
     setSelected(id);
     if (panel !== "copilot") togglePanel("copilot");
   }
-  const shown = (conversations ?? []).filter((view) => (!starred || view.starred) && (!unreadOnly || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0));
+  const shown = (conversations ?? []).filter((view) => !unreadOnly || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0);
   return <section className="ch-panel ch-list" aria-label={title}>
     <header className="ch-list-head">
       <h1>{title}</h1>
@@ -97,8 +98,8 @@ export function HomeList({ conversations, me, title, starred }: { conversations:
         <input type="checkbox" role="switch" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)}/></label>
     </header>
     {!conversations ? <ChatLoading/>
-      : !shown.length ? <p className="ch-empty">{starred ? t("chat.noStarred") : unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
-      : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me} onUnread={offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>}
+      : !shown.length ? <p className="ch-empty">{unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
+      : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me} split={split} active={current === view.id} onUnread={offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>}
   </section>;
 }
 

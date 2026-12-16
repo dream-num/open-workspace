@@ -372,6 +372,8 @@ export default {
   "chat.pausedThrough": "至 {time}",
   "chat.navigation": "Chat",
   "chat.newChat": "新建聊天",
+  "chat.expandConversation": "展开对话",
+  "chat.closeConversation": "关闭对话",
   "chat.noConversationOpen": "未选择对话",
   "chat.noConversations": "点击“新建聊天”开始对话。",
   "chat.noDirectMessages": "暂无私信",

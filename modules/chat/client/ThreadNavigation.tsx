@@ -1,4 +1,4 @@
-import { chatRoute, type ChatMessage, type ConversationView, type ThreadFilters } from "@open-workspace/chat-contracts";
+import type { ChatMessage, ConversationView, ThreadFilters } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -9,6 +9,7 @@ import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { ChevronDown, ChevronRight, MessageSquare, Search, Star, X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { conversationHref } from "./home-pane";
 import { chatApi } from "./api";
 import { Dialog } from "./Dialogs";
 import { AuthorName, Avatar } from "./Message";
@@ -27,7 +28,7 @@ function useThreadRevision(conversation: string, enabled: boolean) {
   return revision;
 }
 
-const threadLink = (root: ChatMessage) => "#" + chatRoute({ conversation: root.conversation, thread: root.id, message: root.threadMatch?.id });
+const threadLink = (root: ChatMessage, inHome = false) => conversationHref({ conversation: root.conversation, thread: root.id, message: root.threadMatch?.id }, inHome);
 
 export function FollowedStar() {
   const t = useT();
@@ -71,7 +72,7 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
   </div>;
 }
 
-export function ThreadBrowser({ conversation, name, onClose, onNavigate }: { conversation: string; name: string; onClose(): void; onNavigate?(): void }) {
+export function ThreadBrowser({ conversation, name, onClose, onNavigate, inHome }: { inHome: boolean; conversation: string; name: string; onClose(): void; onNavigate?(): void }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [resolution, setResolution] = useState<ThreadFilters["resolution"]>();
@@ -94,15 +95,15 @@ export function ThreadBrowser({ conversation, name, onClose, onNavigate }: { con
       </Button>
       <Button size="sm" className="ch-search-chip" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}>{t("chat.unreadOnly")}</Button>
     </div>
-    <ThreadResults key={JSON.stringify([filters, revision])} {...filters} onClose={() => { onClose(); onNavigate?.(); }}/>
+    <ThreadResults inHome={inHome} key={JSON.stringify([filters, revision])} {...filters} onClose={() => { onClose(); onNavigate?.(); }}/>
   </Dialog>;
 }
 
 // The search service pages matches, while the room list pages roots. A reply on another
 // page can belong to a thread already shown. Keep the first match and its destination.
 const PAGE = 30;
-function ThreadResults({ conversation, query, resolution, followedOnly, unreadOnly, onClose }: ThreadFilters & {
-  conversation: string; query: string; onClose(): void;
+function ThreadResults({ conversation, query, resolution, followedOnly, unreadOnly, onClose, inHome }: ThreadFilters & {
+  inHome: boolean; conversation: string; query: string; onClose(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -141,7 +142,7 @@ function ThreadResults({ conversation, query, resolution, followedOnly, unreadOn
   }, [conversation, query, resolution, followedOnly, unreadOnly, page]);
 
   return <div className="ch-thread-results" aria-busy={busy}>
-    {results.map(root => <a key={root.id} href={threadLink(root)} onClick={onClose}>
+    {results.map(root => <a key={root.id} href={threadLink(root, inHome)} onClick={onClose}>
       <Avatar person={root.sender} size={32}/>
       <span className="ch-thread-info">
         <strong>{root.replies?.following && <FollowedStar/>}<span className="ch-nav-name">{titleOf(root, t)}</span></strong>

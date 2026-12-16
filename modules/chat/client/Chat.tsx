@@ -28,6 +28,7 @@ import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDial
 import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ChatSettings } from "./Settings";
+import { inHomePane } from "./home-pane";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
 import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredView } from "./Views";
@@ -36,7 +37,7 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredVi
  * Chat as Google Chat lays it out (docs/ui/chat.md): a bar with the product, the search field, the launcher and the
  * account; a drawer with New chat, the shortcuts Home, Mentions and Starred, then the agents (the person's own and the
  * organization's agents they may ask), the direct messages and the spaces;
- * and the panels: the list, or an open conversation with its thread. Everything changes live as the server tells of
+ * and the panels: Home with its selection, or a full conversation and thread. Everything changes as the server tells of
  * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
  */
 
@@ -108,6 +109,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const paused = useNotificationPause(pausedUntil);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
+  const inHome = place.view === "conversation" && inHomePane(route);
+  const showHome = place.view === "home" || place.view === "threads" || inHome;
   const [membershipVersion, setMembershipVersion] = useState(0);
   const [starredVersion, setStarredVersion] = useState(0);
   const [quickReactions, setQuickReactions] = useState<string[]>([...DEFAULT_QUICK_REACTIONS]);
@@ -519,7 +522,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       }}
       onDragEnd={() => { draggingRef.current = null; setDropTarget(null); }}
     >
-      <a className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
+      <a className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={!inHome && current === view.id ? "page" : undefined}>
         {view.kind === "space" || view.kind === "group"
           ? <ConversationAvatar conversation={view} size={24}/>
           : <Avatar person={other} size={24}/>}
@@ -576,7 +579,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
             {newChatMenuItems}
           </Popover>
         )}
-        {navLink("#/chat", t("chat.home"), <House size={20} filled={place.view === "home"}/>, place.view === "home")}
+        {navLink("#/chat", t("chat.home"), <House size={20} filled={showHome}/>, showHome)}
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20} filled={place.view === "starred"}/>, place.view === "starred")}
         {agentsNav}
@@ -703,7 +706,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     overlays={<>
       {floating && navigation}
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
-      {browse && <ThreadBrowser key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
+      {browse && <ThreadBrowser inHome={inHome && !browsingFromDrawer} key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
       {settingsOpen && ready && <ChatSettings automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
@@ -713,10 +716,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
       {sectionDialog && <SectionDialog section={sectionDialog.section} assignConversation={sectionDialog.assignConversation} onClose={() => setSectionDialog(undefined)} onSaved={() => { setSectionDialog(undefined); load(); }}/>}
     </>}
   >
-      <div className="ch-content" data-presentation-message={messagePresentation}>
+      <div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
+        {showHome && <HomeList conversations={conversations} me={me} title={t("chat.home")} current={current} split={!narrow}/>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
-          : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          : place.view === "conversation" ? <Conversation inHome={inHome} key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           initialView={conversations?.find(row => row.id === place.conversation && row.people[0]?.id === me)}
           summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
           pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
@@ -726,7 +730,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>
           : place.view === "search" ? <SearchView key={route} place={place} conversations={conversations ?? []} me={me} people={people}/>
-          : <><HomeList conversations={conversations} me={me} title={t("chat.home")}/><EmptyPanel text={t("chat.noConversationOpen")}/></>}
+          : <EmptyPanel text={t("chat.noConversationOpen")}/>}
       </div>
   </PageSurface>;
 }

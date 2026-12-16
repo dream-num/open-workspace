@@ -171,7 +171,8 @@
 .ch-rows { margin: 0; padding: 0 8px 8px; list-style: none; }
 .ch-rows > li + li { border-top: 1px solid color-mix(in srgb, var(--ow-color-divider-subtle) 65%, transparent); }
 .ch-row { display: flex; align-items: center; gap: 16px; min-height: var(--ow-control-height-60); padding: 8px 16px; border-radius: var(--ow-radius-8); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
+a.ch-row[aria-current] { background: var(--ow-color-raised-surface-hover); }
+a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-row-with-summary { position: relative; }
 .ch-row-with-summary .ch-row { padding-inline-end: 60px; }
 .ch-row-summary { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); opacity: 0; }
@@ -765,6 +766,19 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-thread[data-kind="space"] .ch-follow::after { content: ""; position: absolute; inset: -5px 0; }
 }
 
+/* Keep Home in place while the thread or a tool occupies the right pane. */
+.ch-content[data-home] { container: chat-home / inline-size; }
+.ch-content[data-home] .ch-main { isolation: isolate; }
+.ch-content[data-home] :is(.ch-thread, .ch-side) { position: absolute; inset: 0; z-index: 25; border-inline-start: 0; }
+.ch-content[data-home] .ch-conversation-head { flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; height: auto; min-height: var(--ow-control-height-64); }
+.ch-content[data-home] .ch-conversation-title { flex-basis: 16ch; }
+.ch-content[data-home] .ch-conversation-tools { margin-inline-start: auto; gap: 0; flex-wrap: wrap; max-width: 100%; }
+.ch-content[data-home] .ch-back { display: none; }
+@container chat-home (width < 720px) {
+  .ch-blank, .ch-content[data-home="reading"] .ch-list, .ch-expand, .ch-close { display: none; }
+  .ch-content[data-home] .ch-back { display: inline-grid; }
+}
+
 /* A phone's width (CHAT-020, CAT-21): one view at a time; the thread covers the timeline, which keeps its place. */
 @media (max-width: 899px) {
   /* On a phone Join is a target for a finger: 48px (decision 0062). */
@@ -774,7 +788,8 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch.drawer-open .ch-scrim { display: block; position: fixed; z-index: 39; inset: var(--ow-control-height-64) 0 0 0; background: var(--ow-color-scrim); }
   .ch-content, .ch:not(.drawer-open) .ch-content { padding: 0; }
   .ch-panel { border-radius: 0; }
-  .ch-blank:not(.ch-setup) { display: none; }
+  .ch-blank:not(.ch-setup), .ch-content[data-home="reading"] .ch-list, .ch-expand, .ch-close { display: none; }
+  .ch-content[data-home] .ch-back { display: inline-grid; }
   .ch-bar { grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 8px; }
   .ch-logo > span:last-child { display: none; }
   .ch-back { display: inline-grid; }

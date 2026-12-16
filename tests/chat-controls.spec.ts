@@ -223,8 +223,8 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       // Verify Home list also shows pin badge and Alpha above Beta.
       await visit(ada, "#/chat");
       const homeList = ada.getByRole("list", { name: "Home" });
-      const alphaRow = homeList.locator(`a[href="#/chat/c/${alpha.id}"]`);
-      const betaRow = homeList.locator(`a[href="#/chat/c/${beta.id}"]`);
+      const alphaRow = homeList.getByRole("link", { name: alphaName });
+      const betaRow = homeList.getByRole("link", { name: betaName });
       await expect(alphaRow.locator(".ch-pin-badge")).toBeVisible();
       expect((await alphaRow.boundingBox())!.y).toBeLessThan((await betaRow.boundingBox())!.y);
 

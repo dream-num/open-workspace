@@ -10,6 +10,10 @@ Home and Browse spaces keep the full name in the title attribute when a long con
 
 Changing to a narrow window closes the temporary drawer so the Unread switch stays reachable. Returning to desktop restores the previous sidebar preference.
 
+In the Google Chat desktop references from 2026-12-16, selecting a row keeps Home active. The conversation occupies the right half of the available area, with expand and close controls in its header. Opening Studio narrows both halves together.
+
+In Open Workspace, [Home](../../tests/chat-sections.spec.ts) keeps the Unread filter and highlights the selected row (`#edf2fa` in the light Google pack). In Chrome at 1440×900 with the drawer open, both panels measured 542px wide. At 1920×960 with the assistant open, each measured 602px. The gap was 16px in both cases. A thread or tool panel uses the conversation's half. Expand opens the full conversation and Close clears the selection. Drawer and shared links open at full width. Below a 900px viewport or with less than 720px available for the panels, Chat shows one view at a time.
+
 | Part | Google Chat |
 | --- | --- |
 | Page | `#f8fafd`, as Gmail |

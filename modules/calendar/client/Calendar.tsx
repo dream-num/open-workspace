@@ -406,27 +406,35 @@ function CalendarGrid({ app, route }: AppPageProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [tasks, finding, dialog, go, place, today]);
 
-  const loadCalendars = useCallback(() => void calendarApi.calendars().then(
-    (found) => { setCalendars(found); setCalendarsReady(true); },
-    (failure: Error) => { setProblem(failure.message); setCalendarsReady(true); },
-  ), []);
+  const isTasksApp = app.id === "tasks";
+  const calendarOff = Boolean(who?.servicesOff?.includes("calendar"));
+  const tasksBase = isTasksApp ? "#/tasks" : "#/calendar/tasks";
+  const loadCalendars = useCallback(() => {
+    if (isTasksApp || calendarOff) return;
+    void calendarApi.calendars().then(
+      (found) => { setCalendars(found); setCalendarsReady(true); },
+      (failure: Error) => { setProblem(failure.message); setCalendarsReady(true); },
+    );
+  }, [isTasksApp, calendarOff]);
   const firstVisibleDay = days[0], lastVisibleDay = days[days.length - 1];
   const loadLocations = useCallback(() => {
+    if (isTasksApp || calendarOff) return;
     void calendarApi.workLocations({ from: firstVisibleDay, to: place.view === "year" ? firstVisibleDay : lastVisibleDay }).then((res) => {
       setLocationsEnabled(res.enabled);
       const mine = res.people.find((p) => p.person === me)?.locations ?? res.people[0]?.locations ?? [];
       setMyLocations(new Map(mine.map((loc) => [loc.date, loc])));
     }, () => { setLocationsEnabled(false); setMyLocations(new Map()); });
-  }, [firstVisibleDay, lastVisibleDay, me, place.view]);
+  }, [isTasksApp, calendarOff, firstVisibleDay, lastVisibleDay, me, place.view]);
 
   const eventsAsked = useRef(0);
   const [calendarRevision, setCalendarRevision] = useState(0);
   const todosAsked = useRef(0);
   const load = useCallback(() => {
+    if (isTasksApp || calendarOff) return;
     const asked = ++eventsAsked.current;
     void calendarApi.events({ from, to, timeZone: zone }).then((found) => { if (asked !== eventsAsked.current) return; setOccurrences(found); setCalendarRevision(asked); setOccurrencesWindow(windowKey); setProblem(undefined); },
       (failure: Error) => { if (asked === eventsAsked.current) { setOccurrencesWindow(windowKey); setProblem(failure.message); } });
-  }, [from, to, zone, windowKey]);
+  }, [isTasksApp, calendarOff, from, to, zone, windowKey]);
   const loadTodos = useCallback(() => {
     if (tasks) return;
     const asked = ++todosAsked.current;
@@ -439,7 +447,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
   useEffect(load, [load]);
   useEffect(loadLocations, [loadLocations]);
   useEffect(loadTodos, [loadTodos]);
-  useEffect(() => { void todosApi.lists().then(setTodoLists, () => setTodoLists([])); }, [dialog?.kind]);
+  useEffect(() => {
+    if (tasks) return;
+    void todosApi.lists().then(setTodoLists, () => setTodoLists([]));
+  }, [dialog?.kind, tasks !== undefined]);
 
   const freeBusyCalendars = calendars.filter((calendar) => calendar.access === "freeBusy" && !unchecked.has(calendar.id));
   const [shared, setShared] = useState<BusyAnswer[]>([]);
@@ -565,10 +576,11 @@ function CalendarGrid({ app, route }: AppPageProps) {
   };
 
   const switcher = <div key="switch" role="group" className="cal-app-switch" aria-label={t("calendar.find.switch")}>
-    <a href={calendarHref} aria-current={!tasks ? "page" : undefined} aria-label={t("calendar.find.calendar")} title={t("calendar.find.calendar")}
-      onClick={event => event.currentTarget.focus({ preventScroll: true })}><CalendarDays size={20}/></a>
+    {calendarOff ? <button disabled aria-label={t("calendar.find.calendar")}><CalendarDays size={20}/></button>
+      : <a href={calendarHref} aria-current={!tasks ? "page" : undefined} aria-label={t("calendar.find.calendar")} title={t("calendar.find.calendar")}
+        onClick={event => event.currentTarget.focus({ preventScroll: true })}><CalendarDays size={20}/></a>}
     {todosOff ? <button disabled title={todosOff} aria-label={t("calendar.tasks.title")}><CircleCheck size={20}/></button>
-      : <a href="#/calendar/tasks" aria-current={tasks ? "page" : undefined} aria-label={t("calendar.tasks.title")} title={t("calendar.tasks.title")}
+      : <a href={tasksBase} aria-current={tasks ? "page" : undefined} aria-label={t("calendar.tasks.title")} title={t("calendar.tasks.title")}
         onClick={event => event.currentTarget.focus({ preventScroll: true })}><CircleCheck size={20}/></a>}
   </div>;
   const drawerOpen = tasks ? tasksDrawer : drawer;
@@ -628,7 +640,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     active: Boolean(tasks), ...tasks, me, zone,
     onOpenItem: (id) => {
       // The employee may already have left the task while a confirmation was saving.
-      if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
+      if (location.hash.slice(1) === route) location.hash = id ? `${tasksBase}/item/${encodeURIComponent(id)}` : tasksBase;
     },
   });
 

@@ -119,7 +119,7 @@ test("Studio localizes all five sections and the skill flow picker in both packs
     await page.setViewportSize({ width: 390, height: 844 });
     for (const pack of ["google", "slack"]) {
       await page.goto(`/?pack=${pack}#/flows`);
-      const nav = page.getByRole("navigation", { name: "Studio", exact: true });
+      const nav = page.getByRole("navigation", { name: "自动化", exact: true });
       await expect(nav.getByRole("link")).toHaveText(["发现", "流程", "技能", "待我审批", "连接"]);
       await expect(nav.getByRole("link", { name: "发现" })).toHaveAttribute("aria-current", "page");
       await nav.getByRole("link", { name: "待我审批", exact: true }).click();
@@ -214,13 +214,13 @@ test("FAT-14: Ada chooses her skill in a flow's Ask step; turned off, the checks
   await setLanguage(request, "zh-CN");
   try {
     await page.reload();
-    await expect(page.locator(".fl-card-finding").filter({ hasText: `技能“${skill.name}”已关闭或不可用` })).toContainText("请在 Studio 的“技能”中开启");
+    await expect(page.locator(".fl-card-finding").filter({ hasText: `技能“${skill.name}”已关闭或不可用` })).toContainText("请在自动化的“技能”中开启");
 
     // A skill can be turned off after activation. Both the run and the step must explain how to fix it.
     const started = await capability<{ run: string }>(request, "automation.flow.run", { id: flow.id, mode: "live" });
     await page.goto(`/#/flows/r/${started.run}`);
     await expect(page.locator(".fl-run-error")).toContainText("此步骤选择的某个技能不可用");
-    await expect(page.locator(".fl-failure")).toContainText("请在 Studio 的“技能”中开启");
+    await expect(page.locator(".fl-failure")).toContainText("请在自动化的“技能”中开启");
   } finally {
     await resetPreferences({ request });
     await capability(request, "automation.flow.delete", { id: flow.id });

@@ -1260,7 +1260,7 @@ export default {
   "workspace.resourceCard.openFile": "打开 {name}",
   "workspace.apps.group.communication": "沟通与日程",
   "workspace.apps.group.files": "云盘与文档",
-  "workspace.apps.group.workspace": "AI 与工作流",
+  "workspace.apps.group.workspace": "工作流",
   "workspace.apps.group.more": "更多应用",
   "workspace.account.nav": "个人配置",
   "workspace.account.menu": "打开个人配置导航",

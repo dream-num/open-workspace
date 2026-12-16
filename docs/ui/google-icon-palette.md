@@ -53,7 +53,7 @@ The launcher draws a 24 px glyph on a 40 px tile. Dense placements draw the same
 | Signing in and security | `#148B5B` | Closed padlock | Connections | `#097F96` | Chain links |
 | Connect an assistant | `#7746C0` | Plug and star | My learning | `#98602d` | Open book |
 | Link chat account | `#4F89FA` | Chat bubble and link | Agent task | `#5069CA` | Clipboard and check |
-| Requests | `#BE8B4F` | Inbox and arrow | | | |
+| Requests | `#BE8B4F` | Inbox and arrow | Tasks | `#3267DA` | Circle with check cutout |
 
 The Decisions mark is a solid D with one check cut out of its center. The vertical edge and rounded bowl use one ink at every size. My agents and the header’s agent button share the four-point star artwork above. A specific agent uses its personal avatar. [Decisions artwork](../../modules/decisions/client/product-mark.svg)
 

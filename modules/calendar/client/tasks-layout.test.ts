@@ -12,6 +12,10 @@ const todo = (id: string, change: Partial<Todo>): Todo => ({
 const week = ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"];
 
 test("the Tasks view has its own address, and a to-do opened in it", () => {
+  assert.deepEqual(tasksPlace("/tasks"), {});
+  assert.deepEqual(tasksPlace("/tasks/item/abc"), { item: "abc" });
+  assert.deepEqual(tasksPlace("/tasks?task=abc&list=list-1&anchor=1"), { item: "abc", list: "list-1", anchor: true });
+  assert.deepEqual(tasksPlace("/tasks/item/%ZZ"), {});
   assert.deepEqual(tasksPlace("/calendar/tasks"), {});
   assert.deepEqual(tasksPlace("/calendar/tasks/item/abc"), { item: "abc" });
   assert.deepEqual(tasksPlace("/calendar/tasks/item/%ZZ"), {});

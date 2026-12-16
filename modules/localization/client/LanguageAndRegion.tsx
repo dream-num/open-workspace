@@ -1,6 +1,6 @@
 import { startTransition, useActionState, useEffect, useMemo, useOptimistic, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
-import { appName, panelLabel, startPageApps, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appName, startPageApps, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { localeNames, useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -74,9 +74,6 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
     }
     for (const entry of startPageApps(servicesOff)) {
       list.push({ id: entry.id, label: appName(entry, locale) });
-      if (entry.id === "calendar" && entry.sidePanel?.route === "#/calendar/tasks" && !servicesOff?.includes("todos")) {
-        list.push({ id: "tasks", label: panelLabel(entry, locale) });
-      }
     }
     return list;
   }, [startPage?.companyHomeAvailable, servicesOff, locale, t]);

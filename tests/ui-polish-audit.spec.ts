@@ -196,21 +196,15 @@ test.describe("UI polish, layout & interactive health audit", () => {
       // Drive offers Studio through the launcher. Its quick action belongs to Chat.
       await expect(page.getByRole("button", { name: /^Studio$/ })).toHaveCount(0);
 
-      // Tasks is in the Apps menu by default (not top-right) and can be pinned to the top bar as a 40x40 target
+      // Tasks is in the Communication launcher group with no right-side panel or top-bar pin,
+      // Forms is in Workflows (not Files & creation), and Admin occupies a full-width bottom row.
       await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
       await launcher.click();
-      await page.locator('button[data-panel-pin="calendar"]').click();
-      await page.keyboard.press("Escape");
-      const tasksToggle = page.locator('button[data-panel="calendar"]');
-      await expect(tasksToggle).toHaveCSS("width", "40px");
-      await expect(tasksToggle).toHaveCSS("height", "40px");
-      await tasksToggle.click();
-      await expect(page.locator(".side-panel")).toBeVisible();
-      await expect(page.getByTestId("tasks-side-panel")).toBeVisible({ timeout: 10_000 });
-      await tasksToggle.click();
-      await expect(page.locator(".side-panel")).toHaveCount(0);
-      await launcher.click();
-      await page.locator('button[data-panel-pin="calendar"]').click();
+      await expect(page.locator(".apps-panels")).toHaveCount(0);
+      await expect(page.locator(".apps-card").getByRole("region", { name: "Communication" }).getByRole("link", { name: "Tasks", exact: true })).toBeVisible();
+      await expect(page.locator(".apps-card").getByRole("region", { name: "Files & creation" }).getByRole("link", { name: "Forms", exact: true })).toHaveCount(0);
+      await expect(page.locator(".apps-card").getByRole("region", { name: "Workflows" }).getByRole("link", { name: "Forms", exact: true })).toBeVisible();
+      await expect(page.locator('.apps-card .apps-group[data-variant="row"]').getByRole("link", { name: "Admin", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
 
       // Chat main menu toggle works even before Matrix is configured

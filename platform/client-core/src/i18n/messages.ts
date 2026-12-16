@@ -1258,7 +1258,7 @@ export default {
   "workspace.resourceCard.openFile": "Open {name}",
   "workspace.apps.group.communication": "Communication",
   "workspace.apps.group.files": "Files & creation",
-  "workspace.apps.group.workspace": "AI & workspace",
+  "workspace.apps.group.workspace": "Workflows",
   "workspace.apps.group.more": "More apps",
   "workspace.account.nav": "Account settings",
   "workspace.account.menu": "Open account navigation",

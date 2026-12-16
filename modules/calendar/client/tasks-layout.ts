@@ -21,14 +21,15 @@ function safeDecodeURIComponent(raw: string): string | undefined {
   }
 }
 
-/** `#/calendar/tasks` and `#/calendar/tasks/item/<id>`: the Tasks view and a to-do opened in it, with optional anchor parameters. */
+/** `#/tasks`, `#/tasks/item/<id>`, `#/calendar/tasks` and `#/calendar/tasks/item/<id>`: the Tasks view and a to-do opened in it, with optional anchor parameters. */
 export function tasksPlace(route: string): { item?: string; list?: string; anchor?: boolean; passage?: string } | undefined {
   const [path, query = ""] = route.split("?", 2);
   const parts = path.split("/");
-  if (parts[2] !== "tasks") return undefined;
+  const base = parts[1] === "tasks" ? 1 : parts[1] === "calendar" && parts[2] === "tasks" ? 2 : -1;
+  if (base < 0) return undefined;
   const params = query ? new URLSearchParams(query) : undefined;
-  const item = parts[3] === "item" && parts[4]
-    ? safeDecodeURIComponent(parts[4])
+  const item = parts[base + 1] === "item" && parts[base + 2]
+    ? safeDecodeURIComponent(parts[base + 2])
     : params?.get("task")?.trim() || undefined;
   const list = params?.get("list")?.trim() || undefined;
   const passage = params?.get("passage")?.trim() || undefined;

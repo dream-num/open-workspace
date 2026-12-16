@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
-import { appName, panelLabel, startPageApps } from "@open-workspace/client-core/apps";
+import { appName, startPageApps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -88,9 +88,6 @@ export default function StartPageAdmin(_props: AdminPageProps) {
     const eligible = startPageApps(servicesOff);
     for (const app of eligible) {
       list.push({ id: app.id, label: appName(app, locale) });
-      if (app.id === "calendar" && app.sidePanel?.route === "#/calendar/tasks" && !servicesOff?.includes("todos")) {
-        list.push({ id: "tasks", label: panelLabel(app, locale) });
-      }
     }
     return list;
   }, [view?.companyHomeAvailable, servicesOff, locale, t]);

@@ -12,11 +12,12 @@ test("Slack rail starts with Chat Home, Files, Mail, Calendar, Meet, Flows, Form
     { id: "app:calendar", type: "app", group: "communication" },
     { id: "app:meet", type: "app", group: "communication" },
     { id: "app:flows", type: "app", makesFiles: true, group: "workspace" },
-    { id: "app:forms", type: "app", makesFiles: true, group: "files" },
+    { id: "app:forms", type: "app", makesFiles: true, group: "workspace" },
     { id: "app:sites", type: "app", makesFiles: true, group: "workspace" },
     { id: "app:contacts", type: "app", group: "communication" },
     { id: "app:groups", type: "app", group: "communication" },
-    { id: "app:admin", type: "app", group: "workspace" },
+    { id: "app:tasks", type: "app", group: "communication" },
+    { id: "app:admin", type: "app", group: "admin" },
     { id: "link:0", type: "link" },
   ];
   const placed = placeNavigation(navigation("rail", entries), entries);
@@ -38,20 +39,21 @@ test("Slack More overflow launcher omits rail-pinned hubs, top-bar Admin, and Of
     { id: "app:calendar", type: "app", group: "communication" },
     { id: "app:meet", type: "app", group: "communication" },
     { id: "app:flows", type: "app", makesFiles: true, group: "workspace" },
-    { id: "app:forms", type: "app", makesFiles: true, group: "files" },
+    { id: "app:forms", type: "app", makesFiles: true, group: "workspace" },
     { id: "app:sites", type: "app", makesFiles: true, group: "workspace" },
     { id: "app:contacts", type: "app", group: "communication" },
     { id: "app:doc", type: "app", makesFiles: true, group: "files" },
     { id: "app:sheet", type: "app", makesFiles: true, group: "files" },
     { id: "app:groups", type: "app", group: "communication" },
+    { id: "app:tasks", type: "app", group: "communication" },
     { id: "app:approvals", type: "app", group: "workspace" },
     { id: "app:decisions", type: "app", group: "workspace" },
-    { id: "app:admin", type: "app", group: "workspace" },
+    { id: "app:admin", type: "app", group: "admin" },
     { id: "link:0", type: "link" },
   ];
   const groups = navigationGroups(placeNavigation(navigation("launcher", entries), entries).entries)
     .map((group) => group.map((entry) => entry.id));
-  assert.deepEqual(groups, [["app:groups"], ["app:approvals", "app:decisions"], ["link:0"]]);
+  assert.deepEqual(groups, [["app:groups", "app:tasks"], ["app:approvals", "app:decisions"], ["link:0"]]);
 });
 
 test("Slack Files sidebar places Office product homes right below primary file views", () => {

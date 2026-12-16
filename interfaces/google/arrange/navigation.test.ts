@@ -28,13 +28,17 @@ test("Google's launcher: the apps in the platform's order, then the organization
     { id: "app:drive", type: "app", home: true, group: "files" },
     { id: "app:doc", type: "app", makesFiles: true, group: "files" },
     { id: "app:mail", type: "app", group: "communication" },
-    { id: "app:copilot", type: "app", group: "workspace" },
+    { id: "app:tasks", type: "app", group: "communication" },
+    { id: "app:flows", type: "app", group: "workspace" },
+    { id: "app:forms", type: "app", makesFiles: true, group: "workspace" },
+    { id: "app:admin", type: "app", group: "admin" },
     { id: "link:0", type: "link" },
   ];
   assert.deepEqual(ids("launcher", grouped), [
-    "app:mail", "separator",
+    "app:mail", "app:tasks", "separator",
     "app:drive", "app:doc", "separator",
-    "app:copilot", "separator",
+    "app:flows", "app:forms", "separator",
+    "app:admin", "separator",
     "link:0",
   ]);
 });

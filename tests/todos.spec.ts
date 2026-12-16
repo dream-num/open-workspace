@@ -135,22 +135,18 @@ for (const pack of ["google", "slack"]) {
   });
 }
 
-test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures (CAL-001, CAL-004)", async ({ page, request }) => {
+test("The Tasks sidebar and launcher entry follow Google Tasks' measures without a right-side panel (CAL-001, CAL-004)", async ({ page, request }) => {
   await clearAttention(request);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(WEEK);
-  // The full-page switch and the optional Tasks side panel are independent.
   const modes = page.getByRole("group", { name: "Calendar and Tasks" });
   await expect(modes).toBeVisible();
+  // Tasks opens as a full-page app from the launcher or switcher and has no right-side panel.
   await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
 
-  // Users can open Tasks from the Apps menu or pin/unpin it to the top-right bar.
   await page.getByLabel("Apps").click();
-  await expect(page.locator(".apps-panels").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
-  await page.locator('button[data-panel-pin="calendar"]').click();
-  await expect(page.locator('button[data-panel="calendar"]')).toBeVisible();
-  await page.locator('button[data-panel-pin="calendar"]').click();
-  await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
+  await expect(page.locator(".apps-panels")).toHaveCount(0);
+  await expect(page.locator(".apps-card").getByRole("link", { name: "Tasks", exact: true })).toHaveAttribute("href", "#/tasks");
   await page.keyboard.press("Escape");
 
   await expect(page.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true })).toHaveCount(0);

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import admin from "../modules/admin/client/messages.ts";
+import adminChinese from "../modules/admin/client/messages.zh-CN.ts";
 import { localizeStarter } from "../modules/approvals/client/starters.ts";
 import approvals from "../modules/approvals/client/messages.zh-CN.ts";
 import { flowTemplates } from "../modules/automation/server/draft.ts";
@@ -9,6 +11,7 @@ import forms from "../modules/forms/client/messages.zh-CN.ts";
 import { localTemplate, templates } from "../modules/office/client/templates.ts";
 import { applyLocale, getLocale, missingMessages, registerMessages, translateText } from "../platform/client-core/src/i18n/index.ts";
 import { approvalStarterTemplates } from "../platform/core/src/approvals.ts";
+import { brandImages } from "../platform/server-core/src/config/brand.ts";
 import { catalogProblems } from "./message-catalogs.ts";
 
 test("paired catalogs reject missing, blank, orphaned and incompatible messages (GLB-021)", async () => {
@@ -22,6 +25,16 @@ test("paired catalogs reject missing, blank, orphaned and incompatible messages 
     "app.notice": "{named, select, yes {你好，{name}} other {你好}}",
     "app.template.first.name": "第一个模板",
   }), []);
+});
+
+test("every brand image has labels for its preview and controls in both languages (U4)", () => {
+  for (const slot of brandImages) {
+    for (const suffix of ["", "Hint", "Current", "File", "Remove"]) {
+      const id = `admin.brand.${slot}${suffix}`;
+      assert.ok(admin[id]?.trim(), id);
+      assert.match(adminChinese[id] ?? "", /\p{Script=Han}/u, id);
+    }
+  }
 });
 
 test("every form, flow and approval starter has a Chinese gallery entry (GLB-024)", () => {

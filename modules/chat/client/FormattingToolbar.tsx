@@ -1,6 +1,7 @@
 import { namedLinks, textColors, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { Baseline, Bold, Code, FileCode, FormatQuote, Italic, Link, List, ListOrdered, Strikethrough, Underline } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { useState } from "react";
@@ -57,10 +58,10 @@ export function InsertLink({ initial, onClose, onInsert }: { initial: string; on
       if (valid) onInsert(label.trim() ? `[${label.trim()}](${url.replaceAll("(", "%28").replaceAll(")", "%29")})` : url);
     }}>
       <label className="ch-label">{t("chat.linkText")}
-        <input value={label} onChange={event => setLabel(event.target.value)}/>
+        <TextField value={label} onChange={event => setLabel(event.target.value)}/>
       </label>
       <label className="ch-label">{t("chat.webAddress")}
-        <input autoFocus type="url" value={value} onChange={event => setValue(event.target.value)}/>
+        <TextField autoFocus type="url" value={value} onChange={event => setValue(event.target.value)}/>
       </label>
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>

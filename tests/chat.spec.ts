@@ -1548,7 +1548,9 @@ test("CHAT-010: quotes, colored underlines, links and code blocks reach the read
   await box.press("ControlOrMeta+Enter");
   await openConversation(grace, room.id);
   const sent = message(timeline(grace), "Review");
-  await expect(sent.locator("blockquote u [data-chat-color=blue]")).toHaveText("Review");
+  const colored = sent.locator("blockquote u [data-chat-color=blue]");
+  await expect(colored).toHaveText("Review");
+  await expect(colored).toHaveCSS("color", "rgb(33, 150, 243)");
   await expect(sent.getByRole("link", { name: "Guide", exact: true })).toHaveAttribute("href", "https://example.com/guide");
   await expect(sent.locator("pre code")).toHaveText("- literal\n*literal*");
 });

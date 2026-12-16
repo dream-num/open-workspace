@@ -138,6 +138,12 @@
   --ow-color-on-paper-tab: var(--ow-palette-neutral-600);
   --ow-color-primary-shade: var(--ow-palette-neutral-1000);
   --ow-color-on-avatar: var(--ow-palette-neutral-0);
+  --ow-color-rich-text-black: #202124;
+  --ow-color-rich-text-red: #f44336;
+  --ow-color-rich-text-blue: #2196f3;
+  --ow-color-rich-text-green: #4caf50;
+  --ow-color-rich-text-yellow: #ffc107;
+  --ow-color-rich-text-grey: #9e9e9e;
   --ow-color-file-icon-document: #2b6cb0;
   --ow-color-file-icon-sheet: #007a5a;
   --ow-color-file-icon-slide: #b86b00;

@@ -539,12 +539,12 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-ink .popover-items { display: flex; flex-direction: row; min-width: 0; padding: 4px; }
 .ch .ch-format .ch-ink .popover-items > button { display: grid; place-items: center; width: 32px; min-width: 0; height: 32px; padding: 0; border-radius: var(--ow-radius-circle); }
 .ch-ink [data-chat-color] { width: 20px; height: 20px; border-radius: var(--ow-radius-circle); background: currentColor; }
-.ch [data-chat-color="black"] { color: #202124; }
-.ch [data-chat-color="red"] { color: #f44336; }
-.ch [data-chat-color="blue"] { color: #2196f3; }
-.ch [data-chat-color="green"] { color: #4caf50; }
-.ch [data-chat-color="yellow"] { color: #ffc107; }
-.ch [data-chat-color="grey"] { color: #9e9e9e; }
+.ch [data-chat-color="black"] { color: var(--ow-color-rich-text-black); }
+.ch [data-chat-color="red"] { color: var(--ow-color-rich-text-red); }
+.ch [data-chat-color="blue"] { color: var(--ow-color-rich-text-blue); }
+.ch [data-chat-color="green"] { color: var(--ow-color-rich-text-green); }
+.ch [data-chat-color="yellow"] { color: var(--ow-color-rich-text-yellow); }
+.ch [data-chat-color="grey"] { color: var(--ow-color-rich-text-grey); }
 .ch-rich .ch-quote-mark { color: transparent; caret-color: var(--ow-color-on-surface); border-inline-start: 3px solid var(--ow-color-outline); }
 .ch-rich .ch-code-block { padding: 4px 8px; box-decoration-break: clone; }
 .ch-rich { overflow-y: auto; cursor: text; }

@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
-import { UnitAction } from "@univerjs/protocol";
+import { CmdRspCode, UnitAction } from "@univerjs/protocol";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import type { Caption, SignalingLive } from "@open-workspace/core/call-agent";
 import type { CatalogEntry } from "@open-workspace/core/capability";
@@ -170,10 +170,12 @@ async function narrationWorkspace(
   return { app, media, voice, registry: () => registry, narratedEvents, who, as, join, eventually, catalogEntry };
 }
 
-for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call presentation lifecycle, MCP, WebSocket liveshare.operation, and AGH-131 temporary access + eviction`, async (t) => {
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call presentation lifecycle, MCP, WebSocket liveshare.operation, and AGH-131 temporary slide access`, async (t) => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const app = await accountsServer(t, {
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+    WORKSPACE_WORKER: "embedded",
+    WORKSPACE_WORKER_INTERVAL: "50",
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
   });
   if (pg) t.after(() => pg.stop());
@@ -194,6 +196,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
   const made = await app.call("POST", "/workspace-api/files", { kind: "slide", name: "Q3 Deck", parentId: null }, ada);
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const deckId = made.body.id as string;
+
+  await ok("office.slide.add", {
+    id: deckId, slides: [{ title: "Quarterly results", notes: "Private Q3 talking points" }],
+  }, ada);
 
   // Verify Gus has no Drive access or collaboration unit access beforehand.
   assert.equal((await app.call("GET", `/workspace-api/files/${deckId}`, undefined, gus)).status, 404);
@@ -218,9 +224,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
   // AGH-131: Gus STILL has no persistent Drive access to the file!
   assert.equal((await app.call("GET", `/workspace-api/files/${deckId}`, undefined, gus)).status, 404);
 
-  // AGH-131: Gus CAN open the collaboration unit and gets strictly view-only authz while presented.
+  // AGH-131: Gus receives the visible slide content with view-only rights during the presentation.
   const gusUnit = await app.call("POST", `/workspace-api/files/${deckId}/unit`, {}, gus);
   assert.equal(gusUnit.status, 200, JSON.stringify(gusUnit.body));
+  const audienceCopy = JSON.stringify(gusUnit.body.presentedSlides);
+  assert.match(audienceCopy, /Quarterly results/);
+  assert.doesNotMatch(audienceCopy, /speakerNotes|Private Q3 talking points/);
   const gusAuthz = await app.call("POST", "/universer-api/authz/-/object/-/batch_allowed", {
     requests: [{ unitID: deckId, objectID: deckId, objectType: 1, actions: [UnitAction.View, UnitAction.Edit, UnitAction.Comment, UnitAction.Copy] }],
   }, gus);
@@ -254,7 +263,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
     call: callId, file: deckId, operation: { id: "slide.operation.set-zoom-ratio", params: { unitId: deckId, zoomRatio: 999 } },
   }, ada)).status, 400, "out-of-range zoomRatio is refused");
 
-  // Listen on a real local port to test real Univer WebSocket liveshare.operation delivery & eviction!
+  // Exercise room permissions and live view delivery through the Univer WebSocket endpoint.
   const baseUrl = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
   const wsBase = baseUrl.replace(/^http/, "ws");
 
@@ -263,35 +272,44 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
   assert.equal(adaComments.status, 200, await adaComments.text());
   const gusComments = await fetch(`${baseUrl}/universer-api/comment/unit/${encodeURIComponent(deckId)}/list`, { headers: { ...gus } });
   assert.equal(gusComments.status, 403, await gusComments.text());
-  const ticketRes = await fetch(`${baseUrl}/universer-api/user/session-ticket?unitID=${encodeURIComponent(deckId)}`, {
-    method: "GET",
-    headers: { ...gus },
-  });
-  assert.equal(ticketRes.status, 200, await ticketRes.clone().text());
-  const ticketBody = await ticketRes.json() as { ticket?: string; sessionTicket?: string; data?: { ticket?: string } };
-  const sessionTicket = ticketBody.ticket ?? ticketBody.sessionTicket ?? ticketBody.data?.ticket;
-  assert.ok(sessionTicket, JSON.stringify(ticketBody));
+  const joinDeck = async (who: Headers) => {
+    const ticketRes = await fetch(`${baseUrl}/universer-api/user/session-ticket?unitID=${encodeURIComponent(deckId)}`, {
+      method: "GET",
+      headers: { ...who },
+    });
+    assert.equal(ticketRes.status, 200, await ticketRes.clone().text());
+    const ticketBody = await ticketRes.json() as { ticket?: string; sessionTicket?: string; data?: { ticket?: string } };
+    const sessionTicket = ticketBody.ticket ?? ticketBody.sessionTicket ?? ticketBody.data?.ticket;
+    assert.ok(sessionTicket, JSON.stringify(ticketBody));
 
-  const ws = new WebSocket(`${wsBase}/universer-api/comb/connect?unitID=${encodeURIComponent(deckId)}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: gus } as never);
-  const received: Array<Record<string, unknown>> = [];
-  let wsClosed = false;
-  ws.addEventListener("message", (event) => { received.push(JSON.parse(String(event.data)) as Record<string, unknown>); });
-  ws.addEventListener("close", () => { wsClosed = true; });
-  await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("WS failed to open")); });
-  t.after(() => { if (!wsClosed) ws.close(); });
+    const ws = new WebSocket(`${wsBase}/universer-api/comb/connect?unitID=${encodeURIComponent(deckId)}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
+    const received: Array<Record<string, unknown>> = [];
+    let wsClosed = false;
+    ws.addEventListener("message", (event) => { received.push(JSON.parse(String(event.data)) as Record<string, unknown>); });
+    ws.addEventListener("close", () => { wsClosed = true; });
+    await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("WS failed to open")); });
+    t.after(() => { if (!wsClosed) ws.close(); });
 
-  const until = async (what: string, found: () => boolean) => {
-    const end = Date.now() + 5_000;
-    while (!found()) {
-      if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    const until = async (what: string, found: () => boolean) => {
+      const end = Date.now() + 5_000;
+      while (!found()) {
+        if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
+        await wait(25);
+      }
+    };
+    ws.send(JSON.stringify({ cmd: 1, routeKey: "" }));
+    await until("HELLO", () => received.some((m) => m.cmd === 1));
+    ws.send(JSON.stringify({ cmd: 2, routeKey: deckId, joinReq: { rooms: [{ roomID: deckId, args: "" }] } }));
+    await until("JOIN", () => received.some((m) => m.cmd === 2));
+    return { ws, received, until, joinCode: received.find((m) => m.cmd === 2)?.code, closed: () => wsClosed };
   };
-  ws.send(JSON.stringify({ cmd: 1, routeKey: "" }));
-  await until("HELLO", () => received.some((m) => m.cmd === 1));
-  ws.send(JSON.stringify({ cmd: 2, routeKey: deckId, joinReq: { rooms: [{ roomID: deckId, args: "" }] } }));
-  await until("JOIN", () => received.some((m) => m.cmd === 2));
-  assert.equal(received.find((m) => m.cmd === 2)?.code, 1, JSON.stringify(received));
+  // A temporary audience copy must not grant access to the original deck's change history.
+  const audience = await joinDeck(gus);
+  assert.equal(audience.joinCode, CmdRspCode.JOIN_ROOM_PERMISSION_DENIED, JSON.stringify(audience.received));
+  audience.ws.close();
+  const presenter = await joinDeck(ada);
+  const { received, until } = presenter;
+  assert.equal(presenter.joinCode, CmdRspCode.OK, JSON.stringify(received));
 
   // Ada sends a valid view operation over MCP (`meet_present_view`).
   const mcpView = await app.mcp("tools/call", {
@@ -306,7 +324,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
   const viewResult = JSON.parse(mcpView.body.result.content[0].text);
   assert.equal(viewResult.view.revision, 1);
 
-  // Gus's collaboration WebSocket receives the trusted liveshare.operation event!
+  // Ada's authorized collaboration session receives the view operation.
   await until("liveshare.operation", () => received.some((m) => (m.collaMsg as { eventID?: string } | undefined)?.eventID === "liveshare.operation"));
   const liveMsg = received.find((m) => (m.collaMsg as { eventID?: string } | undefined)?.eventID === "liveshare.operation")!;
   const liveOp = (liveMsg.collaMsg as { liveShareOperation: { unitID: string; operations: Record<string, { id: string; params: string }> } }).liveShareOperation;
@@ -324,9 +342,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: call pres
   assert.equal(mcpStop.body.result.isError, undefined, JSON.stringify(mcpStop.body));
   assert.equal(JSON.parse(mcpStop.body.result.content[0].text).stopped, true);
 
-  // AGH-131: Gus's collaboration WebSocket is IMMEDIATELY evicted and future access is refused!
-  await until("WebSocket eviction", () => wsClosed);
-  assert.equal(wsClosed, true);
+  // AGH-131: stopping revokes the audience copy and preserves the owner's session.
+  assert.equal(presenter.closed(), false);
+  presenter.ws.close();
   assert.equal((await app.call("POST", `/workspace-api/files/${deckId}/unit`, {}, gus)).status, 404);
   const afterAuthz = await app.call("POST", "/universer-api/authz/-/object/-/batch_allowed", {
     requests: [{ unitID: deckId, objectID: deckId, objectType: 1, actions: [UnitAction.View] }],

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Mail, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Mailbox, MailConnectOption, MailSecurity, MailSharedCandidate } from "@open-workspace/mail-contracts";
@@ -169,11 +170,11 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
         <div className="ml-imap-presets-list">
           {IMAP_PROVIDER_PRESETS.map((preset) => {
             const active = imap.host.trim().toLowerCase() === preset.imap.host;
-            return <button key={preset.brand} type="button" className={`ml-imap-preset${active ? " active" : ""}`}
+            return <Button key={preset.brand} size="sm" variant="outlined" active={active} className={`ml-imap-preset${active ? " active" : ""}`}
               onClick={() => applyPreset(preset)}>
               <MailProviderMark brand={preset.brand} size={16}/>
               <span>{t(preset.labelKey)}</span>
-            </button>;
+            </Button>;
           })}
         </div>
       </div>}

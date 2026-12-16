@@ -17,7 +17,10 @@ import {
   IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, Mail, Maximize, Minus, Paperclip,
   Redo2, RemoveFormatting, Smile, Strikethrough, Trash2, Underline, Undo2, Users, X,
 } from "@open-workspace/client-core/ui/icons";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import {
   isTestAddress, MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate,
   type HeldSend, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck,
@@ -715,11 +718,9 @@ export function Composer({
       role="dialog" aria-label={title} aria-busy={closing || sending} inert={closing || sending}>
       <header className="ml-composer-bar">
         <h2 onClick={small ? () => setSmall(false) : undefined}>{title}</h2>
-        <button type="button" onClick={() => { setSmall(!small); if (!small) setExpanded(false); }} aria-label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} title={t(small ? "mail.compose.restore" : "mail.compose.minimize")}><Minus size={18}/></button>
-        <button type="button" aria-pressed={expanded && !small} onClick={() => { setExpanded((was) => !was); setSmall(false); }} aria-label={t(expanded && !small ? "mail.compose.collapse" : "mail.compose.expand")} title={t(expanded && !small ? "mail.compose.collapse" : "mail.compose.expand")}>
-          {expanded && !small ? <ChevronsDownUp size={16}/> : <Maximize size={16}/>}
-        </button>
-        <button type="button" onClick={() => void finish(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
+        <IconButton size="sm" icon={Minus} label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} onClick={() => { setSmall(!small); if (!small) setExpanded(false); }}/>
+        <IconButton size="sm" icon={expanded && !small ? ChevronsDownUp : Maximize} aria-pressed={expanded && !small} label={t(expanded && !small ? "mail.compose.collapse" : "mail.compose.expand")} onClick={() => { setExpanded((was) => !was); setSmall(false); }}/>
+        <IconButton size="sm" icon={X} label={t("mail.compose.saveClose")} onClick={() => void finish(true)}/>
       </header>
       {!small && <div className="ml-compose-fields">
         <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
@@ -735,8 +736,8 @@ export function Composer({
               onKeyDown={onAddressKeyDown}
               autoFocus={!editingBody && draft.mode !== "reply" && draft.mode !== "replyAll"}/>
             {(!showCc || !showBcc) && <span className="ml-copy-triggers">
-              {!showCc && <button type="button" className="ml-copy-button" onClick={() => { flushSync(() => setShowCc(true)); ccInput.current?.focus(); }}>{t("mail.compose.cc")}</button>}
-              {!showBcc && <button type="button" className="ml-copy-button" onClick={() => { flushSync(() => setShowBcc(true)); bccInput.current?.focus(); }}>{t("mail.compose.bcc")}</button>}
+              {!showCc && <Button size="sm" variant="text" className="ml-copy-button" onClick={() => { flushSync(() => setShowCc(true)); ccInput.current?.focus(); }}>{t("mail.compose.cc")}</Button>}
+              {!showBcc && <Button size="sm" variant="text" className="ml-copy-button" onClick={() => { flushSync(() => setShowBcc(true)); bccInput.current?.focus(); }}>{t("mail.compose.bcc")}</Button>}
             </span>}
           </label>
           {acField === "to" && acResults.length > 0 && <div className="pp-popup">
@@ -853,69 +854,69 @@ export function Composer({
       {!small && problem && <p className="ml-problem" role="alert">{problem}</p>}
       {!small && popover === "color" && <div ref={popoverRef} className="ml-compose-popover ml-color-popover" role="dialog" aria-label={t("mail.compose.textColor")}>
         <div className="ml-color-group">
-          <div className="ml-color-head"><span>{t("mail.compose.highlightColor")}</span><button type="button" className="ml-color-reset" onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("hiliteColor", "transparent"); setPopover(null); }}>{t("mail.compose.colorDefault")}</button></div>
-          <div className="ml-color-grid">{HIGHLIGHT_COLORS.map((swatch) => <button key={swatch} type="button" className="ml-swatch" style={{ backgroundColor: swatch }} aria-label={`${t("mail.compose.highlightColor")} ${swatch}`} onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("hiliteColor", swatch); setPopover(null); }}/>)}</div>
+          <div className="ml-color-head"><span>{t("mail.compose.highlightColor")}</span><Button size="sm" variant="text" className="ml-color-reset" onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("hiliteColor", "transparent"); setPopover(null); }}>{t("mail.compose.colorDefault")}</Button></div>
+          <div className="ml-color-grid">{HIGHLIGHT_COLORS.map((swatch) => <Button key={swatch} size="sm" variant="text" className="ml-swatch" style={{ backgroundColor: swatch }} aria-label={`${t("mail.compose.highlightColor")} ${swatch}`} onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("hiliteColor", swatch); setPopover(null); }}/>)}</div>
         </div>
         <div className="ml-color-group">
-          <div className="ml-color-head"><span>{t("mail.compose.textColor")}</span><button type="button" className="ml-color-reset" onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("foreColor", "#1f1f1f"); setPopover(null); }}>{t("mail.compose.colorDefault")}</button></div>
-          <div className="ml-color-grid">{TEXT_COLORS.map((swatch) => <button key={swatch} type="button" className="ml-swatch" style={{ backgroundColor: swatch }} aria-label={`${t("mail.compose.textColor")} ${swatch}`} onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("foreColor", swatch); setPopover(null); }}/>)}</div>
+          <div className="ml-color-head"><span>{t("mail.compose.textColor")}</span><Button size="sm" variant="text" className="ml-color-reset" onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("foreColor", "#1f1f1f"); setPopover(null); }}>{t("mail.compose.colorDefault")}</Button></div>
+          <div className="ml-color-grid">{TEXT_COLORS.map((swatch) => <Button key={swatch} size="sm" variant="text" className="ml-swatch" style={{ backgroundColor: swatch }} aria-label={`${t("mail.compose.textColor")} ${swatch}`} onMouseDown={(e) => e.preventDefault()} onClick={() => { runFormat("foreColor", swatch); setPopover(null); }}/>)}</div>
         </div>
       </div>}
       {!small && popover === "link" && <div ref={popoverRef} className="ml-compose-popover ml-link-popover" role="dialog" aria-label={t("mail.compose.insertLink")}>
         <form onSubmit={(event) => { event.preventDefault(); applyLink(); }}>
-          <label className="ml-link-field"><span>{t("mail.compose.linkText")}</span><input type="text" value={linkText} onChange={(event) => setLinkText(event.target.value)}/></label>
-          <label className="ml-link-field"><span>{t("mail.compose.linkUrl")}</span><input ref={linkUrlRef} type="text" value={linkUrl} placeholder={t("mail.compose.linkPlaceholder")} onChange={(event) => { setLinkUrl(event.target.value); setLinkError(""); }}/></label>
+          <label className="ml-link-field"><span>{t("mail.compose.linkText")}</span><TextField type="text" value={linkText} onChange={(event) => setLinkText(event.target.value)}/></label>
+          <label className="ml-link-field"><span>{t("mail.compose.linkUrl")}</span><TextField inputRef={linkUrlRef} type="text" value={linkUrl} placeholder={t("mail.compose.linkPlaceholder")} onChange={(event) => { setLinkUrl(event.target.value); setLinkError(""); }}/></label>
           {linkError && <p className="ml-link-error" role="status">{linkError}</p>}
           <div className="ml-link-actions">
-            <button type="button" className="ml-text-button" onClick={() => setPopover(null)}>{t("mail.web.cancel")}</button>
-            <button type="submit" className="ml-filled">{t("mail.compose.linkApply")}</button>
+            <Button size="sm" variant="text" className="ml-text-button" onClick={() => setPopover(null)}>{t("mail.web.cancel")}</Button>
+            <Button size="sm" variant="filled" type="submit" className="ml-filled">{t("mail.compose.linkApply")}</Button>
           </div>
         </form>
       </div>}
       {!small && popover === "emoji" && <div ref={popoverRef} className="ml-compose-popover ml-emoji-popover" role="dialog" aria-label={t("mail.compose.insertEmoji")}>
-        <div className="ml-emoji-grid">{COMPOSER_EMOJIS.map((glyph) => <button key={glyph} type="button" className="ml-emoji-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insertEmoji(glyph)}>{glyph}</button>)}</div>
+        <div className="ml-emoji-grid">{COMPOSER_EMOJIS.map((glyph) => <Button key={glyph} size="sm" variant="text" className="ml-emoji-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insertEmoji(glyph)}>{glyph}</Button>)}</div>
       </div>}
       {formatBarVisible && <div className="ml-format-bar" role="toolbar" aria-label={t("mail.compose.formatting")}>
-        <button type="button" className="ml-format-btn" aria-label={t("mail.compose.undo")} title={t("mail.compose.undo")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("undo")}><Undo2 size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-label={t("mail.compose.redo")} title={t("mail.compose.redo")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("redo")}><Redo2 size={16}/></button>
+        <IconButton size="sm" icon={Undo2} className="ml-format-btn" label={t("mail.compose.undo")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("undo")}/>
+        <IconButton size="sm" icon={Redo2} className="ml-format-btn" label={t("mail.compose.redo")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("redo")}/>
         <span className="ml-format-sep" aria-hidden="true"/>
-        <select className="ml-format-select" aria-label={t("mail.compose.fontSize")} title={t("mail.compose.fontSize")} value={formats.size}
+        <SelectControl className="ml-format-select" aria-label={t("mail.compose.fontSize")} title={t("mail.compose.fontSize")} value={formats.size}
           onMouseDown={captureSelection}
           onChange={(event) => runFormat("fontSize", event.target.value)}>
           <option value="2">{t("mail.compose.size.small")}</option>
           <option value="3">{t("mail.compose.size.normal")}</option>
           <option value="5">{t("mail.compose.size.large")}</option>
           <option value="6">{t("mail.compose.size.huge")}</option>
-        </select>
+        </SelectControl>
         <span className="ml-format-sep" aria-hidden="true"/>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.bold} aria-label={t("mail.compose.bold")} title={t("mail.compose.bold")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("bold")}><Bold size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.italic} aria-label={t("mail.compose.italic")} title={t("mail.compose.italic")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("italic")}><Italic size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.underline} aria-label={t("mail.compose.underline")} title={t("mail.compose.underline")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("underline")}><Underline size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.strike} aria-label={t("mail.compose.strikethrough")} title={t("mail.compose.strikethrough")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("strikeThrough")}><Strikethrough size={16}/></button>
-        <button type="button" className="ml-format-btn" data-compose-popover-trigger="color" aria-expanded={popover === "color"} aria-label={t("mail.compose.textColor")} title={t("mail.compose.textColor")} onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={() => setPopover((current) => current === "color" ? null : "color")}><Baseline size={16}/></button>
+        <IconButton size="sm" icon={Bold} className="ml-format-btn" active={formats.bold} aria-pressed={formats.bold} label={t("mail.compose.bold")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("bold")}/>
+        <IconButton size="sm" icon={Italic} className="ml-format-btn" active={formats.italic} aria-pressed={formats.italic} label={t("mail.compose.italic")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("italic")}/>
+        <IconButton size="sm" icon={Underline} className="ml-format-btn" active={formats.underline} aria-pressed={formats.underline} label={t("mail.compose.underline")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("underline")}/>
+        <IconButton size="sm" icon={Strikethrough} className="ml-format-btn" active={formats.strike} aria-pressed={formats.strike} label={t("mail.compose.strikethrough")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("strikeThrough")}/>
+        <IconButton size="sm" icon={Baseline} className="ml-format-btn" active={popover === "color"} data-compose-popover-trigger="color" aria-expanded={popover === "color"} label={t("mail.compose.textColor")} onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={() => setPopover((current) => current === "color" ? null : "color")}/>
         <span className="ml-format-sep" aria-hidden="true"/>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.align === "left"} aria-label={t("mail.compose.alignLeft")} title={t("mail.compose.alignLeft")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("justifyLeft")}><AlignLeft size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.align === "center"} aria-label={t("mail.compose.alignCenter")} title={t("mail.compose.alignCenter")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("justifyCenter")}><AlignCenter size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.align === "right"} aria-label={t("mail.compose.alignRight")} title={t("mail.compose.alignRight")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("justifyRight")}><AlignRight size={16}/></button>
+        <IconButton size="sm" icon={AlignLeft} className="ml-format-btn" active={formats.align === "left"} aria-pressed={formats.align === "left"} label={t("mail.compose.alignLeft")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("justifyLeft")}/>
+        <IconButton size="sm" icon={AlignCenter} className="ml-format-btn" active={formats.align === "center"} aria-pressed={formats.align === "center"} label={t("mail.compose.alignCenter")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("justifyCenter")}/>
+        <IconButton size="sm" icon={AlignRight} className="ml-format-btn" active={formats.align === "right"} aria-pressed={formats.align === "right"} label={t("mail.compose.alignRight")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("justifyRight")}/>
         <span className="ml-format-sep" aria-hidden="true"/>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.ordered} aria-label={t("mail.compose.numberedList")} title={t("mail.compose.numberedList")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("insertOrderedList")}><ListOrdered size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-pressed={formats.unordered} aria-label={t("mail.compose.bulletedList")} title={t("mail.compose.bulletedList")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("insertUnorderedList")}><List size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-label={t("mail.compose.decreaseIndent")} title={t("mail.compose.decreaseIndent")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("outdent")}><IndentDecrease size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-label={t("mail.compose.increaseIndent")} title={t("mail.compose.increaseIndent")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("indent")}><IndentIncrease size={16}/></button>
-        <button type="button" className="ml-format-btn" aria-label={t("mail.compose.quote")} title={t("mail.compose.quote")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("quote")}><span className="ml-quote-icon" aria-hidden="true">”</span></button>
-        <button type="button" className="ml-format-btn" aria-label={t("mail.compose.removeFormatting")} title={t("mail.compose.removeFormatting")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("removeFormat")}><RemoveFormatting size={16}/></button>
+        <IconButton size="sm" icon={ListOrdered} className="ml-format-btn" active={formats.ordered} aria-pressed={formats.ordered} label={t("mail.compose.numberedList")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("insertOrderedList")}/>
+        <IconButton size="sm" icon={List} className="ml-format-btn" active={formats.unordered} aria-pressed={formats.unordered} label={t("mail.compose.bulletedList")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("insertUnorderedList")}/>
+        <IconButton size="sm" icon={IndentDecrease} className="ml-format-btn" label={t("mail.compose.decreaseIndent")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("outdent")}/>
+        <IconButton size="sm" icon={IndentIncrease} className="ml-format-btn" label={t("mail.compose.increaseIndent")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("indent")}/>
+        <Button size="sm" variant="text" className="ml-format-btn" aria-label={t("mail.compose.quote")} title={t("mail.compose.quote")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("quote")}><span className="ml-quote-icon" aria-hidden="true">”</span></Button>
+        <IconButton size="sm" icon={RemoveFormatting} className="ml-format-btn" label={t("mail.compose.removeFormatting")} onMouseDown={(e) => e.preventDefault()} onClick={() => runFormat("removeFormat")}/>
       </div>}
       {!small && <footer className="ml-composer-actions">
-        <button type="button" className="ml-send" disabled={sending} onClick={() => void send()}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
-        {!mergeMode && <button type="button" className={`ml-round small ml-compose-tool ${showFormat ? "active" : ""}`} aria-pressed={showFormat} aria-label={t("mail.compose.formatting")} title={t("mail.compose.formatting")} onClick={() => setShowFormat((shown) => !shown)}>
+        <Button variant="filled" className="ml-send" disabled={sending} onClick={() => void send()}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</Button>
+        {!mergeMode && <Button size="sm" variant="text" className={`ml-round small ml-compose-tool ${showFormat ? "active" : ""}`} active={showFormat} aria-pressed={showFormat} aria-label={t("mail.compose.formatting")} title={t("mail.compose.formatting")} onClick={() => setShowFormat((shown) => !shown)}>
           <span className="ml-aa-icon" aria-hidden="true">{t("mail.compose.formattingGlyph")}</span>
-        </button>}
+        </Button>}
         <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
-        <button type="button" className="ml-round small ml-compose-tool" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={18}/></button>
-        {!mergeMode && <button type="button" className={`ml-round small ml-compose-tool ${popover === "link" ? "active" : ""}`} data-compose-popover-trigger="link" aria-expanded={popover === "link"} onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={openLinkPopover} aria-label={t("mail.compose.insertLink")} title={t("mail.compose.insertLink")}><Link size={18}/></button>}
-        <button type="button" className={`ml-round small ml-compose-tool ${popover === "emoji" ? "active" : ""}`} data-compose-popover-trigger="emoji" aria-expanded={popover === "emoji"} onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={() => setPopover((current) => current === "emoji" ? null : "emoji")} aria-label={t("mail.compose.insertEmoji")} title={t("mail.compose.insertEmoji")}><Smile size={18}/></button>
-        <button type="button" className="ml-round small ml-compose-tool" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={18}/></button>
-        <button type="button" className="ml-round small ml-compose-tool" onClick={pickPhotos} aria-label={t("mail.compose.insertPhoto")} title={t("mail.compose.insertPhoto")}><Image size={18}/></button>
+        <IconButton size="sm" icon={Paperclip} className="ml-round small ml-compose-tool" label={t("mail.compose.attach")} onClick={() => picker.current?.click()}/>
+        {!mergeMode && <IconButton size="sm" icon={Link} className={`ml-round small ml-compose-tool ${popover === "link" ? "active" : ""}`} active={popover === "link"} data-compose-popover-trigger="link" aria-expanded={popover === "link"} label={t("mail.compose.insertLink")} onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={openLinkPopover}/>}
+        <IconButton size="sm" icon={Smile} className={`ml-round small ml-compose-tool ${popover === "emoji" ? "active" : ""}`} active={popover === "emoji"} data-compose-popover-trigger="emoji" aria-expanded={popover === "emoji"} label={t("mail.compose.insertEmoji")} onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={() => setPopover((current) => current === "emoji" ? null : "emoji")}/>
+        <IconButton size="sm" icon={HardDrive} className="ml-round small ml-compose-tool" label={t("mail.compose.insertFiles")} onClick={() => setChoosing(true)}/>
+        <IconButton size="sm" icon={Image} className="ml-round small ml-compose-tool" label={t("mail.compose.insertPhoto")} onClick={pickPhotos}/>
         <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
           availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
           replace={text => {
@@ -936,7 +937,7 @@ export function Composer({
           }}/>
         <span className="ml-toolbar-gap"/>
         {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
-        <button type="button" className="ml-round small ml-compose-tool" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={18}/></button>
+        <IconButton size="sm" icon={Trash2} className="ml-round small ml-compose-tool" label={t("mail.compose.discard")} onClick={() => void finish(false)}/>
       </footer>}
     </section>
     {/* The workspace's one picker (OD3): uploads go to Mail/<mailbox> in the sender's Drive, then in as cards. */}

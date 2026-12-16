@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import type {
   MailAccessPolicy, MailAlias, MailGatewayConfig, MailOrgRule, MailOverview, MailRuleActionType, MailRuleDirection, MailSecurityPolicy, MailSpamAction,
 } from "@open-workspace/mail-contracts";
@@ -400,10 +401,10 @@ export function GatewayAdmin() {
     </label>
     <div className="ad-filters ad-audit-filters">
       <label className="ad-field">{t("mail.admin.gateway.host")}
-        <input className="ad-input" value={config.host ?? ""} placeholder={t("mail.admin.gateway.hostPlaceholder")} disabled={busy}
+        <TextField className="ad-input" value={config.host ?? ""} placeholder={t("mail.admin.gateway.hostPlaceholder")} disabled={busy}
           onChange={event => setConfig({ ...config, host: event.target.value })}/></label>
       <label className="ad-field">{t("mail.admin.gateway.port")}
-        <input className="ad-input" type="number" min={1} max={65535} value={config.port} disabled={busy}
+        <TextField className="ad-input" type="number" min={1} max={65535} value={config.port} disabled={busy}
           onChange={event => setConfig({ ...config, port: Number(event.target.value) || 587 })}/></label>
       <label className="ad-field">{t("mail.admin.gateway.security")}
         <SelectControl className="ad-input" value={config.security} disabled={busy}
@@ -413,16 +414,16 @@ export function GatewayAdmin() {
           <option value="none">{t("mail.add.none")}</option>
         </SelectControl></label>
       <label className="ad-field">{t("mail.admin.gateway.user")}
-        <input className="ad-input" value={config.user ?? ""} disabled={busy}
+        <TextField className="ad-input" value={config.user ?? ""} disabled={busy}
           onChange={event => setConfig({ ...config, user: event.target.value })}/></label>
       <label className="ad-field">{t("mail.admin.gateway.secret")}
-        <input className="ad-input" type="password" value={secret} placeholder={config.hasSecret ? t("mail.admin.gateway.secretSet") : ""} disabled={busy}
+        <TextField className="ad-input" type="password" value={secret} placeholder={config.hasSecret ? t("mail.admin.gateway.secretSet") : ""} disabled={busy}
           onChange={event => setSecret(event.target.value)}/></label>
       <label className="ad-field">{t("mail.admin.gateway.from")}
-        <input className="ad-input" type="email" value={config.from ?? ""} placeholder={t("mail.admin.gateway.fromPlaceholder")} disabled={busy}
+        <TextField className="ad-input" type="email" value={config.from ?? ""} placeholder={t("mail.admin.gateway.fromPlaceholder")} disabled={busy}
           onChange={event => setConfig({ ...config, from: event.target.value })}/></label>
       <label className="ad-field">{t("mail.admin.gateway.fromName")}
-        <input className="ad-input" value={config.fromName ?? ""} placeholder={t("mail.admin.gateway.fromNamePlaceholder")} disabled={busy}
+        <TextField className="ad-input" value={config.fromName ?? ""} placeholder={t("mail.admin.gateway.fromNamePlaceholder")} disabled={busy}
           onChange={event => setConfig({ ...config, fromName: event.target.value })}/></label>
     </div>
     <div className="ad-actions">

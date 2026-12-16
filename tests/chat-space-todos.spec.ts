@@ -140,8 +140,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await row.getByRole("button", { name: "Mention the assignee in chat" }).click();
       await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/@Bob Kahn Check contract terms/);
       if (viewport.width < 600) await grace.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
-      // My Tasks references the original item. Completing it here updates the other member's space board.
-      await bob.goto(origin + "/#/calendar/tasks");
+      // Completing the original item in the standalone Tasks app updates the other member's space board.
+      await bob.goto(origin + "/#/tasks");
       const mine = bob.getByRole("region", { name: "My Tasks", exact: true });
       await expect(mine.getByText("Check contract terms")).toBeVisible();
       await expect(mine.getByText("Prepare renewal deck")).toHaveCount(0);
@@ -226,7 +226,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(bobPanelAgain.getByText(/send the quote/i)).toBeVisible();
       await test.info().attach(`tasks-${viewport.width}`, { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
-      // Calendar's Tasks app shows the same shared space list with the completed item (AGH-231, HAT-86).
+      // The Calendar route shows the same shared space list with the completed item (AGH-231, HAT-86).
       await bob.goto(origin + "/#/calendar/tasks");
       await expect(bob.getByRole("heading", { name: "Sales", exact: true })).toBeVisible({ timeout: 15_000 });
       const salesCard = bob.locator("section.cal-card", { has: bob.getByRole("heading", { name: "Sales", exact: true }) });

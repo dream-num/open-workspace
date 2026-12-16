@@ -9,8 +9,8 @@ import type { EditorSession } from "./session";
 
 type PreviewState = "loading" | "ready" | "error";
 
-/** Mount an original Office attachment read-only, without creating a file in Drive. */
-export function useOfficePreview(file: WorkspaceFile, blob: Blob, editorKind: Kind, unavailable: string, onSnapshot?: (snapshot: unknown) => void) {
+/** Mount original Office bytes or an existing document snapshot read-only, without creating a file in Drive. */
+export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot: unknown }, editorKind: Kind, unavailable: string, onSnapshot?: (snapshot: unknown) => void) {
   const hostRef = useRef<HTMLDivElement>(null);
   const onSnapshotRef = useRef(onSnapshot);
   onSnapshotRef.current = onSnapshot;
@@ -49,33 +49,37 @@ export function useOfficePreview(file: WorkspaceFile, blob: Blob, editorKind: Ki
         const locale = getLocale();
         const form = currentFormFactor();
 
-        // Convert the uploaded binary in a short-lived off-screen editor instance so the original file stays untouched.
-        const converterHost = document.createElement("div");
-        converterHost.className = "univer-mount dv-office-converter";
-        converterHost.style.position = "fixed";
-        converterHost.style.inset = "-9999px";
-        converterHost.style.width = "800px";
-        converterHost.style.height = "600px";
-        converterHost.style.pointerEvents = "none";
-        converterHost.style.opacity = "0";
-        converterHost.setAttribute("aria-hidden", "true");
-        document.body.appendChild(converterHost);
-
         let snapshot: unknown;
-        let converter: EditorSession | undefined;
-        try {
-          converter = await mod.mount(converterHost, previewFile, undefined, { locale, formFactor: form });
-          snapshot = await converter.exchange?.importFile?.(new File([blob], file.name));
-        } finally {
+        if (source instanceof Blob) {
+          // Convert the uploaded binary in a short-lived off-screen editor instance so the original file stays untouched.
+          const converterHost = document.createElement("div");
+          converterHost.className = "univer-mount dv-office-converter";
+          converterHost.style.position = "fixed";
+          converterHost.style.inset = "-9999px";
+          converterHost.style.width = "800px";
+          converterHost.style.height = "600px";
+          converterHost.style.pointerEvents = "none";
+          converterHost.style.opacity = "0";
+          converterHost.setAttribute("aria-hidden", "true");
+          document.body.appendChild(converterHost);
+
+          let converter: EditorSession | undefined;
           try {
-            converter?.dispose();
-          } catch {
-            // Best-effort cleanup of the temporary converter instance.
+            converter = await mod.mount(converterHost, previewFile, undefined, { locale, formFactor: form });
+            snapshot = await converter.exchange?.importFile?.(new File([source], file.importName ?? file.name));
+          } finally {
+            try {
+              converter?.dispose();
+            } catch {
+              // Best-effort cleanup of the temporary converter instance.
+            }
+            converterHost.remove();
           }
-          converterHost.remove();
+          if (!alive) return;
+          if (!snapshot) throw new Error(unavailable);
+        } else {
+          snapshot = source.snapshot;
         }
-        if (!alive) return;
-        if (!snapshot) throw new Error(unavailable);
 
         onSnapshotRef.current?.(snapshot);
 
@@ -121,7 +125,7 @@ export function useOfficePreview(file: WorkspaceFile, blob: Blob, editorKind: Ki
     };
     // Only a change to the original file, conversion, or reader locale needs a new viewer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.id, file.name, file.savedAt, blob, editorKind, attempt, unavailable]);
+  }, [file.id, file.name, file.savedAt, file.importName, source, editorKind, attempt, unavailable]);
 
   return { hostRef, state, offline, errorDetail, retry: () => setAttempt(value => value + 1) };
 }

@@ -13,9 +13,9 @@ import {
   ResourceCardBodySlot,
   type ResourceCardSlotProps,
 } from "./resource-card-slot";
-import { DRIVE_FILE_GET_CAP, DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "./resource-links";
+import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "./resource-links";
 import { ProductIcon } from "./shell";
-import { askSecretary } from "./surface";
+import { clearSecretaryFocus, focusSecretaryComposer } from "./surface";
 import { Check, CircleAlert, File, History, Link as LinkIcon, Lock, Trash2 } from "./ui/icons";
 import "./resource-card.css";
 
@@ -108,6 +108,7 @@ export function ResourceCard({
   card,
   href,
   onOpen,
+  openInNewTab,
   onCopyLink,
   onSummarize,
   onRequestAccess,
@@ -211,9 +212,7 @@ export function ResourceCard({
   const okCard = card;
   const resolvedHref = href ?? defaultHref(okCard);
 
-  function handleOpen() {
-    onOpen?.();
-  }
+  const link = { href: resolvedHref, onClick: onOpen, ...(openInNewTab && { target: "_blank", rel: "noopener noreferrer" }) };
 
   function handleCopy() {
     if (onCopyLink) {
@@ -231,19 +230,9 @@ export function ResourceCard({
       onSummarize();
       return;
     }
-    askSecretary({
-      surface: {
-        moduleId: "drive",
-        surfaceId: `/file/${encodeURIComponent(okCard.ref.id)}`,
-        providerId: DRIVE_FILE_TYPE,
-        resources: [okCard.ref],
-        contentRefs: [{
-          resource: okCard.ref,
-          capability: DRIVE_FILE_GET_CAP,
-          input: { id: okCard.ref.id },
-          description: okCard.name,
-        }],
-      },
+    clearSecretaryFocus();
+    focusSecretaryComposer({
+      summarize: { id: okCard.ref.id, name: okCard.name, kind: okCard.kind },
       prompt: t("workspace.resourceCard.summarizeFile"),
     });
   }
@@ -267,19 +256,9 @@ export function ResourceCard({
   const defaultBody = (
     <>
       {card.cover && (
-        <div
-          className="ow-rc-well"
-          title={t("workspace.resourceCard.openFile", { name: card.name })}
-          onClick={() => {
-            handleOpen();
-            if (typeof window !== "undefined") {
-              if (resolvedHref.startsWith("#")) window.location.hash = resolvedHref;
-              else window.location.assign(resolvedHref);
-            }
-          }}
-        >
+        <a className="ow-rc-well" {...link} tabIndex={-1} aria-label={t("workspace.resourceCard.openFile", { name: card.name })}>
           <ResourceCardCover card={card}/>
-        </div>
+        </a>
       )}
       <div className="ow-rc-meta">
         <div className="ow-rc-row ow-rc-owner">
@@ -325,12 +304,7 @@ export function ResourceCard({
         <span className="ow-rc-icon" aria-hidden="true">
           {AppIcon ? <AppIcon size={20}/> : card.kind === "upload" ? <File size={20}/> : <ProductIcon kind={card.kind} size={20}/>}
         </span>
-        <a
-          className="ow-rc-title"
-          href={resolvedHref}
-          title={card.name}
-          onClick={handleOpen}
-        >
+        <a className="ow-rc-title" {...link} title={card.name}>
           {card.name}
         </a>
         <span className="ow-rc-copy-wrap">

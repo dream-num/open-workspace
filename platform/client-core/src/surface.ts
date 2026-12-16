@@ -111,7 +111,7 @@ export function provideAdminSurface(
 }
 
 let secretaryFocusRelease: (() => void) | undefined;
-type SecretaryPrompt = string | { starter: string };
+type SecretaryPrompt = string | { starter: string } | { summarize: { id: string; name: string; kind: string }; prompt: string };
 let secretaryPrompt: SecretaryPrompt | undefined;
 let panelOpener: ((id: string) => void) | undefined;
 const secretaryListeners = new Set<() => void>();

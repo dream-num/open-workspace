@@ -19,6 +19,7 @@ export interface ResourceCardBodyProps {
 export type ResourceCardBodyRenderer = ComponentType<ResourceCardBodyProps>;
 
 export interface ResourceCardSlotProps {
+  openInNewTab?: boolean;
   card: ResolvedCard;
   href?: string;
   onOpen?: () => void;

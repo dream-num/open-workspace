@@ -1,4 +1,6 @@
-import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
+import { googleMeeting, workspaceMeeting } from "./meeting-link";
+import { callCardState, chatRoute, extractFirstOutsideUrl, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { MessageReceipt, Readers } from "./Receipts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
@@ -17,7 +19,7 @@ import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -185,6 +187,9 @@ export function MessageResourceCard({
   const href = isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE
     ? fileLink(message, live.ref.id, live.target, live.ref.type)
     : live.url;
+  if (live.state === "ok" && live.kind === "meeting" && live.url && workspaceMeeting(live.url)) {
+    return <MeetingCardView meeting={{ link: live.url }} ready/>;
+  }
   const accessControl = live.state === "ok" && (isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE) && conversation && me !== undefined
     ? <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
     : undefined;
@@ -251,21 +256,31 @@ export function Card({ card, message, conversation, me }: { card: FileCard; mess
 
 /**
  * A call started from the conversation (RTC-014), as Google Chat draws one: who started it and when on a line of its
- * own, then a small card with what became of the call, and Join while it rings or runs. Join opens Meet's call page,
- * which is where a call is held.
+ * own, then a small card with what became of the call, and Join while it rings or runs. Keep the Meet address usable in another tab.
  */
-export function CallCardView({ id, notice, me, caller, time, ready }: { id: string; notice: CallNotice; me: string; caller: string; time: string; ready: boolean }) {
+export function CallCardView({ id, notice, me, caller, time, ready, openCall }: { id: string; notice: CallNotice; me: string; caller: string; time: string; ready: boolean; openCall?(call: string): void }) {
   const t = useT();
+  const huddle = notice.mode === "huddle";
   const state = callCardState(notice, me);
   const open = notice.endedAt === undefined;
-  const missed = state === "missed" || state === "noAnswer" || state === "cancelled";
+  const href = `#/meet/call/${encodeURIComponent(notice.call)}`;
+  const missed = !huddle && (state === "missed" || state === "noAnswer" || state === "cancelled");
   const minutes = notice.startedAt !== undefined && notice.endedAt !== undefined ? Math.round((notice.endedAt - notice.startedAt) / 60_000) : undefined;
-  return <div className="ch-call" role="group" id={id} aria-label={t("chat.call.card")} data-state={state}>
-    <div className="ch-call-head"><span>{caller}</span><time>{time}</time>{minutes !== undefined && <span className="ch-call-length">{t("chat.call.lasted", { minutes })}</span>}</div>
+  return <div className="ch-call" role="group" id={id} aria-label={t(huddle ? "chat.huddle.card" : "chat.call.card")} data-state={huddle ? (open ? "active" : "ended") : state}>
+    <div className="ch-call-head"><span>{caller}</span><time>{time}</time>{!huddle && minutes !== undefined && <span className="ch-call-length">{t("chat.call.lasted", { minutes })}</span>}</div>
     <div className={`ch-call-card ${missed ? "missed" : ""}`}>
-      <Video size={24} aria-hidden/>
-      <strong>{t(`chat.call.${state}`)}</strong>
-      {open && (ready ? <a className="ch-call-join" href={`#/meet/call/${encodeURIComponent(notice.call)}`}>{t("chat.join")}</a>
+      {huddle ? <>
+        <Headphones size={24} aria-hidden/>
+        <span className="ch-huddle-info">
+          <strong>{t(open ? "chat.huddle.started" : "chat.huddle.ended")}</strong>
+          {open && <small dir="ltr">{new URL(href, location.href).href}</small>}
+        </span>
+      </> : <><Video size={24} aria-hidden/><strong>{t(`chat.call.${state}`)}</strong></>}
+      {open && (ready ? <a className="ch-call-join" href={href} onClick={event => {
+        if (!openCall || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openCall(notice.call);
+      }}>{t("chat.join")}</a>
         : <span className="ch-call-join disabled" title={t("chat.meetingWaits")}>{t("chat.join")}</span>)}
     </div>
   </div>;
@@ -275,6 +290,15 @@ export function MeetingCardView({ meeting, ready }: { meeting: NonNullable<ChatM
   const t = useT();
   const locale = useLocale();
   const rich = Boolean(meeting.start || meeting.agenda);
+  const external = googleMeeting(meeting.link);
+  if (!rich && meeting.link && (external || (ready && workspaceMeeting(meeting.link)))) {
+    return <div className="ch-meet-invite" role="group" aria-label={t("chat.meeting")}>
+      <a href={meeting.link} target={external ? "_blank" : undefined} rel="noopener noreferrer">
+        <div className="ch-meet-art" aria-hidden="true"><LazyHairlineStage variant="meet-empty" frameless alive/></div>
+        <span><Video size={20} filled/>{t("chat.meeting.joinVideo")}</span>
+      </a>
+    </div>;
+  }
   return <div className={`ch-card meeting ${rich ? "rich" : ""}`} role="group" aria-label={t("chat.meeting")}>
     <div className="ch-card-meeting-top">
       <Video size={20} aria-hidden/>
@@ -508,6 +532,7 @@ export { describeHistory };
 export interface Translation { text: string; from?: string; mentions: TranslatedMention[] }
 
 export interface MessageActions {
+  openCall?(call: string): void;
   /** Translates the message by hand for its reader, where a translator is offered (CHAT-016). */
   translate?(message: ChatMessage): Promise<Translation>;
   /** Its translation for a reader who turned automatic translation on; nothing when it reads as written. */
@@ -797,7 +822,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     if (nextDeadline !== undefined && Date.now() > nextDeadline) setNow(Date.now());
   };
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
-  if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
+  if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady} openCall={actions.openCall}/>;
   if (!app && message.notice) {
     return <div className="ch-notice" role="note" id={`message-${message.id}`} data-notice={message.notice.kind}>{noticeText(message.notice, names, t, (id) => people.get(id)?.name)}</div>;
   }
@@ -964,6 +989,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const senderCard = senderCardOf(message.sender);
   const clickableSender = Boolean(senderCard);
   const files = message.files.filter(card => !app || message.agentAnswer || card.shared);
+  const outside = !app && !message.meeting && !conversation.encrypted && conversation.kind !== "ephemeral" && message.text?.includes("https://meet.google.com/")
+    ? extractFirstOutsideUrl(message.text, location.origin) : undefined;
+  const pastedMeet = googleMeeting(outside) ? outside : undefined;
   const pending = message.pendingCards;
   const attachments = !removed && (pending || files.length > 0 || (message.links?.length ?? 0) > 0) && (
     <div className="ch-cards" data-message-content={!hasBubble || undefined} data-pending-cards={pending && !delivery ? message.id : undefined}>
@@ -1063,7 +1091,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
         {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
         {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
-        {message.linkPreview && <OutsideLinkPreviewCard preview={message.linkPreview}/>}
+        {pastedMeet ? <MeetingCardView meeting={{ link: pastedMeet }} ready/> : message.linkPreview && <OutsideLinkPreviewCard preview={message.linkPreview}/>}
         {!hasBubble && !attachments && marker}
         {readersOpen && group && receipts && <Readers conversation={conversation.id} message={message.id} close={() => setReadersOpen(false)}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">

@@ -1,6 +1,6 @@
 import type { ConversationView } from "@open-workspace/chat-contracts";
 
-export type Activity = Pick<ConversationView, "id" | "lastActivityAt" | "last" | "unread" | "threadUnread" | "hasThreads" | "mentions" | "readPosition" | "markedUnread">;
+export type Activity = Pick<ConversationView, "id" | "lastActivityAt" | "last" | "unread" | "threadUnread" | "hasThreads" | "huddle" | "mentions" | "readPosition" | "markedUnread">;
 
 type Row = Pick<ConversationView, "id" | "kind" | "pinnedAt" | "lastActivityAt">;
 
@@ -93,7 +93,7 @@ export function conversationRefresh<T extends Row>(options: {
         if (stopped || full) return;
         for (const patch of patches) {
           const old = previous.get(patch.id);
-          if (old) updates.push({ ...old, ...patch, last: patch.last });
+          if (old) updates.push({ ...old, ...patch, huddle: patch.huddle, last: patch.last });
         }
         rows = mergeConversations(rows, ids, updates);
       }
@@ -119,7 +119,7 @@ export function conversationRefresh<T extends Row>(options: {
       if (stopped || full || busy || !rows || changed.has(patch.id)) return false;
       const old = rows.find(row => row.id === patch.id);
       if (!old || old.lastActivityAt > patch.lastActivityAt) return false;
-      rows = mergeConversations(rows, [patch.id], [{ ...old, ...patch, last: patch.last }]);
+      rows = mergeConversations(rows, [patch.id], [{ ...old, ...patch, huddle: patch.huddle, last: patch.last }]);
       options.show(rows);
       return true;
     },

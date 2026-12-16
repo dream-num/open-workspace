@@ -1,4 +1,5 @@
 import type { AgentFace, AgentOwnerBadge } from "@open-workspace/core/agent-face";
+import { googleMeeting } from "./meeting-link";
 import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, SCREEN_RECORDING_SECONDS, VIDEO_MESSAGE_SECONDS, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { captureFileName } from "@open-workspace/client-core/annotator/model";
@@ -73,7 +74,8 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+export function Composer({ workspace, activeSurface, appPicker, meetingPicker, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+  meetingPicker?: RefObject<(() => void) | null>;
   appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[];
   voiceMode: VoiceMode; onVoiceMode(mode: VoiceMode): void;
   quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
@@ -208,7 +210,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     }
     const origin = typeof window !== "undefined" ? window.location.origin : undefined;
     const detected = extractFirstOutsideUrl(text, origin);
-    const outsideUrl = detected && !parseResourceLink(detected, origin) ? detected : undefined;
+    const outsideUrl = detected && !googleMeeting(detected) && !parseResourceLink(detected, origin) ? detected : undefined;
     if (!outsideUrl) {
       setLinkPreview(editing?.linkPreview ? null : undefined);
       setDismissedPreviewUrl(undefined);
@@ -468,6 +470,15 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
   const canAttachFiles = !isEphemeral && !editing && shareFiles.allowed;
   const shareFilesReason = shareFiles.allowed ? undefined : t(`chat.why.${shareFiles.why}`);
   const postPermission = conversation.may.post ?? { allowed: true as const };
+  function addMeeting() {
+    setMeeting({ title: t("chat.meeting") });
+    requestAnimationFrame(focusEditor);
+  }
+  useEffect(() => {
+    if (!meetingPicker || !activeSurface || !meetReady || !postPermission.allowed || editing || isEphemeral) return;
+    meetingPicker.current = addMeeting;
+    return () => { meetingPicker.current = null; };
+  }, [meetingPicker, activeSurface, meetReady, postPermission.allowed, editing, isEphemeral, t]);
   const postReason = postPermission.allowed ? undefined : t(`chat.why.${postPermission.why}`);
 
   function resolveUploadFolder() {
@@ -1094,8 +1105,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
         {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={24}/>} align="start">
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Paperclip size={20}/>{t("chat.uploadFromDevice")}</button>
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><FolderOpen size={20}/>{t("chat.addFromDrive")}</button>
-          <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
-            onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
+          <button type="button" disabled={!meetReady || editing !== undefined || !postPermission.allowed} title={meetReady ? postReason : t("chat.meetingWaits")}
+            onClick={addMeeting}><Video size={20}/>{t("chat.videoMeeting")}</button>
           {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
           {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors className="ch-screenshot-icon" size={20}/>{t("chat.capture.screenshot")}</button>}
           {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}

@@ -131,6 +131,9 @@
 
 .ch-nav-row { position: relative; display: flex; align-items: center; border-radius: var(--ow-radius-16); }
 .ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: 36px; }
+.ch-nav-row:has(.ch-nav-huddle) .ch-nav-item { padding-inline-end: 64px; }
+.ch-nav-huddle { position: absolute; inset-inline-end: 32px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-primary); background: transparent; cursor: pointer; }
+.ch-nav-huddle:hover { background: var(--ow-color-state-hover); }
 .ch-nav-more { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); opacity: 0; }
 .ch-nav-row:hover .ch-nav-more, .ch-nav-row:focus-within .ch-nav-more, .ch-nav-more:has([aria-expanded="true"]) { opacity: 1; }
 @media (hover: none) { .ch-section-menu, .ch-nav-more { opacity: 1; } }
@@ -241,6 +244,16 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-conversation-title > span { display: flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-rule-status { min-width: 0; max-width: 65%; height: 24px; padding: 0 4px; overflow: hidden; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-primary); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .ch-conversation-tools { display: flex; align-items: center; gap: 2px; }
+.ch-call-actions { display: inline-flex; align-items: center; border-radius: var(--ow-radius-16) var(--ow-radius-4) var(--ow-radius-4) var(--ow-radius-16); background: var(--ow-color-surface-container); }
+.ch-call-actions > .ch-icon-button { flex: none; }
+.ch-call-actions > .ch-join-huddle { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-call-menu .popover-trigger { display: grid; place-items: center; width: 24px; height: 40px; padding: 0; background: transparent; border: 0; border-radius: var(--ow-radius-4); color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-call-menu .popover-trigger:hover { background: var(--ow-color-state-hover); }
+.ch-call-menu.open .popover-trigger { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
+.ch-call-menu.open .popover-trigger svg { transform: rotate(180deg); }
+.ch .ch-call-menu .popover-items { min-width: 164px; max-width: min(320px, calc(100vw - 16px)); border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); }
+.ch .ch-call-menu .popover-items > button { min-height: 36px; padding: 8px 12px; gap: 12px; overflow-wrap: anywhere; }
+.ch-call-menu .popover-items svg { flex: none; }
 .ch-conversation-menu .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; }
 .ch-conversation-menu summary, .ch-conversation-menu details > button { display: flex; align-items: center; width: 100%; min-height: 40px; padding: 8px 16px; gap: 12px; border: 0; background: transparent; color: inherit; text-align: start; cursor: pointer; }
 .ch-bar .account > .popover-trigger { position: relative; }
@@ -499,6 +512,18 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
  * 500 11px/16px, then a card with a 2px border in the primary container color, radius 20px, a 24px icon, the state in
  * 500 14px/20px, 16px between them, and Join as an outlined pill 28px high. 56px high with Join, 52px without.
  */
+.ch-meet-invite { box-sizing: border-box; width: 320px; max-width: 100%; margin-block-start: 4px; overflow: hidden; border: 2px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
+.ch-message.own .ch-meet-invite { margin-inline-start: auto; border-color: var(--ow-color-primary-container); }
+.ch-meet-invite a { display: block; color: var(--ow-color-on-surface); text-decoration: none; }
+.ch-meet-invite a:is(:hover, :focus-visible) { background: var(--ow-color-state-hover); }
+.ch-meet-invite a:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: -3px; border-radius: var(--ow-radius-20); }
+.ch-meet-art { position: relative; aspect-ratio: 316 / 180; overflow: hidden; background: color-mix(in srgb, var(--ow-color-rich-text-yellow) 78%, var(--ow-color-warning-container)); }
+.ch-meet-art .atmo-hairline, .ch-meet-art .atmo-hairline-fallback { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; transform: translateY(-26%) scale(1.2); }
+.ch-meet-invite a > span { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-inline: 12px; font-weight: var(--ow-font-weight-medium); }
+.ch-meet-invite a > span svg { color: var(--ow-color-rich-text-yellow); }
+.ch-huddle-info { display: grid; min-width: 0; }
+.ch-huddle-info small { max-width: 206px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-11); }
+.ch-call[data-state="active"] .ch-call-card:has(.ch-huddle-info) { color: var(--ow-color-primary); }
 .ch-call { margin-block: 8px; margin-inline: 72px 24px; }
 .ch-call-head { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ch-call-head time, .ch-call-length { font-size: var(--ow-font-size-11); color: var(--ow-color-on-surface-variant); }

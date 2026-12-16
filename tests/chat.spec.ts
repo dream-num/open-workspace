@@ -1402,6 +1402,111 @@ test("CAT-40: search finds what the reader may read, opens it in its thread, and
   await expect(results.getByRole("link")).toHaveCount(2);
 });
 
+test("RTC-014: Chat call options stage a real Meet link and render an illustrated invitation", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  await openConversation(ada, room.id);
+  await openConversation(grace, room.id);
+  const options = ada.getByRole("button", { name: "Call options" });
+  await options.click();
+  const menu = ada.getByRole("dialog", { name: "Call options" });
+  await expect(menu.getByRole("button")).toHaveText(["Call Grace Hopper", "Send a Meet link", "Start a huddle"]);
+  await info.attach("Chat call options", { body: await menu.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await menu.getByRole("button", { name: "Send a Meet link" }).click();
+  await ada.getByRole("button", { name: "Remove meeting" }).click();
+  await expect(ada.getByRole("button", { name: "Send message", exact: true })).toBeDisabled();
+  await ada.getByRole("button", { name: "Add", exact: true }).click();
+  await ada.getByRole("button", { name: "Video meeting" }).click();
+  const createUrl = api("capabilities/meet.meeting.create");
+  const release = Promise.withResolvers<void>();
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  await ada.route(createUrl, async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const created = ada.waitForResponse(createUrl);
+  try {
+    const creating = ada.waitForRequest(createUrl);
+    await ada.getByRole("button", { name: "Send message", exact: true }).click();
+    await creating;
+    await box.fill("My next message");
+  } finally { release.resolve(); }
+  const { meeting } = await (await created).json();
+  const card = timeline(grace).getByRole("link", { name: "Join video meeting" }).last();
+  await expect(card).toHaveAttribute("href", `#/meet/${meeting.code}`);
+  await expect(card.locator(".ch-meet-art svg")).toBeVisible();
+  await expect(box).toHaveValue("My next message");
+  await info.attach("Chat meeting invitation", { body: await card.screenshot(), contentType: "image/png" });
+  await card.click();
+  await expect(grace.getByRole("button", { name: "Join now" })).toBeVisible();
+  const link = "https://meet.google.com/abc-defg-hij";
+  await send(ada, link);
+  const pasted = timeline(ada).getByRole("link", { name: "Join video meeting" }).last();
+  await expect(pasted).toHaveAttribute("href", link);
+  await expect(pasted).toHaveAttribute("rel", "noopener noreferrer");
+  const size = ada.viewportSize()!;
+  try {
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await options.click();
+    await expect(menu.getByRole("button", { name: "Start a huddle" })).toBeInViewport();
+    expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await ada.keyboard.press("Escape");
+    await expect(pasted).toBeInViewport();
+    const invitations = timeline(ada).getByRole("link", { name: "Join video meeting" });
+    await expect(invitations.first()).toHaveCSS("width", "316px");
+    await expect(pasted).toHaveCSS("width", "316px");
+    await info.attach("Mobile Meet invitation", { body: await ada.screenshot(), contentType: "image/png" });
+  } finally { await ada.setViewportSize(size); }
+});
+
+test("RTC-008, RTC-014: a silent huddle is joinable from Chat navigation, header and card", async ({}, info) => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Design ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  await openConversation(grace, room.id);
+  await ada.getByRole("button", { name: "Call options" }).click();
+  const started = ada.waitForResponse(api("capabilities/chat.call.start"));
+  const opened = ada.context().waitForEvent("page");
+  await ada.getByRole("button", { name: "Start a huddle" }).click();
+  const id = (await (await started).json()).call.id;
+  try {
+    const floating = await opened;
+    await expect(floating.getByTestId("floating-call")).toBeVisible();
+    await floating.close();
+    const card = timeline(grace).getByRole("group", { name: "Huddle" });
+    await expect(card).toContainText("Started a huddle");
+    const join = card.getByRole("link", { name: "Join" });
+    await expect(join).toHaveAttribute("href", `#/meet/call/${id}`);
+    const header = grace.getByRole("button", { name: "Join huddle", exact: true });
+    const nav = chatNav(grace).getByRole("button", { name: `Join huddle in ${room.name}` });
+    await expect(nav).toBeVisible();
+    await expect(header).toBeVisible();
+    await expect(grace.getByRole("alertdialog")).toHaveCount(0);
+    await send(ada, "The discussion is open");
+    await openConversation(grace, room.id);
+    await expect(nav).toBeVisible();
+    await info.attach("Chat huddle", { body: await grace.screenshot(), contentType: "image/png" });
+    for (const entry of [join, header, nav]) {
+      const popup = grace.context().waitForEvent("page");
+      await entry.click();
+      const window = await popup;
+      await expect(window.locator("[data-participant]")).toHaveCount(2);
+      await window.getByRole("button", { name: "Leave call" }).click();
+      await expect.poll(() => window.isClosed()).toBe(true);
+      await expect(grace.locator(".mc-window")).toHaveCount(0);
+    }
+    await call(ada, "rtc.call.end", { call: id });
+    await expect(card).toContainText("Huddle ended");
+    await expect(join).toHaveCount(0);
+    await expect(header).toHaveCount(0);
+    await expect(nav).toHaveCount(0);
+  } finally {
+    await call(ada, "rtc.call.end", { call: id }).catch(() => {});
+    await ada.goto("about:blank");
+  }
+});
+
 test("RTC-014: a call started from a direct message shows one card to both, and the card follows the call", async () => {
   test.setTimeout(120_000);
   const [, ada, grace] = accounts;
@@ -1412,10 +1517,15 @@ test("RTC-014: a call started from a direct message shows one card to both, and 
   // The entry sits with the header's other icon buttons, at their size.
   await expect(start).toHaveCSS("width", "40px");
   await expect(start).toHaveCSS("height", "40px");
+  const address = ada.url();
+  const started = ada.waitForResponse(api("capabilities/chat.call.start"));
+  const opened = ada.context().waitForEvent("page");
   await start.click();
-  // The caller is taken to where calls are held; the other person sees the card arrive in the open conversation.
-  await expect(ada).toHaveURL(/#\/meet\/call\/[\w-]+/);
-  const callId = decodeURIComponent(new URL(ada.url()).hash.split("/").pop()!);
+  const callId = (await (await started).json()).call.id;
+  const floating = await opened;
+  await expect(floating.getByRole("button", { name: "Leave call" })).toBeVisible();
+  await expect(ada.locator(".mc-window")).toBeHidden();
+  await expect(ada).toHaveURL(address);
   // The card is found by its call: the conversation may hold cards of earlier calls.
   const card = timeline(grace).locator(`[id="message-call-${callId}"]`);
   await expect(card).toHaveRole("group");
@@ -1437,14 +1547,147 @@ test("RTC-014: a call started from a direct message shows one card to both, and 
   await expect(card).toContainText("Call declined");
   await expect(card.getByRole("link")).toHaveCount(0);
   await expect(card).toHaveCount(1);
-  // The caller reads the same card, in her words.
-  await openConversation(ada, room.id);
+  // The caller stays in the conversation and sees the window close on decline.
+  await expect.poll(() => floating.isClosed()).toBe(true);
+  await expect(ada.locator(".mc-window")).toHaveCount(0);
   await expect(timeline(ada).locator(`[id="message-call-${callId}"]`)).toContainText("Call declined");
   // On a phone's width the card stays inside the page.
   await grace.setViewportSize({ width: 390, height: 844 });
   await expect(card).toBeInViewport();
   expect(await grace.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await grace.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("RTC-014, RTC-063, RTC-064: Chat keeps one call across picture-in-picture, the conversation, the dock and Meet", async ({}, info) => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  await openConversation(grace, room.id);
+  await visit(ada, `#/chat/c/${room.id}?pane=home`);
+  const composer = ada.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("Unsent during call");
+  const address = ada.url();
+  const joins: Request[] = [];
+  const countJoin = (request: Request) => { if (request.url() === api("capabilities/rtc.call.join")) joins.push(request); };
+  ada.on("request", countJoin);
+  const opened = ada.context().waitForEvent("page");
+  // A slow server must not cost the click its activation. Only release the request once Chrome has opened the window.
+  await ada.route(api("capabilities/chat.call.start"), async route => {
+    const floating = await opened;
+    await expect(floating.getByRole("status")).toHaveText("Joining…");
+    await route.continue();
+  }, { times: 1 });
+  const started = ada.waitForResponse(api("capabilities/chat.call.start"));
+  await ada.getByRole("button", { name: "Start a call" }).click();
+  const id = (await (await started).json()).call.id;
+  try {
+    const floating = await opened;
+    const stage = floating.getByTestId("floating-call");
+    await expect(stage).toBeVisible();
+    await expect(stage).toHaveCSS("display", "flex");
+    await expect(stage).toContainText("Ringing");
+    await expect(stage).toContainText("Grace Hopper");
+    await expect(ada.locator(".mc-window")).toBeHidden();
+    await expect(composer).toHaveText("Unsent during call");
+    await floating.setViewportSize({ width: 340, height: 280 });
+    await expect(stage.getByRole("button", { name: "Leave call" })).toBeInViewport();
+    await info.attach("Chat picture-in-picture", { body: await floating.screenshot(), contentType: "image/png" });
+    await floating.close();
+    const window = ada.getByRole("region", { name: "Your call" });
+    await expect(window.getByRole("button", { name: "Minimize call" })).toBeVisible();
+    await expect(ada).toHaveURL(address);
+    const home = await ada.getByRole("region", { name: "Home", exact: true }).boundingBox();
+    const box = await window.boundingBox();
+    expect(box!.x).toBeGreaterThan(home!.x + home!.width);
+    expect(box!.y + box!.height).toBeLessThan((await composer.boundingBox())!.y);
+    await expect(composer).toHaveText("Unsent during call");
+    const otherAddress = grace.url();
+    // Browser without Document Picture-in-Picture.
+    await grace.evaluate(() => { Object.defineProperty(globalThis, "documentPictureInPicture", { value: undefined, configurable: true }); });
+    await timeline(grace).locator(`[id="message-call-${id}"]`).getByRole("link", { name: "Join" }).click();
+    const other = grace.getByRole("region", { name: "Your call" });
+    await expect(other.getByRole("button", { name: "Leave call" })).toBeVisible();
+    await expect(grace).toHaveURL(otherAddress);
+    await expect(window.getByTestId("tile")).toHaveCount(2);
+    await info.attach("Call beside Home", { body: await ada.screenshot(), contentType: "image/png" });
+    await window.getByRole("button", { name: "Minimize call" }).click();
+    await expect(ada.getByTestId("mini-call")).toBeVisible();
+    const reopened = ada.context().waitForEvent("page");
+    await timeline(ada).locator(`[id="message-call-${id}"]`).getByRole("link", { name: "Join" }).click();
+    const again = await reopened;
+    await expect(again.locator("[data-participant]")).toHaveCount(2);
+    await again.getByRole("button", { name: "Back to tab" }).click();
+    await window.getByRole("link", { name: "Open full call" }).click();
+    await expect(ada).toHaveURL(new RegExp(`#/meet/call/${id}$`));
+    await expect(ada.getByRole("button", { name: "More options", exact: true })).toBeVisible();
+    expect(joins).toHaveLength(1);
+    await other.getByRole("button", { name: "Leave call" }).click();
+    await expect(other).toHaveCount(0);
+    await expect(grace).toHaveURL(otherAddress);
+  } finally {
+    ada.off("request", countJoin);
+    await call(ada, "rtc.call.end", { call: id }).catch(() => {});
+    await ada.goto("about:blank");
+  }
+});
+
+test("RTC-014: a failed Chat start closes its pending picture-in-picture and keeps the conversation", async () => {
+  const [, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const address = ada.url();
+  const opened = ada.context().waitForEvent("page");
+  await ada.route(api("capabilities/chat.call.start"), async route => {
+    await opened;
+    await route.abort();
+  }, { times: 1 });
+  const start = ada.getByRole("button", { name: "Start a call" });
+  await start.click();
+  const floating = await opened;
+  await expect.poll(() => floating.isClosed()).toBe(true);
+  await expect(ada).toHaveURL(address);
+  await expect(ada.locator(".ch-error")).toBeVisible();
+  await expect(start).toBeEnabled();
+});
+
+test("RTC-007, RTC-058: phones open Meet and desktop Chat accepts in picture-in-picture in Simplified Chinese", async () => {
+  const [, ada, grace] = accounts;
+  const size = ada.viewportSize()!;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const locale = async () => (await call<{ preferences: { uiLocale: { version: number } } }>(grace, "localization.preferences.get")).preferences.uiLocale;
+  await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: (await locale()).version } } });
+  try {
+    await visit(grace, `#/chat/c/${room.id}`);
+    const address = grace.url();
+    const start = grace.getByRole("button", { name: "发起通话" });
+    await expect(start).toBeVisible();
+    await grace.getByRole("button", { name: "通话选项" }).click();
+    await expect(grace.getByRole("button", { name: "发起即时语音讨论" })).toBeVisible();
+    await expect(grace.getByRole("button", { name: "发送 Meet 链接" })).toBeVisible();
+    await grace.keyboard.press("Escape");
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await openConversation(ada, room.id);
+    await ada.getByRole("button", { name: "Start a call" }).click();
+    await expect(ada).toHaveURL(/#\/meet\/call\/[\w-]+/);
+    const opened = grace.context().waitForEvent("page");
+    await grace.getByRole("button", { name: "接听", exact: true }).click();
+    const floating = await opened;
+    await expect(floating.getByRole("button", { name: "返回标签页" })).toBeVisible();
+    await expect(grace.locator(".mc-window")).toBeHidden();
+    await expect(grace).toHaveURL(address);
+    await start.click();
+    await expect(grace.getByTestId("chat-toast")).toHaveText("你已在通话中");
+    await grace.evaluate(() => { location.hash = "#/files"; });
+    await expect(grace.locator(".mc-window")).toHaveCount(0);
+    await expect(grace.getByTestId("mini-call")).toHaveCount(0);
+    await floating.getByRole("button", { name: "退出通话" }).click();
+    await expect.poll(() => floating.isClosed()).toBe(true);
+  } finally {
+    const id = ada.url().split("#/meet/call/")[1];
+    if (id) await call(ada, "rtc.call.end", { call: id }).catch(() => {});
+    await ada.setViewportSize(size);
+    await call(grace, "localization.preferences.reset", { expectedVersions: { uiLocale: (await locale()).version } });
+  }
 });
 
 test("RAT-01: where the organization turned calls off, a conversation's call button stays, disabled with the reason, and text goes on", async () => {

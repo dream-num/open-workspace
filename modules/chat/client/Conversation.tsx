@@ -4,6 +4,8 @@ import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace
 import { getAppShellElement } from "@open-workspace/client-core/frames/shell-store";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { inCall } from "@open-workspace/client-core/capture/call-presence";
+import type { useChatCalls } from "./ChatCalls";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
@@ -25,7 +27,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, ChevronRight, Clock3, EllipsisVertical, FolderOpen, LayoutGrid, Maximize, MessageSquare, Phone, Pin, Search, Settings, Star, Users, X,
+  ArrowLeft, Bell, BellOff, ChevronDown, ChevronRight, Clock3, Headphones, EllipsisVertical, FolderOpen, LayoutGrid, Maximize, MessageSquare, Phone, Pin, Search, Settings, Star, Users, Video, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -215,7 +217,8 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ inHome, storage, initialView, summaryAvail, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+export function Conversation({ calls, inHome, storage, initialView, summaryAvail, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+  calls: ReturnType<typeof useChatCalls>;
   inHome: boolean; initialView?: ConversationView; summaryAvail?: Availability;
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   pauseDurations?: readonly number[]; ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
@@ -308,6 +311,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
       [loadStanceProposals],
     ),
   );
+  const meetingPicker = useRef<(() => void) | null>(null);
   const appPicker = useRef<(() => void) | null>(null);
   const [dialog, setDialog] = useState<"notifications" | "apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup" | "ephemeralTimers" | "endEphemeral">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
@@ -327,13 +331,15 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
   const [calling, setCalling] = useState(false);
   const [translationRefused, setTranslationRefused] = useState("");
   const automatic = useMemo(() => translation?.automatic ? shownTranslations(id, locale, setTranslationRefused) : undefined, [id, locale, translation?.automatic]);
-  /** Starts a call here, or goes to the one that runs, and opens it where calls are held: Meet's call page. */
-  async function startCall() {
+  const { open: openCall, ready: meetReady } = calls;
+  async function startCall(huddle = false) {
+    if (inCall()) {
+      showToast(t("chat.call.alreadyInCall"));
+      return;
+    }
     setCalling(true);
-    try {
-      const started = await chatApi.startCall(id);
-      location.hash = `#/meet/call/${encodeURIComponent(started.call.id)}`;
-    } catch (failure) { setError(errorText(failure)); }
+    try { await calls.start(id, huddle); }
+    catch (failure) { setError(errorText(failure)); }
     finally { setCalling(false); }
   }
   const [openThread, setOpenThread] = useState<string>();
@@ -356,7 +362,6 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
   const threadPending = usePending(outbox, id, me, replies, openThread);
   const who = useSession();
   const connections = appById("connections");
-  const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
 
   const people = useMemo(() => {
     const map = new Map<string, ChatPerson>();
@@ -1026,6 +1031,12 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
     });
     try {
       const { id: _id, conversation: _conversation, at: _at, failed: _failed, ...rest } = pending;
+      // Create a room for the queued message, leaving the composer free for the next draft.
+      if (rest.meeting && !rest.meeting.link) {
+        const { meeting: { link, code } } = await chatApi.createMeeting(pending.id);
+        rest.meeting = { ...rest.meeting, link, code };
+        outbox.put({ ...pending, meeting: rest.meeting, failed: false });
+      }
       const sent = await chatApi.send(id, { ...rest, id: pending.id }, storage.workspace, storage.user);
       outbox.remove(pending.id);
       applyMessage(sent, true);
@@ -1083,6 +1094,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
       };
     }
     return {
+    openCall,
     // An end-to-end encrypted conversation is never sent to a translator.
     ...(translation && !view?.encrypted ? {
       translate: async (entry: ChatMessage) => {
@@ -1248,6 +1260,8 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
   const retry = (entry: Pending) => void send(entry, entry.thread, entry).catch(() => {});
   const name = nameOf(view, me, t);
   const memberList = view.people;
+  const huddle = initialView ? initialView.huddle : view.huddle;
+  const canSendLink = view.may.post.allowed && (openThread ? !!root && !threadEditing : !editing && !mainCovered);
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
 
   const starLabel = t(view.starred ? "chat.unstar" : "chat.star");
@@ -1301,8 +1315,21 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           </button>
         )}
         {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
-        {view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
-          aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
+        {view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <div className="ch-call-actions">
+          {huddle && view.may.call.allowed
+            ? <button type="button" className="ch-icon-button ch-join-huddle" aria-label={t("chat.huddle.join")} title={t("chat.huddle.join")} onClick={() => openCall(huddle)}><Headphones size={20}/></button>
+            : <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
+                aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
+          <Popover className="ch-call-menu" label={t("chat.call.options")} icon={<ChevronDown size={16}/>}>
+            <button type="button" disabled={calling || !!huddle || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => void startCall()}>
+              <Phone size={20}/>{view.kind === "direct" ? t("chat.call.person", { name }) : t("chat.call.start")}
+            </button>
+            <button type="button" disabled={!canSendLink} title={refused(view.may.post)} onClick={() => meetingPicker.current?.()}><Video size={20}/>{t("chat.call.sendLink")}</button>
+            <button type="button" disabled={calling || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => huddle ? openCall(huddle) : void startCall(true)}>
+              <Headphones size={20}/>{t(huddle ? "chat.huddle.join" : "chat.huddle.start")}
+            </button>
+          </Popover>
+        </div>}
         {view.kind !== "ephemeral" && <a className="ch-icon-button" href={searchHref(new URLSearchParams({ conversation: id }), inHome)} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
         {view.kind !== "ephemeral" && <>
           <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20}/></button>
@@ -1370,6 +1397,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
       </div>
     </header>
     <div className="ch-conversation-body">
+      {calls.placement}
       <div className="ch-main" inert={mainCovered}>
         {view.kind === "ephemeral" && view.ephemeral && (
           <div className="ch-banner ch-ephemeral-banner" data-testid="chat-ephemeral-banner" role="status">
@@ -1424,7 +1452,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer appPicker={appPicker} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
               onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)} onNotice={showToast}
@@ -1459,7 +1487,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
+          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
               onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)} onNotice={showToast}

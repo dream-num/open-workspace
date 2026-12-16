@@ -11,7 +11,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, Headphones, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -22,6 +22,7 @@ import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { conversationRefresh, type Activity } from "./conversation-refresh";
+import { useChatCalls } from "./ChatCalls";
 import { ChatSearch } from "./ChatSearch";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
@@ -120,6 +121,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     if (inHome) location.hash = "#/chat";
   }
   const [membershipVersion, setMembershipVersion] = useState(0);
+  const calls = useChatCalls(JSON.stringify([storage?.scope, current, membershipVersion]));
   const [starredVersion, setStarredVersion] = useState(0);
   const [quickReactions, setQuickReactions] = useState<string[]>([...DEFAULT_QUICK_REACTIONS]);
   const currentRef = useRef(current);
@@ -549,6 +551,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
           : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}
       </a>
+      {view.huddle && calls.ready && view.may.call.allowed && <button type="button" className="ch-nav-huddle"
+        title={t("chat.huddle.joinIn", { name })} aria-label={t("chat.huddle.joinIn", { name })}
+        onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}><Headphones size={18}/></button>}
       <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
         <p className="ch-menu-label">{t("chat.sections.moveTo")}</p>
         {sections.map((sec) => {
@@ -730,10 +735,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </>}
   >
       <div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
+        {!inConversation && calls.placement}
         {showHome && <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current} split={split} onToggleSplit={narrow ? undefined : toggleSplitPane}/>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
-          : place.view === "conversation" ? <Conversation inHome={inHome} key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          : place.view === "conversation" ? <Conversation calls={calls} inHome={inHome} key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           initialView={conversations?.find(row => row.id === place.conversation && row.people[0]?.id === me)}
           summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
           pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}

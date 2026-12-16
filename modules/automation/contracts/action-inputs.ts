@@ -137,6 +137,9 @@ export function withFields(input: StepInput, changes: StepInput, clear: string[]
 
 /** A sheet, named range or cell in the previous workbook must never turn into a write in the new one. */
 export function withDriveValue(action: string, input: StepInput, key: string, value: unknown) {
+  if (action === "automation.datasync.sync" && key === "targetFileId" && input[key] !== value) {
+    return withFields(input, { [key]: value }, ["sheet", "cell", "table"]);
+  }
   const fields = sheetFields(action);
   const reset = fields && key === fields.file && input[key] !== undefined && input[key] !== value;
   return withFields(input, { [key]: value }, reset ? fields.keys : []);

@@ -45,6 +45,17 @@ test("Changing the workbook invalidates only dependent fields, including the nam
   assert.deepEqual(withDriveValue("automation.table.find", { file: "a", sheet: "s", table: "t" }, "file", "b"), { file: "b" });
 });
 
+test("Changing or clearing a sync target drops the old destination and keeps the query", () => {
+  const query = { connectionId: "db", queryTemplate: "SELECT :n", parameters: { n: 3 } };
+  const input = { ...query, targetFileId: "a", sheet: "Orders", cell: "B3", table: "Items" };
+  const change = (id?: string) => withDriveValue("automation.datasync.sync", input, "targetFileId", id);
+  assert.deepEqual(change("a"), input);
+  assert.deepEqual(change(), query);
+  for (const targetFileId of ["b", "${ $context.create.id }"]) {
+    assert.deepEqual(change(targetFileId), { ...query, targetFileId });
+  }
+});
+
 test("Calendar and approval files preserve metadata, and respect other resource and byte formats", () => {
   const pinned = { fileId: "fileA", versionNumber: 4, name: "Snapshot" };
   const approvals = driveAttachments("approvals.request.resubmit", [pinned])!;

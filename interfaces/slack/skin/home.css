@@ -127,8 +127,6 @@
 .ph-drawer > button > svg { width: 20px; color: var(--ow-color-on-surface-variant); }
 .ph-drawer > .ph-drawer-head { height: var(--ow-control-height-48); margin: 0; padding-inline: 16px; border-radius: var(--ow-radius-0); font: var(--ow-font-weight-bold) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .ph-drawer > .ph-drawer-head:hover { background: transparent; }
-.ph-drawer-head strong { font-weight: var(--ow-font-weight-bold); }
-.ph-drawer-head > span:last-child { margin: 0; padding-inline-start: 6px; color: var(--ow-color-on-surface-variant); }
 .ph-drawer hr { flex: 0 0 auto; width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--ow-color-outline-variant); }
 .ph-drawer hr:last-of-type { margin-top: auto; border-color: transparent; }
 .ph-drawer-foot { padding: 12px 16px 0; font-size: var(--ow-font-size-12); text-align: center; color: var(--ow-color-on-surface-variant); }

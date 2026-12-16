@@ -207,7 +207,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const navigation = <nav ref={drawerPanel} className={`ph-drawer ${drawer ? "open" : ""}`} aria-label={t("workspace.mainMenu")} onClick={(event) => {
       if ((event.target as HTMLElement).closest("a, button")) closeDrawer();
     }}>
-      <a className="ph-drawer-head" href={appPath(app)} title={homeLabel}><strong>Open</strong><span>{product}</span></a>
+      <a className="ph-drawer-head" href={appPath(app)} title={homeLabel} aria-label={homeLabel}>{product}</a>
       <hr/>
       {/* The apps that make files, the page's own actions and the home app, in the groups the interface pack arranges. */}
       {arrangeNavigation("drawer", drawerEntries).map((entry, index) => entry === NAVIGATION_SEPARATOR ? <hr key={`separator-${index}`}/> : <Fragment key={entry.id}>{entry.node}</Fragment>)}

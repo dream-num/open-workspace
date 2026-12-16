@@ -189,7 +189,7 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
   await expect(page.locator(".dv-prose h1")).toHaveText("Release notes");
   await expect(page.locator(".dv-prose td").first()).toHaveText("xlsx");
   await expect(page.locator(".dv-prose input[type=checkbox]")).toBeChecked();
-  await expect(page).toHaveTitle("notes.md - Open Drive");
+  await expect(page).toHaveTitle("notes.md - Drive");
   await page.getByRole("link", { name: "Close" }).click();
   await cell(page, "pixel.png").dblclick();
   await expect(page.locator(".dv-bar h1")).toHaveText("pixel");

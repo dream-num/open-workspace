@@ -296,7 +296,7 @@ export interface AppManifest {
    * launcher's order that has one is shown. It loads what it needs itself.
    */
   unavailableFile?: ComponentType<{ id: string }>;
-  /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */
+  /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Drive". */
   title?: (route: string, files: WorkspaceFile[], t: (id: string) => string) => string | undefined;
   /** The kinds of file this app makes and opens. */
   kinds?: FileKind[];

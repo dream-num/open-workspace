@@ -166,7 +166,7 @@ test("builds a paged document with a table, a code block and a word count", asyn
 
 test("writes a smart doc on one page without page-only entries", async ({ page }) => {
   await openProduct(page, "Smart Docs");
-  await expect(page).toHaveTitle("Open Smart Docs");
+  await expect(page).toHaveTitle("Smart Docs");
   await page.getByRole("button", { name: /Blank smart doc/ }).click();
   await saved(page);
   await page.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });

@@ -80,8 +80,6 @@
 .ph-drawer > button > svg { width: 24px; color: var(--ow-color-on-surface-variant); }
 .ph-drawer > .ph-drawer-head { height: var(--ow-control-height-64); margin: 0; padding-block: 8px; padding-inline: 24px 0; border-radius: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .ph-drawer > .ph-drawer-head:hover { background: transparent; }
-.ph-drawer-head strong { font-weight: var(--ow-font-weight-medium); letter-spacing: -.01em; }
-.ph .ph-drawer-head > span:last-child { margin: 0; padding-inline-start: 8px; color: var(--ow-color-on-surface-variant); }
 .ph-drawer hr { flex: 0 0 auto; width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--ow-color-divider-subtle); }
 .ph-drawer hr:last-of-type { margin-top: auto; border-color: transparent; }
 .ph-drawer-foot { padding: 16px 16px 0; font-size: var(--ow-font-size-12); text-align: center; color: var(--ow-color-on-surface-variant); }

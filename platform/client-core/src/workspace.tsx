@@ -325,7 +325,8 @@ function WorkspacePage({ route: requested }: { route: string }) {
     return () => { icon.type = type; icon.href = href; };
   }, [iconUrl]);
   const entryTitle = product ?? t("workspace.brand.name");
-  const appTitle = product ? `${appName(app ?? homeApp())} - ${product}` : `Open ${appName(app ?? homeApp())}`;
+  const name = appName(app ?? homeApp());
+  const appTitle = product ? `${name} - ${product}` : name;
   const tabTitle = mustSignIn ? `${t("workspace.signIn")} - ${entryTitle}` : outside ? `${t("workspace.noOrganization")} - ${entryTitle}` : subject ? `${subject} - ${appTitle}` : appTitle;
   const PageIdentity = !opening && files && known && !landing && app && !turnedOff(app, servicesOff) ? app.Identity : undefined;
   useEffect(() => { if (!PageIdentity) document.title = tabTitle; }, [PageIdentity, tabTitle]);

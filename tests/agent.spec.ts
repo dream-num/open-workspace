@@ -150,7 +150,7 @@ test("the launcher omits both agent tiles, the account menu offers autonomous ta
   await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await entry.click();
   await expect(page).toHaveURL(/#\/agent$/);
-  await expect(page).toHaveTitle(`Autonomous tasks · ${agent.name} - Open Autonomous tasks`);
+  await expect(page).toHaveTitle(`Autonomous tasks · ${agent.name} - Autonomous tasks`);
   await expect(page.getByRole("navigation", { name: "Account settings" })).toBeVisible();
   const main = agentPage(page);
   await expect(main.getByRole("heading", { level: 1, name: agent.label })).toBeVisible();
@@ -173,7 +173,7 @@ test("the launcher omits both agent tiles, the account menu offers autonomous ta
   await page.locator(".cp-panel").getByRole("button", { name: "Open full page" }).click();
   await expect(page).toHaveURL(/#\/copilot$/);
   await expect(page.locator(".cp-panel")).toHaveCount(0);
-  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Copilot`);
   await expect(page.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
   const header = page.locator(".ph-logo");

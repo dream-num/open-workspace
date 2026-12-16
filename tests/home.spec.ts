@@ -79,6 +79,7 @@ test("the drawer of a product home keeps its groups as the interface pack arrang
   const shape = await drawer.evaluate((nav) => [...nav.children].map((child) => child.tagName === "HR" ? "|" : child.tagName.toLowerCase())
     .filter((tag, index, all) => tag === "|" || tag !== all[index - 1]));
   expect(shape).toEqual(["a", "|", "a", "|", "button", "|", "a", "|", "p"]);
+  await expect(drawer.getByRole("link", { name: "Docs home" })).toHaveText("Docs");
   await expect(drawer.getByRole("link").last()).toHaveAccessibleName("Drive");
   await expect(drawer.getByRole("button")).toHaveText(["Settings", "Help & Feedback"]);
 });

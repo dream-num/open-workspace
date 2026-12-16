@@ -1,11 +1,11 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { isIP } from "node:net";
+import { connect, isIP } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import pg from "pg";
 import {
-  DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT,
+  DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT, isSqlService, type SqlServiceKind,
   type AllowedRunWindow, type DataNodeHttpSpec, type DataNodeQuerySpec, type DataSyncColumnSchema, type SchemaDriftDiff, type SchemaDriftTypeChange,
 } from "@open-workspace/automation-contracts/data-sync";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -13,6 +13,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import { addressForm, refusedAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { answerBody, send as outsideSend, type OutsideTransport } from "./outside.ts";
+import { placeholder, runSqlService } from "./sql-services.ts";
 import type { StoredDataConnection } from "./repository.ts";
 
 /*
@@ -61,7 +62,11 @@ const FORBIDDEN_IDENT_EXACT = new Set([
   "writefile",
 ]);
 
-const FORBIDDEN_FUNC_ONLY = new Set(["edit", "fts5"]);
+const FORBIDDEN_FUNC_ONLY = new Set([
+  "edit", "fts5", "load_file", "get_lock", "release_lock", "benchmark", "sleep",
+  "url", "urlcluster", "file", "filecluster", "s3", "s3cluster", "hdfs", "hdfscluster", "remote", "remotesecure",
+  "mysql", "postgresql", "sqlite", "jdbc", "odbc", "input", "executable", "read_files", "http_request",
+]);
 
 const SCALAR_FROM_FUNCTIONS = new Set(["EXTRACT", "TRIM", "SUBSTRING", "OVERLAY"]);
 
@@ -788,7 +793,7 @@ export function validateSqlQuery(
  */
 export function compileParameterizedSql(
   queryTemplate: string,
-  dialect: "sqlite" | "postgres",
+  dialect: "sqlite" | "postgres" | "mysql" | SqlServiceKind,
   boundParams: Record<string, unknown>,
   parameterOrder?: readonly string[],
 ): { sql: string; values: unknown[] } {
@@ -797,7 +802,12 @@ export function compileParameterizedSql(
   const values: unknown[] = [];
   let sql = "";
   let i = 0;
-  let pgIndex = 0;
+  function bind(value: unknown) {
+    values.push(value ?? null);
+    if (dialect === "postgres") return "$" + values.length;
+    if (isSqlService(dialect)) return placeholder(dialect, values.length, value);
+    return "?";
+  }
 
   while (i < strippedSql.length) {
     const ch = strippedSql[i];
@@ -840,9 +850,7 @@ export function compileParameterizedSql(
       if (!Object.hasOwn(boundParams, name)) {
         throw new WorkspaceError("invalid_input", `Missing value for query parameter ":${name}".`);
       }
-      values.push(boundParams[name] ?? null);
-      pgIndex += 1;
-      sql += dialect === "sqlite" ? "?" : `$${pgIndex}`;
+      sql += bind(boundParams[name]);
       i = j;
       continue;
     }
@@ -855,9 +863,7 @@ export function compileParameterizedSql(
       if (!name || !Object.hasOwn(boundParams, name)) {
         throw new WorkspaceError("invalid_input", `Missing value for positional parameter $${pos}${name ? ` (${name})` : ""}.`);
       }
-      values.push(boundParams[name] ?? null);
-      pgIndex += 1;
-      sql += dialect === "sqlite" ? "?" : `$${pgIndex}`;
+      sql += bind(boundParams[name]);
       i = j;
       continue;
     }
@@ -1230,24 +1236,24 @@ export interface PinnedPostgresHost {
  * Validates a PostgreSQL host against deployment SSRF / private-network rules and returns a pinned IP address
  * so `pg.Client` connects directly to the checked IP without a second DNS lookup (preventing DNS rebinding).
  */
-export async function checkPostgresHost(host: string, rules: AddressRules): Promise<PinnedPostgresHost> {
+export async function checkPostgresHost(host: string, rules: AddressRules, engine = "PostgreSQL"): Promise<PinnedPostgresHost> {
   const cleanHost = host.trim().replace(/^\[(.*)\]$/, "$1");
   if (!cleanHost) throw new WorkspaceError("invalid_input", "PostgreSQL connection requires a host.");
   const ipFamily = isIP(cleanHost);
   if (ipFamily) {
     const refused = refusedAddress(cleanHost, rules);
-    if (refused) throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" was refused by deployment address rules: ${refused}`);
+    if (refused) throw new WorkspaceError("forbidden", `${engine} host "${cleanHost}" was refused by deployment address rules: ${refused}`);
     return { ip: cleanHost, family: ipFamily as 4 | 6, hostname: cleanHost };
   }
   const resolved = await dnsLookup(cleanHost, { all: true, verbatim: true }).catch(() => {
-    throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" could not be resolved.`);
+    throw new WorkspaceError("forbidden", `${engine} host "${cleanHost}" could not be resolved.`);
   });
   if (!resolved.length) {
-    throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" could not be resolved.`);
+    throw new WorkspaceError("forbidden", `${engine} host "${cleanHost}" could not be resolved.`);
   }
   for (const entry of resolved) {
     const refused = refusedAddress(entry.address, rules);
-    if (refused) throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" was refused by deployment address rules: ${refused}`);
+    if (refused) throw new WorkspaceError("forbidden", `${engine} host "${cleanHost}" was refused by deployment address rules: ${refused}`);
   }
   const first = resolved[0]!;
   return { ip: first.address, family: (first.family === 6 ? 6 : 4), hostname: cleanHost };
@@ -1323,6 +1329,7 @@ export async function executeDatabaseQuery(options: {
   connection: StoredDataConnection;
   secret?: string;
   spec: DataNodeQuerySpec;
+  transport?: OutsideTransport;
   boundParams: Record<string, unknown>;
   readOnly: boolean;
   allowedTables: readonly string[];
@@ -1342,12 +1349,49 @@ export async function executeDatabaseQuery(options: {
   } = options;
   const cleanQuery = validateSqlQuery(spec.queryTemplate, { readOnly, allowedTables });
   const cap = Math.max(1, Math.min(rowLimit || DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT));
-  const dialect = connection.kind === "postgres" ? "postgres" : "sqlite";
+  const dialect = connection.kind;
+  if (dialect === "http") throw new WorkspaceError("invalid_input", "HTTP connections do not support SQL.");
+  if (!readOnly && (connection.accessMode === "read_only" || isSqlService(dialect))) {
+    throw new WorkspaceError("forbidden", "This connection is read-only.");
+  }
   // Wrap comment-stripped read queries so row limit (+1 to detect truncation) is enforced inside the database engine.
-  const wrappedTemplate = readOnly ? `SELECT * FROM (${cleanQuery}) AS _ow_sub LIMIT ${cap + 1}` : cleanQuery;
+  const wrappedTemplate = dialect === "oracle" ? `SELECT * FROM (${cleanQuery}) ow_sub WHERE ROWNUM <= ${cap + 1}`
+    : readOnly ? `SELECT * FROM (${cleanQuery}) AS _ow_sub LIMIT ${cap + 1}` : cleanQuery;
   const { sql, values } = compileParameterizedSql(wrappedTemplate, dialect, boundParams, spec.parameterOrder);
 
   if (options.beforeQuery) await options.beforeQuery();
+
+  if (isSqlService(dialect)) {
+    const result = await runSqlService({
+      kind: dialect, address: connection.address, config: connection.config, secret, sql, values, rules, transport: options.transport,
+    });
+    const projected = projectRows(result.rows, allowedColumns, cap);
+    return { ...projected, truncated: projected.truncated || result.more };
+  }
+  if (dialect === "mysql") {
+    const { host, user, database, port = 3306, timeoutMs = 30_000 } = connection.config;
+    if (!host || !user || !database || !secret) throw new WorkspaceError("invalid_input", "Incomplete MySQL connection.");
+    const pinned = await checkPostgresHost(host, rules, "MySQL");
+    const mysql = await import("mysql2/promise");
+    const stream = connect({ host: pinned.ip, port });
+    const timer = setTimeout(() => stream.destroy(), timeoutMs);
+    try {
+      const client = await mysql.createConnection({
+        host, user, database, port, stream, password: secret, connectTimeout: Math.min(timeoutMs, 15_000),
+        ssl: { rejectUnauthorized: true, verifyIdentity: true }, flags: ["-LOCAL_FILES"],
+        dateStrings: true, supportBigNumbers: true, bigNumberStrings: true,
+      });
+      if (readOnly) await client.query("START TRANSACTION READ ONLY");
+      const [result] = await client.execute(sql, values as (string | number | boolean | null)[]);
+      if (Array.isArray(result)) return projectRows(result as Record<string, unknown>[], allowedColumns, cap);
+      return projectRows([{ rowCount: result.affectedRows }], [], cap);
+    } catch {
+      throw new WorkspaceError("unavailable", "Could not run the MySQL query. Check the server, TLS, credentials and statement.");
+    } finally {
+      clearTimeout(timer);
+      stream.destroy();
+    }
+  }
 
   const wrapDriverError = (error: unknown): never => {
     if (error instanceof WorkspaceError) throw error;
@@ -1676,6 +1720,17 @@ export async function testDataConnection(options: {
       } finally {
         await client.end().catch(() => undefined);
       }
+    }
+    if (isSqlService(connection.kind) || connection.kind === "mysql") {
+      const queryTemplate = connection.kind === "oracle" ? "SELECT 1 AS probe FROM dual" : "SELECT 1 AS probe";
+      const result = await executeDatabaseQuery({
+        connection, secret, rules, transport, readOnly: true, spec: { queryTemplate }, boundParams: {},
+        allowedColumns: [], allowedTables: [], rowLimit: 1,
+      });
+      if (result.rows.length !== 1 || String(Object.values(result.rows[0])[0]) !== "1") {
+        throw new WorkspaceError("unavailable", "The SQL connection check did not return the expected result.");
+      }
+      return { ok: true, message: "Database connection succeeded." };
     }
     await executeHttpOperation({
       connection,

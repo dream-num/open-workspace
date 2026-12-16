@@ -12,9 +12,11 @@ export function connectorLanding(value: string | undefined, outcome: string) {
   const path = workspaceReturn(value) ?? "/";
   const hash = path.indexOf("#");
   if (hash < 0 && path !== "/") return path;
-  if (hash >= 0 && path.slice(hash + 1).split("?")[0] !== CONNECTIONS_PAGE) return path;
+  const destination = hash < 0 ? CONNECTIONS_PAGE : path.slice(hash + 1).split("?")[0];
+  const studio = /^\/flows\/connections(?:\/(?:mine|shared|catalog|nodes))?$/.test(destination);
+  if (destination !== CONNECTIONS_PAGE && !studio) return path;
   const page = hash < 0 ? path : path.slice(0, hash);
-  const params = new URLSearchParams(hash < 0 ? "" : path.slice(hash + 1 + CONNECTIONS_PAGE.length));
+  const params = new URLSearchParams(hash < 0 ? "" : path.slice(hash + 1 + destination.length));
   params.set("signIn", outcome);
-  return `${page}#${CONNECTIONS_PAGE}?${params}`;
+  return `${page}#${destination}?${params}`;
 }

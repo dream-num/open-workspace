@@ -4,7 +4,7 @@ import {
   DEFAULT_MAX_CONCURRENT_QUERIES, DEFAULT_ROW_LIMIT, DEFAULT_RUN_DETAILS_RETENTION_DAYS, MAX_ROW_LIMIT, MAX_RUN_SAMPLE_ROWS,
   PERSONAL_CONNECTIONS_DEPARTMENTS, PERSONAL_CONNECTIONS_GROUPS, PERSONAL_CONNECTIONS_OUTBOUND_WRITE, PERSONAL_CONNECTIONS_POLICY,
   RUN_DETAILS_RETENTION_DAYS,
-  allowedRunWindowSchema, callerBindingTargets, dataConnectionAccessModes, dataConnectionConfigSchema, dataConnectionKinds,
+  allowedRunWindowSchema, callerBindingTargets, dataConnectionAccessModes, dataConnectionConfigSchema, dataConnectionKinds, isSqlService,
   dataConnectionLayers, dataConnectionViewSchema, dataNodeAccessModes, dataNodeAdminViewSchema, dataNodeGrantSubjectKinds,
   dataNodeGrantViewSchema, dataNodeKinds, dataNodeParameterFieldSchema, dataNodeSpecSchema, dataSyncColumnSchema, dataSyncEvents,
   dataSyncStepSummarySchema, fileSyncFreshnessSchema, schemaDriftDiffSchema, usableDataNodeSchema,
@@ -42,6 +42,7 @@ import {
   assertWithinRunWindow, checkPostgresHost, ConnectionConcurrencyLimiter, detectSchemaDrift, executeDatabaseQuery,
   executeHttpOperation, inferSchema, parsePostgresUrlSafe, testDataConnection, validateRunWindow, validateSqlQuery, validateSqlitePath,
 } from "./data-sync-exec.ts";
+import { sqlEndpoint } from "./sql-services.ts";
 import type { OutsideTransport } from "./outside.ts";
 import type {
   AutomationRepository, StoredDataConnection, StoredDataNode, StoredDataNodeGrant, StoredDataNodeVersion,
@@ -932,6 +933,7 @@ export function startDataSync(options: DataSyncOptions) {
       const release = limiter.acquire(context.workspace, connection.id, connection.name, connection.maxConcurrentQueries);
       try {
         const result = await executeDatabaseQuery({
+          transport: options.transport,
           connection,
           secret,
           spec: version.spec,
@@ -1050,7 +1052,7 @@ export function startDataSync(options: DataSyncOptions) {
 
     // Defense in depth: personal connections never open local host SQLite files!
     if (connection.kind === "sqlite") {
-      throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+      throw new WorkspaceError("forbidden", "Personal data connections cannot use local SQLite files.");
     }
 
     if (input.mode === "write") {
@@ -1067,7 +1069,7 @@ export function startDataSync(options: DataSyncOptions) {
       );
     }
 
-    if (connection.kind === "postgres") {
+    if (connection.kind !== "http") {
       if (!input.queryTemplate?.trim()) {
         throw new WorkspaceError("invalid_input", "queryTemplate is required for a database personal connection.");
       }
@@ -1077,6 +1079,7 @@ export function startDataSync(options: DataSyncOptions) {
       const release = limiter.acquire(context.workspace, connection.id, connection.name, connection.maxConcurrentQueries);
       try {
         const result = await executeDatabaseQuery({
+          transport: options.transport,
           connection,
           secret,
           spec: { queryTemplate: input.queryTemplate },
@@ -1811,12 +1814,12 @@ export function startDataSync(options: DataSyncOptions) {
     const connection = await repository.dataConnection(context.workspace, input.connectionId);
     if (!connection) throw new WorkspaceError("not_found", `Data connection "${input.connectionId}" was not found.`);
     if (!connection.enabled) throw new WorkspaceError("not_enabled", `Data connection "${connection.name}" is disabled.`);
-    if (connection.kind !== "sqlite" && connection.kind !== "postgres") {
+    if (connection.kind === "http") {
       throw new WorkspaceError("invalid_input", `Data connection "${connection.name}" is not a database connection.`);
     }
     if (connection.layer === "personal") {
       if (connection.kind === "sqlite") {
-        throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+        throw new WorkspaceError("forbidden", "Personal data connections cannot use local SQLite files.");
       }
       if (connection.ownerUserId !== context.actor.id) {
         throw new WorkspaceError("forbidden", "Personal data connections belong strictly to their owner.");
@@ -1847,6 +1850,7 @@ export function startDataSync(options: DataSyncOptions) {
     const release = limiter.acquire(context.workspace, connection.id, connection.name, connection.maxConcurrentQueries);
     try {
       const executed = await executeDatabaseQuery({
+        transport: options.transport,
         connection,
         secret,
         spec: { queryTemplate: input.query },
@@ -1967,9 +1971,32 @@ export function startDataSync(options: DataSyncOptions) {
     const rawAddress = params.address.trim();
 
     if (layer === "personal" && kind === "sqlite") {
-      throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+      throw new WorkspaceError("forbidden", "Personal data connections cannot use local SQLite files.");
     }
 
+    if (isSqlService(kind)) {
+      const endpoint = await sqlEndpoint(kind, rawAddress, rules);
+      if (accessMode !== "read_only") throw new WorkspaceError("invalid_input", "HTTPS SQL services support read-only queries.");
+      if (!effectiveSecret && kind !== "clickhouse") throw new WorkspaceError("invalid_input", "A service credential is required.");
+      if ((kind === "oracle" || kind === "clickhouse") && !config.user?.trim()) {
+        throw new WorkspaceError("invalid_input", "A database username is required.");
+      }
+      if ((kind === "databricks" || kind === "snowflake") && !config.warehouse?.trim()) {
+        throw new WorkspaceError("invalid_input", "A SQL warehouse is required.");
+      }
+      return { displayAddress: endpoint.href, config, secret: effectiveSecret };
+    }
+    if (kind === "mysql") {
+      const host = config.host?.trim() ?? "";
+      if (!host || !config.database?.trim() || !config.user?.trim() || !effectiveSecret || /[\s/@?#]/.test(host)) {
+        throw new WorkspaceError("invalid_input", "MySQL requires a host, database, username and password.");
+      }
+      await checkPostgresHost(host, rules, "MySQL");
+      config.port ??= 3306;
+      config.ssl = true;
+      config.host = host;
+      return { displayAddress: `mysql://${host}:${config.port}/${encodeURIComponent(config.database)}`, config, secret: effectiveSecret };
+    }
     if (kind === "http") {
       const checked = await checkAddress(rawAddress, rules);
       return { displayAddress: sanitizeDisplayAddress("http", checked, config), config, secret: effectiveSecret };
@@ -2219,7 +2246,7 @@ export function startDataSync(options: DataSyncOptions) {
           layer: { enum: [...dataConnectionLayers], description: "Must be 'personal' (default). Organization and department layers require automation.dataconnection.admin.create." },
           name: { type: "string", minLength: 1, maxLength: 120, description: "Display name of the personal data connection." },
           description: { type: "string", maxLength: 500, description: "Optional description of what data this connection serves." },
-          kind: { enum: [...dataConnectionKinds], description: "Connection type: postgres or http (sqlite is forbidden for personal connections)." },
+          kind: { enum: [...dataConnectionKinds], description: "Database or HTTP connection type. Personal connections cannot use local SQLite files." },
           address: { type: "string", minLength: 1, maxLength: 1000, description: "Endpoint URL or Postgres host/URL." },
           config: dataConnectionConfigSchema,
           secret: { type: "string", maxLength: 4000, description: "Optional credential (password, connection string, bearer token, or API key), sealed immediately." },
@@ -2329,7 +2356,7 @@ export function startDataSync(options: DataSyncOptions) {
           departmentId: { type: "string", minLength: 1, description: "Department id when layer is department." },
           name: { type: "string", minLength: 1, maxLength: 120, description: "Display name of the data connection." },
           description: { type: "string", maxLength: 500, description: "Optional description of what data this connection serves." },
-          kind: { enum: [...dataConnectionKinds], description: "Connection type: sqlite, postgres, or http." },
+          kind: { enum: [...dataConnectionKinds], description: "Database or HTTP connection type." },
           address: { type: "string", minLength: 1, maxLength: 1000, description: "Endpoint URL, Postgres host/URL, or absolute SQLite file path." },
           config: dataConnectionConfigSchema,
           secret: { type: "string", maxLength: 4000, description: "Optional credential (password, connection string, bearer token, or API key), sealed immediately." },
@@ -2487,7 +2514,7 @@ export function startDataSync(options: DataSyncOptions) {
       if (input.secret !== undefined) {
         secretChanged = true;
         nextSecretText = input.secret === null || input.secret === "" ? undefined : input.secret.trim();
-      } else if (current.secretRef && (input.address !== undefined || input.config !== undefined)) {
+      } else if (current.secretRef && (input.address !== undefined || input.config !== undefined || input.accessMode !== undefined)) {
         nextSecretText = await secrets.read(current.secretRef) ?? undefined;
       }
 
@@ -2654,7 +2681,7 @@ export function startDataSync(options: DataSyncOptions) {
       if (input.secret !== undefined) {
         secretChanged = true;
         nextSecretText = input.secret === null || input.secret === "" ? undefined : input.secret.trim();
-      } else if (current.secretRef && (input.address !== undefined || input.config !== undefined)) {
+      } else if (current.secretRef && (input.address !== undefined || input.config !== undefined || input.accessMode !== undefined)) {
         nextSecretText = await secrets.read(current.secretRef) ?? undefined;
       }
 
@@ -2840,7 +2867,7 @@ export function startDataSync(options: DataSyncOptions) {
       openWorld: true,
       id: "automation.dataconnection.test",
       acts: [{ act: "read", resource: "automation.dataconnection", target: "id" }],
-      description: "Tests live connectivity to a configured SQLite, PostgreSQL, or HTTP data connection under deployment SSRF and network rules without returning secrets or bulk rows.",
+      description: "Tests live connectivity to a configured database or HTTP data connection under deployment SSRF and network rules without returning secrets or bulk rows.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -2867,8 +2894,9 @@ export function startDataSync(options: DataSyncOptions) {
       if (conn.layer === "organization" && !isOrgAdmin(context)) {
         throw new WorkspaceError("forbidden", "Only organization administrators can test organization data connections.");
       }
+      if (!conn.enabled) throw new WorkspaceError("not_enabled", "This connection is disabled.");
       if (conn.layer === "personal" && conn.kind === "sqlite") {
-        throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+        throw new WorkspaceError("forbidden", "Personal data connections cannot use local SQLite files.");
       }
       const secret = conn.secretRef ? await secrets.read(conn.secretRef) : undefined;
       return testDataConnection({
@@ -3053,7 +3081,7 @@ export function startDataSync(options: DataSyncOptions) {
       const allowedColumns = (input.allowedColumns ?? []).map((c) => c.trim()).filter(Boolean);
 
       if (input.kind === "database_query") {
-        if (connection.kind !== "sqlite" && connection.kind !== "postgres") {
+        if (connection.kind === "http") {
           throw new WorkspaceError("invalid_input", `Connection "${connection.name}" is an HTTP connection and cannot publish a database_query node.`);
         }
         if (!isQuerySpec(input.spec)) throw new WorkspaceError("invalid_input", "database_query node requires spec.queryTemplate.");

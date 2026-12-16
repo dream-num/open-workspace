@@ -132,14 +132,18 @@ test("AX4: admin inspects shipped skills, publishes organization versions, and h
     const controls = page.locator(".mh-controls");
     await expect(controls).toBeVisible();
     await controls.getByRole("button", { name: "Let my agent host" }).click();
-    await expect(controls.locator(".mh-skill")).toContainText("Acme meeting host", { timeout: 15_000 });
-    await expect(controls.locator(".mh-skill")).toContainText("Organization version");
+    const skillSummary = controls.locator(".mh-skill summary");
+    await expect(skillSummary).toContainText("Acme meeting host", { timeout: 15_000 });
+    await expect(skillSummary).toContainText("Organization version");
+    await skillSummary.click();
 
-    await controls.getByLabel("Skill version").selectOption(execOrg.id);
+    const version = controls.getByLabel("Skill version");
+    await expect(version).toBeVisible();
+    await version.selectOption(execOrg.id);
     await controls.getByLabel("Extra instructions for this meeting").fill("Keep every item to five minutes.");
     await controls.getByRole("button", { name: "Save skill" }).click();
     await expect(controls.getByRole("status")).toContainText("Hosting skill updated.");
-    await expect(controls.locator(".mh-skill")).toContainText("Executive briefing host");
+    await expect(skillSummary).toContainText("Executive briefing host");
 
     const callId = (await call<{ meeting: { call: { id: string } } }>(page, server.origin, "meet.meeting.get", { code: meeting.code })).meeting.call.id;
     const meetAgent = await call<{ skill?: { id: string; name: string }; settings?: { instructions?: string } }>(page, server.origin, "meet.agent.get", { call: callId });

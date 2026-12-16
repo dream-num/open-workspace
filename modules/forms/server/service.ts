@@ -1763,7 +1763,7 @@ export function createFormsService(options: FormsServiceOptions) {
       if (path.cycleDetected || !path.completed) {
         throw new WorkspaceError("invalid_input", "Form section branching contains an invalid loop.");
       }
-      const { normalized, issues } = validateAllReachableAnswers(form, path.reachableQuestionIds, input.answers ?? {});
+      const { normalized, issues } = validateAllReachableAnswers(form, path.reachableQuestionIds, input.answers ?? {}, context.localization?.uiLocale);
       if (issues.length) {
         throw new WorkspaceError("invalid_input", issues.map((i) => i.message).join(" "), {
           detail: { issues: issues.map((i) => ({ ...(i.questionId ? { questionId: i.questionId } : {}), message: i.message })) },
@@ -2391,7 +2391,7 @@ export function createFormsService(options: FormsServiceOptions) {
     if (path.cycleDetected || !path.completed) {
       throw new WorkspaceError("invalid_input", "This form has an invalid section branching cycle.");
     }
-    const { normalized, issues } = validateAllReachableAnswers(form, path.reachableQuestionIds, rawAnswers);
+    const { normalized, issues } = validateAllReachableAnswers(form, path.reachableQuestionIds, rawAnswers, context.localization?.uiLocale);
     if (issues.length) {
       throw new WorkspaceError("invalid_input", issues.map((i) => i.message).join(" "), {
         detail: { issues: issues.map((i) => ({ ...(i.questionId ? { questionId: i.questionId } : {}), message: i.message })) },

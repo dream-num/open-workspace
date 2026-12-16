@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ApprovalChainSpec, ApprovalFormSchema } from "@open-workspace/core/approvals";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memberWelcomeSettings, type WorkspaceRole } from "@open-workspace/core/organization";
@@ -139,7 +140,9 @@ async function createHarness(options: HarnessOptions = {}) {
   }
   const files = new Map<string, { id: string; kind: string; name: string; parentId: string | null; text?: string; rows?: unknown[][]; trashedAt?: number }>();
   const grants: Array<{ id: string; subject: { kind: string; id?: string }; role: string }> = [];
-  const approvalTemplates = new Map<string, { id: string; slug: string; name: string; status: string }>();
+  const approvalTemplates = new Map<string, {
+    id: string; slug: string; name: string; status: string; formSchema: ApprovalFormSchema; chainSpec: ApprovalChainSpec;
+  }>();
   const orgSkills = new Map<string, OrganizationSkillSnapshot>();
   const draftSkills = new Map<string, { id: string; name: string; description: string; instructions: string }>();
 
@@ -316,6 +319,8 @@ async function createHarness(options: HarnessOptions = {}) {
       const record = {
         id,
         slug: String(input.slug ?? id),
+        formSchema: input.formSchema as ApprovalFormSchema,
+        chainSpec: input.chainSpec as ApprovalChainSpec,
         name: String(input.name),
         status: input.publish ? "published" : "draft",
       };
@@ -867,4 +872,21 @@ test("memberIntroduction filters welcome skills by department targeting while ke
   // Org admin sees all welcome skills regardless of department.
   const adminView = await introduce(ctx("u-owner", "owner"));
   assert.deepEqual(adminView.skills.map((s) => s.id), ["sk-general", "sk-finance", "sk-eng"]);
+});
+
+test("Chinese starter packs publish translated forms with the original branch values", async () => {
+  const h = await createHarness();
+  const owner = ctx("u-owner", "owner", "zh-CN");
+  const input = { packId: "healthcare-clinic", components: ["approvals"] };
+  const preview = await h.registry.execute(starterPackCapabilities.preview.id, input, owner) as StarterPackPreview;
+  assert.ok(preview.items.approvals.includes("请假申请"));
+  await h.registry.execute(starterPackCapabilities.apply.id, input, owner);
+  const templates = [...h.approvalTemplates.values()];
+  const leave = templates.find(item => item.slug === "leave-request")!;
+  assert.equal(leave.formSchema.fields[0].label, "请假类型");
+  assert.equal(leave.chainSpec.nodes[0].label, "直属主管审批");
+  const supplies = templates.find(item => item.slug === "medical-supply-requisition")!;
+  const urgency = supplies.formSchema.fields.find(field => field.id === "urgency")!;
+  assert.equal(urgency.label, "紧急程度");
+  assert.ok(urgency.options?.includes("Emergency"));
 });

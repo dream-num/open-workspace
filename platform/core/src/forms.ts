@@ -1,3 +1,5 @@
+import { validationMessages } from "./form-validation.ts";
+
 /*
  * Shared Open Workspace Form Engine (Part C.3 — shared by BP56 Forms & BP55 Approvals):
  * - All 19 question types (12 Google Forms + 7 Open Workspace types)
@@ -852,13 +854,15 @@ function validateUrl(raw: string): boolean {
 export function validateQuestionAnswer(
   question: FormQuestion,
   raw: FormAnswerValue | undefined,
+  locale?: string,
 ): { value: FormAnswerValue; issues: ValidationIssue[] } {
+  const messages = validationMessages(locale);
   const issues: ValidationIssue[] = [];
   const v = question.validation ?? {};
 
   if (isEmptyAnswer(raw)) {
     if (question.required) {
-      issues.push({ questionId: question.id, message: `"${question.title}" is required.` });
+      issues.push({ questionId: question.id, message: messages.required(question.title) });
     }
     return { value: null, issues };
   }
@@ -867,28 +871,28 @@ export function validateQuestionAnswer(
     case "short_answer":
     case "paragraph": {
       if (typeof raw !== "string") {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be text.` });
+        issues.push({ questionId: question.id, message: messages.text(question.title) });
         return { value: null, issues };
       }
       const text = raw.trim();
       const maxDefault = question.type === "short_answer" ? 1000 : 20_000;
       const maxLen = v.maxLength ?? maxDefault;
       if (v.minLength !== undefined && text.length < v.minLength) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be at least ${v.minLength} characters.` });
+        issues.push({ questionId: question.id, message: messages.minLength(question.title, v.minLength) });
       }
       if (text.length > maxLen) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be at most ${maxLen} characters.` });
+        issues.push({ questionId: question.id, message: messages.maxLength(question.title, maxLen) });
       }
       if (v.format === "email" && !EMAIL_RE.test(text)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid email address.` });
+        issues.push({ questionId: question.id, message: messages.email(question.title) });
       }
       if (v.format === "url" && !validateUrl(text)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid http(s) URL.` });
+        issues.push({ questionId: question.id, message: messages.url(question.title) });
       }
       if (v.pattern) {
         const re = assertSafeRegex(v.pattern);
         if (text.length > MAX_TEXT_TEST_LENGTH || !re.test(text)) {
-          issues.push({ questionId: question.id, message: v.patternMessage || `"${question.title}" does not match the required pattern.` });
+          issues.push({ questionId: question.id, message: v.patternMessage || messages.pattern(question.title) });
         }
       }
       return { value: text, issues };
@@ -897,16 +901,16 @@ export function validateQuestionAnswer(
     case "multiple_choice":
     case "dropdown": {
       if (typeof raw !== "string") {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a single selected option.` });
+        issues.push({ questionId: question.id, message: messages.single(question.title) });
         return { value: null, issues };
       }
       const text = raw.trim();
       const allowed = (question.options ?? []).map((o) => o.label);
       const matched = (question.options ?? []).find((o) => o.label === text || o.id === text);
       if (allowed.length > 0 && !matched && !question.allowOther) {
-        issues.push({ questionId: question.id, message: `"${question.title}" has invalid option "${text}". Allowed: ${allowed.join(", ")}.` });
+        issues.push({ questionId: question.id, message: messages.invalidChoice(question.title, text, allowed.join(", ")) });
       } else if (!matched && text.length > MAX_OTHER_OPTION_LENGTH) {
-        issues.push({ questionId: question.id, message: `"${question.title}" custom "Other" answer must be at most ${MAX_OTHER_OPTION_LENGTH} characters.` });
+        issues.push({ questionId: question.id, message: messages.other(question.title, MAX_OTHER_OPTION_LENGTH) });
       }
       return { value: matched ? matched.label : text, issues };
     }
@@ -914,7 +918,7 @@ export function validateQuestionAnswer(
     case "checkboxes": {
       const list = Array.isArray(raw) ? raw : [raw];
       if (!list.every((item) => typeof item === "string")) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a list of selected options.` });
+        issues.push({ questionId: question.id, message: messages.multiple(question.title) });
         return { value: null, issues };
       }
       const normalized: string[] = [];
@@ -924,24 +928,24 @@ export function validateQuestionAnswer(
         if (!text) continue;
         const matched = (question.options ?? []).find((o) => o.label === text || o.id === text);
         if (hasOptions && !matched && !question.allowOther) {
-          issues.push({ questionId: question.id, message: `"${question.title}" has invalid option "${text}".` });
+          issues.push({ questionId: question.id, message: messages.invalidOption(question.title, text) });
           continue;
         }
         if (!matched && text.length > MAX_OTHER_OPTION_LENGTH) {
-          issues.push({ questionId: question.id, message: `"${question.title}" custom "Other" answer must be at most ${MAX_OTHER_OPTION_LENGTH} characters.` });
+          issues.push({ questionId: question.id, message: messages.other(question.title, MAX_OTHER_OPTION_LENGTH) });
           continue;
         }
         const label = matched ? matched.label : text;
         if (!normalized.includes(label)) normalized.push(label);
       }
       if (question.required && normalized.length === 0) {
-        issues.push({ questionId: question.id, message: `"${question.title}" is required.` });
+        issues.push({ questionId: question.id, message: messages.required(question.title) });
       }
       if (v.minSelected !== undefined && normalized.length < v.minSelected) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires at least ${v.minSelected} selections.` });
+        issues.push({ questionId: question.id, message: messages.minSelected(question.title, v.minSelected) });
       }
       if (v.maxSelected !== undefined && normalized.length > v.maxSelected) {
-        issues.push({ questionId: question.id, message: `"${question.title}" allows at most ${v.maxSelected} selections.` });
+        issues.push({ questionId: question.id, message: messages.maxSelected(question.title, v.maxSelected) });
       }
       return { value: normalized, issues };
     }
@@ -951,7 +955,7 @@ export function validateQuestionAnswer(
       const min = question.scaleMin ?? v.min ?? 1;
       const max = question.scaleMax ?? v.max ?? 5;
       if (!Number.isInteger(num) || num < min || num > max) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a whole number between ${min} and ${max}.` });
+        issues.push({ questionId: question.id, message: messages.range(question.title, min, max) });
       }
       return { value: num, issues };
     }
@@ -960,7 +964,7 @@ export function validateQuestionAnswer(
       const num = typeof raw === "number" ? raw : Number(String(raw).trim());
       const max = question.ratingMax ?? v.max ?? 5;
       if (!Number.isInteger(num) || num < 1 || num > max) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a rating from 1 to ${max}.` });
+        issues.push({ questionId: question.id, message: messages.rating(question.title, max) });
       }
       return { value: num, issues };
     }
@@ -968,17 +972,17 @@ export function validateQuestionAnswer(
     case "number": {
       const num = typeof raw === "number" ? raw : Number(String(raw).trim());
       if (!Number.isFinite(num)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid number.` });
+        issues.push({ questionId: question.id, message: messages.number(question.title) });
         return { value: null, issues };
       }
       if (v.integerOnly && !Number.isInteger(num)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a whole number.` });
+        issues.push({ questionId: question.id, message: messages.integer(question.title) });
       }
       if (v.min !== undefined && num < v.min) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be at least ${v.min}.` });
+        issues.push({ questionId: question.id, message: messages.min(question.title, v.min) });
       }
       if (v.max !== undefined && num > v.max) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be at most ${v.max}.` });
+        issues.push({ questionId: question.id, message: messages.max(question.title, v.max) });
       }
       return { value: num, issues };
     }
@@ -997,32 +1001,32 @@ export function validateQuestionAnswer(
         amount = Number(String(raw).trim());
       }
       if (!Number.isFinite(amount)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires a valid monetary amount.` });
+        issues.push({ questionId: question.id, message: messages.money(question.title) });
         return { value: null, issues };
       }
       if (!CURRENCY_CODE_RE.test(currency)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires a 3-letter ISO currency code.` });
+        issues.push({ questionId: question.id, message: messages.currency(question.title) });
       }
       if (question.currencyCode && currency !== question.currencyCode.toUpperCase()) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be in ${question.currencyCode.toUpperCase()}.` });
+        issues.push({ questionId: question.id, message: messages.currencyCode(question.title, question.currencyCode.toUpperCase()) });
       }
       if (v.min !== undefined && amount < v.min) {
         issues.push({
           questionId: question.id,
           message: amount < 0 && v.min === 0
-            ? `"${question.title}" amount must not be negative (at least ${v.min}).`
-            : `"${question.title}" amount must be at least ${v.min}.`,
+            ? messages.negative(question.title, v.min)
+            : messages.amountMin(question.title, v.min),
         });
       }
       if (v.max !== undefined && amount > v.max) {
-        issues.push({ questionId: question.id, message: `"${question.title}" amount must be at most ${v.max}.` });
+        issues.push({ questionId: question.id, message: messages.amountMax(question.title, v.max) });
       }
       return { value: { amount: Math.round(amount * 100) / 100, currency }, issues };
     }
 
     case "email": {
       if (typeof raw !== "string" || !EMAIL_RE.test(raw.trim())) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid email address.` });
+        issues.push({ questionId: question.id, message: messages.email(question.title) });
         return { value: null, issues };
       }
       return { value: raw.trim().toLowerCase(), issues };
@@ -1030,7 +1034,7 @@ export function validateQuestionAnswer(
 
     case "phone": {
       if (typeof raw !== "string" || !PHONE_RE.test(raw.trim())) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid phone number.` });
+        issues.push({ questionId: question.id, message: messages.phone(question.title) });
         return { value: null, issues };
       }
       return { value: raw.trim(), issues };
@@ -1038,7 +1042,7 @@ export function validateQuestionAnswer(
 
     case "date": {
       if (typeof raw !== "string" || !ISO_DATE_RE.test(raw.trim())) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be an ISO date (YYYY-MM-DD).` });
+        issues.push({ questionId: question.id, message: messages.date(question.title) });
         return { value: null, issues };
       }
       return { value: raw.trim(), issues };
@@ -1046,7 +1050,7 @@ export function validateQuestionAnswer(
 
     case "time": {
       if (typeof raw !== "string" || !TIME_RE.test(raw.trim())) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a 24-hour time (HH:MM).` });
+        issues.push({ questionId: question.id, message: messages.time(question.title) });
         return { value: null, issues };
       }
       return { value: raw.trim(), issues };
@@ -1054,7 +1058,7 @@ export function validateQuestionAnswer(
 
     case "multiple_choice_grid": {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must map each row to one column choice.` });
+        issues.push({ questionId: question.id, message: messages.singleGrid(question.title) });
         return { value: null, issues };
       }
       const rows = question.gridRows ?? [];
@@ -1063,29 +1067,29 @@ export function validateQuestionAnswer(
       for (const [rowKey, colVal] of Object.entries(raw as Record<string, unknown>)) {
         const row = rows.find((r) => r.id === rowKey || r.label === rowKey);
         if (!row) {
-          issues.push({ questionId: question.id, message: `"${question.title}" has unknown grid row "${rowKey}".` });
+          issues.push({ questionId: question.id, message: messages.unknownRow(question.title, rowKey) });
           continue;
         }
         if (typeof colVal !== "string") {
-          issues.push({ questionId: question.id, message: `"${question.title}" row "${row.label}" expects one column value.` });
+          issues.push({ questionId: question.id, message: messages.oneColumn(question.title, row.label) });
           continue;
         }
         const col = cols.find((c) => c.id === colVal || c.label === colVal);
         if (!col) {
-          issues.push({ questionId: question.id, message: `"${question.title}" row "${row.label}" has unknown column "${colVal}".` });
+          issues.push({ questionId: question.id, message: messages.unknownColumn(question.title, row.label, colVal) });
           continue;
         }
         out[row.label] = col.label;
       }
       if ((v.requireOnePerRow || question.required) && rows.some((r) => !(r.label in out))) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires one answer per row.` });
+        issues.push({ questionId: question.id, message: messages.rowRequired(question.title) });
       }
       return { value: out, issues };
     }
 
     case "checkbox_grid": {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must map each row to selected columns.` });
+        issues.push({ questionId: question.id, message: messages.multiGrid(question.title) });
         return { value: null, issues };
       }
       const rows = question.gridRows ?? [];
@@ -1094,7 +1098,7 @@ export function validateQuestionAnswer(
       for (const [rowKey, colVals] of Object.entries(raw as Record<string, unknown>)) {
         const row = rows.find((r) => r.id === rowKey || r.label === rowKey);
         if (!row) {
-          issues.push({ questionId: question.id, message: `"${question.title}" has unknown grid row "${rowKey}".` });
+          issues.push({ questionId: question.id, message: messages.unknownRow(question.title, rowKey) });
           continue;
         }
         const arr = Array.isArray(colVals) ? colVals : [colVals];
@@ -1103,7 +1107,7 @@ export function validateQuestionAnswer(
           if (typeof cv !== "string") continue;
           const col = cols.find((c) => c.id === cv || c.label === cv);
           if (!col) {
-            issues.push({ questionId: question.id, message: `"${question.title}" row "${row.label}" has unknown column "${cv}".` });
+            issues.push({ questionId: question.id, message: messages.unknownColumn(question.title, row.label, cv) });
             continue;
           }
           if (!chosen.includes(col.label)) chosen.push(col.label);
@@ -1111,37 +1115,37 @@ export function validateQuestionAnswer(
         if (chosen.length) out[row.label] = chosen;
       }
       if ((v.requireOnePerRow || question.required) && rows.some((r) => !(r.label in out) || out[r.label].length === 0)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires at least one selection per row.` });
+        issues.push({ questionId: question.id, message: messages.selectionRequired(question.title) });
       }
       return { value: out, issues };
     }
 
     case "file_upload": {
       if (!Array.isArray(raw)) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must be a list of uploaded files.` });
+        issues.push({ questionId: question.id, message: messages.files(question.title) });
         return { value: null, issues };
       }
       const files = raw as FileUploadAnswerItem[];
       const maxFiles = v.maxFiles ?? 5;
       if (files.length > maxFiles) {
-        issues.push({ questionId: question.id, message: `"${question.title}" accepts at most ${maxFiles} files.` });
+        issues.push({ questionId: question.id, message: messages.maxFiles(question.title, maxFiles) });
       }
       const allowedExt = (v.allowedExtensions ?? []).map((e) => e.toLowerCase().replace(/^\./, ""));
       const cleaned: FileUploadAnswerItem[] = [];
       for (const item of files) {
         if (!item || typeof item !== "object" || typeof item.driveFileId !== "string" || typeof item.fileName !== "string") {
-          issues.push({ questionId: question.id, message: `"${question.title}" contains an invalid file reference.` });
+          issues.push({ questionId: question.id, message: messages.fileReference(question.title) });
           continue;
         }
         if (allowedExt.length) {
           const ext = item.fileName.split(".").pop()?.toLowerCase() ?? "";
           if (!allowedExt.includes(ext)) {
-            issues.push({ questionId: question.id, message: `"${question.title}" does not allow .${ext} files.` });
+            issues.push({ questionId: question.id, message: messages.extension(question.title, ext) });
             continue;
           }
         }
         if (v.maxFileSizeMb !== undefined && item.sizeBytes > v.maxFileSizeMb * 1024 * 1024) {
-          issues.push({ questionId: question.id, message: `"${item.fileName}" exceeds ${v.maxFileSizeMb} MB.` });
+          issues.push({ questionId: question.id, message: messages.size(item.fileName, v.maxFileSizeMb) });
           continue;
         }
         cleaned.push(item);
@@ -1152,7 +1156,7 @@ export function validateQuestionAnswer(
     case "person":
     case "department": {
       if (typeof raw !== "string" || !raw.trim()) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires a valid ${question.type} id.` });
+        issues.push({ questionId: question.id, message: messages.reference(question.title, question.type) });
         return { value: null, issues };
       }
       return { value: raw.trim(), issues };
@@ -1165,16 +1169,16 @@ export function validateQuestionAnswer(
           ? (raw as LineItemsAnswer).rows
           : null;
       if (!inputRows) {
-        issues.push({ questionId: question.id, message: `"${question.title}" must provide a list of line item rows.` });
+        issues.push({ questionId: question.id, message: messages.rows(question.title) });
         return { value: null, issues };
       }
       const minRows = v.minRows ?? (question.required ? 1 : 0);
       const maxRows = v.maxRows ?? 100;
       if (inputRows.length < minRows) {
-        issues.push({ questionId: question.id, message: `"${question.title}" requires at least ${minRows} line item(s).` });
+        issues.push({ questionId: question.id, message: messages.minRows(question.title, minRows) });
       }
       if (inputRows.length > maxRows) {
-        issues.push({ questionId: question.id, message: `"${question.title}" accepts at most ${maxRows} line items.` });
+        issues.push({ questionId: question.id, message: messages.maxRows(question.title, maxRows) });
       }
       const cols = question.lineItemColumns?.length
         ? question.lineItemColumns
@@ -1195,7 +1199,7 @@ export function validateQuestionAnswer(
       for (let idx = 0; idx < inputRows.length; idx++) {
         const src = inputRows[idx];
         if (!src || typeof src !== "object" || Array.isArray(src)) {
-          issues.push({ questionId: question.id, message: `Line item ${idx + 1} must be an object.` });
+          issues.push({ questionId: question.id, message: messages.row(idx + 1) });
           continue;
         }
         const row: Record<string, string | number> = {};
@@ -1207,7 +1211,7 @@ export function validateQuestionAnswer(
           const cell = (src as Record<string, unknown>)[col.id];
           if (cell === undefined || cell === null || cell === "") {
             if (col.required) {
-              issues.push({ questionId: question.id, message: `Line item ${idx + 1}: "${col.label}" is required.` });
+              issues.push({ questionId: question.id, message: messages.cellRequired(idx + 1, col.label) });
             }
             continue;
           }
@@ -1217,17 +1221,17 @@ export function validateQuestionAnswer(
               issues.push({
                 questionId: question.id,
                 message: !Number.isFinite(num)
-                  ? `Line item ${idx + 1}: "${col.label}" must be a valid non-negative number.`
-                  : `Line item ${idx + 1}: "${col.label}" must not be negative.`,
+                  ? messages.cellNumber(idx + 1, col.label)
+                  : messages.cellNegative(idx + 1, col.label),
               });
               continue;
             }
             if (col.min !== undefined && num < col.min) {
-              issues.push({ questionId: question.id, message: `Line item ${idx + 1}: "${col.label}" must be at least ${col.min}.` });
+              issues.push({ questionId: question.id, message: messages.cellMin(idx + 1, col.label, col.min) });
               continue;
             }
             if (col.max !== undefined && num > col.max) {
-              issues.push({ questionId: question.id, message: `Line item ${idx + 1}: "${col.label}" must be at most ${col.max}.` });
+              issues.push({ questionId: question.id, message: messages.cellMax(idx + 1, col.label, col.max) });
               continue;
             }
             row[col.id] = Math.round(num * 100) / 100;
@@ -1248,10 +1252,10 @@ export function validateQuestionAnswer(
       }
 
       if (v.min !== undefined && total < v.min) {
-        issues.push({ questionId: question.id, message: `"${question.title}" total must be at least ${v.min}.` });
+        issues.push({ questionId: question.id, message: messages.totalMin(question.title, v.min) });
       }
       if (v.max !== undefined && total > v.max) {
-        issues.push({ questionId: question.id, message: `"${question.title}" total must be at most ${v.max}.` });
+        issues.push({ questionId: question.id, message: messages.totalMax(question.title, v.max) });
       }
 
       return {
@@ -1324,6 +1328,7 @@ export function validateAllReachableAnswers(
   form: { questions: readonly FormQuestion[] },
   reachableQuestionIds: Set<string>,
   rawAnswers: FormAnswers,
+  locale?: string,
 ): { normalized: FormAnswers; issues: ValidationIssue[] } {
   const issues: ValidationIssue[] = [];
   const normalized: FormAnswers = {};
@@ -1331,21 +1336,21 @@ export function validateAllReachableAnswers(
 
   for (const [key, val] of Object.entries(rawAnswers)) {
     if (!questionById.has(key)) {
-      issues.push({ field: key, message: `Unknown or disallowed field "${key}" cannot be submitted.` });
+      issues.push({ field: key, message: validationMessages(locale).unknown(key) });
       continue;
     }
     if (!reachableQuestionIds.has(key) && !isEmptyAnswer(val)) {
       const q = questionById.get(key)!;
       issues.push({
         questionId: key,
-        message: `Answer for "${q.title}" belongs to a skipped section and cannot be submitted on this branch path.`,
+        message: validationMessages(locale).skipped(q.title),
       });
     }
   }
 
   for (const question of form.questions) {
     if (!reachableQuestionIds.has(question.id)) continue;
-    const { value, issues: qIssues } = validateQuestionAnswer(question, rawAnswers[question.id]);
+    const { value, issues: qIssues } = validateQuestionAnswer(question, rawAnswers[question.id], locale);
     issues.push(...qIssues);
     if (!isEmptyAnswer(value)) {
       normalized[question.id] = value;

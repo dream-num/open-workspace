@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 856,
-  "migrationCount": 354,
+  "lastMigrationId": 857,
+  "migrationCount": 355,
   "migrations": {
     "1": {
       "name": "files",
@@ -1418,9 +1418,13 @@
     "856": {
       "name": "support network database providers in Studio connections",
       "sha256": "a51420642f92be63679eb7260b01dbfbaead59f0dbdc1268611b1cb369a36fc2"
+    },
+    "857": {
+      "name": "chat: active huddle on a conversation",
+      "sha256": "95ccc4f0b9bead1f00e88d127276612eca164ffd8ef9e42ce590dd83f8a0a2a7"
     }
   },
-  "migrationsHash": "666f981ec81916c8278c736a81888a7d8c7c56cf6bcd1298ef40dfbac47a8cdf",
+  "migrationsHash": "d144c29aa94b872f43a8410ddfd41d007c8e6cda31cce58677f5a4d674e5c887",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11147,6 +11151,13 @@
     },
     "chat_conversations": {
       "columns": {
+        "active_huddle": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "allows_guests": {
           "default": null,
           "generated": false,

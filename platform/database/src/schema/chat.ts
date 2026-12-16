@@ -720,6 +720,7 @@ const mentionHolds = (big: string) => `
   );
 `;
 
+const chatHuddle = "ALTER TABLE chat_conversations ADD COLUMN active_huddle TEXT;";
 const chatConversationAvatar = `
   ALTER TABLE chat_conversations ADD COLUMN avatar_key TEXT;
 `;
@@ -790,6 +791,7 @@ export const chatMigrations: Migration[] = [
   { id: 847, name: "chat: pause notifications for one conversation member", sqlite: "ALTER TABLE chat_members ADD COLUMN paused_until INTEGER;", postgres: "ALTER TABLE chat_members ADD COLUMN paused_until BIGINT;" },
   { id: 850, name: "chat: share read receipts separately from private read positions", sqlite: readReceipts("INTEGER"), postgres: readReceipts("BIGINT") },
   { id: 851, name: "chat: bound unread mention probes to one conversation", sqlite: conversationMentions, postgres: conversationMentions },
+  { id: 857, name: "chat: active huddle on a conversation", sqlite: chatHuddle, postgres: chatHuddle },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -811,6 +813,7 @@ const flag = (value: boolean) => value ? 1 : 0;
 export const conversationRow = (row: Row): StoredConversation => ({
   workspace: String(row.workspace_id), id: String(row.id), kind: row.kind as StoredConversation["kind"], name: String(row.name),
   ...(row.department_id != null ? { department: String(row.department_id) } : {}),
+  ...(row.active_huddle != null ? { huddle: String(row.active_huddle) } : {}),
   ...(row.description !== null ? { description: String(row.description) } : {}),
   ...(row.avatar_key !== undefined && row.avatar_key !== null ? { avatarKey: String(row.avatar_key) } : {}),
   ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
@@ -1780,6 +1783,9 @@ export const chatStatements: ChatStatements = {
     entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.avatarKey, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
     entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted,
     entry.historyEnabled ?? true, json(entry.ephemeralConfig), entry.ephemeralEndedAt, entry.ephemeralEndedBy);
+  },
+  *setHuddle(workspace, id, call) {
+    yield q("UPDATE chat_conversations SET active_huddle = ? WHERE workspace_id = ? AND id = ?", call, workspace, id);
   },
   *setDepartment(workspace, id, department) {
     yield q("UPDATE chat_conversations SET department_id = ? WHERE workspace_id = ? AND id = ?", department, workspace, id);

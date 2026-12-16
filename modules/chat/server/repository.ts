@@ -29,6 +29,8 @@ export interface StoredConversation {
   kind: ConversationKind;
   /** Set only by the organization administrator, independently of conversation and membership edits. */
   department?: string;
+  /** Projected with the call notice, independent of conversation settings and edits. */
+  huddle?: string;
   name: string;
   description?: string;
   /** Content-addressed raster key (`<sha256>.(png|jpg|webp)`) of a custom uploaded cover avatar in `BLOB_STORAGE`. */
@@ -815,6 +817,7 @@ export interface ChatRepository {
   direct(workspace: string, key: string): Promise<StoredConversation | undefined>;
   putConversation(entry: StoredConversation): Promise<void>;
   setDepartment(workspace: string, conversation: string, department: string | null): Promise<void>;
+  setHuddle(workspace: string, conversation: string, call: string | null): Promise<void>;
   /** Spaces the organization's members may find and join (CHAT-006). */
   discoverable(workspace: string): Promise<StoredConversation[]>;
   /** Every conversation that is not deleted, by id, for Admin. */

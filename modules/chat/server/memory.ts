@@ -469,7 +469,15 @@ export function memoryChat(): ChatRepository {
         const department = t().conversations.get(id)?.department;
         if (department) next.department = department;
         else delete next.department;
+        const huddle = t().conversations.get(id)?.huddle;
+        if (huddle) next.huddle = huddle;
+        else delete next.huddle;
         t().conversations.set(id, next);
+      },
+      async setHuddle(workspace, id, call) {
+        const room = t().conversations.get(key(workspace, id));
+        if (room && call) room.huddle = call;
+        else if (room) delete room.huddle;
       },
       async setDepartment(workspace, id, department) {
         const room = t().conversations.get(key(workspace, id));

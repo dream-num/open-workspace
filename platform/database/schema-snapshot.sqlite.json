@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 856,
-  "migrationCount": 354,
+  "lastMigrationId": 857,
+  "migrationCount": 355,
   "migrations": {
     "1": {
       "name": "files",
@@ -1418,9 +1418,13 @@
     "856": {
       "name": "support network database providers in Studio connections",
       "sha256": "e35539d8953040cc9c4ea07751c154d9604b4d0b2ab211389d54ec0869648aa1"
+    },
+    "857": {
+      "name": "chat: active huddle on a conversation",
+      "sha256": "95ccc4f0b9bead1f00e88d127276612eca164ffd8ef9e42ce590dd83f8a0a2a7"
     }
   },
-  "migrationsHash": "e0cdb7139fe5dbbec0d1bf86a79488caf06cff99acd167c3ca680fa998c57761",
+  "migrationsHash": "1151c09e747a0356814c5d62a0bc1f860cc44e3f61c8efa350c061e8417cd03b",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11095,6 +11099,13 @@
     },
     "chat_conversations": {
       "columns": {
+        "active_huddle": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "allows_guests": {
           "default": null,
           "generated": false,

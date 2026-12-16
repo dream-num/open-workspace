@@ -1007,9 +1007,11 @@ test("group header offers threads and files, groups its menu and saves notificat
   const formatting = ada.getByRole("button", { name: "Formatting options", exact: true });
   await expect(formatting).toHaveText("");
   await ada.bringToFront();
-  await ada.mouse.move(0, 0);
-  await formatting.hover();
-  await expect(ada.getByRole("tooltip", { name: "Formatting options" })).toBeVisible();
+  // An incoming notification can move the composer out from under the pointer during the tooltip delay.
+  await expect(async () => {
+    await formatting.hover();
+    await expect(ada.getByRole("tooltip", { name: "Formatting options" })).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 5000 });
   await formatting.click();
   await expect(ada.getByRole("toolbar", { name: "Formatting options" })).toBeVisible();
   await formatting.click();

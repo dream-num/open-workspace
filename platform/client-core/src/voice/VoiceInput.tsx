@@ -41,6 +41,23 @@ export interface VoiceInputProps {
 
 const WAVEFORM_BARS = [0.45, 0.85, 1, 0.72, 0.52] as const;
 
+// A rolling history of 40 ms microphone frames. Compact inputs keep their five-bar instantaneous meter.
+const quiet = Array<number>(32).fill(.14);
+const compact = WAVEFORM_BARS.map(() => .18);
+
+export function useVoiceMeter(mode: "history" | "compact") {
+  const initial = mode === "history" ? quiet : compact;
+  const [levels, setLevels] = useState(initial);
+  function measure(level: number) {
+    if (mode === "history") setLevels(previous => [...previous.slice(1), Math.min(1, .14 + Math.sqrt(level) * 2)]);
+    else setLevels(WAVEFORM_BARS.map(weight => Math.min(1, .18 + level * 5 * weight)));
+  }
+  function bars() {
+    return levels.map((height, index) => <i key={index} style={{ transform: `scaleY(${height})` }}/>);
+  }
+  return { measure, bars, reset: () => setLevels(initial) };
+}
+
 export function VoiceInput({ use, editor, onText, language, hints, encrypted, showSettings = true, children, dictation }: VoiceInputProps) {
   const t = useT();
   const [settings, setSettings] = useState<VoiceState>();
@@ -48,7 +65,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
   const [text, setText] = useState("");
   const [status, setStatus] = useState("");
   const [seconds, setSeconds] = useState(0);
-  const [level, setLevel] = useState(0);
+  const meter = useVoiceMeter(dictation ? "history" : "compact");
   // What this browser can recognize by itself, for the language spoken: asked before the server is, which chooses.
   const [own, setOwn] = useState<DeviceRecognizers & { language: string }>();
   const [installing, setInstalling] = useState(false);
@@ -135,7 +152,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     active.current = undefined;
     setPhase(undefined);
     setText("");
-    setLevel(0);
+    meter.reset();
     setSeconds(0);
   }
   function cancel() {
@@ -171,7 +188,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
         const listening = engine.current === "device" ? t("workspace.voice.listeningDevice") : engine.current === "vendor" ? t("workspace.voice.listeningVendor") : t("workspace.voice.listening");
         setStatus(value === "starting" ? t("workspace.voice.starting") : value === "listening" ? listening : t("workspace.voice.transcribing"));
       },
-      meter(time, loudness) { setSeconds(Math.floor(time)); setLevel(loudness); },
+      meter(time, loudness) { setSeconds(Math.floor(time)); meter.measure(loudness); },
       words: setText,
       result(spoken, ending, lang, reachedLimit) {
         reset();
@@ -300,15 +317,11 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       </div>
     </details>}
     {phase && <>
-      <span className="ow-voice-meter" aria-hidden="true">
-        {WAVEFORM_BARS.map((weight, index) => (
-          <i key={index} style={{ transform: `scaleY(${Math.min(1, 0.18 + level * 5 * weight)})` }} />
-        ))}
-      </span>
+      <span className="ow-voice-meter" aria-hidden="true">{meter.bars()}</span>
       <span className="ow-voice-time" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
       <span className="ow-voice-words" aria-live="off">{text}</span>
       <button type="button" aria-label={t("workspace.voice.cancel")} onClick={cancel}><X aria-hidden="true" size={18} /></button>
-      <button type="button" aria-label={t("workspace.voice.review")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("review")}><Stop aria-hidden="true" size={20} /></button>
+      <button type="button" className="ow-voice-stop" aria-label={t("workspace.voice.review")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("review")}><Stop aria-hidden="true" size={dictate ? 24 : 20} filled={dictate} /></button>
       {!dictate && <button type="button" className="ow-voice-send" aria-label={t("workspace.voice.send")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("send")}><Send aria-hidden="true" size={20} /></button>}
     </>}
     <span className="ow-voice-status" role="status" aria-live="polite" aria-atomic="true">{status || (settings && blocked ? reason : "")}</span>

@@ -1,5 +1,5 @@
 [workspace]
-members = ["live", "search"]
+members = ["live", "network", "search"]
 resolver = "2"
 
 [workspace.package]

@@ -60,6 +60,12 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 ## RT1 Live routing
 
+Run the same Live API tests with both transports, then the [separate load driver](../../tests/perf/chat-builtin.mts) on SQLite, PostgreSQL and two API processes attached to PostgreSQL and Redis. Compare per-device completeness, resets, latency, process CPU and memory, and PostgreSQL calls. Keep the native listener outside the installation until it meets [the release criteria](../../docs/decisions/0119-native-live-transport.md).
+
+Compare one API, two writers with one Live host, and two writers with separate Live audiences. Record the delivered and refused totals, upstream forwards and the per-node connection distribution. Check that pressure on one capability does not displace a healthy writer.
+
+Exercise bounded admission, an aborted waiter, expiry, double release, FIFO wake-up and recovery. Compare steady and burst traffic on one API and two machines with the same aggregate pool. Treat refusals and incomplete deliveries as failed acceptance checks.
+
 Check gateway routing against malformed input, roster permutations, backup APIs and ordinary reads. Exercise subscription acknowledgement and final authorization on a split API and live deployment.
 
 Run the API, live and worker roles apart against the same database and bus. Check health probes, cross-process Chat delivery, HTTP refusal on the live process and draining.

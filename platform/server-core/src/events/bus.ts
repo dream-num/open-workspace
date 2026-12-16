@@ -112,6 +112,8 @@ export interface Events {
   listen(listener: LiveListener, types?: readonly string[]): () => void;
   /** Socket hubs additionally receive the events routed to their local recipients. */
   listenLive?(listener: LiveListener): () => void;
+  /** Prepare local candidates during a projected write. No event or grant crosses this boundary. */
+  prepareLive?(select: (candidates: readonly string[]) => void): () => void;
   reserveLive?(workspace: string, actor: string): Promise<() => void>;
   /**
    * Calls `listener` when events committed on other machines may not have been heard: the bus was down since the
@@ -160,6 +162,7 @@ export function createEvents(options: {
   const listeners = new Set<LiveListener>();
 
   const sockets = new Set<LiveListener>();
+  const selectors = new Set<(candidates: readonly string[]) => void>();
   const directed = new Set(relay?.directTypes);
   const observers = busChannels.events + ".observers";
   const channel = (workspace: string, actor: string) => busChannels.events + ".recipient."
@@ -269,14 +272,14 @@ export function createEvents(options: {
     return release;
   }
 
-  function forward(event: EventEnvelope, liveCandidates?: readonly string[]) {
+  function forward(event: EventEnvelope, liveCandidates?: readonly string[], encoded?: string) {
     if (!relay) return;
     const send = (topic: string, text: string) => {
       void relay.bus.publish(topic, text)
         .then(ok => { if (!ok) rememberGap(Date.parse(event.time)); })
         .catch((error: unknown) => { rememberGap(Date.parse(event.time)); relay.log?.(error); });
     };
-    const text = JSON.stringify({ from: relay.node, event, liveCandidates } satisfies Relayed);
+    const text = encoded ?? JSON.stringify({ from: relay.node, event, liveCandidates } satisfies Relayed);
     const recipients = event.subject && declared.get(event.type)?.definition.liveRecipient === "subject"
       ? [event.subject] : liveCandidates;
     // A pair costs at most two recipient publishes. Keep rooms and incomplete
@@ -287,9 +290,8 @@ export function createEvents(options: {
   }
 
   // Events published while someone listens, here or on another machine, waiting to be confirmed as committed.
-  type Pending = Omit<Relayed, "from"> & { outcome?: Promise<boolean | undefined> };
-  let unconfirmed: Pending[] = [];
-  let confirming = false;
+  type Pending = Omit<Relayed, "from"> & { outcome?: Promise<boolean | undefined>; encoded?: string };
+  const confirmations = new Map<string, Pending[]>();
   // Share a publisher's commit result across its events. Preserve publication order even
   // when different transactions finish in reverse order. Fall back to the durable rows
   // for other stores and a lost connection during COMMIT, outside the transaction.
@@ -305,25 +307,30 @@ export function createEvents(options: {
     });
     return waiting.filter(({ event }, index) => outcomes[index] ?? found.has(event.id));
   }
-  const confirmLater = AsyncResource.bind(() => {
-    if (confirming) return;
-    confirming = true;
+  // A stalled commit in another workspace cannot delay this workspace's
+  // sockets. Keep one ordered drain per workspace, including rollback checks.
+  const confirmLater = AsyncResource.bind((batch: Pending[]) => {
+    const workspace = batch[0].event.workspace;
+    const pending = confirmations.get(workspace);
+    if (pending) {
+      pending.push(...batch);
+      return;
+    }
+    confirmations.set(workspace, batch);
     void (async () => {
       try {
-        while (unconfirmed.length) {
-          const waiting = unconfirmed;
-          unconfirmed = [];
+        while (batch.length) {
+          const waiting = batch.splice(0, 100);
           const committed = await confirm(waiting);
-          for (const { event, liveCandidates } of committed) {
+          for (const { event, liveCandidates, encoded } of committed) {
             tell(event, liveCandidates);
-            forward(event, liveCandidates);
+            forward(event, liveCandidates, encoded);
           }
         }
       } catch {
         // Best effort: what could not be confirmed is left to the outbox, where a listener reads what it missed.
-        unconfirmed = [];
       } finally {
-        confirming = false;
+        confirmations.delete(workspace);
       }
     })();
   });
@@ -381,8 +388,7 @@ export function createEvents(options: {
       else for (const { event, at } of batch) await outbox.add(event, at);
       if (listeners.size || relay) {
         const outcome = outbox.commitOutcome?.();
-        for (const { event, liveCandidates } of batch) unconfirmed.push({ event, outcome, liveCandidates });
-        confirmLater();
+        confirmLater(batch.map(({ event, liveCandidates }) => ({ event, outcome, liveCandidates })));
       }
     }
   }
@@ -401,11 +407,18 @@ export function createEvents(options: {
     // return first. If the commit reply is lost, confirm by durable id.
     const committed = outbox.project!(ticket, batch);
     if (listeners.size || relay) {
-      for (const { event, liveCandidates } of batch) {
+      confirmLater(batch.map(({ event, liveCandidates }) => {
         const outcome = committed.then(kept => kept.has(event.id), () => undefined);
-        unconfirmed.push({ event, outcome, liveCandidates });
-      }
-      confirmLater();
+        // The terminal SQL is in flight. Prepare only disposable routing work.
+        // Publication and the device's final authorization still follow COMMIT.
+        if (liveCandidates?.length) {
+          for (const select of selectors) {
+            try { select(liveCandidates); } catch { /* Select again at delivery. */ }
+          }
+        }
+        const encoded = relay ? JSON.stringify({ from: relay.node, event, liveCandidates } satisfies Relayed) : undefined;
+        return { event, outcome, liveCandidates, encoded };
+      }));
     }
     await committed;
   };
@@ -449,8 +462,7 @@ export function createEvents(options: {
       }
       if (listeners.size || relay) {
         const candidates = publishOptions.liveCandidates;
-        unconfirmed.push({ event, liveCandidates: candidates && [...candidates], outcome: outbox.commitOutcome?.() });
-        confirmLater();
+        confirmLater([{ event, liveCandidates: candidates && [...candidates], outcome: outbox.commitOutcome?.() }]);
       }
       return event;
     },
@@ -479,6 +491,10 @@ export function createEvents(options: {
           stopObservers = undefined;
         }
       };
+    },
+    prepareLive(select) {
+      selectors.add(select);
+      return () => { selectors.delete(select); };
     },
     ...(directed.size ? {
       reserveLive,

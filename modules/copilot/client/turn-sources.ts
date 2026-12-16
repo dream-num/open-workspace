@@ -1,19 +1,47 @@
+import type { conversationStore } from "./store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { appById, appName } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
-import type { RunSourceSelection } from "@open-workspace/copilot-contracts";
+import { meetingPreviewSourceChanges, secretarySourceChanges, type RunSourceSelection } from "@open-workspace/copilot-contracts";
 
 export interface SourceOption { selection: RunSourceSelection; name: string; detail: string }
 export const sourceKey = (item: RunSourceSelection) => JSON.stringify(item.kind === "workspace" ? [item.kind, item.type] : [item.kind, item.connector, item.connection]);
 export const sourceName = (option: SourceOption) => [option.name, option.detail].filter(Boolean).join(" · ");
-export const sourceChanges = ["authorization.access.changed", "knowledge.indexing.changed", "automation.connector.changed", "automation.connection.connected", "automation.connection.disconnected", "automation.connection.changed"];
+const sourceChanges = ["authorization.access.changed", "knowledge.indexing.changed", "automation.connector.changed", "automation.connection.connected", "automation.connection.disconnected", "automation.connection.changed"];
+
+const sourceEvents = [...meetingPreviewSourceChanges, "minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
+
+const answerEvents = [...new Set([...sourceEvents, ...sourceChanges])];
+
+/** Recheck visible answers and notices after a permission change or a return to this tab. */
+export function useSourceRefresh(answers?: typeof conversationStore.checkedAnswers, load?: () => Promise<void>) {
+  const refreshSources = useCallback((invalidate: boolean) => {
+    if (load && !document.hidden) void load();
+    void answers?.refresh(document.hidden ? "hidden" : invalidate ? "invalidate" : "check");
+  }, [answers, load]);
+  useLiveEvents(answers ? answerEvents : load ? sourceEvents : [], () => refreshSources(true), () => refreshSources(true));
+  useEffect(() => {
+    if (!load && !answers) return;
+    const focus = () => refreshSources(true);
+    const timer = window.setInterval(() => { if (!document.hidden) refreshSources(false); }, 30_000);
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", focus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", focus);
+    };
+  }, [load, answers, refreshSources]);
+}
 
 interface Offered { id: string; enabled: boolean; connection?: { id: string; account?: string; state: string }; organization: { id: string; name: string }[] }
 interface ReadOperation { connector: string; connectorName: string; connection: string; authorization?: string; kind: "personal" | "organization"; reads: boolean }
 const workspaceLabels: Record<string, Record<string, string>> = {
+  automation: { externalRef: "copilot.source.externalRecords" },
+  decisions: { decision: "copilot.source.decisions", goal: "copilot.source.goals", policy: "copilot.source.policies" },
   minutes: { summary: "copilot.source.minutes" }, chat: { message: "copilot.source.chat" }, drive: { file: "copilot.source.files" },
   mail: { message: "copilot.source.mail" }, calendar: { event: "copilot.source.calendar" }, contacts: { contact: "copilot.source.contacts" },
   transcription: { transcript: "copilot.source.transcripts" }, todos: { item: "copilot.source.tasks" },
@@ -61,12 +89,13 @@ async function options(t: ReturnType<typeof useT>) {
   return { entries, error, manage: outside.status === "fulfilled" };
 }
 
-export function useTurnSources(scope?: string) {
+export function useTurnSources(identity: string | undefined, requested: boolean) {
   const t = useT(), locale = useLocale();
   const translate = useRef(t);
   translate.current = t;
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof options>>>();
   const [selected, setSelected] = useState<RunSourceSelection[]>([]);
+  const scope = requested || selected.length ? identity : undefined;
   const version = useRef(0), loading = useRef(false), mounted = useRef(false);
   const refresh = useCallback(() => {
     if (!scope || !mounted.current) return;
@@ -117,17 +146,18 @@ export function useTurnSources(scope?: string) {
 }
 
 const draftKey = "ows.privateSecretary.sourceAuthorization";
-interface PendingDraft { scope: string; text: string; dictated: boolean; selected: RunSourceSelection[] }
+interface PendingDraft { scope: string; session?: string; text: string; dictated: boolean; selected: RunSourceSelection[] }
 
 /** Kept in this tab only, for a sign-in that leaves the workspace. Never restore another person's or an earlier secretary's conversation. */
 export function saveSourceDraft(draft: PendingDraft) { sessionStorage.setItem(draftKey, JSON.stringify(draft)); }
 export function takeSourceDraft(scope: string): PendingDraft | undefined {
   try {
     const raw = sessionStorage.getItem(draftKey);
-    sessionStorage.removeItem(draftKey);
     if (!raw) return;
     const draft: PendingDraft = JSON.parse(raw);
-    if (draft.scope !== scope || typeof draft.text !== "string" || typeof draft.dictated !== "boolean" ||
+    if (draft.scope !== scope) return;
+    sessionStorage.removeItem(draftKey);
+    if ((draft.session !== undefined && typeof draft.session !== "string") || typeof draft.text !== "string" || typeof draft.dictated !== "boolean" ||
         !Array.isArray(draft.selected) || draft.selected.length > CONTEXT_MAX_RESOURCES) return;
     if (draft.selected.every(s => s && ((s.kind === "workspace" && typeof s.type === "string") ||
       (s.kind === "connection" && typeof s.connection === "string" && typeof s.connector === "string" && (s.authorization === undefined || typeof s.authorization === "string"))))) return draft;

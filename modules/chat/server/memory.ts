@@ -430,6 +430,23 @@ export function memoryChat(): ChatRepository {
       },
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
       activeConversations: async (workspace, user) => (await repository.activeConversationMemberships(workspace, user)).map(row => row.conversation),
+      async commonConversations(workspace, user, other, guest, after, limit) {
+        const rooms = await repository.activeConversations(workspace, user);
+        return rooms.filter(room => (room.kind === "group" || room.kind === "space")
+          && (!guest || room.allowsGuests)
+          && t().members.get(key(workspace, room.id, other))?.state === "active"
+          && (!after || room.lastActivityAt < after.lastActivityAt || (room.lastActivityAt === after.lastActivityAt && room.id > after.id)))
+          .sort((a, b) => b.lastActivityAt - a.lastActivityAt || (a.id < b.id ? -1 : 1))
+          .slice(0, limit);
+      },
+      async avatarMemberIds(workspace, ids, offset, limit) {
+        const result = new Map<string, string[]>();
+        for (const id of ids) {
+          const members = await repository.activeMemberIds(workspace, id, true, offset + limit);
+          result.set(id, members.slice(offset));
+        }
+        return result;
+      },
       async activeConversationMemberships(workspace, user, ids) {
         const selected = ids && new Set(ids);
         const out: { conversation: StoredConversation; member: StoredMember }[] = [];

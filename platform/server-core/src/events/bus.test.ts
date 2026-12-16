@@ -291,15 +291,22 @@ test("RT1: projected events wait for earlier replies and reconcile lost commits"
   const heard: string[] = [];
   events.listen(event => { heard.push(event.subject!); });
   const project = events.publishOrdered!.project!;
-  const first = project(slow, [entry("first")]);
+  const prepared: string[][] = [];
+  const stop = events.prepareLive!(ids => prepared.push([...ids]));
+  const first = project(slow, [{ ...entry("first"), liveCandidates: ["ada"] }]);
+  assert.deepEqual(prepared, [["ada"]]);
+  stop();
   await project({}, [entry("second"), entry("paused")]);
   await assert.rejects(project({}, [entry("uncertain")]), /Lost commit/);
   await assert.rejects(project({}, [entry("a"), { ...entry("b"), context: ada("other") }]), /Invalid projected/);
   assert.deepEqual(heard, []);
+  await project({}, [{ ...entry("independent"), context: ada("other") }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ["independent"]);
   release();
   await first;
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(heard, ["first", "second", "uncertain"]);
+  assert.deepEqual(heard, ["independent", "first", "second", "uncertain"]);
 });
 
 test("RT1: listeners keep publication order and verify only uncertain commit outcomes", async () => {

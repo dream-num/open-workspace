@@ -1,5 +1,5 @@
 import { finished, type TaskView } from "@open-workspace/core/task";
-import { callCapability, capabilityCatalog } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { translate } from "@open-workspace/client-core/i18n";
 import { filesChanged, partsHere, readContent } from "@open-workspace/client-core/storage";
 import type { ImageStore } from "./store";
@@ -20,8 +20,9 @@ const POLL_MS = 700;
 /** Asks the workspace once what a model may be asked for here. */
 export async function offered(store: ImageStore) {
   if (!partsHere()) return;
-  const ready = new Set((await capabilityCatalog()).filter((entry) => entry.availability?.state === "ready").map((entry) => entry.id));
-  const changes = (Object.keys(capabilities) as Change[]).filter((change) => ready.has(capabilities[change]));
+  const keys = Object.keys(capabilities) as Change[];
+  const states = await Promise.all(keys.map(key => capabilityAvailability(capabilities[key]).catch(() => undefined)));
+  const changes = keys.filter((_, index) => states[index]?.state === "ready");
   if (changes.length && !store.closed) store.offer(changes);
 }
 

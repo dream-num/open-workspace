@@ -117,6 +117,58 @@ test("RT1: a slow partition groups the next wave without reusing a started read"
   assert.deepEqual(await read(primary, "workspace", "d"), ["d"]);
 });
 
+test("RT1: Live credentials under contention join the next primary lookup, never an earlier proof", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const primary: Queryable = { query() { throw new Error("Unexpected SQL"); } };
+  const calls: string[][] = [];
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  const read = credentialReads(primary, async (_on, _partition, keys) => {
+    calls.push(keys);
+    const first = calls.length === 1;
+    if (first) await held;
+    return new Map(keys.map(key => [key, first]));
+  });
+  await checkingLiveCredentials.run(true, async () => {
+    const first = read(primary, "web", "a");
+    const busy = primaryBatch(primary, async () => held);
+    const outstanding = Array.from({ length: 7 }, (_, i) => busy(primary, String(i), "key"));
+    await Promise.resolve();
+    const next = read(primary, "web", "a");
+    await Promise.resolve();
+    const other = read(primary, "web", "b");
+    context.mock.timers.tick(3);
+    assert.deepEqual(await Promise.all([next, other]), [false, false]);
+    resume();
+    assert.equal(await first, true);
+    await Promise.all(outstanding);
+    assert.deepEqual(calls, [["a"], ["a", "b"]]);
+  });
+});
+
+test("RT1: waiting writers give a small Live shard a collection window before its first checkout", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let waiting = true;
+  const primary: Queryable = { query() { throw new Error("Unexpected SQL"); }, congested: () => waiting };
+  const pages: string[][] = [];
+  const read = primaryBatch(primary, async (_on, _partition, keys: string[]) => {
+    pages.push(keys);
+    return keys;
+  });
+  await checkingLiveCredentials.run(true, async () => {
+    const first = read(primary, "web", "a");
+    await Promise.resolve();
+    const second = read(primary, "web", "b");
+    assert.deepEqual(pages, []);
+    context.mock.timers.tick(3);
+    assert.deepEqual(await first, ["a", "b"]);
+    assert.equal(await second, await first);
+    waiting = false;
+    assert.deepEqual(await read(primary, "web", "a"), ["a"]);
+    assert.deepEqual(pages, [["a", "b"], ["a"]]);
+  });
+});
+
 test("RT1: a busy pool combines polls, flushes full pages and leaves a second pool independent", async context => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const busy: Queryable = { query() { throw new Error("Unexpected SQL"); } };

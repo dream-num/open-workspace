@@ -85,8 +85,10 @@ export function step(place: Place, direction: 1 | -1): PlainDate {
 }
 
 export interface Placed { id: string; start: Instant; end: Instant; time: EventTime }
+interface GridSpan { day: PlainDate; top: number; bottom: number }
+interface GridColumn { column: number; columns: number }
 /** A timed occurrence on one day: minutes from the day's midnight, and its column among those it overlaps. */
-export interface Block<O extends Placed> { occurrence: O; day: PlainDate; top: number; bottom: number; column: number; columns: number; continues: boolean; continued: boolean }
+export interface Block<O extends Placed> extends GridSpan, GridColumn { occurrence: O; continues: boolean; continued: boolean }
 /** An occurrence in the all-day row: the first day it covers among those shown, how many, and its lane. */
 export interface Bar<O extends Placed> { occurrence: O; first: number; span: number; lane: number }
 
@@ -166,6 +168,15 @@ export function movedTimedRange(
   };
 }
 
+const POPOVER_GAP = 12;
+const POPOVER_MARGIN = 16;
+
+/** Wrap the choices on narrower screens so the selected slot stays clickable. */
+export function quickCreateWidth(anchor: AnchorRect, viewportWidth: number, expanded: boolean) {
+  const available = Math.floor(Math.max(anchor.left, viewportWidth - anchor.right)) - POPOVER_MARGIN - POPOVER_GAP;
+  return Math.min(expanded ? 700 : 448, Math.max(320, available));
+}
+
 /**
  * Places a floating Google Calendar popover next to an anchor rect (preferring left or right with a 12px gap,
  * flipping when space is tight and clamping cleanly inside the viewport).
@@ -175,8 +186,8 @@ export function anchoredPopoverPosition(
   popoverWidth: number,
   popoverHeight: number,
   viewport: { width: number; height: number; panel?: Pick<AnchorRect, "left" | "right"> },
-  gap = 12,
-  margin = 16,
+  gap = POPOVER_GAP,
+  margin = POPOVER_MARGIN,
 ): { left: number; top: number } {
   const spaceRight = viewport.width - anchor.right - gap - margin;
   const spaceLeft = anchor.left - gap - margin;
@@ -212,7 +223,9 @@ export function datesOf(occurrence: Placed, toLocal: (at: Instant) => LocalDateT
 }
 
 /** Lays out occurrences for days shown as columns: the all-day row's bars, and the timed blocks with their columns. */
-export function layOut<O extends Placed>(occurrences: O[], days: PlainDate[], toLocal: (at: Instant) => LocalDateTime): { bars: Bar<O>[]; blocks: Block<O>[] } {
+export function layOut<O extends Placed, L extends GridSpan = GridSpan>(
+  occurrences: O[], days: PlainDate[], toLocal: (at: Instant) => LocalDateTime, labels: L[] = [],
+) {
   const bars: Bar<O>[] = [];
   const blocks: Block<O>[] = [];
   const index = new Map(days.map((day, at) => [day, at]));
@@ -238,10 +251,12 @@ export function layOut<O extends Placed>(occurrences: O[], days: PlainDate[], to
       blocks.push({ occurrence, day, top, bottom: Math.min(DAY_MINUTES, Math.max(bottom, top + SHORTEST)), column: 0, columns: 1, continues: end > midnight + 86_400_000, continued: start < midnight });
     }
   }
-  // Blocks that overlap share their day's width, as Google Calendar draws them side by side.
+  // Labels share horizontal space with blocks but never add an interval to the calendar.
+  const placedLabels = labels.map(label => ({ ...label, column: 0, columns: 1 }));
+  const spans = [...blocks, ...placedLabels];
   for (const day of days) {
-    const today = blocks.filter((block) => block.day === day).sort((left, right) => left.top - right.top || right.bottom - left.bottom);
-    let cluster: Block<O>[] = [], reach = -1;
+    const today = spans.filter((block) => block.day === day).sort((left, right) => left.top - right.top || right.bottom - left.bottom);
+    let cluster: (GridSpan & GridColumn)[] = [], reach = -1;
     const close = () => { const columns = Math.max(1, ...cluster.map((block) => block.column + 1)); for (const block of cluster) block.columns = columns; cluster = []; };
     for (const block of today) {
       if (block.top >= reach) { close(); reach = -1; }
@@ -255,7 +270,7 @@ export function layOut<O extends Placed>(occurrences: O[], days: PlainDate[], to
     }
     close();
   }
-  return { bars, blocks };
+  return { bars, blocks, labels: placedLabels };
 }
 
 /** The occurrences that fall on a date, for a month's cell: all-day ones covering it, and timed ones starting on it. */

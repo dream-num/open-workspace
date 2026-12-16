@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { AiReportProblemMenu } from "@open-workspace/client-core/AiReportProblemItem";
-import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/capabilities";
+import { CapabilityRefusal, callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ClosedCaption, Globe, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { routes } from "@open-workspace/core/api";
-import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { CallLiveMessage, Caption, SpokenInterpretation } from "@open-workspace/core/call-agent";
 import { LIVE_TRANSLATION_LANGUAGES, type CallTranslationState } from "@open-workspace/core/call-translation";
 import { createCaptionStore } from "./call/captions";
@@ -35,11 +33,9 @@ const TRANSLATION_CAPTIONS = capability("meet.translation.captions");
 
 /** Whether the person may turn captions on now, and why not, as the capability's own availability says. */
 async function captionsAvailability() {
-  const response = await fetch(routes.capabilities, { cache: "no-store" });
-  if (!response.ok) return undefined;
-  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === CAPTIONS_SET);
+  const availability = await capabilityAvailability(CAPTIONS_SET);
   // The catalog's free-form diagnostic can be in a different language from this call.
-  switch (entry?.availability.state) {
+  switch (availability?.state) {
     case "ready": return undefined;
     case "not_enabled": return "meet.captions.off";
     case "not_configured": return "meet.captions.setup";

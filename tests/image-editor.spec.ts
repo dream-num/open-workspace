@@ -54,6 +54,11 @@ test("a picture in Drive is opened for editing as an image file, its frame is se
 
   // 1. Drive's viewer offers Edit on the picture, and asks before it adds a file.
   await page.goto("/#/files");
+  await page.getByLabel("Apps", { exact: true }).click();
+  const launcher = page.locator(".apps-card");
+  await expect(launcher.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
+  await expect(launcher.locator('a[href="#/media"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByLabel("File upload").setInputFiles({ name: "picture.png", mimeType: "image/png", buffer: original });
   await expect(cell(page, "picture.png")).toBeVisible();
   await cell(page, "picture.png").dblclick();

@@ -35,6 +35,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
+          cargo test --locked -p ows-network --example live_gateway
           cargo deny check licenses advisories
           node ../scripts/engine-licenses.mjs --check --workspace engines
       - name: Check native mail service (services/mail/)
@@ -73,10 +74,13 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/workspace" -v "$(command -v node):/usr/local/bin/node:ro" -w /workspace rust:1.98-bookworm sh -ec '
             command -v cmake >/dev/null || (apt-get update -qq && apt-get install -y --no-install-recommends cmake)
-            node scripts/build-engines.mjs --package'
+            node scripts/build-engines.mjs --package
+            cargo test --manifest-path engines/Cargo.toml --locked --release -p ows-network --example live_gateway'
       - name: Compile on the host
         if: runner.os != 'Linux'
-        run: node scripts/build-engines.mjs --package
+        run: |
+          node scripts/build-engines.mjs --package
+          cargo test --manifest-path engines/Cargo.toml --locked --release -p ows-network --example live_gateway
       - name: Exercise the bindings and native mail binary
         if: matrix.platform != 'linux-x64-musl'
         env:
@@ -91,6 +95,7 @@ jobs:
             apk add --no-cache nodejs build-base cmake
             export RUSTFLAGS="-C target-feature=-crt-static"
             node scripts/build-engines.mjs --package
+            cargo test --manifest-path engines/Cargo.toml --locked --release -p ows-network --example live_gateway
             WORKSPACE_TEST_REQUIRE_SEARCH=1 node --experimental-strip-types --test engines/*/index.test.ts
             ./services/mail/open-workspace-mail --check-contract'
       - uses: actions/upload-artifact@v4

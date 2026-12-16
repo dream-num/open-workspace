@@ -106,6 +106,24 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   await expect(page.getByRole("listbox", { name: "Skills" })).toHaveCount(0);
 });
 
+test("Studio saves a customized skill and reopens it under the same rail", async ({ page }) => {
+  await page.goto("/#/flows/skills");
+  const name = `Studio summary ${Date.now()}`;
+  await page.getByRole("button", { name: "Customize Project summary" }).click();
+  const draft = page.getByRole("form", { name: "New skill" });
+  await draft.getByRole("textbox", { name: "Name" }).fill(name);
+  await draft.getByRole("button", { name: "Create" }).click();
+  const editor = page.getByRole("region", { name });
+  await expect(editor).toBeVisible();
+  await expect(page).toHaveURL(/#\/flows\/skills\/[^/]+$/);
+  await page.reload();
+  await expect(editor.getByRole("textbox", { name: "Name" })).toHaveValue(name);
+  await editor.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/#\/flows\/skills$/);
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "Skills" })).toHaveAttribute("aria-current", "page");
+});
+
 test("WAT-30: a template is customized into Ada's own skill; she publishes it for the organization and Admin › Apps › Skills unpublishes it", async ({ page, request }) => {
   await openSkills(page);
   await page.getByRole("button", { name: "From a template" }).click();

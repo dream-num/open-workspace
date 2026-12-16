@@ -118,6 +118,12 @@ Proves: the contract in `modules/drive/server/testing.ts` on both databases, `sr
 
 ## RT1 Writer admission
 
+Measure the timeline and page feature probe separately with 100,000 top-level messages. Check that a reply committed on a second pool changes only the matching page and that the main timeline marker never counts as a reply.
+
+Exercise a room burst with repeated authors, out-of-order timestamps, a conflicting notification, a waiting successor and two independent pools. Count primary queries for a joint organization and room proof. Repeat after a suspension or removal on the other pool.
+
+Mix point and snapshot reads for overlapping and disjoint configuration scopes. Revoke a credential between groups and verify that the next group cannot join an earlier statement. Check priority, saturation and heartbeat fencing on the final task lease.
+
 Exercise overlapping primary reads across collectors, a full page, a second pool and a failing query. Check that a revoked reader cannot attach to a statement already in flight. Measure driver calls per submitted post together with scheduled latency and admission in the [company profiles](../../tests/perf/chat-live.md#company-profiles-and-host-placement).
 
 Exercise migration 852 on a populated PostgreSQL fixture. Warm the role cache, change roles through another pool and verify reordered subsets and duplicates. Check suspension rollback, same-time grant replacement, resource moves and notification-only updates. Compare the [company workload](../../tests/perf/chat-live.md) with identical offers and connection budgets. Track the additional cost of updating shared slots on large membership imports.
@@ -135,6 +141,8 @@ Compare the ordinary transaction, Node projection and native projection on separ
 Exercise read groups with conflicting consent, a stale device and a failing outbox. Verify that preferences remain private and that rollback leaves both cursors unchanged.
 
 Hold a group before commit, check visibility from another connection and verify contiguous positions after rollback and retry. Check duplicate provider keys within a group and across commits. Record effective group sizes as APIs scale out.
+
+Exercise a room with interleaved senders and out-of-order timestamps. Check the transaction ids, sender cursors, old and new notification read times, duplicate suppression and conditional outbox count. Compare overlapping role proofs with a subsequent read after revocation from a second pool.
 
 Check simultaneous room and message reads against the common repository contract. Isolate resource ids across types and workspaces, then revoke access and repeat. Exercise duplicate, out-of-order and deleted sessions in the same activity batch. Probe tasks before commit, at the run time and on both sides of lease expiry.
 

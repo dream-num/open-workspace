@@ -2,6 +2,8 @@ import { routes } from "@open-workspace/core/api";
 
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { PartsRefusal } from "@open-workspace/core/parts";
+import { session, subscribeSession } from "./account.ts";
+import { createAvailabilityCache } from "./availability-cache.ts";
 
 /** Keep only the label variant, never a tool's full input, in the conversation history. */
 export function capabilityLabelKey(capability: string, input?: unknown) {
@@ -12,13 +14,26 @@ export function capabilityLabelKey(capability: string, input?: unknown) {
   return key;
 }
 
+/** Recognize only a complete registered action name. Leave filenames, URLs and free text alone. */
+export function capabilityText(t: (key: string) => string, text: string) {
+  if (!/^[\w-]+(?:\.[\w-]+)+$/.test(text)) return text;
+  const key = text.startsWith(capabilityLabelKey("")) ? text : capabilityLabelKey(text);
+  const label = t(key);
+  return label === key ? text : label;
+}
+
 /** Older runs and extensions may have a public description before they have a translated label. */
 export function capabilityLabel(t: (key: string) => string, id: string, options: { description?: string; input?: unknown; key?: string } = {}) {
   const { description, input, key = capabilityLabelKey(id, input) } = options;
   const label = t(key);
   if (label !== key) return label;
-  if (description && description !== id) return description;
-  return id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
+  const base = id.split(":")[0];
+  if (key !== capabilityLabelKey(base)) {
+    const fallback = capabilityText(t, base);
+    if (fallback !== base) return fallback;
+  }
+  if (description && description !== id && description !== base && description !== key) return description;
+  return base.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
 }
 
 /*
@@ -55,15 +70,30 @@ export async function callCapability<T>(id: string, input: object = {}, options:
   });
   // Without the workspace server, what answers is not the server, and its answer is not one.
   const body = await response.json().catch(() => ({ code: "internal" }));
-  if (!response.ok) throw new CapabilityRefusal(body.code ?? "internal", body.message ?? response.statusText, body);
+  if (!response.ok) {
+    // A module omitted from this installation has no route. The router's JSON 404 carries no workspace error code.
+    const code = body.code ?? (response.status === 404 ? "not_found" : "internal");
+    throw new CapabilityRefusal(code, body.message ?? response.statusText, body);
+  }
   return body as T;
 }
 
-/*
- * The catalog, fetched once for everything that asks at the same moment: the panel asks whether Copilot answers and
- * whether a generation is offered as it opens, and both read one answer. A later opening of the panel asks again,
- * since an administrator may have turned a feature on meanwhile.
- */
+const availability = createAvailabilityCache(async ids => {
+  const query = new URLSearchParams({ availability: ids.join(",") });
+  const response = await fetch(`${routes.capabilities}?${query}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(response.statusText);
+  return response.json();
+});
+
+// The cache belongs to one confirmed session. A new workspace, role or sign-in discards even in-flight results.
+subscribeSession(availability.clear);
+
+export async function capabilityAvailability(id: string, options: { refresh?: boolean } = {}) {
+  if (!(await session())?.principal) return undefined;
+  return availability.read(id, options.refresh);
+}
+
+/** Full definitions for catalog browsing only. Use capabilityAvailability for individual controls. */
 let pending: Promise<CatalogEntry[]> | undefined;
 export function capabilityCatalog(): Promise<CatalogEntry[]> {
   pending ??= fetch(routes.capabilities, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<CatalogEntry[]> : [])

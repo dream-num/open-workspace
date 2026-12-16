@@ -91,6 +91,26 @@ test.describe("Durable runs in Flows", () => {
     expect((await capability<{ rows: unknown[] }>(request, "flowsfixture.table.read", { table: table.id })).rows).toEqual([{ Amount: 1200 }]);
   });
 
+  test("Studio can decide a waiting flow from the embedded approvals inbox", async ({ page, request }) => {
+    const flow = await capability<{ id: string; draftRevision: number }>(request, "automation.flow.create", { definition: {
+      document: head("review", "Review a draft"),
+      do: [{ review: { call: "automation.decision.ask:1@default", with: { message: "Publish this draft?" } } }],
+    } });
+    await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    const started = await capability<{ run: string }>(request, "automation.flow.run", { id: flow.id, mode: "live" });
+    await page.goto("/#/flows/activity");
+    await expect(page.getByRole("region", { name: "Waiting for your approval" })).toContainText("Publish this draft?");
+    const rail = page.getByRole("navigation", { name: "Studio" });
+    await rail.getByRole("link", { name: "Approvals" }).click();
+    const item = page.getByRole("article").filter({ hasText: "Publish this draft?" });
+    await item.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(item).toHaveCount(0);
+    await expect(rail.getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page");
+    await rail.getByRole("link", { name: "Flows" }).click();
+    await page.getByRole("link", { name: "Activity", exact: true }).click();
+    await expect(page.getByRole("row").filter({ has: page.locator(`a[href="#/flows/r/${started.run}"]`) })).toContainText("Done");
+  });
+
   test("EVT-04: a person adds a wait, a wait for an event and a failure path at the + points, each with its form", async ({ page, request }) => {
     const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("steps", "Wait and watch"), do: [] } });
     await page.goto(`/#/flows/f/${flow.id}`);

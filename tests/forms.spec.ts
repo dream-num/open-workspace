@@ -133,6 +133,42 @@ test("runs a quiz template with delayed review, manual grade release & record lo
   expect(missing).toEqual([]);
 });
 
+test("new forms keep the creator's Chinese content when the display language changes", async ({ page, request }) => {
+  await setLanguage(request, "zh-CN");
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /活动报名/ }).click();
+  await expect(page.getByLabel("表单说明")).toHaveValue(/收集参会人信息/);
+  await expect(page.getByLabel("分节标题").first()).toHaveValue("参会人信息");
+  await expect(page.getByLabel("题目标题").first()).toHaveValue("姓名");
+  await setLanguage(request, "en-US");
+  await page.reload();
+  await expect(page.getByLabel("Question title").first()).toHaveValue("姓名");
+  await setLanguage(request, "zh-CN");
+  await page.goto("/#/forms");
+  await page.reload();
+  await page.getByRole("button", { name: /空白表单/ }).click();
+  await expect(page.getByLabel("分节标题").first()).toHaveValue("第 1 节");
+  await expect(page.getByLabel("题目标题").first()).toHaveValue("未命名题目");
+});
+
+test("a prefill error without a server message uses the current language", async ({ page, request }) => {
+  await page.route("**/forms/*/prefill", route => route.fulfill({ status: 500, json: {} }));
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Prefilled link", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Generate prefilled link" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Could not create the prefilled link.");
+
+  await setLanguage(request, "zh-CN");
+  await page.reload();
+  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await dialog.getByText("预填链接", { exact: true }).click();
+  await dialog.getByRole("button", { name: "生成预填链接" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("无法生成预填链接。");
+});
+
 for (const pack of ["google", "slack"]) {
   test(`${pack} keeps Publish readable on light and dark form accents`, async ({ page }) => {
     await page.goto(`/?pack=${pack}#/forms`);

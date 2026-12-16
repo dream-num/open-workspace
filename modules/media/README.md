@@ -1,6 +1,6 @@
 # Media editors
 
-An image editor and a video editor, as ordinary apps that make files.
+The image editor opens from Drive without a separate Images tile in the app launcher. Existing links to image files still open the editor.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 

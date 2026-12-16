@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { routes } from "@open-workspace/core/api";
-import type { Availability, CatalogEntry } from "@open-workspace/core/capability";
+import type { Availability } from "@open-workspace/core/capability";
 import { finished, type TaskView } from "@open-workspace/core/task";
 import { translationCapabilities, type TranslateDocumentInput } from "@open-workspace/core/translation";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import type { EditorDialogProps } from "@open-workspace/client-core/editor/session";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { localeNames, translate, useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -31,11 +30,10 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
-      const answer = await fetch(routes.capabilities, { cache: "no-store", signal: controller.signal });
-      if (!answer.ok) throw new Error(translate("office.translation.catalogError", locale));
-      const entries: CatalogEntry[] = await answer.json();
-      const offered = entries.find(entry => entry.id === capability);
-      if (!controller.signal.aborted) setAvailability(offered?.availability ?? { state: "not_enabled" });
+      const offered = await capabilityAvailability(capability, { refresh: check > 0 }).catch(() => {
+        throw new Error(translate("office.translation.catalogError", locale));
+      });
+      if (!controller.signal.aborted) setAvailability(offered ?? { state: "not_enabled" });
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted) setAvailability({ state: "unavailable", reason: messageOf(cause) });
     });

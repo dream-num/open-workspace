@@ -1,8 +1,9 @@
 import { useT } from "../i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { composing } from "../text";
 import { useSession } from "../account";
 import { emojiProvider, type EmojiPickerProps } from "../emoji";
+import { useComponent } from "./useComponent";
 import "./emoji-picker.css";
 
 /*
@@ -15,21 +16,6 @@ export const emoji = [
   "\u{1F44F}", "\u{1F64C}", "\u{1F44B}", "\u{1F44C}", "\u{270C}\u{FE0F}", "\u{1F4AA}", "\u{1F91D}", "\u{1F44E}",
   "\u{1F680}", "\u{2B50}", "\u{1F4A1}", "\u{1F4CC}", "\u{1F4C8}", "\u{1F4C5}", "\u{2615}", "\u{1F370}",
 ];
-
-// An unavailable optional chunk must not take down the editor. Retry on the next mount.
-function useComponent<T>(load: (() => Promise<T>) | undefined) {
-  const [loaded, setLoaded] = useState<{ load: () => Promise<T>; component: T | null }>();
-  useEffect(() => {
-    if (!load) return;
-    let live = true;
-    void load().catch(() => null).then(component => {
-      if (live) setLoaded({ load, component });
-    });
-    return () => { live = false; };
-  }, [load]);
-  if (!load) return null;
-  return loaded?.load === load ? loaded.component : undefined;
-}
 
 export function EmojiPicker(props: EmojiPickerProps) {
   const session = useSession();

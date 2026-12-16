@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { editorFor, kindById } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import type { EditorSession, PresentationBridge, PresentationDeckState } from "@open-workspace/client-core/editor/session";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
@@ -9,7 +9,6 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ChevronLeft, ChevronRight, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
-import type { CatalogEntry } from "@open-workspace/core/capability";
 import {
   applyPresentationOperation, isPresentableKind, orderedPresentationOperations, PRESENTATION_DEFAULTS,
   type CallPresentation, type PresentableKind, type PresentationEffectiveRights, type PresentationViewState,
@@ -25,11 +24,8 @@ const capability = (id: string) => id;
 const PRESENT_NARRATE = capability("meet.present.narrate");
 
 async function narrationAvailability(): Promise<string | undefined> {
-  const response = await fetch(routes.capabilities, { cache: "no-store" });
-  if (!response.ok) return undefined;
-  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === PRESENT_NARRATE);
-  if (!entry) return "";
-  return entry.availability.state === "ready" ? undefined : entry.availability.reason ?? "";
+  const availability = await capabilityAvailability(PRESENT_NARRATE);
+  return availability?.state === "ready" ? undefined : availability?.reason ?? "";
 }
 
 /*

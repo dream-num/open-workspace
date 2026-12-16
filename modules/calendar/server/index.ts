@@ -814,6 +814,8 @@ export const calendar: ServerModule = {
       },
     });
     const configuration = services.find(CONFIGURATION);
+    const defaultReminderMinutes = async (workspace: string) =>
+      await configuration?.value<number>("calendar.defaultReminderMinutes", placesOf(workspace)) ?? DEFAULT_MEETING_REMINDER_MINUTES;
     const defaultConferencing = async (workspace: string) =>
       await configuration?.value<boolean>("calendar.defaultConferencing", placesOf(workspace)) === true;
     const workingLocationEnabled = async (workspace: string) =>
@@ -822,7 +824,7 @@ export const calendar: ServerModule = {
       await configuration?.value<boolean>("calendar.timeInsightsEnabled", placesOf(workspace)) !== false;
     return {
       capabilities: [
-        ...eventCapabilities({ documents: () => services.find(DOCUMENTS), repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), writeExternalEvent: coexistence.tryWriteCreatedEvent, queueGoogleCancellation: coexistence.queueGoogleCancellation, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ documents: () => services.find(DOCUMENTS), repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, defaultReminderMinutes, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), writeExternalEvent: coexistence.tryWriteCreatedEvent, queueGoogleCancellation: coexistence.queueGoogleCancellation, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),

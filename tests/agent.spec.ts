@@ -2,10 +2,11 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
 import { synthesizedMicrophone } from "./support/microphone";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
- * The Workspace Agent at work on its own in the page (WA2): the Agent entry in the launcher under the agent's own name
+ * The Workspace Agent at work on its own in the page (WA2): the Agent entry in the account menu under the agent's own name
  * while proactive mode is on, and its page with state, current work, proposals, outputs, budget and settings, and the
  * way to its activity in My agents; gone when the mode is off (WAT-19). A proposal accepted on the page and an act
  * undone in My agents, also in this workspace without accounts (WAT-12, WAT-13, AGP-040),
@@ -65,10 +66,13 @@ test.beforeEach(async ({ request }) => {
 async function agentOf(request: APIRequestContext) {
   return (await capability(request, "copilot.agent.get")).body as { id: string; name: string; label: string };
 }
-async function openLauncher(page: Page) {
+async function checkAgentLauncher(page: Page) {
   await page.goto("/");
   await page.getByLabel("Apps").click();
-  return page.locator(".apps-card");
+  const launcher = page.locator(".apps-card");
+  await expect(launcher.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
+  await expect(launcher.locator('a[href$="#/copilot"], a[href$="#/agent"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
 }
 const agentPage = (page: Page) => page.getByRole("main", { name: "Autonomous tasks" });
 
@@ -133,14 +137,10 @@ test("a monthly AI budget has its own employee-facing notice in English and Chin
   }
 });
 
-test("with proactive mode on, the account menu has an Agent entry under the agent's name and face without duplicating Ask Copilot in the launcher, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
+test("the launcher omits both agent tiles, the account menu offers autonomous tasks only in proactive mode, and the panel opens the full conversation page (WAT-19)", async ({ page, request }) => {
   const agent = await agentOf(request);
   await ownRule(request, "copilot.agentProactive", true);
-  // The 9-dot launcher shows Ask <Agent> once without a duplicate <Agent> tile beside it.
-  const launcher = await openLauncher(page);
-  await expect(launcher.getByRole("link", { name: `Ask ${agent.name}`, exact: true })).toBeVisible();
-  await expect(launcher.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await checkAgentLauncher(page);
 
   // The person's autonomous workspace agent lives in the personal Account menu alongside My agents.
   await page.locator(".popover.account > .popover-trigger").click();
@@ -168,20 +168,17 @@ test("with proactive mode on, the account menu has an Agent entry under the agen
   await expect(page.locator(".account-panel").getByRole("link", { name: `Autonomous tasks · ${agent.name}`, exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  const again = await openLauncher(page);
-  const chat = again.getByRole("link", { name: `Ask ${agent.name}`, exact: true });
-  await expect(chat.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
-  await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
-  const source = page.url();
-  const [copilot] = await Promise.all([page.waitForEvent("popup"), chat.click()]);
-  await expect(page).toHaveURL(source);
-  await expect(copilot).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
-  await expect(copilot.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
-  await expect(copilot.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
-  const header = copilot.locator(".ph-logo");
+  await checkAgentLauncher(page);
+  await page.locator('button[data-panel="copilot"]').click();
+  await page.locator(".cp-panel").getByRole("button", { name: "Open full page" }).click();
+  await expect(page).toHaveURL(/#\/copilot$/);
+  await expect(page.locator(".cp-panel")).toHaveCount(0);
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  await expect(page.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
+  const header = page.locator(".ph-logo");
   await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
   await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
-  await copilot.close();
   await ownRule(request, "copilot.agentProactive", null);
 });
 
@@ -199,6 +196,8 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
   const main = agentPage(page);
   const proposal = main.locator(".ag-proposal[data-capability='calendar.event.create']");
   await expect(proposal).toBeVisible({ timeout: 15_000 });
+  await expect(proposal.locator("strong")).toHaveText("Create a calendar event");
+  await expect(proposal).toContainText("Acme sync");
   await proposal.getByRole("button", { name: "Approve" }).click();
   await expect(proposal).toHaveCount(0);
   // What it did is in My agents, which the page leads to: there she undoes the folder, by the undo its capability declares.
@@ -266,6 +265,83 @@ test("the background work is shown above the conversation while Ada talks to the
   await expect(agentPage(page).getByRole("button", { name: "Stop" })).toBeVisible();
 });
 
+test("Chinese action names reach the urgent card, detail panel and notification list", async ({ page, request }) => {
+  const api = ok(request);
+  const prefs = await api("notifications.attention.preferences.get", {});
+  let ids: string[] = [];
+  try {
+    await setLanguage(request, "zh-CN");
+    await api("notifications.attention.preferences.update", { allowP0OutsideHours: true });
+    const notice = await api("notifications.attention.create", {
+      kind: "admin.incident.open", title: "copilot.skill.list", body: "report.v2.pdf", level: "P0", decision: true,
+      facts: { kind: "request", capability: "copilot.skill.list", summaryLines: ["Action: workspace.request.list"] },
+    });
+    ids = notice.ids;
+    await page.goto("/?pack=slack#/flows/mine");
+    const card = page.getByTestId("attention-card");
+    await expect(card).toContainText("列出技能");
+    await expect(card).toContainText("列出工作区请求");
+    await expect(card).toContainText("report.v2.pdf");
+    await expect(card.getByTestId("attention-card-primary")).toHaveCount(0);
+    await expect(card).not.toContainText("确认后不可撤销");
+    await card.getByTestId("attention-card-details").click();
+    const details = page.getByTestId("attention-detail-panel");
+    await expect(details.getByRole("heading", { name: "列出技能" })).toBeVisible();
+    await expect(details).toContainText("列出工作区请求");
+    await expect(details).not.toContainText("copilot.skill.list");
+    await expect(details).not.toContainText("确认后此操作不可撤销");
+    await page.goto("/#/notifications");
+    await expect(page.locator(".nt-list")).toContainText("列出技能");
+    await expect(page.locator(".nt-list")).toContainText("report.v2.pdf");
+  } finally {
+    if (ids.length) await api("notifications.notification.remove", { ids });
+    await api("notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours });
+    await resetPreferences({ request });
+  }
+});
+
+for (const review of [false, true]) {
+  test(`an attention card confirms ${review ? "only after review in the panel" : "directly without opening details"}`, async ({ page, request }) => {
+    const api = ok(request);
+    const prefs = await api("notifications.attention.preferences.get", {});
+    let ids: string[] = [];
+    try {
+      await setLanguage(request, "zh-CN");
+      await api("notifications.attention.preferences.update", { allowP0OutsideHours: true });
+      const notice = await api("notifications.attention.create", {
+        kind: "admin.incident.open", title: "维护通知", body: "请确认已收到本周维护安排。", level: "P0", decision: true,
+        requiresDetailReview: review,
+        effect: { canUndo: false, undoNote: "Cannot be undone once confirmed." },
+        actions: [{ id: "confirm", label: "Confirm", capability: "notifications.attention.act", primary: true, fingerprint: "test" }],
+      });
+      ids = notice.ids;
+      await page.goto("/?pack=slack#/flows/mine");
+      const card = page.getByTestId("attention-card");
+      await expect(card).toContainText("维护通知");
+      const primary = card.getByTestId("attention-card-primary");
+      if (review) {
+        await expect(primary).toHaveCount(0);
+        await expect(card).toContainText("确认前请先打开详情核对");
+        await card.getByTestId("attention-card-details").click();
+        const panel = page.getByTestId("attention-detail-panel");
+        await expect(panel).toContainText("确认后不可撤销");
+        await expect(panel).not.toContainText("Cannot be undone");
+        await panel.getByTestId("attention-detail-action-confirm").click();
+      } else {
+        await expect(primary).toHaveText("确认");
+        await expect(card).not.toContainText("确认前请先打开详情核对");
+        await primary.click();
+      }
+      await expect.poll(async () => (await api("notifications.attention.get", { id: ids[0] })).item)
+        .toMatchObject({ state: "decided", decidedVia: review ? "panel" : "card" });
+    } finally {
+      if (ids.length) await api("notifications.notification.remove", { ids });
+      await api("notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours });
+      await resetPreferences({ request });
+    }
+  });
+}
+
 test("a notification stays visible without covering the agent's composer or inline approval", async ({ page, request }) => {
   const api = ok(request);
   const prefs = await api("notifications.attention.preferences.get", {});
@@ -311,17 +387,20 @@ test("a notification stays visible without covering the agent's composer or inli
     await allow.click({ trial: true });
     await page.setViewportSize({ width: 1440, height: 900 });
     await allow.click();
-    await expect(page.getByText("The folder is ready.", { exact: true })).toBeVisible();
-    const step = page.locator('.cp-step[data-capability="drive.folder.create"]');
-    await expect(step.locator("summary")).toHaveText("Create a folder");
-    await expect(step.locator("code")).toBeHidden();
+    // A returning agent can have older folder actions in its conversation.
+    const turn = (prompt: string) => page.locator(".cp-turn").filter({ has: page.getByText(prompt, { exact: true }) }).last();
+    const folder = turn("Create a folder for delivery notes.");
+    await expect(folder.getByText("The folder is ready.", { exact: true })).toBeVisible();
+    const folderStep = folder.locator('.cp-step[data-capability="drive.folder.create"]');
+    await expect(folderStep.locator("summary")).toHaveText("Create a folder");
+    await expect(folderStep.locator("code")).toBeHidden();
     await expect(dock).toContainText("Delivery incident");
     // A shared drive uses the same capability as a regular folder, but grants different access.
     await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Delivery team", project: true } }] }, { text: "Cancelled." }]);
     await field.fill("Create a shared drive called Delivery team.");
     await send.click();
     await expect(ask.locator(".cp-ask-what")).toHaveText("Create a shared drive · Delivery team");
-    await expect(step.last().locator("summary")).toHaveText("Create a shared drive");
+    await expect(turn("Create a shared drive called Delivery team.").locator('.cp-step[data-capability="drive.folder.create"] summary')).toHaveText("Create a shared drive");
     await ask.getByRole("button", { name: "Don't allow", exact: true }).click();
     await expect(ask).toBeHidden();
   } finally {

@@ -45,7 +45,7 @@ export function MentionNotice({ app, resource, onUndone, delivered, above }: Not
   above?: number;
 }) {
   const t = useT();
-  const signedIn = Boolean(useSession()?.principal);
+  const principal = useSession()?.principal;
   const [held, setHeld] = useState<PendingMention[]>([]);
   /** The server's clock less the page's, from the last answer. */
   const [ahead, setAhead] = useState(0);
@@ -56,7 +56,7 @@ export function MentionNotice({ app, resource, onUndone, delivered, above }: Not
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   const load = useCallback(async () => {
-    if (!signedIn) return;
+    if (!principal) return;
     try {
       const answer = await callCapability<PendingMentions>(mentionHoldCapabilities.pending);
       if (!live.current) return;
@@ -64,7 +64,7 @@ export function MentionNotice({ app, resource, onUndone, delivered, above }: Not
       setHeld(answer.mentions);
       setNow(Date.now());
     } catch { /* Without the notifications module there is nothing held and nothing to show. */ }
-  }, [signedIn]);
+  }, [principal]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -77,11 +77,14 @@ export function MentionNotice({ app, resource, onUndone, delivered, above }: Not
     });
     return () => { stop(); timers.forEach((timer) => window.clearTimeout(timer)); };
   }, [load]);
-  useLiveEvents(signedIn ? Object.values(mentionHoldEventTypes) : [], (event) => {
+  useLiveEvents(principal ? Object.values(mentionHoldEventTypes) : [], (event) => {
     const id = (event.data as { mention?: string }).mention;
     if (event.type === mentionHoldEventTypes.held) void load();
     else if (id) setHeld((current) => current.filter((mention) => mention.id !== id));
-  }, () => void load());
+  }, reason => {
+    // Joining an already open channel coincides with the initial load above. Reconnects still need a fresh read.
+    if (reason !== "subscribed") void load();
+  });
 
   const notice = noticeAt(held, now + ahead, { ...(app ? { app } : {}), ...(resource ? { resource } : {}) });
   const waiting = Boolean(notice);

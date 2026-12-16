@@ -31,7 +31,7 @@ The list layout and the dialogs were not measured; they use the type sizes, colo
 | Card ⋮ › Rename | Renames | |
 | Card ⋮ › Remove | Moves to Trash | Drive's Trash restores it |
 | Card ⋮ › Open in new tab | Opens in a new tab | |
-| Card ⋮ › Available offline | Disabled, shown as on | Without a server the files are on the device anyway |
+| Card ⋮ › Available offline | Toggle switch (defaults to off on server; disabled off for protected files; disabled on in local mode) | Stores per-browser offline availability for ordinary server files; local workspaces keep all files on the device |
 | Drawer › Settings | Language, showing templates, converting uploads, where files are kept | The same dialog as in Drive. "Convert uploads" is the setting of that name in Google Drive |
 | Drawer › Help & Feedback | Shortcuts, where files are kept, a link to Univer's documentation | There is no feedback channel |
 | Drawer › Drive | Goes to Drive's home `#/` | Drive's launcher leads back to each product's home page |

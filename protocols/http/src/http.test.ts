@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { gunzipSync } from "node:zlib";
 import swagger from "@fastify/swagger";
 import { Ajv } from "ajv";
 import Fastify from "fastify";
@@ -127,6 +128,39 @@ test("OpenAPI describes command input, saved results and HTTP refusals", async (
   matches(command.responses[401].content[json].schema, noSession.json());
   const catalog = await server.app.inject({ method: "GET", url: routes.capabilities, headers: { authorization: "Bearer test" } });
   matches(spec.paths[routes.capabilities].get!.responses[200].content[json].schema, catalog.json());
+});
+
+test("CAP-06: scoped availability skips unrelated checks and full catalogs negotiate gzip", async t => {
+  const registry = createRegistry();
+  let checks = 0;
+  registry.register([
+    { definition: folder, run: () => ({}), availability: () => { checks++; return { state: "ready" }; } },
+    { definition: subscriptionCapabilities.events, run: () => ({}), availability: () => ({ state: "not_configured", reason: "No provider" }) },
+  ]);
+  const { app, openapi } = await fixtures(t, registry);
+  const id = subscriptionCapabilities.events.id;
+  const url = routes.capabilities + "?availability=" + [id, "missing.entry.get", id].join(",");
+  const headers = { authorization: "Bearer test" };
+  assert.equal((await app.inject({ method: "GET", url })).statusCode, 401);
+  for (const value of ["", "bad", id + ",", id + "&availability=" + id, Array(51).fill(id).join(",")]) {
+    const invalid = await app.inject({ method: "GET", url: routes.capabilities + "?availability=" + value, headers });
+    assert.equal(invalid.statusCode, 400);
+  }
+  const compact = await app.inject({ method: "GET", url, headers });
+  assert.deepEqual(compact.json(), [{ id, availability: { state: "not_configured", reason: "No provider" } }]);
+  assert.equal(compact.headers["cache-control"], "no-store");
+  assert.equal(checks, 0);
+  const operation = (await openapi()).paths[routes.capabilities].get!;
+  assert.ok(operation.parameters?.some(p => p.in === "query" && p.name === "availability"));
+  matches(operation.responses[200].content[json].schema, compact.json());
+  const full = (encoding: string) => app.inject({ method: "GET", url: routes.capabilities, headers: { ...headers, "accept-encoding": encoding } });
+  const plain = await full("br, gzip;q=0");
+  assert.equal(plain.headers["content-encoding"], undefined);
+  const compressed = await full("gzip, deflate, br");
+  assert.equal(compressed.headers["content-encoding"], "gzip");
+  assert.match(String(compressed.headers.vary), /Accept-Encoding/);
+  assert.deepEqual(JSON.parse(gunzipSync(compressed.rawPayload).toString()), plain.json());
+  assert.equal(checks, 2);
 });
 
 test("OpenAPI demonstrates following an event cursor even after an empty page", async (t) => {

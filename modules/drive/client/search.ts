@@ -1,3 +1,4 @@
+import { openDB, type DBSchema } from "idb";
 import { emptyFileQuery, formatFileQuery, parseFileQuery, type FileQuery } from "@open-workspace/core/file-query";
 
 /*
@@ -72,22 +73,59 @@ export function presetOf(query: FileQuery, now = new Date()): ModifiedPreset | "
 const RECENT = "ow.drive.recentSearches";
 const KEPT = 5;
 
-/** The person's last searches on this browser, newest first; each is a query line. */
-export function recentSearches(scope: string): string[] {
+interface SearchDB extends DBSchema {
+  recent: { key: string; value: string[] };
+  excludedSources: { key: string; value: string[] };
+}
+
+const open = () => openDB<SearchDB>("open-workspace-drive-search", 1, {
+  upgrade(db) {
+    db.createObjectStore("recent");
+    db.createObjectStore("excludedSources");
+  },
+});
+let connection: ReturnType<typeof open> | undefined;
+const database = () => connection ??= open();
+
+// Only remove a legacy scope after its IndexedDB transaction commits. Preserve other users on this browser.
+function legacySearches(scope: string, remove = false): string[] {
   try {
     const kept = JSON.parse(localStorage.getItem(RECENT) ?? "{}") as Record<string, string[]>;
-    return Array.isArray(kept[scope]) ? kept[scope].filter((entry) => typeof entry === "string").slice(0, KEPT) : [];
+    const lines = kept[scope];
+    if (!Array.isArray(lines)) return [];
+    if (remove) {
+      delete kept[scope];
+      if (Object.keys(kept).length) localStorage.setItem(RECENT, JSON.stringify(kept));
+      else localStorage.removeItem(RECENT);
+    }
+    return lines.filter(line => typeof line === "string").slice(0, KEPT);
   } catch { return []; }
+}
+
+/** Read and edit one account's query lines in a single transaction, including across tabs. */
+export async function recentSearches(scope: string, edit?: (items: string[]) => string[]) {
+  const previous = legacySearches(scope);
+  try {
+    const db = await database();
+    const tx = db.transaction("recent", "readwrite");
+    const saved = await tx.store.get(scope) ?? previous;
+    const next = edit ? edit(saved).slice(0, KEPT) : saved;
+    if (edit || previous.length) await tx.store.put(next, scope);
+    await tx.done;
+    if (previous.length) legacySearches(scope, true);
+    return next;
+  } catch { return previous; }
 }
 
 export function rememberSearch(scope: string, line: string) {
   const text = line.trim();
-  if (!text) return;
-  try {
-    const kept = JSON.parse(localStorage.getItem(RECENT) ?? "{}") as Record<string, string[]>;
-    kept[scope] = [text, ...(kept[scope] ?? []).filter((entry) => entry !== text)].slice(0, KEPT);
-    localStorage.setItem(RECENT, JSON.stringify(kept));
-  } catch { /* A browser that keeps nothing keeps no recent searches. */ }
+  if (text) void recentSearches(scope, items => [text, ...items.filter(item => item !== text)]);
+}
+
+export async function excludedSources(scope: string, next?: string[]) {
+  const db = await database();
+  if (next) await db.put("excludedSources", next, scope);
+  return next ?? await db.get("excludedSources", scope) ?? [];
 }
 
 /* ---- relevance ---- */

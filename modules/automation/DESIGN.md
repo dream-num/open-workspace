@@ -248,7 +248,9 @@ Built with WA4 ([decision 0033](../../docs/decisions/0033-flows-and-the-agent.md
 
 ## Interface
 
-The Flows app follows Google Workspace Studio: Discover, My flows and Activity; a starter at the top, steps below it as cards, a panel to configure the selected step, a box to describe the flow in words. As the owner asked, the cards are drawn as a flowchart, top to bottom with branches side by side, laid out from the definition and edited only at the + points ([decision 0034](../../docs/decisions/0034-flows.md), [requirements-flows.md](../../docs/requirements-flows.md)). To be measured when built.
+Studio (FLW-001) keeps Discover, Flows, Skills and Approvals under the same product bar and navigation rail. The automation client owns the host and the Flows library, including Activity and Traces. Copilot and Approvals supply lazy pages through their app manifests. Each page gets the host route and a base path for its own links, retaining its module's permissions and data. Existing flow URLs and standalone app routes still work.
+
+The editor shows a starter at the top, steps below it as cards, a panel to configure the selected step and a box to describe the flow in words. Step titles use the shared capability labels and event choices use the flow catalog, with public descriptions as a fallback. Searching by capability ID still works. Saved definitions keep their registered IDs. As the owner asked, the cards are drawn as a flowchart, top to bottom with branches side by side, laid out from the definition and edited only at the + points ([decision 0034](../../docs/decisions/0034-flows.md), [requirements-flows.md](../../docs/requirements-flows.md)). To be measured when built.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 

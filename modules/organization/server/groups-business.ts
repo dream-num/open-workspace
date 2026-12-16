@@ -62,6 +62,7 @@ export const groupBusinessSettings = translateSettings(rawGroupBusinessSettings,
     [groupBusinessSettingKeys.memberCreation]: {
       label: "谁可以创建群组",
       description: "控制普通组织成员是否可以创建自己的业务群组和邮件分发列表（members），还是仅限组织管理员创建（admins_only）。",
+      options: { "admins_only": "仅限管理员", "members": "所有成员" },
     },
   },
 });

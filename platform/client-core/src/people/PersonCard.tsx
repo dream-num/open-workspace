@@ -1,16 +1,18 @@
 import { displayDate } from "../model";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AddressBookCard } from "@open-workspace/core/address-book";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
-import { useSession } from "../account";
+import { currentSession, useSession } from "../account";
 import { AgentAvatar } from "../AgentAvatar";
 import { callCapability } from "../capabilities";
-import { useLocale, useT } from "../i18n";
-import { CalendarDays, Check, Copy, UserPlus } from "../ui/icons";
+import { translateParts, useLocale, useT } from "../i18n";
+import { UserText } from "../text";
+import { ArrowLeft, CalendarDays, Check, ChevronRight, Clock3, Copy, UserPlus, Users } from "../ui/icons";
+import { useComponent } from "../ui/useComponent";
 import { personActions, personSections } from "./actions";
 import { forgetCards, readCard } from "./directory";
-import { GroupCard } from "./GroupCard";
+import { GroupCard, groupDisplayName } from "./GroupCard";
 import { Avatar } from "./PeoplePicker";
 import { loadSkinPart } from "../interface";
 
@@ -27,11 +29,28 @@ export {
 
 export type RichPersonCard = DirectoryCard | AddressBookCard;
 
+const DepartmentDetails = lazy(() => import("./DepartmentDetails"));
+type Detail = { id: string; title: string; department?: string };
+
 /** The card's content, for a directory or address-book card already read. */
 export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpenPerson?: (id: string) => void }) {
   const t = useT();
   const locale = useLocale();
-  const servicesOff = useSession()?.servicesOff;
+  // Use the confirmed session on first paint so an extra row cannot move a hovered name.
+  const session = useSession() ?? currentSession();
+  const servicesOff = session?.servicesOff;
+  const [stack, setStack] = useState<Detail[]>([]);
+  const detail = stack.at(-1);
+  const opener = useRef<HTMLButtonElement>(null);
+  const show = (button: HTMLButtonElement, next: Detail) => {
+    opener.current = button;
+    setStack([next]);
+  };
+  const back = () => {
+    setStack(previous => previous.slice(0, -1));
+    if (stack.length === 1) requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => { setStack([]); }, [card.id]);
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -48,7 +67,7 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
   const isFormer = isDeparted || isErased;
   const displayName = isErased && (!card.name.trim() || card.name === "Former user")
     ? t("workspace.people.deletedUser")
-    : card.name;
+    : card.kind === "group" ? groupDisplayName(card, t) : card.name;
   const departedDate = isDeparted && card.departedAt !== undefined ? (() => {
     try { return displayDate(card.departedAt, locale, { dateStyle: "medium" }); } catch { return undefined; }
   })() : undefined;
@@ -57,6 +76,8 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
   })() : undefined;
   const source = "source" in card ? card.source : undefined;
   const bio = !isErased && "bio" in card && typeof card.bio === "string" && card.bio.trim() ? card.bio.trim() : undefined;
+  const title = card.kind === "person" && !isErased ? card.title?.trim() : undefined;
+  const bioIncludesTitle = title && (bio === title || bio?.startsWith(`${title} · `));
   const organizationName = "organizationName" in card && typeof card.organizationName === "string" && card.organizationName.trim()
     ? card.organizationName.trim()
     : undefined;
@@ -84,6 +105,17 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
   }, [card.id, card.kind, card.memberState, asyncKey]);
   const visibleActions = offered.filter((action) => !action.available || available[action.id] === true);
   const sections = card.kind === "label" ? [] : personSections(card as DirectoryCard, servicesOff);
+
+  const inline = sections.filter(section => !section.detail);
+  const directory = card.kind === "person" && (!source || source === "directory");
+  const links = directory && session?.principal && session.principal.user.id !== card.id
+    ? sections.flatMap(({ id, detail }) => detail ? [{ id, ...detail }] : []) : [];
+  const selected = links.find(section => section.id === detail?.id);
+  const SelectedSection = useComponent(selected?.load);
+  const department = directory && card.departmentPath?.split("/").pop();
+  const departmentId = directory && !isFormer && session?.principal?.workspace?.role !== "guest" ? card.departmentId : undefined;
+  // Department sync creates two access groups per department. The department link already represents both.
+  const groups = directory && !isFormer ? card.groups?.filter(group => !group.id.startsWith("dept-group:")) ?? [] : [];
 
   const agentOwner: AgentOwnerBadge | undefined = card.kind === "agent"
     ? (card.organizationAgent
@@ -125,13 +157,15 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
         ? <AgentAvatar agentId={card.id} agentName={card.name} face={card.face} size={64} owner={agentOwner}/>
         : <Avatar entry={card} size={64}/>}
       <div className="pc-names">
-        <strong className="pc-name">{displayName}</strong>
-        {isFormer && <span className="pc-mark pc-departed" data-testid="person-card-status">
-          {t(isErased ? "workspace.people.deletedUser" : "workspace.people.formerMember")}
-        </span>}
-        {!isFormer && source && <span className={`pp-badge source-${source}`}>{t(`workspace.people.source.${source}`)}</span>}
-        {card.kind === "agent" && <span className="pc-mark">{t("workspace.people.aiBadge")}</span>}
-        {card.kind === "person" && !isErased && card.title && <span className="pc-line pc-title">{card.title}</span>}
+        <div className="pc-heading">
+          <strong className="pc-name"><UserText>{displayName}</UserText></strong>
+          {isFormer && <span className="pc-mark pc-departed" data-testid="person-card-status">
+            {t(isErased ? "workspace.people.deletedUser" : "workspace.people.formerMember")}
+          </span>}
+          {!isFormer && source && <span className={`pp-badge source-${source}`}>{t(`workspace.people.source.${source}`)}</span>}
+          {card.kind === "agent" && <span className="pc-mark">{t("workspace.people.aiBadge")}</span>}
+        </div>
+        {title && <span className="pc-line pc-title"><UserText>{bioIncludesTitle ? bio : title}</UserText></span>}
         {!isErased && card.reading && <span className="pc-line">{card.reading}</span>}
         {card.kind === "agent" && (card.organizationAgent
           ? <span className="pc-line">{organizationName ? t("workspace.people.organizationAgentOf", { organization: organizationName }) : t("workspace.people.organizationAgent")}</span>
@@ -142,34 +176,51 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
               </span>
             : <span className="pc-line">{t("workspace.people.agentOf", { name: card.ofName ?? "" })}</span>)}
         {card.guest && !isErased && <span className="pc-mark">{t("workspace.people.guest")}</span>}
-        {email && <span className="pc-line">{email}</span>}
+        {email && <span className="pc-line pc-email" title={email}>{email}</span>}
       </div>
     </div>
-    {bio && <p className="pc-bio">{bio}</p>}
+    {bio && !bioIncludesTitle && <p className="pc-bio"><UserText>{bio}</UserText></p>}
     {card.kind === "group" && <p className="pc-line">{[card.description, t("workspace.people.members", { count: card.memberCount ?? 0 })].filter(Boolean).join(" · ")}</p>}
     {card.kind === "label" && <p className="pc-line">{t("workspace.people.labelContacts", { count: card.memberCount ?? 0 })}</p>}
     {card.kind === "person" && <ul className="pc-facts">
       {departedDate && <li data-testid="person-card-departed-date">{t("workspace.people.departedOn", { date: departedDate })}</li>}
       {!isErased && (organizationName
-        ? <li>{t("workspace.people.organization", { organization: organizationName })}</li>
-        : company && <li>{t("workspace.people.company", { company })}</li>)}
-      {phone && <li>{t("workspace.people.phone", { phone })}</li>}
-      {!isErased && card.departmentPath && <li>{t("workspace.people.department", { department: card.departmentPath })}</li>}
-      {!isFormer && card.manager && <li><ReportsTo manager={card.manager}/></li>}
-      {!isFormer && card.directReportCount !== undefined && card.directReportCount > 0 && <li>{t("workspace.people.directReports", { count: card.directReportCount })}</li>}
-      {time && <li>{t("workspace.people.localTime", { time })}</li>}
+        ? <li className="pc-fact">{translateParts("workspace.people.organization", { organization: <UserText key="org">{organizationName}</UserText> })}</li>
+        : company && <li className="pc-fact">{translateParts("workspace.people.company", { company: <UserText key="company">{company}</UserText> })}</li>)}
+      {phone && <li className="pc-fact">{translateParts("workspace.people.phone", { phone: <bdi key="phone">{phone}</bdi> })}</li>}
+      {!isErased && card.departmentPath && <li className="pc-fact">{translateParts("workspace.people.department", {
+        department: departmentId && department
+          ? <button key="department" type="button" className="pc-link" title={card.departmentPath} aria-expanded={!!detail?.department}
+              onClick={event => show(event.currentTarget, { id: "department", title: department, department: departmentId })}>
+              <UserText>{department}</UserText><ChevronRight size={16}/>
+            </button>
+          : <UserText key="department">{card.departmentPath}</UserText>,
+      })}</li>}
+      {!isFormer && card.manager && <li className="pc-fact">{translateParts("workspace.people.reportsTo", {
+        manager: <PersonName key="manager" fitViewport id={card.manager.id} entry={card.manager}/>,
+      })}</li>}
+      {!isFormer && card.directReportCount !== undefined && card.directReportCount > 0 && <li className="pc-fact">
+        {t("workspace.people.team")}<span>{t("workspace.people.directReports", { count: card.directReportCount })}</span>
+      </li>}
+      {links.map(section => <li className="pc-fact" key={section.id}>
+        {t(section.title)}
+        <button type="button" className="pc-link" aria-expanded={detail?.id === section.id}
+          onClick={event => show(event.currentTarget, { id: section.id, title: t(section.title) })}>
+          {t(section.action)}<ChevronRight size={16}/>
+        </button>
+      </li>)}
+      {time && <li className="pc-time"><Clock3 size={16}/>{t("workspace.people.localTime", { time })}</li>}
       {!isFormer && (!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
-      {!isFormer && card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
     </ul>}
-    {sections.length > 0 && <div className="pc-sections">
-      {sections.map((section) => <section.Component key={section.id} card={card as DirectoryCard}/>)}
+    {inline.length > 0 && <div className="pc-sections">
+      {inline.map((section) => <section.Component key={section.id} card={card as DirectoryCard}/>)}
     </div>}
-    {(visibleActions.length > 0 || (!isFormer && email) || (!isFormer && source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
+    {(groups.length > 0 || visibleActions.length > 0 || (!isFormer && email) || (!isFormer && source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
       {visibleActions.map((action) => {
         const Icon = action.icon;
         const label = t(action.label);
         return <button key={action.id} type="button" className="pc-action" data-action-id={action.id}
-          aria-label={Icon ? label : undefined} onClick={() => action.run(card as DirectoryCard)}>
+          aria-label={Icon ? label : undefined} title={Icon ? label : undefined} onClick={() => action.run(card as DirectoryCard)}>
           {Icon ? <Icon size={20}/> : label}
         </button>;
       })}
@@ -177,13 +228,28 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
         aria-label={added ? t("workspace.people.addedToContacts") : t("workspace.people.addToContacts")}>
         {added ? <Check size={20}/> : <UserPlus size={20}/>}
       </button>}
+      {groups.length > 0 && <button type="button" className="pc-action" aria-label={t("workspace.people.groups")} title={t("workspace.people.groups")}
+        aria-expanded={detail?.id === "groups"} onClick={event => show(event.currentTarget, { id: "groups", title: t("workspace.people.groups") })}>
+        <Users size={20}/>
+      </button>}
       {!isFormer && email && <button type="button" className="pc-action"
-        aria-label={t("workspace.people.copyEmail")}
+        aria-label={t("workspace.people.copyEmail")} title={t(copied ? "workspace.people.copied" : "workspace.people.copyEmail")}
         onClick={() => { void navigator.clipboard?.writeText(email).then(() => setCopied(true), () => undefined); }}>
         {copied ? <Check size={20}/> : <Copy size={20}/>}
       </button>}
       <span className="sr-only" role="status">{copied ? t("workspace.people.copied") : ""}</span>
     </div>}
+    {detail && <DetailPanel key={detail.department ?? detail.id} title={detail.title} back={back}>
+      <Suspense fallback={<span role="status">{t("workspace.picker.loading")}</span>}>
+        {detail.department && <DepartmentDetails id={detail.department} organization={organizationName}
+          open={child => setStack(previous => [...previous, { id: "department", title: child.name, department: child.id }])}/>}
+        {detail.id === "groups" && groups.map(group => <PersonName key={group.id} className="pc-member" defer fitViewport id={group.id} entry={group}>
+          <Avatar entry={{ ...group, kind: "group" }}/><UserText>{group.name}</UserText>
+        </PersonName>)}
+        {selected && (SelectedSection ? <SelectedSection key={card.id} card={card as DirectoryCard}/>
+          : <span role="status">{t(SelectedSection === null ? "workspace.people.failed" : "workspace.picker.loading")}</span>)}
+      </Suspense>
+    </DetailPanel>}
   </div>;
 }
 
@@ -200,20 +266,6 @@ function AgentOwnerReference({ ownerId, ownerName, former, onOpenPerson }: {
       : <PersonName id={ownerId} entry={{ name: ownerName }}/>}
     {after}
   </>;
-}
-
-/** "Reports to Ada Lovelace", with the manager's name showing their own person card (BP51; DEP-024). */
-function ReportsTo({ manager }: { manager: { id: string; name: string } }) {
-  const t = useT();
-  const [before, after = ""] = t("workspace.people.reportsTo", { manager: "\u0000" }).split("\u0000");
-  return <>{before}<PersonName id={manager.id} entry={manager}/>{after}</>;
-}
-
-/** "In Sales, Support", each group's name showing the group's card (PEO-009), placed where the language puts the list. */
-function InGroups({ groups }: { groups: { id: string; name: string }[] }) {
-  const t = useT();
-  const [before, after = ""] = t("workspace.people.inGroups", { groups: "\u0000" }).split("\u0000");
-  return <>{before}{groups.map((group, index) => <span key={group.id}>{index > 0 && ", "}<PersonName id={group.id} entry={group}/></span>)}{after}</>;
 }
 
 /** A card read for a name: the group card for a group, the person card for everyone else; names in it show their own. */
@@ -247,6 +299,10 @@ function placeUnder(trigger: HTMLElement, popup?: HTMLElement | null): CSSProper
       top = above >= 8 ? above : Math.max(8, window.innerHeight - height - 8);
     }
   }
+  return fixedPosition(trigger, left, top, width);
+}
+
+function fixedPosition(trigger: HTMLElement, left: number, top: number, width: number): CSSProperties {
   for (let node = trigger.parentElement; node && node !== document.body; node = node.parentElement) {
     const style = getComputedStyle(node);
     if (style.transform !== "none" || (style.translate && style.translate !== "none") || style.filter !== "none" || style.perspective !== "none") {
@@ -258,14 +314,59 @@ function placeUnder(trigger: HTMLElement, popup?: HTMLElement | null): CSSProper
   }
   return { top, left, width };
 }
+
+/** Keep the detail inside the hover target and switch views in place when neither side fits. */
+function DetailPanel({ title, back, children }: { title: string; back: () => void; children: ReactNode }) {
+  const t = useT();
+  const panel = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties>();
+  useLayoutEffect(() => {
+    const node = panel.current!;
+    const anchor = node.parentElement!;
+    const measure = () => {
+      const box = anchor.getBoundingClientRect();
+      const right = box.right + 8;
+      const left = box.left - CARD_WIDTH - 8;
+      const fitsRight = right + CARD_WIDTH <= window.innerWidth - 8;
+      if (!fitsRight && left < 8) { setPlace(undefined); return; }
+      const x = fitsRight && (left < 8 || getComputedStyle(anchor).direction !== "rtl") ? right : left;
+      const y = Math.max(8, Math.min(box.top, window.innerHeight - box.height - 8));
+      setPlace({ ...fixedPosition(node, x, y, CARD_WIDTH), maxHeight: window.innerHeight - y - 8 });
+    };
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(anchor);
+    const position = new MutationObserver(measure);
+    if (anchor.parentElement) position.observe(anchor.parentElement, { attributes: true, attributeFilter: ["style"] });
+    window.addEventListener("scroll", measure, true);
+    window.addEventListener("resize", measure);
+    node.focus({ preventScroll: true });
+    return () => {
+      resize.disconnect();
+      position.disconnect();
+      window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  return <div ref={panel} className={`pc-detail${place ? " pc-card placed" : ""}`} style={place} role="dialog" aria-label={title} tabIndex={-1}
+    onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); back(); } }}>
+    <div className="pc-heading">
+      <button type="button" className="pc-action" aria-label={t("workspace.back")} onClick={back}><ArrowLeft size={18}/></button>
+      <strong className="pc-name"><UserText>{title}</UserText></strong>
+    </div>
+    {children}
+  </div>;
+}
+
 const CLOSE_AFTER = 200;
 
 /**
  * A name that shows its card on click, hover, and focus. `entry` is what the place already knows, drawn as it is until the
  * card is read; without it, the name is drawn from the id when read.
  */
-export function PersonName({ id, entry, fallbackCard, className = "", style, children, fitViewport }: {
+export function PersonName({ id, entry, fallbackCard, className = "", style, children, fitViewport = true, defer }: {
   fitViewport?: boolean;
+  defer?: boolean;
   id: string; entry?: Pick<DirectoryEntry, "name">; fallbackCard?: RichPersonCard; className?: string; style?: CSSProperties; children?: ReactNode;
 }) {
   const t = useT();
@@ -295,11 +396,14 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
       window.removeEventListener("resize", measure);
     };
   }, [shown, fitViewport]);
+  const shouldRead = !defer || !entry || open;
+  useEffect(() => () => clearTimeout(timer.current), [id]);
   useEffect(() => {
+    if (!shouldRead) return;
     let live = true;
     void readCard(id).then((found) => { if (live) setCard(found ?? null); });
-    return () => { live = false; clearTimeout(timer.current); };
-  }, [id]);
+    return () => { live = false; };
+  }, [id, shouldRead]);
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -326,7 +430,8 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
     pinned.current = false;
     later(false, CLOSE_AFTER);
   };
-  const name = card?.name ?? entry?.name ?? (card === null ? t("workspace.people.unknown") : "…");
+  const cardName = resolvedCard?.kind === "group" ? groupDisplayName(resolvedCard, t) : resolvedCard?.name;
+  const name = cardName ?? entry?.name ?? (card === null ? t("workspace.people.unknown") : "…");
   return <span ref={holder} className={`pc-holder${className ? ` ${className}` : ""}`} style={style}
     onMouseEnter={() => { if (!pinned.current) later(true, OPEN_AFTER); }}
     onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}>
@@ -362,10 +467,14 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
       }}>
       {children ?? name}
     </span>
-    {open && resolvedCard && <span ref={panel} id={popup} role="dialog" aria-label={resolvedCard.name || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place}
+    {open && resolvedCard && <span ref={panel} id={popup} role="dialog" aria-label={cardName || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place ?? { visibility: "hidden" }}
+      onPointerDownCapture={() => {
+        // Opening a detail can move the card out from under the pointer on narrow screens.
+        clearTimeout(timer.current);
+        pinned.current = true;
+      }}
       onClick={(event) => event.stopPropagation()}
       onMouseEnter={() => clearTimeout(timer.current)}
-      onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}
       onFocus={() => clearTimeout(timer.current)}
       onBlur={(event) => leaveBlur(event.relatedTarget)}
       onKeyDown={(event) => close(event)}>
@@ -402,6 +511,6 @@ export function MentionChip({ id, me }: { id: string; me?: boolean }) {
   const t = useT();
   const [card, setCard] = useState<RichPersonCard | null | undefined>();
   useEffect(() => { let live = true; void readCard(id).then((found) => { if (live) setCard(found ?? null); }); return () => { live = false; }; }, [id]);
-  const name = card?.name ?? (card === null ? t("workspace.people.unknown") : "…");
-  return <PersonName id={id} className={`pc-mention${me ? " me" : ""}`}>@{name}</PersonName>;
+  const name = card?.kind === "group" ? groupDisplayName(card, t) : card?.name ?? (card === null ? t("workspace.people.unknown") : "…");
+  return <PersonName id={id} fitViewport className={`pc-mention${me ? " me" : ""}`}>@{name}</PersonName>;
 }

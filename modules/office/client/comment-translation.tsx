@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { callCapability, capabilityCatalog } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ChevronRight, X } from "@open-workspace/client-core/ui/icons";
 import { interfaceLanguages } from "@open-workspace/core/localization";
@@ -11,20 +11,14 @@ interface Comment {
 interface Answer { text: string; sameLanguage?: boolean }
 interface Translation { to: string; answer?: Answer; failed?: boolean }
 
-// All comments in an open view share a single catalog lookup. Recheck when the view reopens.
-let users = 0;
-let offered: Promise<boolean> | undefined;
 export function useCommentTranslationAvailable() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let active = true;
-    users++;
-    offered ??= capabilityCatalog().then(entries => entries.some(({ id: capability, availability }) => capability === "office.comment.translate" && availability.state === "ready"), () => false);
-    void offered.then(value => { if (active) setReady(value); });
-    return () => {
-      active = false;
-      if (--users === 0) offered = undefined;
-    };
+    void capabilityAvailability("office.comment.translate").then(value => {
+      if (active) setReady(value?.state === "ready");
+    }, () => { if (active) setReady(false); });
+    return () => { active = false; };
   }, []);
   return ready;
 }

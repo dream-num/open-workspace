@@ -5,7 +5,7 @@ import { API } from "@open-workspace/core/api";
 import { LIVE_LIMITS, LIVE_PING_SECONDS, LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Events } from "@open-workspace/server-core/events";
-import { createLiveHub, type LiveHub } from "@open-workspace/server-core/events/live";
+import { createLiveHub, type LiveConnection, type LiveHub, type LivePeer } from "@open-workspace/server-core/events/live";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { isAllowedOrigin, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
@@ -33,50 +33,76 @@ function fromOwnPage(request: IncomingMessage, page: string | undefined, trusted
 
 const pathOf = (url = "") => url.split("?")[0];
 
+/** A transport waits for the subscription reservation before completing the handshake. */
+export type AttachLive = (request: IncomingMessage, peer: LivePeer, accept: () => void, closed: AbortSignal) => Promise<LiveConnection | undefined>;
+
 export function serveLive(context: ServerContext, options: {
   events: Events;
+  transport?(attach: AttachLive): void;
+  localBinding?: Parameters<typeof createLiveHub>[0]["localBinding"];
   authorization(): Authorization | undefined;
   modulesOff(workspace: string): Promise<ReadonlySet<string>>;
 }): { hub: LiveHub; close(): Promise<void> } {
   const { app, http, config, identify, allow } = context;
   const hub = createLiveHub({
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
-    modulesOff: options.modulesOff, router: config.liveRouter, record: config.testing, log: (error) => app.log.error(error),
+    modulesOff: options.modulesOff, router: config.liveRouter, localBinding: options.localBinding,
+    record: config.testing, log: (error) => app.log.error(error),
   });
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
   const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
   const sockets = new Set<WebSocketConnection>();
 
-  async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {
-    // The connection may fail while who is calling is asked.
-    socket.on("error", () => socket.destroy());
+  async function prepare(request: IncomingMessage, closed: () => boolean, onClose: (release: () => void) => void) {
     const own = fromOwnPage(request, page, trustedProxy);
     const checkedAt = performance.now();
     const principal = own ? await identify(request).catch((error: unknown) => { app.log.error(error); return undefined; }) : undefined;
-    if (socket.destroyed) return;
+    if (closed()) return;
     // Wait for Redis before the client can subscribe. A failed reservation
     // leaves the upgrade unopened so the client can retry without a gap.
     if (principal?.workspace && options.events.reserveLive) {
       const release = await options.events.reserveLive(principal.workspace.id, principal.user.id);
-      if (socket.destroyed) return release();
-      socket.once("close", release);
+      if (closed()) { release(); return; }
+      onClose(release);
     }
+    return { own, principal, checkedAt };
+  }
+
+  function bind(request: IncomingMessage, peer: LivePeer, { own, principal, checkedAt }: NonNullable<Awaited<ReturnType<typeof prepare>>>) {
+    if (!own) {
+      const message = "A page of another site cannot open the workspace's live channel.";
+      peer.send(JSON.stringify({ type: "error", code: "forbidden", message } satisfies LiveServerMessage));
+      peer.close(closeCodes.policy, message);
+      return;
+    }
+    // Connections opened with the same session or token are asked about together; the hash keeps the token itself out of the hub.
+    const credentials = createHash("sha256").update(`${request.headers.cookie ?? ""}\n${request.headers.authorization ?? ""}`).digest("base64url");
+    return hub.open(principal, peer, { channel: request.headers.authorization ? "http" : "page", credentials, checkedAt, again: () => identify(request) });
+  }
+
+  options.transport?.(async (request, peer, accept, closed) => {
+    const ready = await prepare(request, () => closed.aborted, release => closed.addEventListener("abort", release, { once: true }));
+    if (!ready || closed.aborted) return;
+    accept();
+    const connection = bind(request, peer, ready);
+    if (connection) closed.addEventListener("abort", () => connection.end(), { once: true });
+    return connection;
+  });
+
+  async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {
+    // The connection may fail while who is calling is asked.
+    socket.on("error", () => socket.destroy());
+    const ready = await prepare(request, () => socket.destroyed, release => socket.once("close", release));
+    if (!ready || socket.destroyed) return;
     const websocket = acceptWebSocket(request, socket, head, { protocols: [LIVE_PROTOCOL], maxMessageBytes: LIVE_LIMITS.bytes });
     if (!websocket) return;
     sockets.add(websocket);
     websocket.on("close", () => sockets.delete(websocket));
-    if (!own) {
-      const message = "A page of another site cannot open the workspace's live channel.";
-      websocket.send(JSON.stringify({ type: "error", code: "forbidden", message } satisfies LiveServerMessage));
-      return websocket.close(closeCodes.policy, message);
-    }
-    // Connections opened with the same session or token are asked about together; the hash keeps the token itself out of the hub.
-    const credentials = createHash("sha256").update(`${request.headers.cookie ?? ""}\n${request.headers.authorization ?? ""}`).digest("base64url");
-    const connection = hub.open(principal, {
+    const connection = bind(request, {
       send: (text, broadcast) => { websocket.send(text, broadcast); },
       buffered: () => websocket.buffered,
       close: (code, reason) => websocket.close(code, reason),
-    }, { channel: request.headers.authorization ? "http" : "page", credentials, checkedAt, again: () => identify(request) });
+    }, ready);
     if (!connection) return;
     // A connection that has not answered the last ping by the next one is gone.
     let answered = true;

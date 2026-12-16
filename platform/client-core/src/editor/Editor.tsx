@@ -24,8 +24,8 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { CHANGED_ELSEWHERE, contentRevision, type DraftReason, type FileDraft } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  createFile, discardDraft, draftAsCopy, draftOf, duplicateFile, fileAsNow, filesChanged, filesPlace, keepDraft, listFiles, openForCollaboration, readContent, readDraft,
-  saveContent, sharingHere, takePreviewSnapshot, updateFile,
+  createFile, discardDraft, discardFreshFile, draftAsCopy, draftOf, duplicateFile, fileAsNow, filesChanged, filesPlace, isFreshFile, keepDraft, keepFreshFile, listFiles,
+  markFreshFile, openForCollaboration, readContent, readDraft, saveContent, sharingHere, takePreviewSnapshot, updateFile,
 } from "../storage";
 import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
 import { arrangeEditor } from "./arrangement";
@@ -35,6 +35,7 @@ import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import { currentPack, loadSkinPart } from "../interface";
 import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
+import { useOfflineFiles } from "../home/offline";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorDialogProps, EditorModule, EditorSession, SelectionFormat } from "./session";
 import { DraftDialog, type DraftPlace } from "./DraftDialog";
@@ -193,6 +194,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   }, [loaded, file, kind, workspace, saveState]);
   const [stage, setStage] = useState(0);
   const [, setRevision] = useState(0);
+  const offlineFiles = useOfflineFiles();
   const [zoom, setZoom] = useState(1);
   const [initializationError, setInitializationError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -245,6 +247,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       window.removeEventListener("keydown", shortcut, true);
     };
   }, [canCopy, canPrint, dialogOpen]);
+  /** Set to `file.id` while leaving an untouched newly-created file so cleanup does not save, flush, or show access-lost. */
+  const discardingIdRef = useRef<string | undefined>(undefined);
   // On a workspace server the file's access is asked again every few seconds while it is open (AUTH-08): a change
   // reaches the page's list, and access taken away closes the document here.
   const [lost, setLost] = useState(false);
@@ -252,8 +256,9 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
     if (!sharingHere()) return;
     let live = true;
     const check = async () => {
+      if (discardingIdRef.current === file.id) return;
       const now = await fileAsNow(file.id).catch(() => undefined);
-      if (!live || now === undefined) return;
+      if (!live || now === undefined || discardingIdRef.current === file.id) return;
       if (now === null) setLost(true);
       else if (now.role !== file.role || JSON.stringify(now.capabilities) !== permissions) filesChanged();
     };
@@ -425,7 +430,10 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
     // moment the person has done something on the page.
     let touched = false;
     const inputs = ["pointerdown", "keydown", "paste", "drop", "compositionstart"] as const;
-    function touch() {
+    function touch(event: Event) {
+      const target = event.target as HTMLElement | null;
+      // Clicking the product home or return links to leave the editor is not a document interaction.
+      if (target?.closest?.(".editor-home, .editor-return")) return;
       touched = true;
       for (const type of inputs) window.removeEventListener(type, touch, true);
     }
@@ -500,16 +508,17 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
         }
         if (!alive) return;
       }
+      if (!alive || discardingIdRef.current === entry.id) return;
       // The unit is made from what the server keeps, or from the conversion or the template just made.
       const opened = person ? await openForCollaboration(entry.id, converted || templated ? snapshot : undefined) : undefined;
       if (person && converted && writable) await updateFile(entry.id, { importName: undefined });
-      if (!alive) return;
+      if (!alive || discardingIdRef.current === entry.id) return;
       const session: EditorSession = await product.mount(container, entry, person ? undefined : snapshot, {
         // The native phone workbenches expose authoring controls. Readers use the permission-filtered workspace toolbar.
         locale: getLocale(), formFactor: reviewOnPhone ? "desktop" : form,
         ...(person && opened ? { collaboration: { user: { id: person.id, name: person.name, avatar: memberPicture(person.id, person.picture, who?.defaultAvatarStyle) } } } : {}),
       });
-      if (!alive) {
+      if (!alive || discardingIdRef.current === entry.id) {
         session.dispose();
         return;
       }
@@ -520,6 +529,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.
       let following = session.collaboration?.watch((state) => {
         if (!alive) return;
+        if (state === "saving" && touched) keepFreshFile(entry.id);
         // An editor that tells its conflicts is answered there, where it says whether changes of the person's waited.
         if (state === "conflict" && session.collaboration!.conflicts) return;
         // A document out of step with the server (the SDK's conflict: a change it could not apply, as one a closing
@@ -554,7 +564,15 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
         if (alive && !collaboration.pending()) setSaveState((current) => current === "error" ? "saved" : current);
       };
       unwatch = session.watch({
-        edited: () => { if (touched && writable && !session.collaboration) markDirty(); },
+        edited: () => {
+          if (touched && writable) {
+            keepFreshFile(entry.id);
+            if (!session.collaboration) markDirty();
+          }
+        },
+        mutation: () => {
+          if (touched && writable) keepFreshFile(entry.id);
+        },
         acted: refresh,
         // An editor registers many of its commands only once it has rendered or settled.
         grew: () => { if (alive) setStage((stage) => stage + 1); },
@@ -568,10 +586,12 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
         const stopWatching = unwatch;
         unwatch = () => { stopFollowing(); stopWatching?.(); };
       }
+      if (!alive || discardingIdRef.current === entry.id) return;
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
-        if (alive) setActionError(error instanceof Error ? error.message : String(error));
+        if (alive && discardingIdRef.current !== entry.id) setActionError(error instanceof Error ? error.message : String(error));
       });
     }).catch((error: unknown) => {
+      if (discardingIdRef.current === entry.id) return;
       // The reason stays in the console too, with where it came from, for whoever looks into it.
       console.error(error);
       if (alive) setInitializationError(error instanceof Error ? error.message : String(error));
@@ -585,27 +605,33 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       for (const type of inputs) window.removeEventListener(type, touch, true);
       alive = false;
       const active = engine;
+      const discarding = discardingIdRef.current === entry.id;
+      const discardOnLeave = !discarding && isFreshFile(entry.id) && !window.location.hash.startsWith(`#/file/${entry.id}`);
+      const skipPersist = discarding || discardOnLeave;
       let savedSnapshot = Promise.resolve();
       try {
-        active?.prepareSave?.();
-        if (active && version > committed && !held) {
-          const data = active.save();
-          const preview = active.preview();
-          savedSnapshot = Promise.resolve(pending).catch(() => {}).then(() => {
-            if (version > committed) return saveContent(entry.id, data, preview);
-          }).catch((error: unknown) => console.error("Workspace save failed", error));
+        if (!skipPersist) {
+          active?.prepareSave?.();
+          if (active && version > committed && !held) {
+            const data = active.save();
+            const preview = active.preview();
+            savedSnapshot = Promise.resolve(pending).catch(() => {}).then(() => {
+              if (version > committed) return saveContent(entry.id, data, preview);
+            }).catch((error: unknown) => console.error("Workspace save failed", error));
+          }
         }
       } finally {
         // Leaving the editor is when the cover is redrawn: the content is settled and nobody is waiting for it.
-        coverAfterEditing(entry.id);
+        if (!skipPersist) coverAfterEditing(entry.id);
         unwatch?.();
         window.clearTimeout(timer);
         cancelAnimationFrame(frame);
         // A collaborated document hands the server what it has not had yet before it goes.
-        const sent = active?.collaboration ? active.collaboration.flush({ allowOffline: true }).catch(() => undefined) : Promise.resolve();
+        const sent = !skipPersist && active?.collaboration ? active.collaboration.flush({ allowOffline: true }).catch(() => undefined) : Promise.resolve();
         // A replacement editor must read the committed snapshot and cannot share the old SDK connection.
-        closing.current = Promise.all([opening, savedSnapshot, sent]).then(() => {
+        closing.current = Promise.all([opening, savedSnapshot, sent]).then(async () => {
           try { active?.dispose(); } finally { container.remove(); }
+          if (discardOnLeave) await discardFreshFile(entry.id).catch(() => undefined);
         }).catch((error: unknown) => console.error("Workspace editor cleanup failed", error));
       }
     };
@@ -628,7 +654,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       tools: toolbar.map((entry) => restrictTool(entry, file)),
       actions: placed.actions.map((entry) => restrictTool(entry, file)),
     };
-  }, [loaded, stage, file, kind]);
+  }, [loaded, stage, file, kind, offlineFiles]);
 
   function handleError(error: unknown) {
     // What was refused for the document's protected parts names them, and offers to ask for access to each.
@@ -654,10 +680,13 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
     // A name that was still being composed when the field was left is held to the limit here.
     const name = limited(title.trim(), NAME_LENGTH);
     if (!name) { setTitle(file.name); return; }
-    if (name !== file.name) void updateFile(file.id, { name }).catch((error: unknown) => {
-      setTitle(file.name);
-      handleError(error);
-    });
+    if (name !== file.name) {
+      keepFreshFile(file.id);
+      void updateFile(file.id, { name }).catch((error: unknown) => {
+        setTitle(file.name);
+        handleError(error);
+      });
+    }
   }
   async function requireFileAccess(capability: keyof FileCapabilities) {
     const current = sharingHere() ? await fileAsNow(file.id) : file;
@@ -666,40 +695,57 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
 
   async function exportFile() {
     if (!loaded) return;
+    keepFreshFile(file.id);
     await flushRef.current();
     await requireFileAccess("canDownload");
     download(new Blob([portableSnapshot(kind, file.name, loaded.session.save())], { type: "application/json" }),
       `${file.name}.univer.json`);
   }
-  /** Saves pending edits, runs `next`, then navigates to the route it returns. */
+  /** Saves pending edits (or discards an untouched newly-created file), runs `next`, then navigates to the route it returns. */
   async function leave(next: () => Promise<string> | string) {
-    if (editable && !lost) await flushRef.current({ allowOffline: true });
-    window.location.hash = await next();
+    loaded?.session.prepareSave?.();
+    const destination = await next();
+    if (isFreshFile(file.id) && !destination.startsWith(`#/file/${file.id}`)) {
+      discardingIdRef.current = file.id;
+      await discardFreshFile(file.id).catch(() => undefined);
+    } else if (editable && !lost) {
+      await flushRef.current({ allowOffline: true });
+    }
+    window.location.hash = destination;
   }
 
   const app: AppActions = {
-    newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId, { name: t(describe(next).title) })).id}`),
-    openFiles: () => leave(() => back),
-    openDialog: (dialog) => setProductDialog(() => dialog),
-    makeCopy: () => leave(async () => {
-      await requireFileAccess("canDuplicate");
-      return `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`;
+    newFile: (next) => leave(async () => {
+      const created = await createFile(next, file.parentId, { name: t(describe(next).title) });
+      markFreshFile(created.id);
+      return `#/file/${created.id}`;
     }),
+    openFiles: () => leave(() => back),
+    openDialog: (dialog) => { keepFreshFile(file.id); setProductDialog(() => dialog); },
+    makeCopy: () => {
+      keepFreshFile(file.id);
+      return leave(async () => {
+        await requireFileAccess("canDuplicate");
+        return `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`;
+      });
+    },
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
-    ...(sharingHere() ? { share: () => run(async () => setPanel({ type: "share", files: await listFiles() })) } : {}),
-    copyLink: async () => { await navigator.clipboard.writeText(window.location.href); setNote("workspace.linkCopied"); },
-    trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
+    ...(sharingHere() ? { share: () => { keepFreshFile(file.id); run(async () => setPanel({ type: "share", files: await listFiles() })); } } : {}),
+    copyLink: async () => { keepFreshFile(file.id); await navigator.clipboard.writeText(window.location.href); setNote("workspace.linkCopied"); },
+    trash: () => { keepFreshFile(file.id); return leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }); },
     download: exportFile,
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
     setLocale: chooseInterfaceLocale,
     zoom: (ratio) => { setZoom(ratio); return loaded?.session.zoom(ratio); },
     saveAs: async (content, extension) => {
+      keepFreshFile(file.id);
       await requireFileAccess("canExport");
       download(content, `${file.name}.${extension}`);
     },
     watermark: async (text) => {
+      keepFreshFile(file.id);
       await updateFile(file.id, { watermark: text });
       loaded?.session.watermark?.(text);
     },
@@ -723,6 +769,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       input.click();
     },
     exportAs: (extension) => working("workspace.exporting", async () => {
+      keepFreshFile(file.id);
       const convert = loaded?.session.exchange?.exports[extension];
       if (!convert) return false;
       await flushRef.current();
@@ -816,7 +863,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
     fileActions={<>
       <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
         aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
-        onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
+        onClick={() => { keepFreshFile(file.id); run(() => updateFile(file.id, { starred: !file.starred })); }}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
       <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
         disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
       {aiMark.activeText && (
@@ -887,7 +934,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
         <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
         <button type="button" disabled={!sharingHere()} title={sharingHere() ? undefined : t("workspace.availableOnceTheServerIsConnected")}
-          onClick={() => run(async () => setPanel({ type: "share", files: await listFiles() }))}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
+          onClick={() => { keepFreshFile(file.id); run(async () => setPanel({ type: "share", files: await listFiles() })); }}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
         <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
       </Popover>
     </>}
@@ -930,7 +977,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       {refusedParts && !lost && <Suspense fallback={null}><PartsRefused refusal={refusedParts} onClose={() => setRefusedParts(undefined)}/></Suspense>}
       {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
       {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
-        onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
+        onSubmit={async (destination) => { keepFreshFile(file.id); await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
       {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
       {panel?.type === "share" && <ShareDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
     </>}/>

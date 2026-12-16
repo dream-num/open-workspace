@@ -16,7 +16,7 @@ export default {
   "identity.platformAgent.waiting": "{agent}正在等待你在 Open Workspace 中回复。 {url}",
   "identity.platformAgent.done": "{agent}已完成任务。",
   "identity.platformAgent.failed": "{agent}未能完成任务。",
-  "identity.platformAgent.cancelled": "{agent}的任务已取消。",
+  "identity.platformAgent.cancelled": "{named, select, yes {{agent}的任务已取消。} other {你的工作区智能助理任务已取消。}}",
   "identity.platformAgent.replyEnded": "这次回复的授权已结束。请再次提及机器人，为新任务授权。",
   "identity.platformAgent.no_model": "{agent}暂时不可用。",
   "identity.platformAgent.private": "{agent}已私下回答。",

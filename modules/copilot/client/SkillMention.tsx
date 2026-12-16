@@ -25,7 +25,7 @@ function mentionAt(text: string, caret: number) {
 type MentionOption = { id: string; name: string; detail: string; source?: SourceOption };
 
 export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElement | null>, sources?: {
-  options: SourceOption[]; add(option: SourceOption): void;
+  onlySources: boolean; options: SourceOption[]; add(option: SourceOption): void;
 }) {
   const t = useT();
   const id = useId();
@@ -52,7 +52,7 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
   const typed = found?.typed.toLocaleLowerCase() ?? "";
   const options: MentionOption[] = [];
   if (found && closed !== draft) {
-    const matching = (skills ?? []).filter(skill => skill.active && (skill.name.toLocaleLowerCase().startsWith(typed) || skill.slug.startsWith(typed) || skill.name.toLocaleLowerCase().includes(` ${typed}`)));
+    const matching = sources?.onlySources ? [] : (skills ?? []).filter(skill => skill.active && (skill.name.toLocaleLowerCase().startsWith(typed) || skill.slug.startsWith(typed) || skill.name.toLocaleLowerCase().includes(` ${typed}`)));
     for (const skill of matching.slice(0, 8)) options.push({ id: skill.id, name: skill.name, detail: skill.description ?? "" });
     for (const source of (sources?.options ?? []).filter(item => sourceName(item).toLocaleLowerCase().includes(typed)).slice(0, 8)) {
       options.push({ id: sourceKey(source.selection), name: source.name, detail: source.detail || t("copilot.source.workspace"), source });
@@ -85,7 +85,7 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
     if (event.key === "Escape") { event.preventDefault(); setClosed(draft); return undefined; }
     return false;
   };
-  return { options, active: index, id, withSources: !!sources, pick, keys, follow: () => setCaret(field.current?.selectionStart ?? draft.length) };
+  return { options, active: index, id, withSources: options.some(option => option.source), pick, keys, follow: () => setCaret(field.current?.selectionStart ?? draft.length) };
 }
 
 export function SkillMenu({ mention, onPick }: { mention: ReturnType<typeof useSkillMention>; onPick(text: string): void }) {

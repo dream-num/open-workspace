@@ -129,7 +129,7 @@ export default {
   "organization.users.removeName": "将{name}从组织中移除",
   "organization.users.removeTitle": "要移除{name}吗？",
   "organization.users.transferChoose": "选择成员",
-  "organization.users.transferDrive": "云端硬盘和文档：文件、文件夹、协作平台和流程，以及其独自管理的共享云端硬盘",
+  "organization.users.transferDrive": "云端硬盘和文档：文件、文件夹、网站和流程，以及其独自管理的共享云端硬盘",
   "organization.users.transferLead": "链接和共享设置保持不变，改由新所有者共享；每个转移的文件都会记入审核日志。已下载或打印的副本无法收回。",
   "organization.users.transferTitle": "转移数据",
   "organization.users.transferTo": "转移给",

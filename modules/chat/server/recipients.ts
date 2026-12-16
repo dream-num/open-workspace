@@ -1,3 +1,4 @@
+import { chatConversationAvatarUrl, type ChatPerson } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { peopleCapabilities, type DirectoryEntry, type PeopleSearchResult } from "@open-workspace/core/people";
@@ -100,6 +101,7 @@ export function chatRecipients(deps: RecipientDeps) {
     if (inside && (wants("conversation") || wants("member"))) {
       const places = await chat.places(context);
       const members = new Map<string, string[]>();
+      const previews: { entry: Recipient; members: string[]; avatarPeople: ChatPerson[] }[] = [];
       for (const place of places) {
         if (place.kind === "direct" || place.kind === "group") members.set(place.id, await chat.repository.activeMemberIds(workspace, place.id, true));
       }
@@ -120,11 +122,22 @@ export function chatRecipients(deps: RecipientDeps) {
         if (!wants("conversation")) continue;
         const name = place.kind === "space" ? place.name : others.map((person) => person.name).join(", ");
         if (!matchesName(query, name, ...(place.kind === "group" ? others.map((person) => person.name) : []))) continue;
-        const ids = members.get(place.id) ?? await chat.repository.activeMemberIds(workspace, place.id);
+        const ids = members.get(place.id) ?? await chat.repository.activeMemberIds(workspace, place.id, true);
         const roles = await chat.rolesOf(workspace, ids);
+        const active = ids.filter(user => roles.has(user));
+        const entry: Recipient = {
+          kind: "conversation", id: place.id, name, conversationKind: place.kind, memberCount: active.length,
+          ...(place.avatarKey ? { picture: chatConversationAvatarUrl(place.id, place.avatarKey) } : {}),
+          ...([...roles.values()].includes("guest") ? { external: true } : {}),
+        };
+        if (!place.avatarKey && found.length < limit) previews.push({ entry, members: active, avatarPeople: [] });
         insideCount++;
-        found.push({ kind: "conversation", id: place.id, name, conversationKind: place.kind, memberCount: ids.filter((user) => roles.has(user)).length,
-          ...([...roles.values()].includes("guest") ? { external: true } : {}) });
+        found.push(entry);
+      }
+
+      await chat.fillCollages(workspace, previews, people);
+      for (const { entry, avatarPeople } of previews) {
+        entry.avatarPeople = avatarPeople.map(({ id, name, picture }) => ({ id, name, ...(picture ? { picture } : {}) }));
       }
     }
 

@@ -4,6 +4,8 @@ import { test, type TestContext } from "node:test";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import { accountsServer, type Headers } from "./testing.ts";
+import type { AttachLive } from "./live.ts";
+import { nativeLive } from "./testing-native-live.ts";
 
 /*
  * The live channel through the server as it is put together (K2): a change one person makes reaches another's
@@ -11,9 +13,15 @@ import { accountsServer, type Headers } from "./testing.ts";
  * message after the upgrade.
  */
 
-async function listening(context: TestContext, variables: Record<string, string> = {}) {
-  const workspace = await accountsServer(context, variables);
+async function listening(context: TestContext, variables: Record<string, string> = {}, wrap?: (open: AttachLive) => AttachLive) {
+  let attach: AttachLive | undefined;
+  const workspace = await accountsServer(context, variables, undefined, { liveTransport: open => { attach = open; } });
   await workspace.server.app.listen({ port: 0, host: "127.0.0.1" });
+  if (process.env.CHAT_LOAD_NATIVE) {
+    const gateway = await nativeLive(process.env.CHAT_LOAD_NATIVE, wrap ? wrap(attach!) : attach!);
+    context.after(() => gateway.close());
+    return { ...workspace, url: gateway.address.replace("http:", "ws:") + LIVE_ROUTE };
+  }
   const { port } = workspace.server.app.server.address() as AddressInfo;
   return { ...workspace, url: `ws://127.0.0.1:${port}${LIVE_ROUTE}` };
 }
@@ -84,6 +92,28 @@ test("RT1: a focused Chat device receives authorized text without changing the e
   assert.equal(view.activity.unread, 1);
 });
 
+test("RT1: creating a busy room does not evict a subscriber to another room", async t => {
+  const { url, capability, person } = await listening(t);
+  const owner = await person("creator", "owner");
+  const observer = await person("observer", "member");
+  const room = await capability("chat.conversation.create", { kind: "space", name: "Original", people: ["observer"] }, owner);
+  assert.equal(room.status, 200);
+  const people = Array.from({ length: 80 }, (_, i) => "joiner-" + i);
+  for (const id of people) await person(id, "member");
+  const device = await client(t, url, observer);
+  device.say({ type: "subscribe", types: ["chat.*"] });
+  device.say({ type: "invalid" });
+  await device.until(frames => frames.some(frame => frame.type === "error"));
+  const other = await capability("chat.conversation.create", { kind: "space", name: "Unrelated", people }, owner);
+  assert.equal(other.status, 200);
+  const sent = await capability("chat.message.send", { conversation: room.body.id, text: "Still here" }, owner);
+  assert.equal(sent.status, 200);
+  await device.until(frames => frames.some(frame => frame.type === "event" && frame.event.type === "chat.message.created"));
+  assert.ok(!device.received.some(frame => frame.type === "reset"));
+  assert.ok(!device.events().some(event => event.subject === other.body.id));
+  assert.equal(device.events().find(event => event.type === "chat.message.created")?.subject, room.body.id);
+});
+
 test("a change one person makes reaches another's connection within a second, and one they may not read never does (EVT-01, AUTH-09)", async (context) => {
   const { url, call, capability, person } = await listening(context);
   const ada = await person("ada", "member");
@@ -106,6 +136,40 @@ test("a change one person makes reaches another's connection within a second, an
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(live.events().map(named), [`files.file.changed ${shared}`], "Grace is sent the change of the file shared with her, and nothing of the other");
   assert.deepEqual(live.events()[0].data, { id: shared, kind: "doc", fields: ["name"] });
+});
+
+test("RT1: a native socket refuses a stale frame before the first byte and accepts a fresh retry", {
+  skip: !process.env.CHAT_LOAD_NATIVE, timeout: 30_000,
+}, async context => {
+  const outcomes: string[] = [];
+  let confirm!: () => void;
+  const confirmed = new Promise<void>(resolve => { confirm = resolve; });
+  const { url, call, capability, person } = await listening(context, {}, open => (request, peer, accept, closed) => {
+    const queue = peer.queued!;
+    return open(request, { ...peer, queued: {
+      ...queue,
+      async sendApproved(text, expires) {
+        const outcome = await queue.sendApproved(text, outcomes.length ? expires : Date.now() - 1);
+        assert.ok(outcome);
+        outcomes.push(outcome);
+        if (outcomes.length === 3) confirm();
+        return outcome;
+      },
+    } }, accept, closed);
+  });
+  const ada = await person("ada", "member");
+  const id = (await call("POST", "/workspace-api/files", { kind: "doc", name: "Notes", parentId: null }, ada)).body.id;
+  const live = await client(context, url, ada);
+  live.say({ type: "subscribe", types: ["files.file.*"] });
+  live.say({});
+  await live.until(messages => messages.some(message => message.type === "error"));
+  for (const name of ["First", "Next"]) {
+    await capability("drive.file.update", { id, name }, ada);
+    await live.until(() => live.events().length === (name === "First" ? 1 : 2));
+  }
+  await confirmed;
+  assert.equal(new Set(live.events().map(event => event.id)).size, 2);
+  assert.deepEqual(outcomes, ["expired", "written", "written"]);
 });
 
 test("a connection that reconnects after the last event it received is sent what it missed, once, and then what comes next", async (context) => {

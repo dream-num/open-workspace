@@ -38,7 +38,8 @@ function peer() {
   };
 }
 
-function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
+function workspace({ beforeCheck, readChecks, readBatch, projection, ...options }: {
+  projection?: ReturnType<typeof memoryOutbox>["project"];
   now?(): number;
   maxReplay?: number;
   beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void>;
@@ -47,6 +48,7 @@ function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
 } = {}) {
   const outbox = memoryOutbox();
+  if (projection) outbox.project = projection;
   const events: Events = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }) });
   const note = { type: "object" as const, properties: { name: { type: "string" } } };
   events.declare("notes", [
@@ -69,7 +71,7 @@ function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
   } as unknown as Authorization;
   const off = new Set<string>();
   let listening = 0;
-  const source = { liveView: events.liveView, listen: (listener: Parameters<Events["listen"]>[0]) => { listening++; const stop = events.listen(listener); return () => { listening--; stop(); }; } };
+  const source = { liveView: events.liveView, prepareLive: events.prepareLive, listen: (listener: Parameters<Events["listen"]>[0]) => { listening++; const stop = events.listen(listener); return () => { listening--; stop(); }; } };
   const hub: LiveHub = createLiveHub({
     source, history: events, definitions: () => events.definitions(), authorization: () => authorization,
     modulesOff: async () => off, router: process.env.WORKSPACE_TEST_LIVE_ROUTER, record: true, maxBuffered: 1000, ...options,
@@ -85,6 +87,37 @@ function workspace({ beforeCheck, readChecks, readBatch, ...options }: {
   }
   return { hub, events, publish, readable, off, connect, questions: () => questions, listening: () => listening };
 }
+
+test("RT1: a projected audience sees new devices and revocations only after commit", async t => {
+  let release!: () => void;
+  const committing = new Promise<void>(resolve => { release = resolve; });
+  const { hub, events, readable, connect } = workspace({
+    projection: async (_, rows) => {
+      await committing;
+      return new Set(rows.filter(row => row.event.subject !== "rolled-back").map(row => row.event.id));
+    },
+  });
+  t.after(() => hub.close());
+  const type = "notes.note.added";
+  const a = connect(person("ada"));
+  a.say({ type: "subscribe", types: [type] });
+  readable.add("ada:n1");
+  const project = events.publishOrdered!.project!({}, ["n1", "rolled-back"].map(subject => ({
+    type, context: as("writer"), subject, liveCandidates: ["ada", "bob"], data: { name: subject },
+  })));
+  await settle();
+  assert.deepEqual(a.end.events(), []);
+  readable.delete("ada:n1");
+  readable.add("bob:n1");
+  readable.add("bob:rolled-back");
+  const b = connect(person("bob"));
+  b.say({ type: "subscribe", types: [type] });
+  release();
+  await project;
+  await settle();
+  assert.deepEqual(a.end.events(), []);
+  assert.deepEqual(b.end.events(), ["n1"]);
+});
 
 test("the messages a client sends are read by their schema", () => {
   assert.deepEqual(readLiveClientMessage(JSON.stringify({ type: "subscribe", types: ["files.file.*", "files.file.*", "*"], after: "e1" })),
@@ -761,6 +794,68 @@ test("RT1: pressure during a read discards the approval and checks revocation on
   } finally { release(); hub.close(); }
 });
 
+test("RT1: expired socket approvals rerun the final check before later events", async () => {
+  let time = 0;
+  const { hub, publish, readable, questions } = workspace({ now: () => time });
+  const attempts: string[] = [];
+  let finish!: (result: "expired") => void;
+  const first = new Promise<"expired">(resolve => { finish = resolve; });
+  const reader = Object.assign(peer(), { queued: {
+    transitMs: 10,
+    writable() { return undefined; },
+    sendApproved(text: string) {
+      attempts.push(JSON.parse(text).event.data.name);
+      return attempts.length === 1 ? first : Promise.resolve("written" as const);
+    },
+  } });
+  const ada = person("ada");
+  let identified = 0;
+  const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => { identified++; return ada; } })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  try {
+    readable.add("ada:n1");
+    readable.add("ada:n2");
+    await publish("ada", "notes.note.changed", "revoked", "n1");
+    await publish("ada", "notes.note.changed", "later", "n2");
+    await settle();
+    assert.deepEqual(attempts, ["revoked"]);
+    readable.delete("ada:n1");
+    time = 5100;
+    finish("expired");
+    await settle();
+    assert.equal(identified, 1);
+    assert.equal(questions(), 3);
+    assert.deepEqual(attempts, ["revoked", "later"]);
+    assert.equal(reader.state.closed, undefined);
+  } finally { finish("expired"); hub.close(); }
+});
+
+test("RT1: a socket retries only a definite expiry and never an ambiguous write", async () => {
+  const { hub, publish, readable, questions } = workspace();
+  const attempts: string[] = [];
+  let refreshes = 0;
+  const ada = person("ada");
+  const reader = Object.assign(peer(), { queued: {
+    transitMs: 10,
+    writable() { return undefined; },
+    async sendApproved(text: string) {
+      attempts.push(JSON.parse(text).event.data.name);
+      return (["expired", "written", "closed"] as const)[attempts.length - 1];
+    },
+  } });
+  const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => { refreshes++; return ada; } })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  try {
+    readable.add("ada:n1");
+    for (const name of ["retry", "ambiguous", "later"]) await publish("ada", "notes.note.changed", name, "n1");
+    await settle();
+    assert.deepEqual(attempts, ["retry", "retry", "ambiguous"]);
+    assert.equal(questions(), 3);
+    assert.equal(refreshes, 1);
+    assert.equal(reader.state.closed?.code, 1013);
+  } finally { hub.close(); }
+});
+
 test("a connection that falls behind is told to reload and closed", async () => {
   const { publish, readable, connect } = workspace();
   readable.add("grace:n1");
@@ -788,6 +883,155 @@ test("a stalled reader is reset when its pending application deliveries reach th
   } finally { release(); }
   await settle();
   assert.deepEqual(grace.end.events(), []);
+});
+
+test("RT1: a synchronous burst checks each event, respects denials and stops at the next resource", async t => {
+  const queries: string[] = [];
+  let resume!: () => void, finish!: () => void;
+  const head = new Promise<void>(resolve => { resume = resolve; });
+  const burst = new Promise<void>(resolve => { finish = resolve; });
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(resource, readers) {
+      const order = queries.push(resource.id);
+      if (order === 1) await head;
+      if (order === 2) await burst;
+      return readers.map(() => order !== 3);
+    },
+  });
+  t.after(() => { resume(); finish(); hub.close(); });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.changed", "head", "n1");
+  await t.waitFor(() => assert.equal(queries.length, 1));
+  let queued = 0;
+  t.after(events.listen(() => { queued++; }));
+  for (const name of ["a", "denied", "c"]) await publish("ada", "notes.note.changed", name, "n1");
+  await publish("ada", "notes.note.changed", "other", "n2");
+  await t.waitFor(() => assert.equal(queued, 4));
+  resume();
+  await t.waitFor(() => assert.deepEqual(queries, ["n1", "n1", "n1", "n1"]));
+  for (const reader of readers) assert.deepEqual(reader.end.events(), ["head"]);
+  readers[0].say({ type: "unsubscribe", types: ["notes.*"] });
+  finish();
+  await t.waitFor(() => assert.deepEqual(readers.at(-1)!.end.events(), ["head", "a", "c", "other"]));
+  assert.deepEqual(readers[0].end.events(), ["head"]);
+  assert.equal(queries.at(-1), "n2");
+});
+
+test("RT1: a small shard can drain a shared stall without extending an individual slow socket", async t => {
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  let started = false;
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      started = true;
+      await held;
+      return readers.map(context => context.actor.id !== "revoked");
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  const revoked = connect(person("revoked"));
+  const stalled = connect(person("stalled"));
+  stalled.end.state.buffered = 1;
+  // Unrelated connected users do not need a share of the recovery reserve.
+  for (let i = 0; i < 500; i++) connect(person("idle" + i)).say({ type: "subscribe", types: ["notes.inbox.*"] });
+  for (const reader of [...readers, revoked, stalled]) reader.say({ type: "subscribe", types: ["notes.*"] });
+  let delivered = 0;
+  t.after(events.listen(() => { delivered++; }));
+  const names = Array.from({ length: 150 }, (_, i) => String(i));
+  for (const name of names) await publish("ada", "notes.note.changed", name, "n1");
+  await publish("ada", "notes.inbox.changed", "private", "0");
+  await t.waitFor(() => assert.ok(started && delivered === names.length + 1));
+  assert.equal(stalled.end.state.closed?.code, 1013);
+  assert.equal(hub.size(), 629);
+  resume();
+  await t.waitFor(() => assert.equal(readers.at(-1)!.end.events().length, names.length));
+  await t.waitFor(() => assert.deepEqual(readers[0].end.events(), [...names, "private"]));
+  for (const reader of readers.slice(1)) assert.deepEqual(reader.end.events(), names);
+  assert.deepEqual(revoked.end.events(), []);
+});
+
+test("RT1: two audiences on a half-full shard recover together after a shared primary stall", async t => {
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      await held;
+      return readers.map(context => context.actor.id !== "revoked");
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  const readers = Array.from({ length: 500 }, (_, i) => connect(person(i === 0 ? "revoked" : String(i))));
+  for (const [i, reader] of readers.entries()) reader.say({ type: "subscribe", types: [i % 2 ? "notes.note.added" : "notes.note.changed"] });
+  let delivered = 0;
+  t.after(events.listen(() => { delivered++; }));
+  // A 3.5 second primary read at 50 events per second per audience.
+  const names = Array.from({ length: 175 }, (_, i) => String(i));
+  for (const name of names) {
+    await publish("ada", "notes.note.added", "a" + name, "n1");
+    await publish("ada", "notes.note.changed", "b" + name, "n2");
+  }
+  await t.waitFor(() => assert.equal(delivered, 350));
+  assert.equal(hub.size(), 500);
+  resume();
+  await t.waitFor(() => assert.ok(readers.slice(1).every(reader => reader.end.events().length === names.length)), { timeout: 10_000 });
+  assert.deepEqual(readers[0].end.events(), []);
+  for (const [i, reader] of readers.entries()) {
+    if (i) assert.deepEqual(reader.end.events(), names.map(name => (i % 2 ? "a" : "b") + name));
+  }
+});
+
+test("RT1: the shared reserve returns on drain and cannot displace the normal allowance", async t => {
+  let resume!: () => void;
+  let held = new Promise<void>(resolve => { resume = resolve; });
+  const { hub, events, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      await held;
+      return readers.map(() => true);
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  // With 896 connections, the 128 unused positions cover exactly 96
+  // extra entries for each of the 256 subscribers.
+  for (let i = 0; i < 640; i++) connect(person("idle" + i)).say({ type: "subscribe", types: ["notes.inbox.*"] });
+  const readers = Array.from({ length: 256 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  let delivered = 0;
+  t.after(events.listen(() => { delivered++; }));
+  for (let round = 1; round <= 2; round++) {
+    for (let i = 0; i < 160; i++) await publish("ada", "notes.note.changed", String(i), "n1");
+    await t.waitFor(() => assert.equal(delivered, round * 160));
+    assert.equal(hub.size(), 896);
+    if (round === 1) {
+      resume();
+      await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 160)), { timeout: 10_000 });
+      held = new Promise<void>(resolve => { resume = resolve; });
+    }
+  }
+  await publish("ada", "notes.note.changed", "over capacity", "n1");
+  await t.waitFor(() => assert.ok(readers.some(reader => reader.end.state.closed?.code === 1013)));
+});
+
+test("RT1: even a complete shard cannot accumulate unlimited work behind a failed primary", async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { hub, publish, connect } = workspace({
+    async readBatch(_resource, readers) {
+      await held;
+      return readers.map(() => true);
+    },
+  });
+  t.after(() => { release(); hub.close(); });
+  const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.*"] });
+  for (let i = 0; i < 257; i++) await publish("ada", "notes.note.changed", String(i), "n1");
+  await t.waitFor(() => assert.equal(hub.size(), 0));
+  release();
+  for (const reader of readers) {
+    assert.equal(reader.end.state.closed?.code, 1013);
+    assert.deepEqual(reader.end.events(), []);
+  }
 });
 
 test("shared pressure reloads writable subscribers in order and checks access again", async t => {

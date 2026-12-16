@@ -38,8 +38,19 @@ type ModalKind =
   | { kind: "deleteLabel"; label: ContactLabel }
   | ContactMatch;
 
-type FrequentPerson = { id: string; name: string; email: string; saved: boolean };
-type ContactPage = { contacts: Contact[]; next?: string };
+type FrequentPerson = {
+  id: string;
+  name: string;
+  email: string;
+  saved: boolean;
+  phone?: string;
+  company?: string;
+  title?: string;
+  labelIds?: string[];
+  starred?: boolean;
+  photo?: string;
+};
+type ContactPage = { contacts: Contact[]; next?: string; total?: number };
 type ExternalPage = { contacts: SharedExternalContact[]; next?: string };
 
 const refs = (contacts: Contact[]) => contacts.map(({ id, version }) => ({ id, version }));
@@ -81,6 +92,7 @@ export default function Contacts({ app, route }: AppPageProps) {
   const [activeLabelId, setActiveLabelId] = useState<string | undefined>();
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<ContactPage>({ contacts: [] });
+  const [contactTotal, setContactTotal] = useState(0);
   const [labels, setLabels] = useState<ContactLabel[]>([]);
   const [frequent, setFrequent] = useState<FrequentPerson[]>([]);
   const [otherContacts, setOtherContacts] = useState<OtherContact[]>([]);
@@ -152,10 +164,13 @@ export default function Contacts({ app, route }: AppPageProps) {
     return () => { nextDetail.current++; };
   }, [route]);
 
-  // Keep labels and duplicate pair counts fresh.
+  // Keep labels, total personal contact count and duplicate pair counts fresh.
   useEffect(() => {
     let live = true;
     void callCapability<{ labels: ContactLabel[] }>("contacts.label.list", {}).then(res => { if (live) setLabels(res.labels); }, () => undefined);
+    void callCapability<ContactPage>("contacts.contact.list", { limit: 1 }).then(res => {
+      if (live) setContactTotal(res.total ?? res.contacts.length);
+    }, () => undefined);
     void callCapability<{ pairs: DuplicatePair[] }>("contacts.contact.duplicates.all", {}).then(res => { if (live) setDuplicatePairs(res.pairs); }, () => undefined);
     return () => { live = false; };
   }, [refresh]);
@@ -167,7 +182,11 @@ export default function Contacts({ app, route }: AppPageProps) {
     const timer = window.setTimeout(() => {
       if (section === "contacts") {
         void callCapability<ContactPage>("contacts.contact.list", { query, ...(activeLabelId ? { labelId: activeLabelId } : {}) }).then(result => {
-          if (request === nextPage.current) { setPage(result); setLoading(false); }
+          if (request === nextPage.current) {
+            setPage(result);
+            if (!query && !activeLabelId && result.total !== undefined) setContactTotal(result.total);
+            setLoading(false);
+          }
         }, cause => { if (request === nextPage.current) { setError(errorText(cause)); setLoading(false); } });
       } else if (section === "trash") {
         void callCapability<TrashedContact[]>("contacts.trash.list", {}).then(result => {
@@ -247,6 +266,12 @@ export default function Contacts({ app, route }: AppPageProps) {
       setLoading(true); setModal(undefined); setRefresh(value => value + 1);
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
+  }
+
+  async function hideContact(row: Contact) {
+    await callCapability("contacts.contact.hide", { id: row.id, expectedVersion: row.version });
+    if (selected?.id === row.id) leaveDetail();
+    setNotice(t("contacts.hidden"));
   }
 
   function save(contact: ContactChanges) {
@@ -437,12 +462,19 @@ export default function Contacts({ app, route }: AppPageProps) {
     : section === "directory" ? t("contacts.directory.title")
     : section === "external" ? t("contacts.external.title")
     : t("contacts.mergeFix.title");
+  const headingCount = section === "contacts"
+    ? (activeLabel ? activeLabel.contactCount : (query ? (page.total ?? page.contacts.length) : contactTotal))
+    : section === "frequent" ? frequent.length
+    : section === "other" ? otherContacts.length
+    : undefined;
 
   const renderNavigation = (includeCreateFab: boolean) => <nav className="ct-nav" aria-label={t("contacts.title")}>
         {includeCreateFab && <div className="ct-create-group"><button className="ct-create" onClick={() => open("create")}><Plus size={24}/>{t("contacts.create")}</button>
           <button className="ct-create-more" aria-label={t("contacts.createMany")} title={t("contacts.createMany")} onClick={() => open("createMany")}><ChevronDown size={18}/></button></div>}
         <button className={section === "contacts" && !activeLabelId ? "ct-home" : ""} onClick={() => { switchSection("contacts"); setQuery(""); }}>
-          <ContactIcon size={20} filled={section === "contacts" && !activeLabelId}/>{t("contacts.title")}
+          <ContactIcon size={20} filled={section === "contacts" && !activeLabelId}/>
+          <span className="ct-nav-text">{t("contacts.title")}</span>
+          <span className="ct-nav-count" aria-hidden="true">{contactTotal}</span>
         </button>
         <button className={section === "frequent" ? "ct-home" : ""} onClick={() => switchSection("frequent")}><Star size={20}/>{t("contacts.frequent")}</button>
         <button className={section === "other" ? "ct-home" : ""} onClick={() => switchSection("other")}>
@@ -541,7 +573,10 @@ export default function Contacts({ app, route }: AppPageProps) {
         </> : <>
           <header className="ct-panel-header">
             <button className="ct-mobile-create ct-primary" aria-label={t("contacts.create")} onClick={() => open("create")}><Plus size={20}/></button>
-            <h1>{headingText}</h1>
+            <div className="ct-panel-title">
+              <h1>{headingText}</h1>
+              {headingCount !== undefined && <span className="ct-heading-count" aria-hidden="true">({headingCount})</span>}
+            </div>
             <div className="ct-quick-lookup">
               <PeoplePicker
                 label={t("contacts.quickLookup.label")}
@@ -558,6 +593,7 @@ export default function Contacts({ app, route }: AppPageProps) {
             {page.contacts.length ? <ContactList rows={page.contacts} chosen={chosen} labels={labels} busy={busy} hasMore={!!page.next}
               onSelect={setChosen} onAll={() => void selectAll().catch(cause => setError(errorText(cause)))} onOpen={row => openDetail(row.id)}
               onEdit={row => { setSelected(row); open("edit"); }} onStar={row => void change(() => toggleStar(row))}
+              onHide={row => void change(() => hideContact(row))}
               onError={() => setError(t("contacts.copyFailed"))} onAction={(value, row) => { open(value); if (value === "export") setExportScope(row || chosen.length ? "selected" : "all"); }}/> : !loading && <div className="ct-empty"><ContactIcon size={48}/><h2>{t(query ? "contacts.noSearch" : "contacts.empty")}</h2>
               {!query && <div className="ct-empty-actions">
                 <button className="ct-primary" onClick={() => open("create")}>{t("contacts.create")}</button>
@@ -583,12 +619,37 @@ export default function Contacts({ app, route }: AppPageProps) {
             </div>)}
             {!shownTrash.length && !loading && <div className="ct-empty"><Trash2 size={48}/><h2>{t("contacts.trashEmpty")}</h2></div>}
           </>}
-          {section === "frequent" && <div className="ct-list-rows">
-            {frequent.map(row => <div key={row.id} className="ct-list-row"><span className="ct-name"><span className="ct-avatar">{initials(row.name)}</span>
-              {row.saved ? <button onClick={() => openDetail(row.id)}>{row.name}</button> : <strong>{row.name}</strong>}</span>
-              <a href={"mailto:" + emailAddress(row.email)}>{row.email}</a>
-              {!row.saved && <button disabled={busy} onClick={() => void change(async () => { await callCapability("contacts.other.promote", { id: row.id }); setNotice(t("contacts.other.promoted")); })}>{t("contacts.other.add")}</button>}</div>)}
-            {!frequent.length && !loading && <p>{t("contacts.noFrequent")}</p>}</div>}
+          {section === "frequent" && (frequent.length ? <div className="ct-frequent-table">
+            <div className="ct-frequent-head">
+              <span>{t("contacts.name")}</span>
+              <span>{t("contacts.email")}</span>
+              <span>{t("contacts.phone")}</span>
+              <span>{t("contacts.titleCompany")}</span>
+              <span>{t("contacts.labels.heading")}</span>
+            </div>
+            <div className="ct-list-rows">
+              {frequent.map(row => {
+                const labelNames = (row.labelIds ?? []).map(lid => labelMap.get(lid)?.name).filter(Boolean).join(", ");
+                const titleCompany = [row.title, row.company].filter(Boolean).join(", ");
+                return <div key={row.id} className="ct-list-row ct-frequent-row">
+                  <span className="ct-name">
+                    <span className="ct-avatar">{row.photo ? <img alt="" src={row.photo}/> : initials(row.name)}</span>
+                    {row.saved
+                      ? <button className="ct-frequent-name" onClick={() => openDetail(row.id)}>{row.name}</button>
+                      : <strong className="ct-name-text">{row.name}</strong>}
+                  </span>
+                  <span className="ct-frequent-cell">{row.email ? <a href={"mailto:" + emailAddress(row.email)}>{row.email}</a> : ""}</span>
+                  <span className="ct-frequent-cell">{row.phone ?? ""}</span>
+                  <span className="ct-frequent-cell">{titleCompany}</span>
+                  <span className="ct-frequent-cell">
+                    {row.saved
+                      ? labelNames
+                      : <button disabled={busy} onClick={() => void change(async () => { await callCapability("contacts.other.promote", { id: row.id }); setNotice(t("contacts.other.promoted")); })}>{t("contacts.other.add")}</button>}
+                  </span>
+                </div>;
+              })}
+            </div>
+          </div> : !loading && <p>{t("contacts.noFrequent")}</p>)}
           {section === "other" && <>
             <p className="ct-muted">{t("contacts.other.subtitle")}</p>
             {!autoCaptureEnabled && <p className="ct-banner">{t("contacts.other.autoCaptureOff")}</p>}
@@ -598,7 +659,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                   <span className="ct-avatar">{initials(entry.name || entry.email)}</span>
                   <div className="ct-row-meta">
                     <PersonName id={`other:${entry.id}`} entry={{ name: entry.name || entry.email }}/>
-                    <span className="ct-muted">{entry.email}</span>
+                    {(entry.email || entry.phone) && <span className="ct-muted">{entry.email || entry.phone}</span>}
                   </div>
                 </div>
                 <div className="ct-row-actions">

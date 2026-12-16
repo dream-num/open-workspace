@@ -130,6 +130,8 @@ test.describe("U5: Google interface pack baseline", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/#/files");
     await expect(page.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible();
+    // Source discovery adds a 40px control inside the existing search bar.
+    await expect(page.getByRole("search").getByRole("button", { name: "AI Overview search" })).toBeVisible();
     await stabilize(page);
     measured["drive-desktop-light"] = await probeElements(page, {
       bar: ".dr-bar",

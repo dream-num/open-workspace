@@ -1,4 +1,6 @@
-import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
+import type { DescriptionLine } from "@open-workspace/calendar-contracts/booking";
+import { callCapability, capabilityAvailability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type {
   OccurrenceTimeChoice,
   OccurrenceTimeConflict,
@@ -79,11 +81,10 @@ export interface AiScheduleResult {
   draft?: { title?: string; durationMinutes: number; description?: string };
   suggestions: AiScheduleSuggestion[];
 }
-export interface GroupSummary { id: string; name: string }
 
 export interface CalendarView {
   id: string; name: string; description?: string; color: string; timeZone?: TimeZoneId; primary: boolean; kind?: CalendarKind; subscribed?: boolean;
-  owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number; remindersAvailable?: true; defaultConferencing?: true;
+  owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number; remindersAvailable?: true; defaultReminderMinutes?: number; defaultConferencing?: true;
 }
 export interface Occurrence {
   id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string; conferenceUrl?: string;
@@ -93,6 +94,8 @@ export interface Occurrence {
   response?: Response;
 }
 export interface EventView {
+  guestPermissions?: GuestPermissions;
+  color?: string; descriptionLines?: DescriptionLine[];
   id: string; calendar: string; uid: string; time: EventTime; recurrence?: string; exdates?: string[]; title: string; description?: string; location?: string;
   eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string; resources?: EventResourceView[];
   mailSource?: { mailbox: string; messageId: string; subject: string; category: string };
@@ -100,13 +103,15 @@ export interface EventView {
   version: number; canEdit: boolean; invited?: true; hidden?: true; reminderMinutes?: number | null;
   /** G7: guests of one occurrence only, and what invitees answered (MA10 adds attending-agent badge & private update). */
   occurrences?: { recurrenceId: string; attendees: { id: string; name?: string; picture?: string }[]; excluded?: string[]; unanswered?: string[] }[];
-  responses?: { person: string; recurrenceId?: string; response: Response; agentName?: string; label?: string; update?: string }[];
+  responses?: { person: string; recurrenceId?: string; response: Response; declineMessage?: string; agentName?: string; label?: string; update?: string }[];
   allowAttendingAgents?: boolean;
   conferenceUrl?: string;
   externalSync?: ExternalWriteOutcome;
 }
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 export interface EventChanges {
+  guestPermissions?: GuestPermissions;
+  color?: string | null; descriptionLines?: DescriptionLine[];
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
   eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string; resources?: string[];
   attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
@@ -122,8 +127,6 @@ export interface AccessList {
   calendar: string; owner: { id: string; name?: string }; organization: CalendarView["organization"];
   entries: { subject: CalendarShareSubject; level: AccessLevel; name?: string }[];
 }
-export interface Member { userId: string; name: string; email?: string; role: string; state: string }
-export interface ShareGroup { id: string; name: string; email?: string }
 export interface ShareAudience { id: string; name: string; description?: string }
 
 /** A refusal with what the server said beside its reason: for a time the clocks skip or repeat, the choices. */
@@ -229,25 +232,14 @@ export const calendarApi = {
   }) => callCapability<{ written: boolean; accountId: string; connectionId: string; provider: ExternalCalendarProviderKind; externalEventId: string; uid?: string }>("calendar.external.write", input),
 };
 
-export async function capabilityAvailability(id: string): Promise<{ state: string; reason?: string }> {
-  try {
-    const response = await fetch(routes.capabilities, { cache: "no-store" });
-    if (!response.ok) return { state: "unavailable" };
-    const list = await response.json() as { id: string; availability?: { state: string; reason?: string } }[];
-    return list.find((entry) => entry.id === id)?.availability ?? { state: "unavailable" };
-  } catch {
-    return { state: "unavailable" };
-  }
+/** The shared client batches these reads and scopes its cache to the signed-in user. */
+export async function eventCapabilities() {
+  const capability = (id: string) => capabilityAvailability(id, { refresh: true }).then(result => result?.state === "ready", () => false);
+  const [meet, createMeeting, drive, docs, suggest] = await Promise.all([
+    capability("meet.session.create"), capability("meet.meeting.create"), capability("drive.file.list"),
+    capability("office.document.create"), capability("calendar.ai.schedule"),
+  ]);
+  return { meet, createMeeting, drive, docs, suggest };
 }
-export const aiScheduleAvailability = () => capabilityAvailability(["calendar", "ai", "schedule"].join("."));
 
-let directory: Promise<Member[]> | undefined;
-/** The organization's active members, for guests and for whose free and busy to show; read once per page. */
-export const members = () => directory ??= callCapability<Member[]>("organization.member.list").then(
-  (found) => found.filter((member) => member.state === "active"), () => { directory = undefined; return []; });
-export const shareGroups = () => callCapability<ShareGroup[]>("organization.group.list").catch(() => [] as ShareGroup[]);
 export const shareAudiences = () => callCapability<ShareAudience[]>("organization.audience.list").catch(() => [] as ShareAudience[]);
-
-let groupDirectory: Promise<GroupSummary[]> | undefined;
-/** The organization's groups, for sharing team calendars with groups. */
-export const groups = () => groupDirectory ??= callCapability<GroupSummary[]>("organization.group.list").catch(() => { groupDirectory = undefined; return []; });

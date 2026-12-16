@@ -276,6 +276,9 @@ test("keeps files in the browser without a server, moves them to one, and does n
   await page.goto("/#/doc");
   await page.locator(".ph-template").first().click();
   await expect(page.getByRole("status")).toContainText("Saved locally");
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 320, y: 100 } });
+  await page.keyboard.type("Offline draft");
+  await expect(page.getByRole("status")).toContainText("Saved locally");
   await page.goto("/#/files");
   await expect(cell(page, "Untitled document")).toBeVisible();
   await expect(cell(page, "Studio projects")).toBeVisible();

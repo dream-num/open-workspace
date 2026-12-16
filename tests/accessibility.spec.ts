@@ -83,7 +83,7 @@ const CORE_APPS: AppRoute[] = [
     ready: async (page) => { await expect(page.locator(".ph-template").first()).toBeVisible(); },
   },
   {
-    name: "Flows",
+    name: "Studio",
     url: "/#/flows",
     ready: async (page) => { await expect(page.locator("main, .fl-shell").first()).toBeVisible(); },
   },

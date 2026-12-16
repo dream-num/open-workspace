@@ -31,3 +31,10 @@ The optional native experiment maps opaque recipient keys to local socket slots.
 With the optional `route_bounded` export, the host passes half the number of open connections as the candidate budget. Rust checks bucket sizes before copying. A zero pointer discards partial results and selects the ordinary Node scan. Overlapping patterns can trigger this fallback early without affecting correctness. Older artifacts retain the unbounded interface. Both paths run the same final checks.
 
 The live hub owns the [TypeScript adapter](../platform/server-core/src/events/live-router.ts). One Wasm instance per hub indexes opaque local numbers under workspace and subscription keys. The host writes a key into the region returned by `reserve`, calls `subscribe`, `unsubscribe` or `route`, and consumes the returned numbers synchronously before memory can grow again. No identity, grant, payload or network crosses this interface. Overlapping exact, dotted prefix and global matches yield each number once. The last unsubscribe removes the key. See [decision 0101](../docs/decisions/0101-chat-live-delivery.md).
+
+### HTTP connections (RT1, N5, discuss)
+
+Mail terminates its own TLS and chooses its own router. The shared [connection driver](network/src/lib.rs)
+adapts the stream to Hyper, runs the service and observes shutdown. Each process owns its listener, its
+connection limit, its drain deadline and any upgraded sockets. A transport change cannot introduce a
+second source of identity, authorization or history. See [the evaluation](../docs/decisions/0119-native-live-transport.md).

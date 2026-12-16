@@ -2146,8 +2146,6 @@ dependencies = [
  "clap",
  "futures-util",
  "http",
- "hyper",
- "hyper-util",
  "mail-auth 0.17.1",
  "open-workspace-mail-cluster",
  "open-workspace-mail-imap",
@@ -2157,6 +2155,7 @@ dependencies = [
  "open-workspace-mail-smtp-in",
  "open-workspace-mail-smtp-out",
  "open-workspace-mail-store",
+ "ows-network",
  "rcgen",
  "reqwest",
  "rustls",
@@ -2371,6 +2370,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fbd56f7631767e61784dc43f8580f403f4475bd4aaa4da003e6295e1bab4a7e"
 dependencies = [
  "stable_deref_trait",
+]
+
+[[package]]
+name = "ows-network"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hyper-util",
+ "tokio",
 ]
 
 [[package]]
@@ -3824,9 +3832,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",

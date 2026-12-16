@@ -13,6 +13,10 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Owns
 
+The [network crate](network/src/lib.rs) shares the HTTP connection lifecycle with the native
+Mail service. The [RT1 transport comparison](../docs/decisions/0119-native-live-transport.md)
+keeps the normal API listener and its authorization service as the reference.
+
 - One directory per engine, each a Rust project of its own
 - How engines are built, tested and shipped with the server
 

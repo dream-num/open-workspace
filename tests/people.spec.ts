@@ -22,6 +22,13 @@ test("the group page finds people as one types, by name and by reading, and name
   try {
     // An administrator gives the reading of Grace's name on the Users page; Grace may give it herself too (over HTTP here).
     await visit(hedy, "#/admin/p/organization.users");
+    await expect(hedy.getByRole("row", { name: /Grace Hopper/ })).toBeVisible();
+    await hedy.setViewportSize({ width: 390, height: 844 });
+    const users = hedy.getByRole("table", { name: "Users" });
+    expect(await users.evaluate(table => table.scrollWidth - table.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await hedy.locator(".og-heading > div:first-child").evaluate(heading =>
+      heading.getBoundingClientRect().bottom - heading.lastElementChild!.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
+    await hedy.setViewportSize({ width: 1440, height: 900 });
     await hedy.getByRole("button", { name: "How Grace Hopper is read" }).click();
     await hedy.getByRole("dialog").getByLabel("Reading").fill("Ge Lei Si");
     await hedy.getByRole("dialog").getByRole("button", { name: "Save" }).click();
@@ -76,6 +83,13 @@ test("the group page finds people as one types, by name and by reading, and name
     await hedy.setViewportSize({ width: 390, height: 844 });
     await picker.fill("he");
     await expect(hedy.getByRole("listbox").getByRole("option", { name: /Hedy Lamarr/ })).toBeVisible();
+    await hedy.setViewportSize({ width: 320, height: 844 });
+    const panels = hedy.locator(".ad-main, .ad-scroll, .pp-field, .pp-popup").filter({ visible: true });
+    expect(await panels.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    await picker.press("Escape");
+    await visit(hedy, groups);
+    await expect(hedy.getByRole("link", { name: /^Navigators / }).first()).toBeVisible();
+    expect(await hedy.locator(".ad-scroll").first().evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   } finally {
     for (const id of made) await call(hedy, "organization.group.delete", { id }).catch(() => undefined);
     await call(grace, "organization.people.update", { reading: "" }).catch(() => undefined);
@@ -171,7 +185,8 @@ test("a group shows one card wherever it is named, with its members only where t
     await dialog.getByText("Katherine Johnson", { exact: true }).hover();
     const katherine = ada.getByRole("dialog", { name: "Katherine Johnson" });
     await expect(katherine).toBeVisible();
-    await katherine.getByText(salesName, { exact: true }).focus();
+    await katherine.getByRole("button", { name: "Groups", exact: true }).press("Enter");
+    await katherine.getByRole("button", { name: salesName, exact: true }).focus();
     await expect(card).toBeVisible();
     await expect(card.getByRole("list", { name: "Members", exact: true })).toContainText("Katherine Johnson");
     await ada.mouse.move(1, 1);
@@ -200,6 +215,7 @@ test("a group shows one card wherever it is named, with its members only where t
     await expect(card).toBeHidden();
     await dialog.getByText("Katherine Johnson", { exact: true }).hover();
     await expect(katherine).toBeVisible();
+    await expect(katherine.getByRole("button", { name: "Groups", exact: true })).toHaveCount(0);
     await expect(katherine).not.toContainText(salesName);
     await ada.mouse.move(1, 1);
 

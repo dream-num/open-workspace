@@ -1,4 +1,5 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Recipient } from "@open-workspace/core/recipient";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { FORWARD_RULE_FLOWS, type ForwardRuleFlows } from "@open-workspace/server-core/forward-rule-flows";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -21,7 +22,6 @@ import { accountsServer, type Headers } from "./testing.ts";
  */
 
 interface ConversationView { id: string; kind: string; people: { id: string }[]; may: Record<string, { allowed: boolean; why?: string }> }
-interface Recipient { kind: string; id?: string; name: string; external?: boolean; conversationKind?: string }
 interface ChatMessage { id: string; text: string; sender: { name: string }; thread?: string }
 
 const MATRIX_KEY = "chat-recipients-test-key";
@@ -216,6 +216,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(overMcp.isError, false, overMcp.text);
     assert.deepEqual(overMcp.value.results.map((entry) => [entry.kind, entry.id]), [["conversation", internal.id]]);
 
+    const tiles = mine.results.find(entry => entry.id === internal.id)?.avatarPeople;
+    assert.deepEqual(tiles?.map(person => person.id).sort(), ["ada", "bob", "grace"]);
+    assert.deepEqual(overMcp.value.results[0]?.avatarPeople, tiles);
+
     // A guest is offered Me, the space that admits them and the people they share it with; never the internal space or Bob.
     const guest = await ok<{ results: Recipient[] }>("chat.recipient.search", {}, hedy);
     const offered = guest.results.map((entry) => `${entry.kind}:${entry.id ?? ""}`);
@@ -223,6 +227,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(offered.includes(`conversation:${partners.id}`), offered.join());
     assert.ok(!offered.includes(`conversation:${internal.id}`), offered.join());
     assert.ok(!offered.includes("member:bob"), offered.join());
+    assert.ok(!guest.results.some(entry => entry.avatarPeople?.some(person => person.id === "bob")));
     assert.ok(!guest.results.some((entry) => entry.kind === "target" || entry.kind === "outsidePerson"));
     const guestOverMcp = await tool<{ results: Recipient[] }>("chat_recipient_search", { query: "int" }, hedy);
     assert.equal(guestOverMcp.isError, false, guestOverMcp.text);

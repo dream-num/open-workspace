@@ -28,6 +28,24 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Katherine Johnson"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
+test("Admin organization records, directory settings and access review fit the available panel", async () => {
+  const [admin] = accounts;
+  for (const [route, selector] of [
+    ["organizations", ".og-table-wrap tbody tr"],
+    ["directorySettings", ".og-checkbox-grid"],
+    ["accessReview", ".og-review-controls"],
+  ]) {
+    await visit(admin, `#/admin/p/organization.${route}`);
+    await expect(admin.locator(selector).first()).toBeVisible();
+    for (const width of [1024, 768, 320]) {
+      await admin.setViewportSize({ width, height: 844 });
+      const content = admin.locator(".ad-main, .og-table-wrap, .ad-setting, .og-orgchart-controls").filter({ visible: true });
+      expect(await content.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), `${route} at ${width}px`).toBe(true);
+    }
+  }
+  await admin.setViewportSize({ width: 1440, height: 900 });
+});
+
 test("a deployment's administrator makes an organization, and its owner runs it from Admin", async () => {
   test.setTimeout(180_000);
   const name = `Analytical Engines ${Date.now()}`;

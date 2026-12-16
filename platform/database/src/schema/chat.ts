@@ -1164,25 +1164,28 @@ export function clearNotifications(workspace: string, user: string, conversation
 }
 
 /** Independent writes under the Chat writer lock, after the message and provider ids have been checked. */
-export function plainMessageWrites(entry: Positioned<StoredMessage>, at: number) {
+export function plainMessageWrites(entry: Positioned<StoredMessage>, at: number, latest = entry.sentAt) {
   const { workspace, conversation, position, sender: user, thread } = entry;
   const activity = q(`UPDATE chat_conversations SET last_position = ?, changed_at = ?,
     last_activity_at = CASE WHEN last_activity_at < ? THEN ? ELSE last_activity_at END
-    WHERE workspace_id = ? AND id = ?`, position, at, entry.sentAt, entry.sentAt, workspace, conversation);
+    WHERE workspace_id = ? AND id = ?`, position, at, latest, latest, workspace, conversation);
   return {
     message: writeMessage(entry), activity, read: writeRead({ workspace, conversation, position, user, thread, at }),
     notifications: clearNotifications(workspace, user, conversation, thread, position, at),
   };
 }
 
-export function insertNotifications(workspace: string, batch: Positioned<StoredNotification>[]) {
+export function insertNotifications(workspace: string, batch: Positioned<StoredNotification>[], readAt?: ReadonlyMap<string, number>) {
   if (batch.some(entry => entry.workspace !== workspace)) throw new Error("Notification workspace mismatch.");
-  return q(`WITH candidates (workspace_id, id, user_id, conversation_id, thread_id, message_id, position, reason, at) AS (
-      VALUES ${batch.map(() => "(?, ?, ?, ?, ?, ?, CAST(? AS BIGINT), ?, CAST(? AS BIGINT))").join(", ")}
-    ) INSERT INTO chat_notifications (workspace_id, id, user_id, conversation_id, thread_id, message_id, position, reason, at)
+  const columns = "workspace_id, id, user_id, conversation_id, thread_id, message_id, position, reason, at" + (readAt ? ", read_at" : "");
+  const row = "(?, ?, ?, ?, ?, ?, CAST(? AS BIGINT), ?, CAST(? AS BIGINT)" + (readAt ? ", CAST(? AS BIGINT))" : ")");
+  return q(`WITH candidates (${columns}) AS (
+      VALUES ${batch.map(() => row).join(", ")}
+    ) INSERT INTO chat_notifications (${columns})
     SELECT c.* FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM chat_pauses p
       WHERE p.workspace_id = c.workspace_id AND p.user_id = c.user_id AND p.until > c.at) RETURNING id`,
-    ...batch.flatMap(entry => [workspace, entry.id, entry.user, entry.conversation, entry.thread, entry.message, entry.position, entry.reason, entry.at]));
+    ...batch.flatMap(entry => [workspace, entry.id, entry.user, entry.conversation, entry.thread, entry.message, entry.position, entry.reason, entry.at,
+      ...(readAt ? [readAt.get(entry.id) ?? null] : [])]));
 }
 
 export const chatStatements: ChatStatements = {
@@ -1800,6 +1803,33 @@ export const chatStatements: ChatStatements = {
   *conversationMembership(workspace, conversation, user) {
     const [row] = yield q(`${conversationMemberSelect} WHERE c.workspace_id = ? AND c.id = ? AND m.user_id = ?`, workspace, conversation, user);
     return row && conversationMemberRow(row);
+  },
+  *commonConversations(workspace, user, other, guest, after, limit) {
+    const cursor = after ? " AND (c.last_activity_at < ? OR (c.last_activity_at = ? AND c.id > ?))" : "";
+    const rows = yield q(`SELECT c.id, c.name, c.avatar_key, c.last_activity_at FROM chat_members m
+      JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
+      JOIN chat_members peer ON peer.workspace_id = m.workspace_id AND peer.conversation_id = m.conversation_id
+      WHERE m.workspace_id = ? AND m.user_id = ? AND m.state = 'active' AND peer.user_id = ? AND peer.state = 'active'
+        AND c.deleted_at IS NULL AND c.kind IN ('group', 'space')${guest ? " AND c.allows_guests = 1" : ""}${cursor}
+      ORDER BY c.last_activity_at DESC, c.id LIMIT ?`,
+      workspace, user, other, ...(after ? [after.lastActivityAt, after.lastActivityAt, after.id] : []), limit);
+    return rows.map(row => ({
+      id: String(row.id), name: String(row.name), lastActivityAt: Number(row.last_activity_at),
+      ...(row.avatar_key ? { avatarKey: String(row.avatar_key) } : {}),
+    }));
+  },
+  *avatarMemberIds(workspace, ids, offset, limit) {
+    const result = new Map<string, string[]>();
+    if (!ids.length) return result;
+    // Limit each room separately, keeping a single round trip even for a full page.
+    const select = `SELECT * FROM (SELECT conversation_id, user_id, added_at FROM chat_members
+      WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'
+      ORDER BY added_at, user_id LIMIT ? OFFSET ?) AS members`;
+    const rows = yield q(ids.map(() => select).join(" UNION ALL ") + " ORDER BY conversation_id, added_at, user_id",
+      ...ids.flatMap(id => [workspace, id, limit, offset]));
+    for (const id of ids) result.set(id, []);
+    for (const row of rows) result.get(String(row.conversation_id))!.push(String(row.user_id));
+    return result;
   },
   *activeConversationMemberships(workspace, user, ids) {
     if (ids && !ids.length) return [];

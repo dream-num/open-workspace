@@ -35,8 +35,7 @@ type PanelView = "conversation" | "history" | "gems" | "research" | "briefing" |
 
 /*
  * Copilot's side panel beside every app (Option A): a crisp single-row header with new conversation, history,
- * a compact Tools overflow menu (Gems, Research, Daily briefing, Connectors, Open full Copilot), unified personal
- * settings modal, optional full-window expand toggle, and a calm conversation below.
+ * a compact Tools overflow menu, personal settings and a direct way to open the full conversation page.
  */
 export default function Panel({ close, expanded, toggleExpand }: SidePanelProps) {
   const t = useT();
@@ -126,11 +125,13 @@ export default function Panel({ close, expanded, toggleExpand }: SidePanelProps)
               <Link size={16} aria-hidden/>
               <span>{t("copilot.bp29.mode.connectors")}</span>
             </button>
-            <hr className="cp-menu-divider"/>
-            <button type="button" role="menuitem" className="cp-menu-item" onClick={openFullCopilot}>
-              <ExternalLink size={16} aria-hidden/>
-              <span>{t("copilot.tools.openFull")}</span>
-            </button>
+            {toggleExpand && !expanded && <>
+              <hr className="cp-menu-divider"/>
+              <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { setToolsOpen(false); toggleExpand(); }}>
+                <Maximize size={16} aria-hidden/>
+                <span>{t("copilot.expand")}</span>
+              </button>
+            </>}
           </div>}
         </div>
         <button
@@ -142,8 +143,11 @@ export default function Panel({ close, expanded, toggleExpand }: SidePanelProps)
         >
           <SlidersHorizontal size={20} aria-hidden/>
         </button>
+        <button type="button" className="cp-icon" aria-label={t("copilot.tools.openFull")} title={t("copilot.tools.openFull")} onClick={openFullCopilot}>
+          <ExternalLink size={20} aria-hidden/>
+        </button>
       </div>}
-      {toggleExpand && <button
+      {toggleExpand && (view !== "conversation" || expanded) && <button
         type="button"
         className="cp-icon"
         aria-label={t(expanded ? "copilot.dockToSide" : "copilot.expand")}

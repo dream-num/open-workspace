@@ -11,16 +11,18 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2 } from "@open-workspace/client-core/ui/icons";
+import type { Availability } from "@open-workspace/core/capability";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import "./chat.css";
 import { ChatLoading } from "./ChatLoading";
 import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { conversationRefresh, type Activity } from "./conversation-refresh";
+import { ChatSearch } from "./ChatSearch";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
 import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
@@ -67,6 +69,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const me = who?.principal?.user.id ?? "";
   const workspace = who?.principal?.workspace?.id;
   const storage = useMemo(() => workspace && me ? chatStorage(workspace, me) : undefined, [workspace, me]);
+  useEffect(() => { storage?.timelines.prune(); }, [storage]);
   const place = route.split("?")[0] === "/chat/agent" ? { view: "agent" as const } : taskPlace(route) ?? chatPlace(route);
   const agentApp = appById("agent");
   const AgentPage = agentApp && !turnedOff(agentApp, who?.servicesOff) ? agentApp.Page : undefined;
@@ -101,11 +104,6 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [browsingFromDrawer]);
   const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
-  const [search, setSearch] = useState(place.view === "search" ? place.query : "");
-  const routeSearchQuery = place.view === "search" ? place.query : undefined;
-  useEffect(() => {
-    if (routeSearchQuery !== undefined) setSearch(routeSearchQuery);
-  }, [routeSearchQuery]);
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const paused = useNotificationPause(pausedUntil);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
@@ -145,6 +143,17 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [ready, storage]);
   const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
   const scope = storage?.scope;
+  // Recheck on entry. The shared availability cache coalesces nearby switches.
+  const inConversation = place.view === "conversation";
+  const [summary, setSummary] = useState<{ scope: string; availability?: Availability }>();
+  useEffect(() => {
+    if (!ready || !scope || !inConversation) return;
+    let live = true;
+    void chatApi.summaryAvailability().then(availability => {
+      if (live) setSummary(previous => previous?.scope === scope && previous.availability === availability ? previous : { scope, availability });
+    }, () => { if (live) setSummary(undefined); });
+    return () => { live = false; };
+  }, [ready, scope, status, inConversation, current, who]);
   const feed = useRef<ReturnType<typeof conversationRefresh<ConversationView>>>(undefined);
   const load = useCallback(() => feed.current?.reload(), []);
   useEffect(() => {
@@ -237,14 +246,20 @@ export default function Chat({ app, route, files }: AppPageProps) {
 
   useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope, detail) => {
     const type = event.type.slice(event.module.length + 1);
+    const room = (event.data as { conversation?: string }).conversation;
+    if (room && type !== "read.changed" && type !== "notification.created") {
+      if (type.startsWith("message.") || type === "reaction.changed") storage?.timelines.changed(room);
+      else storage?.timelines.forget(room);
+    }
+    if (type === "policy.changed") storage?.timelines.clear();
     const targeted = type.startsWith("message.") || type === "read.changed" || type === "notification.created"
       || type === "reaction.changed" || type === "conversation.cleared";
     const activity = (detail as { activity?: Activity } | undefined)?.activity;
     if (type !== "message.created" || !activity || activity.id !== event.subject || !feed.current?.apply(activity)) {
-      feed.current?.changed(targeted ? (event.data as { conversation?: string }).conversation : undefined);
+      feed.current?.changed(targeted ? room : undefined);
     }
     if (type === "policy.changed") refreshStatus();
-    if ((type === "membership.changed" || type === "conversation.cleared") && (event.data as { conversation?: string }).conversation === currentRef.current) {
+    if ((type === "membership.changed" || type === "conversation.cleared") && room === currentRef.current) {
       // Reopen without pending pages from the previous history grant.
       setMembershipVersion((version) => version + 1);
     }
@@ -252,7 +267,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       setStarredVersion((version) => version + 1);
     }
     if (type === "notification.created") void notify(event);
-  }, () => {
+  }, reason => {
+    if (reason === "subscribed") return;
     // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
     setMembershipVersion((version) => version + 1);
     refreshStatus();
@@ -302,8 +318,14 @@ export default function Chat({ app, route, files }: AppPageProps) {
     };
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  function found(id: string) {
+    setDialog(undefined);
+    setOverlayOpen(false);
+    load();
+    location.hash = `#${chatRoute({ conversation: id })}`;
+  }
+  function submit(search: string) {
+    setOverlayOpen(false);
     const params = new URLSearchParams();
     if (search) params.set("q", search);
     if (place.view === "search" && place.type) params.set("type", place.type);
@@ -331,11 +353,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     app,
     title: appName(app, locale),
     barLeading: <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={hasDrawer ? drawer : false} disabled={!hasDrawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
-    barSearch: ready ? <form className="ch-search-box" role="search" onSubmit={submit}>
-      <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={24}/></button>
-      <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
-      {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={24}/></button>}
-    </form> : undefined,
+    barSearch: ready ? <ChatSearch key={JSON.stringify([storage?.scope, route])} initial={place.view === "search" ? place.query : ""}
+      conversations={conversations} current={current} me={me} onFound={found} onSearch={submit}/> : undefined,
     barActions: ready && <IconButton icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
     accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined,
     accountItems: quietMenu,
@@ -689,7 +708,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {dialog === "ephemeral" && ephemeralPolicy && <NewEphemeralDialog me={me} policy={ephemeralPolicy} initialPerson={ephemeralTarget} onClose={() => { setDialog(undefined); setEphemeralTarget(undefined); }} onMade={(view) => { setDialog(undefined); setEphemeralTarget(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
-      {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={(id) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>}
+      {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={found}/>}
       {dialog === "space" && <NewSpaceDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {sectionDialog && <SectionDialog section={sectionDialog.section} assignConversation={sectionDialog.assignConversation} onClose={() => setSectionDialog(undefined)} onSaved={() => { setSectionDialog(undefined); load(); }}/>}
     </>}
@@ -698,6 +717,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          initialView={conversations?.find(row => row.id === place.conversation && row.people[0]?.id === me)}
+          summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
           pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
           quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load} onBrowseThreads={room => setThreadBrowser({ room, fromDrawer: false })}/>

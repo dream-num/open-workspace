@@ -444,6 +444,9 @@ importers:
       '@univerjs-pro/docs-exchange-client':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/docs-formula':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/docs-formula-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)

@@ -139,6 +139,7 @@
     "@univerjs-pro/docs-column": "1.7.0-insiders.20261215-2bf0b01",
     "@univerjs-pro/docs-column-ui": "1.7.0-insiders.20261215-2bf0b01",
     "@univerjs-pro/docs-exchange-client": "1.7.0-insiders.20261215-2bf0b01",
+    "@univerjs-pro/docs-formula": "1.7.0-insiders.20261215-2bf0b01",
     "@univerjs-pro/docs-formula-ui": "1.7.0-insiders.20261215-2bf0b01",
     "@univerjs-pro/docs-history-ui": "1.7.0-insiders.20261215-2bf0b01",
     "@univerjs-pro/docs-latex": "1.7.0-insiders.20261215-2bf0b01",

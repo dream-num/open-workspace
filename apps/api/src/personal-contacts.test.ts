@@ -257,3 +257,89 @@ copilotScenario("BP50: dismissed suggestions stay hidden and undoing a selected 
   assert.deepEqual(await ok("contacts.contact.get", { id: a.id }), current);
   assert.deepEqual((await ok("contacts.contact.get", { id: c.id })).emails, c.emails);
 });
+
+copilotScenario("Contacts count, default frequent contacts and hiding a contact to Other contacts over HTTP and MCP", async (t, db) => {
+  const app = await accountsServer(t, { ...db, WORKSPACE_MODULES: "organization,authorization,contacts" });
+  const ada = await app.person("Ada", "member");
+  async function ok(id: string, input: object = {}) {
+    const response = await app.capability(id, input, ada);
+    assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
+    return response.body;
+  }
+
+  const vip = await ok("contacts.label.create", { name: "VIP" });
+  const alice = await ok("contacts.contact.create", {
+    contact: {
+      name: { full: "Alice Chen" },
+      emails: ["alice@example.net"],
+      phones: [{ value: "+1 415 555 0101" }],
+      company: "Acme Corp",
+      title: "Product Lead",
+      labelIds: [vip.id],
+      starred: true,
+    },
+  });
+  const phoneOnly = await ok("contacts.contact.create", {
+    contact: {
+      name: { full: "Bob Lin" },
+      phones: [{ value: "+1 415 555 0102" }],
+    },
+  });
+
+  // Contact list reports total count even when limited to one row.
+  const paged = await ok("contacts.contact.list", { limit: 1 });
+  assert.equal(paged.contacts.length, 1);
+  assert.equal(paged.total, 2);
+
+  // Frequently contacted defaults to My Contacts information even with zero recorded interactions.
+  const frequent = await ok("contacts.frequent.list", {});
+  assert.equal(frequent.length, 2);
+  assert.equal(frequent[0].id, alice.id);
+  assert.equal(frequent[0].saved, true);
+  assert.equal(frequent[0].email, "alice@example.net");
+  assert.equal(frequent[0].phone, "+1 415 555 0101");
+  assert.equal(frequent[0].company, "Acme Corp");
+  assert.equal(frequent[0].title, "Product Lead");
+  assert.deepEqual(frequent[0].labelIds, [vip.id]);
+  assert.equal(frequent[0].starred, true);
+  assert.equal(frequent[1].id, phoneOnly.id);
+
+  // Hiding via HTTP moves the contact out of My contacts and into Other contacts.
+  const hidden = await ok("contacts.contact.hide", { id: alice.id, expectedVersion: alice.version });
+  assert.equal(hidden.id, alice.id);
+  assert.equal(hidden.other.email, "alice@example.net");
+  assert.equal(hidden.other.name, "Alice Chen");
+  assert.equal((await ok("contacts.contact.list", {})).total, 1);
+  const othersAfterAlice = await ok("contacts.other.list", {});
+  assert.equal(othersAfterAlice.contacts.length, 1);
+  assert.equal(othersAfterAlice.contacts[0].email, "alice@example.net");
+
+  // Hiding an email-less contact via MCP also moves it cleanly without exposing internal keys, and promoting restores it.
+  const editor = await app.app("Contact organizer", ada, {
+    scope: "read write",
+    items: [{ type: "open_workspace_grant", actions: ["read", "edit", "delete"], resource: { kind: "contacts.list", id: "Ada" } }],
+  });
+  const firstHide = await app.mcp("tools/call", {
+    name: "contacts_contact_hide",
+    arguments: { id: phoneOnly.id, expectedVersion: phoneOnly.version },
+  }, editor.headers);
+  const requestId = firstHide.body.result?.structuredContent?.detail?.request?.id;
+  assert.ok(requestId, JSON.stringify(firstHide.body));
+  await ok("workspace.request.decide", { id: requestId, decision: "approve" });
+  const mcpHide = await app.mcp("tools/call", {
+    name: "contacts_contact_hide",
+    arguments: { id: phoneOnly.id, expectedVersion: phoneOnly.version },
+  }, editor.headers);
+  assert.ok(!mcpHide.body.result?.isError, JSON.stringify(mcpHide.body));
+  const hiddenPhoneOnly = JSON.parse(mcpHide.body.result.content[0].text);
+  assert.equal(hiddenPhoneOnly.id, phoneOnly.id);
+  assert.equal(hiddenPhoneOnly.other.email, "");
+  assert.equal(hiddenPhoneOnly.other.phone, "+1 415 555 0102");
+  assert.equal((await ok("contacts.contact.list", {})).total, 0);
+
+  const promoted = await ok("contacts.other.promote", { id: hiddenPhoneOnly.other.id });
+  assert.equal(promoted.name.full, "Bob Lin");
+  assert.deepEqual(promoted.emails, []);
+  assert.equal(promoted.phones[0]?.value, "+1 415 555 0102");
+  assert.equal((await ok("contacts.contact.list", {})).total, 1);
+});

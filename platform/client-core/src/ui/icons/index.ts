@@ -221,6 +221,7 @@ export { Smile } from "./Smile";
 export { Upload } from "./Upload";
 export { MessageCircleReply } from "./MessageCircleReply";
 export { Workflow } from "./Workflow";
+export { ConversionPath } from "./ConversionPath";
 export { GitBranch } from "./GitBranch";
 export { Repeat } from "./Repeat";
 export { ZoomOut } from "./ZoomOut";

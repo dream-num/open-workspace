@@ -1,11 +1,12 @@
 import { forwardingRules, previewForward, sendForward, setForwardDepartment, type ForwardInput, type ForwardSend, type ThreadListInput } from "@open-workspace/chat-contracts";
+import { chatMessages } from "./summary-messages.ts";
 import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
   externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
-  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
+  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type CommonConversations, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
@@ -81,12 +82,15 @@ const policy: JsonSchema = {
   type: "object", required: ["offers", "mode", "count", "maxCount", "locked"],
   properties: { offers: { type: "array", items: { type: "string" } }, mode: { type: "string" }, count: { type: "integer" }, maxCount: { type: "integer" }, locked: { type: "boolean" } },
 };
+const timelineRevision = string("Opaque revision of the latest 50 plain timeline messages for this reader. Only reuse a page when both revisions are present and equal.");
+const messageVersions = { type: "array", maxItems: 50, items: { type: "string", maxLength: 22 } };
 const conversation = {
   type: "object", required: ["id", "kind", "name", "people", "mentionableConnectors", "memberCount", "role", "external", "unread", "threadUnread", "mentions", "may"],
   properties: {
     id: { type: "string" }, kind: { type: "string", enum: [...conversationKinds] }, name: { type: "string", description: "A space's name; empty for direct and group conversations." },
     description: { type: "string" },
     avatarUrl: { type: "string", description: "Authenticated workspace URL of a custom cover avatar uploaded for a group conversation or space." },
+    timelineRevision,
     avatarPeople: { type: "array", items: person, description: "Up to 9 earliest active members in join order, used to render a consistent default collage for groups and spaces." },
     people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
@@ -284,6 +288,7 @@ const message = {
     id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
     mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard },
+    pendingCards: { type: "object", required: ["files", "links"], properties: { files: { type: "integer" }, links: { type: "integer" } } },
     links: { type: "array", items: resolvedCardSchema, description: "Workspace resource links recognized in this message, resolved per reader." },
     meeting, linkPreview: outsideLinkPreviewSchema, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, clip, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
@@ -350,6 +355,8 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
 
 // ---------------------------------------------------------------------------------------------------------------
 
+const commonCursor = object({ lastActivityAt: { type: "integer" }, id: conversationId }, ["lastActivityAt", "id"]);
+
 type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
@@ -357,7 +364,7 @@ const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "aut
 export function chatAvailability(settings: ChatSettings) {
   return async (context: ExecutionContext) => await settings.configured(context.workspace)
     ? { state: "ready" as const }
-    : { state: "not_configured" as const, reason: "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat." };
+    : { state: "not_configured" as const, reason: (await chatMessages(context))("chat.server.notConfigured") };
 }
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
@@ -460,6 +467,19 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       },
     },
     query({
+      id: "chat.conversation.common",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Lists up to ten groups and spaces the caller and another active member both belong to, most recently active first. Pass next as after for another page.",
+      input: object({ user: { type: "string", minLength: 1 }, after: commonCursor }, ["user"]),
+      output: object({
+        items: { type: "array", items: object({
+          id: conversationId, name: { type: "string" }, avatarUrl: { type: "string" },
+          avatarPeople: conversation.properties.avatarPeople,
+        }, ["id", "name"]) },
+        next: commonCursor,
+      }, ["items"]),
+    }, (input, context) => chat.commonConversations(context, String(input.user), input.after as CommonConversations["next"])),
+    query({
       id: "chat.conversation.list",
       acts: [{ act: "read", resource: "chat.conversation" }],
       description: "Lists the caller's direct messages, group conversations and spaces, most recent first after the caller's conversation with themselves once it holds anything, each with its people, unread counts, mentions, followed threads with unread replies, and what the caller may do there.",
@@ -498,8 +518,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({
       id: "chat.conversation.get", description: "Reads the conversation, its people, the connectors this caller may mention, unread state, settings and permissions. Takes an id from chat.conversation.list.",
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
-      input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
-    }, (input, context) => chat.conversation(context, id(input))),
+      input: object({
+        conversation: conversationId,
+        checkTimeline: { type: "boolean", description: "Check whether a cached plain timeline page can be reused." },
+        omitPreview: { type: "boolean", description: "Skip the last message preview when reading the timeline separately." },
+      }, ["conversation"]), output: conversation,
+    }, (input, context) => chat.conversation(context, id(input), { checkTimeline: input.checkTimeline === true, omitPreview: input.omitPreview === true })),
     query({
       id: "chat.direct.find",
       acts: [{ act: "read", resource: "chat.conversation" }],
@@ -826,12 +850,26 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       ],
       input: object({
         unreadOnly: { type: "boolean", description: "Read only the caller's unread timeline messages and followed thread replies in this conversation, without marking them read. Omit thread and page positions." },
+        deferCards: { type: "boolean", description: "Allow main timeline pages to return pendingCards counts in place of files and workspace links. Resolve those messages with chat.message.cards." },
+        knownVersions: { ...messageVersions, description: "For the latest 50 messages with deferCards, send [] initially, then the nonempty versions held locally. A response without versions is a full page." },
+        windowToken: { type: "string", maxLength: 43, description: "Compact alternative to knownVersions for the latest 50 with deferCards. Send an empty string initially, then the token of the retained rows. A missing or evicted token gives a full page." },
         forAssistant: { type: "boolean", description: "Refuse encrypted conversations when reading messages for a model." },
         conversation: conversationId, thread: threadRoot("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
       }, ["conversation"]),
-      output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: { messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" } } },
+      output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: {
+        messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" }, timelineRevision,
+        versions: { ...messageVersions, description: "Latest page in order. Reuse a matching nonempty version, otherwise consume the next item in messages. An empty version cannot be cached." },
+        windowToken: { type: "string", description: "Token for the cacheable rows in page order. Without a token, discard the cached window." },
+        reuse: { type: "array", maxItems: 50, items: { type: "integer", minimum: -2, maximum: 49 }, description: "In page order, a zero-based index into the previous retained rows, -1 for the next fresh message or -2 for a fresh message to exclude from the cache. Absent for full pages with no exclusions." },
+      } },
     }, (input, context) => chat.messages(context, input as never)),
+    query({
+      id: "chat.message.cards", description: "Read files and workspace links for visible main timeline messages, with the reader's current permissions. Inaccessible messages are omitted.",
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
+      input: object({ conversation: conversationId, messages: { type: "array", items: messageId, minItems: 1, maxItems: 50 } }, ["conversation", "messages"]),
+      output: { type: "array", items: object({ id: messageId, files: message.properties.files, links: message.properties.links }, ["id", "files"]) },
+    }, (input, context) => chat.messageCards(context, input as { conversation: string; messages: string[] })),
     query({
       id: "chat.message.get", version: 2, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
       acts: [{ act: "read", resource: "chat.message", target: "message" }],

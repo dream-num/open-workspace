@@ -282,7 +282,7 @@ test("without a model the editor offers nothing that needs one", async ({ page, 
     const task = await (await request.post(`${SERVER}/workspace-api/capabilities/workspace.task.get`, { data: { id: made.id } })).json() as { output?: { id: string } };
     return id = task.output?.id ?? "";
   }).not.toBe("");
-  const catalog = page.waitForResponse((response) => response.url().endsWith("/workspace-api/capabilities"));
+  const catalog = page.waitForResponse("**/workspace-api/capabilities?availability=*media.image.edit*");
   await page.goto(`/#/file/${id}`);
   await expect(page.getByTestId("image-canvas")).toBeVisible({ timeout: 30_000 });
   await catalog;

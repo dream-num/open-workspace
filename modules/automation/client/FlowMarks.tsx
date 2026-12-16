@@ -7,9 +7,11 @@ import { listFilterOf, readFlow, walk, type FlowNode } from "@open-workspace/aut
 import type { ComponentType } from "react";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appById, appName, apps, type AppManifest } from "@open-workspace/client-core/apps";
-import { useT } from "@open-workspace/client-core/i18n";
+import { capabilityLabel } from "@open-workspace/client-core/capabilities";
+import { translate, useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { Bell, Bolt, CircleAlert, Clock3, GitBranch, Globe, Hand, Play, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { eventName } from "./labels";
 
 type Mark = { app: AppManifest } | { icon: ComponentType<{ size: number }>; label: string };
 type Translate = ReturnType<typeof useT>;
@@ -17,6 +19,14 @@ type Translate = ReturnType<typeof useT>;
 export function appOfModule(module: string) {
   if (module === "files") return appById("drive");
   return appById(module) ?? apps().find((app) => app.service === module);
+}
+
+export function moduleLabel(module: string) {
+  const app = appOfModule(module);
+  if (app && module !== "office") return appName(app);
+  const key = `flows.module.${module}`;
+  const label = translate(key);
+  return label === key ? module : label;
 }
 
 /** Office exposes several products from one service. A creation step can also choose its product in its input. */
@@ -38,7 +48,7 @@ export function callMark(name: string, input: Record<string, unknown>, t: Transl
   if (id === decisionSteps.ask.id) return { icon: Hand, label: t("flows.step.ask") };
   if (id === waitUntilStep.id) return { icon: Clock3, label: t("flows.step.waitUntil") };
   const app = product(id, input.kind);
-  return app ? { app } : { icon: Bolt, label: id };
+  return app ? { app } : { icon: Bolt, label: capabilityLabel(t, id) };
 }
 
 export function starterMark(definition: FlowDocument, t: Translate): Mark {
@@ -51,7 +61,7 @@ export function starterMark(definition: FlowDocument, t: Translate): Mark {
   const event = filter?.type;
   const data = filter?.data;
   const app = event && product(event, data && typeof data === "object" && "kind" in data ? data.kind : undefined);
-  return app ? { app } : { icon: Bell, label: event ?? t("flows.chart.starter") };
+  return app ? { app } : { icon: Bell, label: event ? eventName(event, t) : t("flows.chart.starter") };
 }
 
 function nodeMark(node: FlowNode, t: Translate): Mark {

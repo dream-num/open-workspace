@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { dismissAttentionSnackbar, openAttentionDetail, showAttentionSnackbar, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
+import { attentionText, dismissAttentionSnackbar, openAttentionDetail, showAttentionSnackbar, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate } from "@open-workspace/client-core/i18n";
 import {
@@ -146,7 +146,7 @@ export const addressOf = (notification: Pick<NotificationView, "link">) => safeA
 const desktopNotified = new Set<string>();
 
 /** Shows a notification on the desktop when allowed in this browser, deduplicated across Bell and AttentionCard. */
-export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent"> & { decision?: boolean }) {
+export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent"> & Partial<Pick<AttentionItemView, "kind" | "facts" | "decision">>) {
   if (desktopState() !== "on") return;
   if (desktopNotified.has(notification.id)) return;
   if (desktopNotified.size > 500) desktopNotified.clear();
@@ -156,7 +156,11 @@ export async function showOnDesktop(notification: Pick<NotificationView, "id" | 
     const face = await callCapability<{ svg: string }>("copilot.agent.face", { face: notification.personalAgent.face, state: notification.personalAgent.state, size: 96 }).catch(() => undefined);
     if (face?.svg) icon = URL.createObjectURL(new Blob([face.svg], { type: "image/svg+xml" }));
   }
-  const { title, body } = notificationAlert(notification);
+  const { title, body } = notificationAlert({
+    ...notification,
+    title: attentionText(translate, notification, notification.title),
+    body: notification.body && attentionText(translate, notification, notification.body),
+  });
   const shown = new Notification(title, { body, icon, tag: notification.id });
   // The browser reads the local image asynchronously. Release it after display, even if the platform reports no event.
   if (icon) {

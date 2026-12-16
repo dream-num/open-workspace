@@ -1,5 +1,6 @@
 import { chatRoute, type Mention } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
+import { timelineCache } from "./timeline-cache.ts";
 import type { Draft } from "./api";
 import type { ComposerDraft } from "./mentions";
 
@@ -59,6 +60,7 @@ export function chatStorage(workspace: string, user: string) {
 
   return {
     scope, workspace, user,
+    timelines: timelineCache(scope),
     drafts: {
       get: (conversation: string, thread?: string) => read<SavedDraft>(draftKey(conversation, thread)),
       set(conversation: string, thread: string | undefined, draft: SavedDraft) {

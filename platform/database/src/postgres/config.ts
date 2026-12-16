@@ -2,7 +2,7 @@ import type { ConfigScope } from "@open-workspace/core/configuration";
 import { placePairs, type ConfigRepository, type StoredExceptionOrder, type StoredSetting } from "@open-workspace/server-core/config/repository";
 import type { ExceptionOrderRow, SettingRow } from "../schema/config.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
-import { credentialReads, primaryBatch, primaryBatchLimit } from "./credential-reads.ts";
+import { primaryBatch, primaryBatchLimit } from "./credential-reads.ts";
 
 const setting = (row: SettingRow): StoredSetting => ({
   scope: row.scope as ConfigScope, scopeId: row.scope_id, key: row.key, value: row.value, lock: row.lock,
@@ -31,31 +31,42 @@ async function readPlaces(on: Queryable, pairs: [string, string][]) {
   return result.rows;
 }
 
-export function postgresConfig(database: PostgresDatabase): ConfigRepository {
-  // "get" fans out over deployment, organization, department and user scopes.
-  // Fold independent points, never the Cartesian product of scopes and keys.
-  const settings = credentialReads(database.primary, async (on, _partition, points) => {
-    const keys = points.map(point => JSON.parse(point) as [string, string, string]);
+// A point lookup can join a snapshot of its place. For other points, ask for
+// exactly the named keys. Never multiply the set of names by the set of users.
+async function readSettings(on: Queryable, requests: (string | string[])[]) {
+  const places = new Set(requests.flatMap(request => typeof request === "string" ? [] : request));
+  const pairs = [...places].map(point => JSON.parse(point) as [string, string]);
+  const keys = requests.filter(request => typeof request === "string")
+    .map(point => JSON.parse(point) as [string, string, string])
+    .filter(([scope, id]) => !places.has(JSON.stringify([scope, id])));
+  if (!keys.length) return readPlaces(on, pairs);
+  if (!pairs.length) {
     const [scope, id] = keys[0];
-    const names = keys.map(key => key[2]);
-    const { rows } = keys.every(key => key[0] === scope && key[1] === id)
-      ? await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 AND key = ANY($3::text[])", [scope, id, names])
-      : await on.query<SettingRow>(`SELECT v.* FROM config_values v
-          JOIN unnest($1::text[], $2::text[], $3::text[]) AS asked(scope, scope_id, key)
-          USING (scope, scope_id, key)`, [keys.map(key => key[0]), keys.map(key => key[1]), names]);
-    return new Map(rows.map(row => [JSON.stringify([row.scope, row.scope_id, row.key]), row]));
-  });
-  const placesFor = primaryBatch(database.primary, async (on, _partition, requests: string[][]) => {
-    const pairs = [...new Set(requests.flat())].map(key => JSON.parse(key) as [string, string]);
+    if (keys.every(key => key[0] === scope && key[1] === id)) {
+      return (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 AND key = ANY($3::text[])",
+        [scope, id, keys.map(key => key[2])])).rows;
+    }
+  }
+  const values = [keys.map(key => key[0]), keys.map(key => key[1]), keys.map(key => key[2])];
+  const snapshots = pairs.length ? `UNION ALL SELECT v.* FROM config_values v
+    JOIN unnest($4::text[], $5::text[]) AS asked(scope, scope_id) USING (scope, scope_id)` : "";
+  if (pairs.length) values.push(pairs.map(pair => pair[0]), pairs.map(pair => pair[1]));
+  return (await on.query<SettingRow>(`SELECT v.* FROM config_values v
+    JOIN unnest($1::text[], $2::text[], $3::text[]) AS asked(scope, scope_id, key)
+    USING (scope, scope_id, key) ${snapshots}`, values)).rows;
+}
+
+export function postgresConfig(database: PostgresDatabase): ConfigRepository {
+  const settings = primaryBatch(database.primary, async (on, _partition, requests: (string | string[])[]) => {
     const grouped = new Map<string, SettingRow[]>();
-    for (const row of await readPlaces(on, pairs)) {
+    for (const row of await readSettings(on, requests)) {
       const key = JSON.stringify([row.scope, row.scope_id]);
       const group = grouped.get(key);
       if (group) group.push(row);
       else grouped.set(key, [row]);
     }
     return grouped;
-  }, points => points.length);
+  }, request => typeof request === "string" ? 1 : request.length);
   const options = { lock: "config", reads: ["organization"], joins: true };
   const snapshots = repositoryOf<{ atomically<T>(read: () => Promise<T>): Promise<T> }>(database, {}, { ...options, readOnly: true });
   const config = repositoryOf<ConfigRepository>(database, {
@@ -65,11 +76,12 @@ export function postgresConfig(database: PostgresDatabase): ConfigRepository {
       if (!pairs.length) return [];
       if (on !== database.primary || pairs.length > primaryBatchLimit) return (await readPlaces(on, pairs)).map(setting);
       const points = [...new Set(pairs.map(pair => JSON.stringify(pair)))];
-      const grouped = await placesFor(on, "", points);
+      const grouped = await settings(on, "", points);
       return points.flatMap(key => grouped.get(key) ?? []).map(setting);
     },
     async get(on, scope, scopeId, key) {
-      const row = await settings(on, "", JSON.stringify([scope, scopeId, key]));
+      const grouped = await settings(on, "", JSON.stringify([scope, scopeId, key]));
+      const row = grouped.get(JSON.stringify([scope, scopeId]))?.find(entry => entry.key === key);
       return row && setting(row);
     },
     async put(on, entry) {

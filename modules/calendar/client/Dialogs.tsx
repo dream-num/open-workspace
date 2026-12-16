@@ -1,4 +1,6 @@
-import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
+import { BookingDescription } from "./BookingDescription";
+import { loadSkinPart } from "@open-workspace/client-core/interface";
+import { Avatar, PeoplePicker, useDirectoryEntries, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -14,8 +16,9 @@ import { MeetingAttachment } from "./MeetingAttachment";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import type { OccurrenceTimeConflict } from "@open-workspace/calendar-contracts/coexistence";
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
-import { calendarApi, members, shareAudiences, shareGroups, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope, type ShareAudience, type ShareGroup } from "./api";
-import { ReminderField, ScopeDialog } from "./EventDialog";
+import { calendarApi, shareAudiences, type CalendarShareSubject, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Occurrence, type Response, type Scope, type ShareAudience } from "./api";
+import { ScopeDialog } from "./EventDialog";
+import { ReminderField } from "./EventFields";
 import { appointmentTime, ownTimeText, whenText } from "./format";
 import { anchoredPopoverPosition } from "./layout";
 
@@ -148,6 +151,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   const popoverRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>();
   const [event, setEvent] = useState<EventView>();
+  const [guestChanges, setGuestChanges] = useState(false);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [response, setResponse] = useState<Response | undefined>(occurrence.response);
@@ -189,18 +193,18 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   useEffect(() => {
     if (!floating) return;
     const onPointerDown = (ev: PointerEvent) => {
-      if (asking || answering) return;
+      if (asking || answering || guestChanges) return;
       if (popoverRef.current?.contains(ev.target as Node)) return;
       onClose();
     };
     const onKey = (ev: KeyboardEvent) => {
-      if (asking || answering) return;
+      if (asking || answering || guestChanges) return;
       if (ev.key === "Escape" && !composing(ev)) { ev.preventDefault(); onClose(); }
     };
     const timer = window.setTimeout(() => document.addEventListener("pointerdown", onPointerDown), 0);
     window.addEventListener("keydown", onKey);
     return () => { window.clearTimeout(timer); document.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("keydown", onKey); };
-  }, [floating, asking, answering, onClose]);
+  }, [floating, asking, answering, guestChanges, onClose]);
   useEffect(() => {
     void calendarApi.event(occurrence.event).then((loaded) => {
       setEvent(loaded);
@@ -267,6 +271,9 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
     ?? (exception?.unanswered?.includes(personId) ? undefined : event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId));
   const body = <div data-anchor-highlight={highlighted ? "true" : undefined} data-event-id={occurrence.event} data-calendar-id={occurrence.calendar} data-occurrence-start={occurrence.start}>
     <div className="cal-details-actions">
+      {event && !event.canEdit && (event.guestPermissions?.modify || event.guestPermissions?.invite) &&
+        <button type="button" className="cal-round" aria-label={t(event.guestPermissions.modify ? "calendar.editEvent" : "calendar.guestInvite")}
+          onClick={() => setGuestChanges(true)}><Pencil size={20}/></button>}
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
       {occurrence.canEdit && <button type="button" className="cal-round" aria-label={t("calendar.deleteEvent")} title={t("calendar.deleteEvent")}
         onClick={() => occurrence.recurring ? setAsking(true) : void remove()}><Trash2 size={20}/></button>}
@@ -316,7 +323,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
       </span>
     </div>}
     {occurrence.conferenceUrl && <div className="cal-details-row"><Video size={20} aria-hidden/><a href={occurrence.conferenceUrl} target="_blank" rel="noopener noreferrer">{t("calendar.coex.joinGoogle")}</a></div>}
-    {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
+    {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><div className="cal-pre">{event.descriptionLines ? <BookingDescription lines={event.descriptionLines}/> : event.description}</div></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
       <div><span>{t("calendar.guestCount", { count: guests.length })}</span>
         <ul aria-label={t("calendar.guests")}>{guests.map((person) => {
@@ -328,6 +335,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
             </span>
             <span>{person.name ?? person.id}</span>
             {rsvp?.response !== "agent" && <small className="cal-muted">{t(rsvp ? `calendar.response.${rsvp.response}` : "calendar.rsvpPending")}</small>}
+            {rsvp?.declineMessage && <small className="cal-pre cal-decline-note">{rsvp.declineMessage}</small>}
             {rsvp?.response === "agent" && <span className="cal-agent-badge" data-testid="guest-attending-agent">
               <span className="cal-ai-mark">{t("calendar.agent.badge")}</span>
               {rsvp.label ?? t("calendar.agent.attendingLabel")}
@@ -375,6 +383,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
     {problem && <p className="cal-problem" role="alert">{problem}</p>}
     {answering && <ScopeDialog title={t("calendar.respondRecurring")} choices={["this", "all"]} onClose={() => setAnswering(undefined)}
       onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope, choice === "agent" ? updateText : undefined); }}/>}
+    {guestChanges && event && <GuestChanges event={event} close={() => setGuestChanges(false)} saved={() => onDeleted(t("calendar.saved"))}/>}
     {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
   </div>;
   const detailsClass = highlighted ? "cal-details cal-anchor-detail" : "cal-details";
@@ -387,96 +396,155 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   return <Modal className={detailsClass} labelledBy={heading} onClose={onClose}>{body}</Modal>;
 }
 
+/** Guests may change details or add people to the whole event. They never replace the existing roster. */
+function GuestChanges({ event, close, saved }: { event: EventView; close(): void; saved(): void }) {
+  const t = useT(), heading = useId();
+  const [title, setTitle] = useState(event.title);
+  const [location, setLocation] = useState(event.location ?? "");
+  const [description, setDescription] = useState(event.description ?? "");
+  const [added, setAdded] = useState<EventView["attendees"]>([]);
+  const [problem, setProblem] = useState("");
+  const [saving, setSaving] = useState(false);
+  const changes = {
+    ...(title !== event.title && { title }),
+    ...(location !== (event.location ?? "") && { location }),
+    ...(description !== (event.description ?? "") && { description }),
+    ...(added.length > 0 && { attendees: added.map(person => person.id) }),
+  };
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await calendarApi.update({ event: event.id, expectedVersion: event.version, ...changes });
+      saved();
+    } catch (error) { setProblem(errorText(error)); }
+    finally { setSaving(false); }
+  }
+  return <Modal className="cal-event-dialog" labelledBy={heading} onClose={close}>
+    <form onSubmit={save}>
+      <h2 id={heading}>{t(event.guestPermissions?.modify ? "calendar.editEvent" : "calendar.guestInvite")}</h2>
+      {event.recurrence && <p>{t("calendar.scope.all")}</p>}
+      {event.guestPermissions?.modify && <>
+        <div className="cal-row"><input aria-label={t("calendar.addTitle")} value={title} onChange={e => setTitle(e.target.value)}/></div>
+        <div className="cal-row"><input aria-label={t("calendar.addLocation")} placeholder={t("calendar.addLocation")} value={location} onChange={e => setLocation(e.target.value)}/></div>
+        <div className="cal-row"><textarea aria-label={t("calendar.addDescription")} placeholder={t("calendar.addDescription")} value={description} onChange={e => setDescription(e.target.value)}/></div>
+      </>}
+      {event.guestPermissions?.invite && <div className="cal-fields cal-guests">
+        <PeoplePicker searchOnFocus={false} label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} kinds={["person"]}
+          exclude={[...event.attendees, ...added].map(person => person.id)}
+          onPick={entry => setAdded([...added, { id: entry.id, name: entry.name }])}/>
+        {added.map(person => <button key={person.id} type="button" className="cal-text-button"
+          onClick={() => setAdded(added.filter(other => other !== person))}>{person.name ?? person.id}<X size={16}/></button>)}
+      </div>}
+      {problem && <p className="cal-problem" role="alert">{problem}</p>}
+      <div className="cal-dialog-actions">
+        <button type="button" className="cal-text-button" onClick={close}>{t("calendar.cancel")}</button>
+        <button type="submit" className="cal-filled" disabled={saving || !Object.keys(changes).length}>{t("calendar.save")}</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
 const levels: AccessLevel[] = ["freeBusy", "read", "write", "manage"];
 
 /** A calendar's settings and sharing: what the organization sees of it, and whom it is shared with at which level. */
+void loadSkinPart("sharing");
+
 export function SharingDialog({ calendar, onClose, onChanged }: { calendar: CalendarView; onClose: () => void; onChanged: () => void }) {
   const t = useT();
   const heading = useId();
   const [list, setList] = useState<AccessList>();
   const [current, setCurrent] = useState(calendar);
-  const [directory, setDirectory] = useState<Member[]>([]);
-  const [groupsList, setGroupsList] = useState<ShareGroup[]>([]);
-  const [audiencesList, setAudiencesList] = useState<ShareAudience[]>([]);
-  const [person, setPerson] = useState("");
+  const [audiences, setAudiences] = useState<ShareAudience[]>();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<{ entry: PickerEntry; subject: CalendarShareSubject }>();
   const [level, setLevel] = useState<AccessLevel>("freeBusy");
   const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const ids = list ? [list.owner.id, ...list.entries.filter(({ subject }) => subject.kind !== TARGET_AUDIENCE_SUBJECT).map(({ subject }) => subject.id)] : [];
+  const directory = useDirectoryEntries(ids);
+  const searching = Boolean(query.trim());
   useEffect(() => {
     void calendarApi.access(calendar.id).then(setList, (failure: Error) => setProblem(failure.message));
-    void members().then(setDirectory);
-    void shareGroups().then(setGroupsList);
-    void shareAudiences().then(setAudiencesList);
   }, [calendar.id]);
+  useEffect(() => {
+    if (searching && !audiences) void shareAudiences().then(setAudiences);
+  }, [searching, audiences]);
+  const additional: PickerEntry[] = (audiences ?? [])
+    .filter(audience => audience.name.toLowerCase().includes(query.trim().toLowerCase()) && !list?.entries.some(({ subject }) => subject.kind === TARGET_AUDIENCE_SUBJECT && subject.id === audience.id))
+    .map(({ id, name }) => ({ id, name, kind: "group", detail: t("workspace.share.anyoneInAudience", { name }) }));
   const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
     setProblem(undefined);
     try { await work(); onChanged(); } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
+    finally { setBusy(false); }
   };
-  const add = (formEvent: FormEvent) => {
-    formEvent.preventDefault();
-    const text = person.trim().toLowerCase();
-    const foundPerson = directory.find((member) => member.name.toLowerCase() === text || member.email?.toLowerCase() === text || member.userId.toLowerCase() === text);
-    if (foundPerson) {
-      void act(async () => { setList(await calendarApi.share(calendar.id, { kind: "user", id: foundPerson.userId }, level)); setPerson(""); });
-      return;
-    }
-    const foundGroup = groupsList.find((g) => g.name.toLowerCase() === text || g.email?.toLowerCase() === text || g.id.toLowerCase() === text);
-    if (foundGroup) {
-      void act(async () => { setList(await calendarApi.share(calendar.id, { kind: "group", id: foundGroup.id }, level)); setPerson(""); });
-      return;
-    }
-    const foundAudience = audiencesList.find((a) => a.name.toLowerCase() === text || a.id.toLowerCase() === text);
-    if (foundAudience) {
-      void act(async () => { setList(await calendarApi.share(calendar.id, { kind: TARGET_AUDIENCE_SUBJECT, id: foundAudience.id }, level)); setPerson(""); });
-      return;
-    }
-    setProblem(t("calendar.noSuchPerson"));
+  const add = () => {
+    if (!picked || busy) return;
+    void act(async () => {
+      setList(await calendarApi.share(calendar.id, picked.subject, level));
+      setPicked(undefined);
+    });
   };
-  const labelOf = (entry: AccessList["entries"][number]) => {
-    if (entry.subject.kind === "group") {
-      const grp = groupsList.find((g) => g.id === entry.subject.id);
-      return `${grp?.name ?? entry.name ?? entry.subject.id} (${t("calendar.team.groupTag")})`;
-    }
-    if (entry.subject.kind === TARGET_AUDIENCE_SUBJECT) {
-      const aud = audiencesList.find((a) => a.id === entry.subject.id);
-      return aud?.name ?? entry.name ?? entry.subject.id;
-    }
-    return entry.name ?? entry.subject.id;
-  };
-  return <Modal className="cal-sharing" labelledBy={heading} onClose={onClose}>
-    <h2 id={heading}>{t("calendar.sharingOf", { name: calendar.name })}</h2>
-    <label className="cal-setting">{t("calendar.organizationAccess")}
-      <SelectControl value={current.organization} onChange={(change) => void act(async () => setCurrent(await calendarApi.updateCalendar({
-        calendar: calendar.id, expectedVersion: current.version, organization: change.target.value as CalendarView["organization"],
-      })))}>
-        {(["none", "freeBusy", "read"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.organization.${entry}`)}</option>)}
-      </SelectControl>
-    </label>
-    <h3>{t("calendar.sharedWith")}</h3>
-    <ul className="cal-shared" aria-label={t("calendar.sharedWith")}>
-      {list?.entries.map((entry) => <li key={`${entry.subject.kind}:${entry.subject.id}`}>
-        <span>{labelOf(entry)}</span>
-        <SelectControl aria-label={t("calendar.levelFor", { name: labelOf(entry) })} value={entry.level}
-          onChange={(change) => void act(async () => setList(await calendarApi.share(calendar.id, entry.subject, change.target.value as AccessLevel)))}>
-          {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}
+  const identity = (entry: PickerEntry) => <>
+    <Avatar entry={entry}/>
+    <span className="sh-who"><strong>{entry.name}</strong><small>{entry.detail ?? entry.email ?? (entry.kind === "group" ? t("calendar.team.groupTag") : "")}</small></span>
+  </>;
+  const options = levels.map(choice => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>);
+  return <Modal className="sh-dialog cal-sharing" labelledBy={heading} onClose={onClose}>
+    <div className="sh-head">
+      <h2 id={heading}>{t("calendar.sharingOf", { name: calendar.name })}</h2>
+      <button type="button" className="sh-icon" aria-label={t("calendar.close")} onClick={onClose}><X size={20}/></button>
+    </div>
+    {problem && <p className="sh-error" role="alert">{problem}</p>}
+    {picked ? <>
+      <div className="sh-general">{identity(picked.entry)}
+        <button type="button" className="sh-icon" disabled={busy} aria-label={t("workspace.share.removeName", { name: picked.entry.name })} onClick={() => setPicked(undefined)}><X size={18}/></button>
+      </div>
+      <label className="cal-setting">{t("calendar.permission")}
+        <SelectControl aria-label={t("calendar.permission")} disabled={busy} value={level} onChange={change => setLevel(change.target.value as AccessLevel)}>{options}</SelectControl>
+      </label>
+      <div className="dialog-actions">
+        <button type="button" className="sh-text" disabled={busy} onClick={() => setPicked(undefined)}>{t("calendar.cancel")}</button>
+        <button type="button" className="sh-filled" disabled={busy} onClick={add}>{t("calendar.share")}</button>
+      </div>
+    </> : <>
+      <div className="sh-field">
+        <PeoplePicker label={t("calendar.addPeople")} placeholder={t("calendar.addPeopleOrGroups")} disabled={!list || busy}
+          sources={["directory", "group"]} kinds={["person", "group"]} showSourceBadge={false} searchOnFocus={false} exclude={ids} additional={additional} value={query} onValueChange={setQuery}
+          onPick={entry => {
+            const kind = additional.includes(entry) ? TARGET_AUDIENCE_SUBJECT : entry.kind === "person" ? "user" : "group";
+            setLevel("freeBusy");
+            setPicked({ entry, subject: { kind, id: entry.id } });
+            setQuery("");
+          }}/>
+      </div>
+      <h3>{t("workspace.share.peopleWithAccess")}</h3>
+      <ul className="sh-people" aria-label={t("calendar.sharedWith")}>
+        {list && <li>
+          {identity(directory.find(person => person.id === list.owner.id) ?? { ...list.owner, kind: "person", name: list.owner.name ?? list.owner.id })}
+          <span className="sh-fixed">{t("workspace.share.owner")}</span>
+        </li>}
+        {list?.entries.map(({ subject, name, level }) => {
+          const entry = directory.find(person => person.id === subject.id) ?? { kind: subject.kind === "user" ? "person" : "group", id: subject.id, name: name ?? subject.id } as const;
+          return <li key={`${subject.kind}:${subject.id}`}>
+            {identity(entry)}
+            <SelectControl className="sh-role" disabled={busy} aria-label={t("calendar.levelFor", { name: entry.name })} value={level}
+              onChange={change => void act(async () => setList(await calendarApi.share(calendar.id, subject, change.target.value as AccessLevel)))}>{options}</SelectControl>
+            <button type="button" className="cal-round small" disabled={busy} aria-label={t("calendar.stopSharing", { name: entry.name })}
+              onClick={() => void act(async () => setList(await calendarApi.unshare(calendar.id, subject)))}><X size={16}/></button>
+          </li>;
+        })}
+      </ul>
+      <label className="cal-setting">{t("calendar.organizationAccess")}
+        <SelectControl disabled={busy} value={current.organization} onChange={change => void act(async () => setCurrent(await calendarApi.updateCalendar({
+          calendar: calendar.id, expectedVersion: current.version, organization: change.target.value as CalendarView["organization"],
+        })))}>
+          {(["none", "freeBusy", "read"] as const).map(entry => <option key={entry} value={entry}>{t(`calendar.organization.${entry}`)}</option>)}
         </SelectControl>
-        <button type="button" className="cal-round small" aria-label={t("calendar.stopSharing", { name: labelOf(entry) })}
-          onClick={() => void act(async () => setList(await calendarApi.unshare(calendar.id, entry.subject)))}><X size={16}/></button>
-      </li>)}
-    </ul>
-    <form className="cal-share-add" onSubmit={add}>
-      <input list={`${heading}-people`} aria-label={t("calendar.addPeople")} placeholder={t("calendar.addPeopleOrGroups")} value={person} onChange={(change) => setPerson(change.target.value)}/>
-      <datalist id={`${heading}-people`}>
-        {directory.map((member) => <option key={`u:${member.userId}`} value={member.name}>{member.email}</option>)}
-        {groupsList.map((g) => <option key={`g:${g.id}`} value={g.name}>{g.email ?? t("calendar.team.groupTag")}</option>)}
-        {audiencesList.map((a) => <option key={`a:${a.id}`} value={a.name}>{a.description}</option>)}
-      </datalist>
-      <SelectControl aria-label={t("calendar.permission")} value={level} onChange={(change) => setLevel(change.target.value as AccessLevel)}>
-        {levels.map((choice) => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>)}
-      </SelectControl>
-      <button type="submit" className="cal-filled">{t("calendar.share")}</button>
-    </form>
-    {problem && <p className="cal-problem" role="alert">{problem}</p>}
-    <div className="cal-dialog-actions"><button type="button" className="cal-text-button" onClick={onClose}>{t("calendar.done")}</button></div>
+      </label>
+      <div className="dialog-actions"><button type="button" className="sh-filled" onClick={onClose}>{t("calendar.done")}</button></div>
+    </>}
   </Modal>;
 }
 

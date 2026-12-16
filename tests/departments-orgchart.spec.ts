@@ -76,14 +76,44 @@ test("BP51 Step C: Org chart navigation, PersonCard reporting chain, auto-synced
     // 2. Hover/focus Elena Vance's name to verify enhanced PersonCard (title, dept path, manager, direct reports)!
     const membersTable = hedy.getByRole("table", { name: "Members" });
     await expect(membersTable).toContainText("Elena Vance");
+    // A wide member row must not push the rest of the department, or its controls, outside the admin pane.
+    for (const width of [320, 390, 768, 1024, 1280, 1366, 1440]) {
+      await hedy.setViewportSize({ width, height: 900 });
+      await membersTable.scrollIntoViewIfNeeded();
+      const layout = hedy.locator(".ad-main, .og-dept-detail, .og-dept-detail > .og-dept-card, .og-dept-members").filter({ visible: true });
+      expect.soft(await layout.evaluateAll(nodes => Math.max(...nodes.map(node => node.scrollWidth - node.clientWidth)))).toBeLessThanOrEqual(1);
+    }
     const elenaTrigger = membersTable.getByText("Elena Vance", { exact: true }).first();
     await elenaTrigger.focus();
     const personCard = hedy.getByRole("dialog", { name: "Elena Vance" });
     await expect(personCard).toBeVisible();
     await expect(personCard).toContainText("Sales Director");
-    await expect(personCard).toContainText("Department: /Sales/East");
+    const department = personCard.getByRole("button", { name: "East", exact: true });
+    await expect(department).toHaveAttribute("title", "/Sales/East");
     await expect(personCard).toContainText("Reports to Hedy Lamarr");
     await expect(personCard).toContainText("1 direct report");
+    await expect(personCard).not.toContainText(/direct only|and below/);
+    const { departments } = await call<{ departments: { id: string }[] }>(hedy, "organization.department.list", { search: "East" });
+    await call(hedy, "organization.department.update", { id: departments[0].id, headIds: [elena.id] });
+    await department.click();
+    const east = personCard.getByRole("dialog", { name: "East" });
+    await expect(east.getByRole("button", { name: "Elena Vance", exact: true })).toBeVisible();
+    await expect(east).not.toContainText("Marcus Chen");
+    await east.getByRole("button", { name: /Direct members/ }).click();
+    await expect(east).toContainText("Marcus Chen");
+    await expect.poll(async () => {
+      const person = (await personCard.boundingBox())!;
+      const details = (await east.boundingBox())!;
+      return Math.abs(person.y - details.y);
+    }).toBeLessThanOrEqual(1);
+    for (const popup of [personCard, east]) {
+      const box = (await popup.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(900);
+      expect(box.x + box.width).toBeLessThanOrEqual(1440);
+    }
+    await hedy.keyboard.press("Escape");
+    await expect(east).toBeHidden();
+    await expect(department).toBeFocused();
     await hedy.keyboard.press("Escape");
     await expect(personCard).toBeHidden();
 
@@ -103,6 +133,19 @@ test("BP51 Step C: Org chart navigation, PersonCard reporting chain, auto-synced
     await expect(hedy.getByRole("article", { name: "Marcus Chen" })).toContainText("Account Executive");
     await expect(hedy.getByRole("article", { name: "Marcus Chen" })).toContainText("/Sales/East");
     await expect(hedy.getByRole("article", { name: "Marcus Chen" })).toContainText("E-102");
+
+    // The same reporting chain is reachable by hovering names inside the open cards.
+    const marcusCard = hedy.getByRole("dialog", { name: "Marcus Chen", exact: true });
+    await hedy.getByRole("article", { name: "Marcus Chen" }).getByRole("button", { name: "Marcus Chen", exact: true }).hover();
+    await expect(marcusCard).toBeVisible();
+    await marcusCard.getByRole("button", { name: "Elena Vance", exact: true }).hover();
+    await expect(personCard).toBeVisible();
+    await personCard.getByRole("button", { name: "Hedy Lamarr", exact: true }).hover();
+    const managerCard = personCard.getByRole("dialog", { name: "Hedy Lamarr" });
+    await expect(managerCard).toBeVisible();
+    await expect(managerCard).toContainText("VP Sales");
+    await hedy.mouse.move(1, 1);
+    await expect(marcusCard).toBeHidden();
 
     // Reporting chain shows Hedy Lamarr -> Elena Vance above Marcus; click Elena to navigate up!
     const chain = hedy.getByRole("region", { name: "Reporting chain" });
@@ -131,9 +174,22 @@ test("BP51 Step C: Org chart navigation, PersonCard reporting chain, auto-synced
     // 6. Verify Simplified Chinese (`zh-CN`) localization on Org Chart!
     const beforeLocale = (await call<{ preferences: { uiLocale: { version: number } } }>(hedy, "localization.preferences.get", {})).preferences;
     await call(hedy, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: beforeLocale.uiLocale.version } } });
+    const custom = await call<{ id: string }>(hedy, "organization.group.save", { name: "Partners and below" });
+    await call(hedy, "organization.group.add", { id: custom.id, kind: "user", member: elena.id });
     await hedy.reload();
     await expect(hedy.getByRole("heading", { name: "组织架构图", level: 1 })).toBeVisible();
     await expect(hedy.getByLabel("按部门筛选")).toBeVisible();
+    await hedy.getByRole("article", { name: "Elena Vance" }).getByRole("button", { name: "Elena Vance", exact: true }).focus();
+    await expect(personCard.getByRole("button", { name: "查看群聊" })).toBeVisible();
+    await expect(personCard).not.toContainText(/direct only|and below/);
+    await department.click();
+    await east.getByRole("button", { name: /直属成员/ }).click();
+    await expect(east).toContainText("Marcus Chen");
+    expect(await personCard.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    await east.getByRole("button", { name: "返回" }).click();
+    await personCard.getByRole("button", { name: "群组", exact: true }).click();
+    await expect(personCard.getByRole("button", { name: "Partners and below" })).toBeVisible();
+    await expect(personCard).not.toContainText(/仅本部门|含下级部门|direct only/);
   } finally {
     const afterLocale = (await call<{ preferences: { uiLocale: { version: number } } }>(hedy, "localization.preferences.get", {}).catch(() => undefined))?.preferences;
     if (afterLocale?.uiLocale) {

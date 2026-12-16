@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { clearAttention } from "./support/workspace";
 
 /*
  * To-dos in Open Calendar (L2; CAL-001 to CAL-007, CAL-020 to CAL-032), after Google Calendar's tasks and Google Tasks
@@ -31,6 +32,45 @@ const dueMark = (page: Page, title: string) => page.getByRole("button", { name: 
 const WEEK = "/#/calendar/week/2026-11-26";
 
 test.beforeEach(async ({ request }) => { await clear(request); });
+
+// Keep the draft scenarios away from overdue reminders in the shared browser workspace.
+const draftWeek = "/#/calendar/week/2037-11-26";
+
+test("quick creation plans a timed task without adding a deadline at its start", async ({ page }) => {
+  await page.goto(draftWeek);
+  await page.locator('.cal-column[data-day="2037-11-26"]').click({ position: { x: 20, y: 10 * 48 } });
+  await dialog(page, "New event").getByRole("tab", { name: "Task" }).click();
+  const task = dialog(page, "New task");
+  await task.getByLabel("Add title").fill("Check figures");
+  await task.getByRole("button", { name: "Save" }).click();
+  await expect(block(page, "Check figures")).toBeVisible();
+  await expect(dueMark(page, "Check figures")).toHaveCount(0);
+
+  await page.locator(".cal-allday-cell").last().click();
+  await dialog(page, "New event").getByRole("tab", { name: "Task" }).click();
+  await task.getByLabel("Add title").fill("File report");
+  await task.getByRole("button", { name: "Save" }).click();
+  await expect(dueMark(page, "File report")).toBeVisible();
+  await expect(block(page, "File report")).toHaveCount(0);
+});
+
+test("a deadline at the planned start stays beside the task and moves independently", async ({ page, request }) => {
+  const start = "2037-11-26T10:30";
+  await capability(request, "todos.item.create", { title: "Send report", due: start, dueTimeZone: "UTC",
+    planned: { start, end: "2037-11-26T11:30", timeZone: "UTC" } });
+  await page.goto(draftWeek);
+  const mark = dueMark(page, "Send report");
+  const planned = page.locator(".cal-task-block", { hasText: "Send report" });
+  await expect(mark).toBeVisible();
+  await expect(planned).toBeVisible();
+  const label = (await mark.boundingBox())!;
+  const card = (await planned.boundingBox())!;
+  expect(label.x + label.width <= card.x || card.x + card.width <= label.x).toBe(true);
+  await mark.press("ArrowRight");
+  await expect(page.locator('[data-day="2037-11-27"]').getByRole("button", { name: /^Due: Send report/ })).toBeVisible();
+  await expect(planned).toHaveCSS("top", `${10.5 * 48}px`);
+  expect((await planned.boundingBox())!.width).toBeGreaterThan(card.width);
+});
 
 for (const pack of ["google", "slack"]) {
   test(`${pack} an overflowing Tasks board keeps its scroll position across a calendar visit`, async ({ page, request }) => {
@@ -83,6 +123,8 @@ for (const pack of ["google", "slack"]) {
       await calendar.click();
       await expect(grid).toBeVisible();
       expect(await modes.boundingBox()).toEqual(before);
+      const label = page.getByRole("button", { name: /^View:/ }).getByText("Week", { exact: true });
+      expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       if (width === 1024) await page.getByRole("button", { name: "Main menu", exact: true }).click();
       const calendarPosition = await modes.boundingBox();
       await tasks.click();
@@ -93,11 +135,13 @@ for (const pack of ["google", "slack"]) {
   });
 }
 
-test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
+test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures (CAL-001, CAL-004)", async ({ page, request }) => {
+  await clearAttention(request);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(WEEK);
   // The full-page switch and the optional Tasks side panel are independent.
-  await expect(page.getByRole("group", { name: "Calendar and Tasks" })).toBeVisible();
+  const modes = page.getByRole("group", { name: "Calendar and Tasks" });
+  await expect(modes).toBeVisible();
   await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
 
   // Users can open Tasks from the Apps menu or pin/unpin it to the top-right bar.
@@ -109,11 +153,12 @@ test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures 
   await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  // Calendar's left sidebar links directly to the full Tasks page.
-  await page.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true })).toHaveCount(0);
+  await modes.getByRole("link", { name: "Tasks" }).click();
   await expect(page).toHaveURL(/#\/calendar\/tasks$/);
   await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
   const side = page.getByRole("complementary", { name: "Tasks" });
+  await expect(side.getByRole("link", { name: "Back to Calendar" })).toHaveCount(0);
   const create = side.getByRole("button", { name: "Create", exact: true });
   await expect(create).toHaveCSS("width", "116px");
   await expect(create).toHaveCSS("height", "56px");
@@ -136,8 +181,7 @@ test("The Tasks sidebar and optional pinned panel follow Google Tasks' measures 
   await expect(card.getByRole("button", { name: "Water the plants", exact: true })).toBeVisible();
   await expect(card.getByText("Monstera and ferns")).toBeVisible();
   await expect(card.getByRole("button", { name: "Mark completed: Water the plants" })).toHaveCSS("width", "18px");
-  // Back to Calendar link in the sidebar returns to the Calendar grid.
-  await side.getByRole("link", { name: "Back to Calendar" }).click();
+  await modes.getByRole("link", { name: "Calendar" }).click();
   await expect(page.getByRole("banner").getByRole("button", { name: "Today", exact: true })).toBeVisible();
 });
 
@@ -170,10 +214,12 @@ test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished
   await page.getByRole("button", { name: "Mark completed: Finish the weekly report" }).click();
   await expect(snackbar(page, "Task completed")).toBeVisible();
   await expect(block(page, "Finish the weekly report")).toHaveAccessibleName(/completed, planned/);
-  await page.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true }).click();
+  const modes = page.getByRole("group", { name: "Calendar and Tasks" });
+  await modes.getByRole("link", { name: "Tasks" }).click();
   await page.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Completed", exact: true }).click();
   await expect(page.getByRole("region", { name: "Completed" }).getByRole("button", { name: "Finish the weekly report", exact: true })).toBeVisible();
-  await page.getByRole("complementary", { name: "Tasks" }).getByRole("link", { name: "Back to Calendar" }).click();
+  await modes.getByRole("link", { name: "Calendar" }).click();
+  await expect(page).toHaveURL(WEEK);
 });
 
 test("LAT-03 to LAT-05: the block is dragged and stretched, the due date moved in the panel, and the block removed, each without the other", async ({ page, request }) => {
@@ -345,12 +391,12 @@ test("a member creates, reorders, moves tasks across, hides, and deletes persona
   await expect(renamedCard).toHaveCount(0);
 });
 
-test("on a phone Tasks keeps its filters, cards, and Back to Calendar navigation", async ({ page }) => {
+test("on a phone Tasks keeps its filters and cards and returns to Calendar through the header", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/calendar/tasks");
   await expect(page.getByRole("button", { name: "All tasks" })).toBeVisible();
   await expect(page.getByRole("region", { name: "My Tasks" })).toBeVisible();
-  await page.getByRole("link", { name: "Back to Calendar" }).click();
+  await page.getByRole("group", { name: "Calendar and Tasks" }).getByRole("link", { name: "Calendar" }).click();
   await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
 });
 
@@ -460,7 +506,14 @@ test.describe("with accounts", () => {
         await panel.getByRole("button", { name: "Close" }).click();
 
         // Hedy gives it to her: it waits in her pending, and is hers once she confirms.
-        await call(hedy, "todos.item.assign", { item: made.id, to: hers.owner.id });
+        await visit(hedy, "#/calendar/tasks");
+        await hedy.getByRole("button", { name: title, exact: true }).click();
+        const assign = dialog(hedy, "Task").getByRole("combobox", { name: "Assign to" });
+        await assign.focus();
+        await expect(dialog(hedy, "Task").getByRole("listbox")).toHaveCount(0);
+        await assign.fill("grace@example.com");
+        await dialog(hedy, "Task").getByRole("option", { name: /Grace Hopper/ }).click();
+        await expect(hedy.getByText("Assigned to Grace Hopper", { exact: true })).toBeVisible();
         await visit(grace, "#/calendar/tasks");
         const pending = grace.getByRole("region", { name: /to confirm$/ });
         await expect(pending).toContainText(title);
@@ -469,8 +522,8 @@ test.describe("with accounts", () => {
 
         // LAT-12: Grace looks at Hedy's free and busy: the planned block is busy, with no title.
         await visit(grace, "#/calendar/week/2027-03-03");
-        await grace.getByLabel("Search for people").fill("Hedy Lamarr");
-        await grace.getByLabel("Search for people").press("Enter");
+        await grace.getByRole("combobox", { name: "Search for people" }).fill("Hedy Lamarr");
+        await grace.getByRole("combobox", { name: "Search for people" }).press("Enter");
         await expect(grace.getByLabel("Hedy Lamarr is busy")).toBeVisible();
         await expect(grace.locator("body")).not.toContainText(`Quiet work ${stamp}`);
       } finally {

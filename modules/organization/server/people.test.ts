@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { defaultGroupSettings } from "@open-workspace/core/groups";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import { GROUP_CARD_MEMBERS, type DirectoryEntry } from "@open-workspace/core/people";
+import { loadDeployment } from "@open-workspace/server-core/config/loader";
+import { memoryConfig } from "@open-workspace/server-core/config/memory";
+import { sealedSecrets, sealer } from "@open-workspace/server-core/config/secrets";
+import { createConfiguration } from "@open-workspace/server-core/config/service";
 import type { AgentSource, SharedPlaces } from "@open-workspace/server-core/directory";
+import { departmentSettings } from "./departments.ts";
+import { createDirectoryAdmin, directoryAdminSettings } from "./directory-admin.ts";
 import { memoryOrganization } from "./memory.ts";
 import { peopleDirectory } from "./people.ts";
 
@@ -125,6 +132,42 @@ test("exact directory matches honor visibility, kind and search filters without 
   assert.deepEqual(await directory.search({ ...input, query: "growth", kinds: ["person"] }, member), { results: [], more: false });
   assert.deepEqual(ids((await directory.search({ ...input, ids: [...input.ids, "grace", "greta"] }, context("vera", "guest"))).results), ["person:grace"]);
   assert.deepEqual(ids((await directory.search({ ids: ["bob"] }, context("ada", "owner"))).results), ["person:bob"]);
+});
+
+test("Swedish name prefixes distinguish A from both spellings of A with a ring", async () => {
+  const repository = memoryOrganization([{ id: "one", name: "\u00c5ke" }, { id: "two", name: "A\u030ake" }]);
+  for (const id of ["one", "two"]) await repository.putMember("default", id, "member", "active", "test", 1);
+  const directory = peopleDirectory(repository, { places: () => [], agents: () => [] });
+  const reader = context("one", "member", { localization: { uiLocale: "sv-SE" } as ExecutionContext["localization"] });
+  assert.deepEqual(ids((await directory.search({ query: "a" }, reader)).results), []);
+  assert.deepEqual(ids((await directory.search({ query: "\u00e5" }, reader)).results), ["person:one", "person:two"]);
+});
+
+test("a failed directory policy read cannot broaden a lookup", async () => {
+  const { repository } = await setup();
+  const definitions = [...directoryAdminSettings, ...departmentSettings];
+  const config = memoryConfig();
+  const configuration = createConfiguration({
+    definitions, deployment: loadDeployment(definitions, {}),
+    repository: { ...config, get: async () => { throw new Error("Policy unavailable"); } },
+    secrets: sealedSecrets(config, sealer(() => Buffer.alloc(32, 1))),
+  });
+  const { effectiveSettings } = createDirectoryAdmin({ repository, configuration, memberNews: async () => {} });
+  const directory = peopleDirectory(repository, { places: () => [], agents: () => [], directorySettings: effectiveSettings });
+  await assert.rejects(directory.search({ query: "Grace" }, context("wen", "member")), /Policy unavailable/);
+});
+
+test("undiscoverable groups stay private across suggestions, exact ids and cards", async () => {
+  const { repository, directory } = await setup();
+  await repository.putGroupSettings({ ...defaultGroupSettings, workspace: "default", groupId: "g-sales", discoverable: false, updatedAt: 1 });
+  const outsider = context("wen", "member");
+  const ids = ["g-sales"];
+  assert.deepEqual(await directory.search({ query: "Growth", recent: ids }, outsider), { results: [], more: false });
+  assert.deepEqual(await directory.search({ ids }, outsider), { results: [], more: false });
+  assert.deepEqual(await directory.get({ ids }, outsider), { people: [] });
+  for (const viewer of [context("grace", "member"), context("ada", "owner")]) {
+    assert.equal((await directory.search({ ids }, viewer)).results[0]?.id, "g-sales");
+  }
 });
 
 test("exact directory requests batch only the requested ids and never read a whole directory for an empty list", async () => {

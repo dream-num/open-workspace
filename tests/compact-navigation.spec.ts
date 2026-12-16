@@ -89,7 +89,8 @@ test("phone navigation keeps flow links and one request action on each approval 
   const create = page.getByRole("button", { name: "新建流程", exact: true });
   await expect(create).toBeVisible();
   expect(await create.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
-  await page.getByRole("link", { name: "链路追踪", exact: true }).click();
+  await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "流程", exact: true }).click();
+  await page.getByRole("navigation", { name: "流程", exact: true }).getByRole("link", { name: "链路追踪" }).click();
   await expect(page).toHaveURL(/#\/flows\/traces/);
 
   await page.goto("/#/approvals");
@@ -188,10 +189,11 @@ test("narrow Admin shows the current navigation path, queue limits and localized
 });
 
 test("app access distinguishes a failed lookup from unsupported services and retries", async ({ page }) => {
-  await page.route("**/workspace-api/capabilities", route => route.fulfill({ status: 503 }));
+  const availability = "**/workspace-api/capabilities?availability=*identity.client.list*";
+  await page.route(availability, route => route.fulfill({ status: 503 }));
   await page.goto("/#/admin/p/security.apps");
   await expect(page.getByRole("alert")).toContainText("无法获取当前工作区");
-  await page.unroute("**/workspace-api/capabilities");
+  await page.unroute(availability);
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.getByRole("heading", { name: "当前工作区未启用应用访问管理" })).toBeVisible();
   await expect(page.getByRole("region", { name: "服务账号" })).toContainText("启用后管理员可在这里创建");

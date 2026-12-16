@@ -36,7 +36,7 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
         ? <ConversationAvatar conversation={view} size={40}/>
         : <Avatar person={other ?? view.people[0]} size={40}/>}
       <span className="ch-row-text">
-        <span className="ch-row-name">{name}
+        <span className="ch-row-name"><span title={name}>{name}</span>
           {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
           {view.kind === "ephemeral" && <span className="ch-chip ch-ephemeral-badge"><Clock3 size={12} aria-hidden/>{t(view.ephemeral?.endedAt ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}</span>}
           {view.kind === "direct" && view.peerDeparted && <span className="ch-chip ch-former-badge">{t(view.peerState === "erased" ? "chat.deletedUser" : "chat.formerMember")}</span>}
@@ -193,7 +193,7 @@ export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
     {!spaces ? <ChatLoading/> : !spaces.length ? <p className="ch-empty">{t("chat.noSpacesToBrowse")}</p>
       : <ul className="ch-rows">{spaces.map((space) => <li key={space.id} className="ch-row">
         <ConversationAvatar conversation={{ id: space.id, kind: "space", name: space.name, avatarUrl: space.avatarUrl, avatarPeople: space.avatarPeople }} size={40}/>
-        <span className="ch-row-text"><span className="ch-row-name">{space.name}</span><span className="ch-row-last">{space.description ?? t("chat.memberCount", { count: space.memberCount })}</span></span>
+        <span className="ch-row-text"><span className="ch-row-name"><span title={space.name}>{space.name}</span></span><span className="ch-row-last">{space.description ?? t("chat.memberCount", { count: space.memberCount })}</span></span>
         {space.joined ? <a className="text-button" href={`#${chatRoute({ conversation: space.id })}`}>{t("chat.open")}</a>
           : space.joinApproval ? (requested.has(space.id) ? <span className="ch-chip" role="status">{t("chat.joinRequested")}</span>
             : <button type="button" className="text-button" onClick={() => void chatApi.requestJoin(space.id).then((res) => res.admitted ? onJoined(space.id) : setRequested((prev) => new Set([...prev, space.id])), (failure) => setError(errorText(failure)))}>{t("chat.requestToJoin")}</button>)

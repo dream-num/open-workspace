@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { DirectoryCard } from "@open-workspace/core/people";
+import type { Recipient } from "@open-workspace/core/recipient";
 
 /*
  * The actions and custom sections installed apps put on the person card and the group card (PEO-002, PEO-009):
@@ -28,7 +29,7 @@ export interface PersonAction {
 }
 
 /** A custom info section or badge an installed module contributes to the person or group card. */
-export interface PersonCardSection {
+export type PersonCardSection = {
   id: string;
   /** Service/module id; hidden automatically when listed in `servicesOff`. */
   service?: string;
@@ -38,7 +39,25 @@ export interface PersonCardSection {
   allowDeparted?: boolean;
   /** Whether it applies to this entry: a person, a group, an agent. A person only, when absent. */
   applies?(entry: DirectoryCard): boolean;
-  Component: ComponentType<{ card: DirectoryCard }>;
+} & (
+  | { detail?: undefined; Component: ComponentType<{ card: DirectoryCard }> }
+  /** Load the detail only when the reader opens it on another person's directory card. */
+  | { detail: { title: string; action: string; load: () => Promise<ComponentType<{ card: DirectoryCard }>> } }
+);
+
+/** Chat supplies the same lazy avatar to every app using the recipient picker (BRG-011). */
+export type ConversationAvatarComponent = ComponentType<{
+  conversation: { id: string; name: string; kind?: Recipient["conversationKind"]; avatarUrl?: string; avatarPeople?: Recipient["avatarPeople"] };
+  size: number;
+}>;
+let avatar: (() => Promise<ConversationAvatarComponent>) | undefined;
+
+export function registerConversationAvatar(load: () => Promise<ConversationAvatarComponent>): void {
+  avatar = load;
+}
+
+export function conversationAvatar() {
+  return avatar;
 }
 
 const DEFAULT_ORDER = 50;

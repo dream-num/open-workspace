@@ -524,6 +524,13 @@ export function createTasks(options: TaskOptions): Tasks {
         const chosen: TaskRecord[] = [];
         while (chosen.length < free) {
           const remaining = free - chosen.length;
+          // Under pressure an embedded queue often gets exactly one slot.
+          // Only a plain queue can decide eligibility from the saturated set.
+          if (remaining === 1 && !inspect && !queue.organizationShareFor && store.takeNext) {
+            const task = await store.takeNext(queue.name, at, [...saturated], `${worker}:${randomUUID()}`, at + leaseMs);
+            if (task) chosen.push(task);
+            break;
+          }
           // Look beyond repeated originals without scanning an unbounded backlog.
           const limit = queue.serialKey ? Math.max(remaining, 32) : remaining;
           const due = await store.due(queue.name, at, limit, [...saturated]);

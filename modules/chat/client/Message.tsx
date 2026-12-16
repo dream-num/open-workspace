@@ -909,8 +909,14 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const senderCard = senderCardOf(message.sender);
   const clickableSender = Boolean(senderCard);
   const files = message.files.filter(card => !app || message.agentAnswer || card.shared);
-  const attachments = !removed && (files.length > 0 || (message.links?.length ?? 0) > 0) && (
-    <div className="ch-cards" data-message-content={!hasBubble || undefined}>
+  const pending = message.pendingCards;
+  const attachments = !removed && (pending || files.length > 0 || (message.links?.length ?? 0) > 0) && (
+    <div className="ch-cards" data-message-content={!hasBubble || undefined} data-pending-cards={pending && message.id}>
+      {pending && <div className="ch-card-slots" role="status" aria-label={t("chat.loading")}>
+        {Array.from({ length: pending.files + pending.links }, (_, index) => (
+          <div key={index} aria-hidden="true" className="ch-card-slot" data-kind={index >= pending.files ? "link" : message.clip ? "video" : "file"}/>
+        ))}
+      </div>}
       {files.map(card => (
         <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
       ))}

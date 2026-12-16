@@ -8,9 +8,6 @@ use chrono::Utc;
 use clap::Parser;
 use config::{CliArgs, RunMode, ServiceConfig};
 use gateway::{HttpGatewayClient, LocalStoreGatewayClient};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as HyperBuilder;
-use hyper_util::service::TowerToHyperService;
 use open_workspace_mail_cluster::{
     ensure_rustls_provider, generate_ephemeral_test_tls, load_server_tls_config, ClusterBus,
     ClusterBusConfig, ClusterBusEvent,
@@ -30,6 +27,7 @@ use open_workspace_mail_store::{
 };
 use server::{build_router, AppState, HybridEventSink, OutboxSubmissionBridge};
 use sqlx::Row;
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -581,29 +579,7 @@ async fn serve_internal_endpoint(
                                 return;
                             }
                         };
-                        let io = TokioIo::new(tls);
-                        let svc = TowerToHyperService::new(app);
-                        let builder = HyperBuilder::new(TokioExecutor::new());
-                        let mut conn = std::pin::pin!(builder.serve_connection(io, svc));
-                        let mut graceful_sent = false;
-                        if *conn_sd.borrow() {
-                            conn.as_mut().graceful_shutdown();
-                            graceful_sent = true;
-                        }
-                        loop {
-                            tokio::select! {
-                                res = conn.as_mut() => {
-                                    let _ = res;
-                                    break;
-                                }
-                                _ = conn_sd.changed(), if !graceful_sent => {
-                                    if *conn_sd.borrow() {
-                                        conn.as_mut().graceful_shutdown();
-                                        graceful_sent = true;
-                                    }
-                                }
-                            }
-                        }
+                        ows_network::serve(tls, app, conn_sd).await;
                     });
                 }
             }

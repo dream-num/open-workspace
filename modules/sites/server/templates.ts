@@ -1,4 +1,6 @@
 import type { SiteFileInput, SiteNavigationItem } from "@open-workspace/sites-contracts";
+import english from "./template-words.ts";
+import chinese from "./template-words.zh-CN.ts";
 
 /*
  * What a new Site starts from: a blank site, or one of the templates Google Sites' start page offers, by its names.
@@ -30,8 +32,8 @@ footer { padding: 24px 48px; color: #5f6368; font-size: 13px; border-top: 1px so
 
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-const pageOf = (title: string, body: string) => `<!doctype html>
-<html lang="en">
+const pageOf = (title: string, body: string, language: string) => `<!doctype html>
+<html lang="${language}">
 <head>
 <meta charset="utf-8">
 <meta name="workspace-navigation" content="managed">
@@ -47,34 +49,40 @@ ${body}
 
 interface Template { pages: { path: string; title: string; body: string }[] }
 
-const templates: Record<TemplateId, Template> = {
-  blank: { pages: [{ path: "index.html", title: "Home", body: `<header class="banner"><h1>Your page title</h1></header>\n<main>\n<section><p>Start writing here.</p></section>\n</main>` }] },
-  event: { pages: [
-    { path: "index.html", title: "Home", body: `<header class="banner"><h1>Event name</h1><p>Date · Place</p></header>\n<main>\n<section><h2>About the event</h2><p>Say what it is, who it is for and why to come.</p><a class="button" href="schedule.html">See the schedule</a></section>\n</main>` },
-    { path: "schedule.html", title: "Schedule", body: `<header class="banner"><h1>Schedule</h1></header>\n<main>\n<section class="cards"><div class="card"><h3>9:00</h3><p>Welcome</p></div><div class="card"><h3>10:00</h3><p>First session</p></div><div class="card"><h3>12:00</h3><p>Lunch</p></div></section>\n</main>` },
-  ] },
-  club: { pages: [
-    { path: "index.html", title: "Home", body: `<header class="banner"><h1>Club name</h1><p>Who we are and what we do</p></header>\n<main>\n<section><h2>Join us</h2><p>When and where the club meets.</p></section>\n</main>` },
-    { path: "members.html", title: "Members", body: `<header class="banner"><h1>Members</h1></header>\n<main>\n<section class="cards"><div class="card">Name</div><div class="card">Name</div><div class="card">Name</div></section>\n</main>` },
-  ] },
-  project: { pages: [
-    { path: "index.html", title: "Home", body: `<header class="banner"><h1>Project name</h1><p>The goal in one line</p></header>\n<main>\n<section><h2>Overview</h2><p>What the project delivers, and by when.</p></section>\n<section class="cards"><div class="card"><h3>Milestones</h3><p>What is done and what is next.</p></div><div class="card"><h3>Team</h3><p>Who works on it.</p></div></section>\n</main>` },
-    { path: "resources.html", title: "Resources", body: `<header class="banner"><h1>Resources</h1></header>\n<main>\n<section><p>Documents, sheets and links the project uses.</p></section>\n</main>` },
-  ] },
-  team: { pages: [
-    { path: "index.html", title: "Home", body: `<header class="banner"><h1>Team name</h1><p>What the team is responsible for</p></header>\n<main>\n<section><h2>How to reach us</h2><p>Where to ask, and when we answer.</p></section>\n</main>` },
-    { path: "people.html", title: "People", body: `<header class="banner"><h1>People</h1></header>\n<main>\n<section class="cards"><div class="card">Name · Role</div><div class="card">Name · Role</div></section>\n</main>` },
-  ] },
-  "help-center": { pages: [
-    { path: "index.html", title: "Help center", body: `<header class="banner"><h1>How can we help?</h1></header>\n<main>\n<section class="cards"><div class="card"><h3>Getting started</h3><p>The first steps.</p></div><div class="card"><h3>Questions</h3><p>What people ask most.</p></div><div class="card"><h3>Contact</h3><p>When the answers are not enough.</p></div></section>\n</main>` },
-    { path: "faq.html", title: "Questions", body: `<header class="banner"><h1>Questions</h1></header>\n<main>\n<section><h2>A question</h2><p>Its answer.</p></section>\n</main>` },
-  ] },
-};
+function templates(w: typeof english): Record<TemplateId, Template> {
+  return {
+    blank: { pages: [{ path: "index.html", title: w.home, body: `<header class="banner"><h1>${w.pageTitle}</h1></header>\n<main>\n<section><p>${w.start}</p></section>\n</main>` }] },
+    event: { pages: [
+      { path: "index.html", title: w.home, body: `<header class="banner"><h1>${w.event}</h1><p>${w.when}</p></header>\n<main>\n<section><h2>${w.about}</h2><p>${w.aboutText}</p><a class="button" href="schedule.html">${w.seeSchedule}</a></section>\n</main>` },
+      { path: "schedule.html", title: w.schedule, body: `<header class="banner"><h1>${w.schedule}</h1></header>\n<main>\n<section class="cards"><div class="card"><h3>9:00</h3><p>${w.welcome}</p></div><div class="card"><h3>10:00</h3><p>${w.firstSession}</p></div><div class="card"><h3>12:00</h3><p>${w.lunch}</p></div></section>\n</main>` },
+    ] },
+    club: { pages: [
+      { path: "index.html", title: w.home, body: `<header class="banner"><h1>${w.club}</h1><p>${w.clubText}</p></header>\n<main>\n<section><h2>${w.join}</h2><p>${w.joinText}</p></section>\n</main>` },
+      { path: "members.html", title: w.members, body: `<header class="banner"><h1>${w.members}</h1></header>\n<main>\n<section class="cards"><div class="card">${w.name}</div><div class="card">${w.name}</div><div class="card">${w.name}</div></section>\n</main>` },
+    ] },
+    project: { pages: [
+      { path: "index.html", title: w.home, body: `<header class="banner"><h1>${w.project}</h1><p>${w.goal}</p></header>\n<main>\n<section><h2>${w.overview}</h2><p>${w.deliverables}</p></section>\n<section class="cards"><div class="card"><h3>${w.milestones}</h3><p>${w.progress}</p></div><div class="card"><h3>${w.team}</h3><p>${w.roles}</p></div></section>\n</main>` },
+      { path: "resources.html", title: w.resources, body: `<header class="banner"><h1>${w.resources}</h1></header>\n<main>\n<section><p>${w.links}</p></section>\n</main>` },
+    ] },
+    team: { pages: [
+      { path: "index.html", title: w.home, body: `<header class="banner"><h1>${w.teamName}</h1><p>${w.responsibility}</p></header>\n<main>\n<section><h2>${w.reachUs}</h2><p>${w.reachUsText}</p></section>\n</main>` },
+      { path: "people.html", title: w.people, body: `<header class="banner"><h1>${w.people}</h1></header>\n<main>\n<section class="cards"><div class="card">${w.nameAndRole}</div><div class="card">${w.nameAndRole}</div></section>\n</main>` },
+    ] },
+    "help-center": { pages: [
+      { path: "index.html", title: w.helpCenter, body: `<header class="banner"><h1>${w.help}</h1></header>\n<main>\n<section class="cards"><div class="card"><h3>${w.gettingStarted}</h3><p>${w.steps}</p></div><div class="card"><h3>${w.questions}</h3><p>${w.frequent}</p></div><div class="card"><h3>${w.contact}</h3><p>${w.moreHelp}</p></div></section>\n</main>` },
+      { path: "faq.html", title: w.questions, body: `<header class="banner"><h1>${w.questions}</h1></header>\n<main>\n<section><h2>${w.question}</h2><p>${w.answer}</p></section>\n</main>` },
+    ] },
+  };
+}
+
+const englishTemplates = templates(english);
+const chineseTemplates = templates(chinese);
 
 /** The files and the navigation a Site starts with from a template. */
-export function templateFiles(id: TemplateId, name: string): { files: SiteFileInput[]; navigation: SiteNavigationItem[] } {
-  const { pages } = templates[id];
+export function templateFiles(id: TemplateId, name: string, locale?: string): { files: SiteFileInput[]; navigation: SiteNavigationItem[] } {
+  const isChinese = locale === "zh-CN";
+  const { pages } = (isChinese ? chineseTemplates : englishTemplates)[id];
   const navigation = pages.length > 1 ? pages.map((entry) => ({ label: entry.title, target: { page: entry.path } })) : [];
-  const files = pages.map((entry) => ({ path: entry.path, content: pageOf(entry.path === "index.html" ? name : `${entry.title} - ${name}`, entry.body) }));
+  const files = pages.map((entry) => ({ path: entry.path, content: pageOf(entry.path === "index.html" ? name : `${entry.title} - ${name}`, entry.body, isChinese ? "zh-CN" : "en") }));
   return { files: [...files, { path: "style.css", content: style }], navigation };
 }

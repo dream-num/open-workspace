@@ -1,6 +1,7 @@
 import type { FilePart } from "@open-workspace/core/file-parts";
 import { draftOperations, type DraftReason, type FileDraft } from "@open-workspace/core/files";
 import { describe, kindById } from "./apps";
+import { clearFileOffline } from "./home/offline";
 import { callCapability } from "./capabilities";
 import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
@@ -242,8 +243,29 @@ export async function createFromUpload(id: string, kind: Kind, name?: string, op
 }
 
 export async function deleteFile(id: string) {
-  await dropCovers(await (await store()).remove(id));
+  const removed = await (await store()).remove(id);
+  for (const gone of removed) clearFileOffline(gone);
+  await dropCovers(removed);
   notify();
+}
+
+/**
+ * Tracks files just created from Blank or a template so leaving the editor before any real edit or file
+ * action cleans up the untouched copy instead of leaving duplicates behind on every open and close.
+ */
+const freshFiles = new Set<string>();
+export function markFreshFile(id: string) { freshFiles.add(id); }
+export function isFreshFile(id: string) { return freshFiles.has(id); }
+export function keepFreshFile(id: string) { freshFiles.delete(id); }
+export async function discardFreshFile(id: string): Promise<boolean> {
+  if (!freshFiles.delete(id)) return false;
+  clearFileOffline(id);
+  const selected = await store();
+  // Both Drive and the local catalog require a file to be trashed before permanent removal.
+  await selected.update(id, { trashedAt: Date.now() }).catch(() => undefined);
+  await dropCovers(await selected.remove(id).catch(() => []));
+  notify();
+  return true;
 }
 
 /*

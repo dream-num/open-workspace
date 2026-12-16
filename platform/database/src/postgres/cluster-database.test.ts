@@ -344,8 +344,10 @@ test("postgres: transactions of different stores do not wait for each other; tho
   assert.equal(await accounts.atomically((store) => store.countSignedIn()), 0);
   // A second transaction of Drive waits for the first, and then sees what it kept.
   const second = files.atomically(async (store) => (await store.list("default", "me")).map((file) => file.id));
-  assert.ok(await pending(second));
-  held.open();
+  try {
+    assert.ok(await pending(second));
+    assert.equal(database.pool.totalCount - database.pool.idleCount, 1, "a queued whole-store writer owns no connection");
+  } finally { held.open(); }
   await first;
   assert.deepEqual(await second, ["first"]);
 });
@@ -425,6 +427,15 @@ test("RT1: batched config lookups keep scope, id and key together", { timeout: L
   assert.deepEqual(yours.map(entry => entry.value).sort(), ["on", "personal"]);
   assert.deepEqual(missing, []);
   assert.notEqual(mine.find(entry => entry.value === "on"), yours.find(entry => entry.value === "on"));
+  const [page, overlap, extra, absent] = await Promise.all([
+    store.listAt({ organization: "default", user: "default" }),
+    store.get("user", "default", common.key), store.get("user", "grace", common.key),
+    store.get("user", "default", "another"),
+  ]);
+  assert.deepEqual(page.map(entry => entry.value).sort(), ["off", "on"]);
+  assert.equal(overlap?.value, "off");
+  assert.equal(extra?.value, "personal");
+  assert.equal(absent, undefined);
   await store.remove("user", "default", common.key);
   assert.equal(await store.get("user", "default", common.key), undefined);
   assert.deepEqual(await store.listAt({ user: "default" }), []);
@@ -550,6 +561,90 @@ test("RT1: the ordinary writer accepts another room while waiting for pool admis
   assert.ok(waiting);
   assert.deepEqual((await Promise.all([first, second])).map(row => row?.message?.position), [1, 2]);
   assert.equal(calls, 1);
+});
+
+test("RT1: a room burst commits one range with one cursor per author and the latest activity", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const chat = postgresChat(database);
+  const workspace = "default", conversation = "burst";
+  await chat.putConversation(space(workspace, conversation));
+  let commits = 0;
+  const entered = gate(), release = gate();
+  const publish = async () => {
+    if (++commits === 4) {
+      entered.open();
+      await release.opened;
+    }
+  };
+  const post = (id: string, sender: string, sentAt: number, target?: string) => chat.orderedPost!(workspace,
+    { kind: "post", conversation, message: id, event: "$" + id }, 500, async () => ({
+      entry: { workspace, conversation, id, eventId: "$" + id, thread: "", sender, sentAt, mentions: [], everyone: false, files: [] },
+      at: sentAt, alerts: target ? [{ workspace, conversation, user: target, id: id + "-alert", message: id, thread: "", reason: "direct", at: sentAt }] : [],
+      publications: () => [],
+    }), publish);
+  const batch = await Promise.all([post("m1", "ada", 10), post("m2", "grace", 12), post("m3", "ada", 11)]);
+  assert.equal(commits, 1);
+  assert.deepEqual(batch.map(outcome => outcome?.message?.position), [1, 2, 3]);
+  const current = await chat.conversation(workspace, conversation);
+  assert.equal(current?.lastPosition, 3);
+  assert.equal(current?.lastActivityAt, 12);
+  assert.equal((await chat.reads(workspace, "ada", conversation))[0]?.position, 3);
+  assert.equal((await chat.reads(workspace, "grace", conversation))[0]?.position, 2);
+  const conflict = await Promise.all([post("m4", "ada", 13, "grace"), post("m5", "grace", 14)]);
+  assert.deepEqual(conflict.map(result => result?.message?.position), [4, 5]);
+  assert.equal((await chat.notifications(workspace, "grace", { limit: 1 }))[0]?.readAt, 14);
+  assert.equal((await post("m6", "ada", 15))?.message?.position, 6);
+  const held = post("m7", "ada", 16);
+  await entered.opened;
+  const next = post("m8", "ada", 17);
+  const waiting = await pending(next, 50);
+  const joined = post("m9", "grace", 18);
+  release.open();
+  assert.ok(waiting);
+  assert.deepEqual((await Promise.all([held, next, joined])).map(result => result?.message?.position), [7, 8, 9]);
+  assert.equal(commits, 5, "a queued successor can grow until it borrows the writer");
+});
+
+test("RT1: a single room shares a committed range without losing sender reads, alerts or the newest activity", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const workspace = "default", conversation = "burst";
+  const chat = postgresChat(database);
+  await chat.putConversation(space(workspace, conversation));
+  const outbox = postgresOutbox(database);
+  const events = createEvents({ outbox, tasks: createTasks({ repository: postgresTasks(database) }) });
+  events.declare("chat", ["chat.message.created", "chat.notification.created"].map(type => ({
+    type, version: 1, description: "Burst", data: { type: "object" },
+  })));
+  const send = (id: string, sender: string, at: number, sentAt = at) => chat.orderedPost!(workspace,
+    { kind: "post", conversation, message: id, event: "$" + id }, 500, async () => {
+      const context: ExecutionContext = { workspace, actor: { id: sender, name: sender, kind: "person" },
+        requestId: id, role: "member", channel: "http", scopes: ["write"] };
+      const user = sender === "ada" ? "bob" : "ada";
+      return {
+        entry: { workspace, conversation, id, eventId: "$" + id, thread: "", sender, sentAt, mentions: [], everyone: false, files: [] },
+        at, alerts: [{ workspace, conversation, id: "alert-" + id, user, thread: "", message: id, reason: "direct", at }],
+        publications: added => [
+          { context, type: "chat.message.created", subject: conversation, data: { message: id } },
+          ...added.map(row => ({ context, type: "chat.notification.created", subject: user, data: { notification: row.id } })),
+        ],
+      };
+    }, events.publishOrdered!);
+  await send("old", "bob", 1);
+  const posted = await Promise.all([send("one", "ada", 2), send("two", "bob", 3, 99), send("three", "ada", 4)]);
+  assert.deepEqual(posted.map(result => result?.message?.position), [2, 3, 4]);
+  const rows = await database.pool.query("SELECT count(DISTINCT xmin::text) AS commits FROM chat_messages WHERE conversation_id = $1 AND position > 1", [conversation]);
+  assert.equal(Number(rows.rows[0].commits), 1);
+  const current = await chat.conversation(workspace, conversation);
+  assert.equal(current?.lastPosition, 4);
+  assert.equal(current?.lastActivityAt, 99);
+  assert.equal((await chat.message(workspace, "three"))?.sentAt, 4);
+  const reads = await database.pool.query("SELECT user_id, position FROM chat_reads WHERE conversation_id = $1 ORDER BY user_id", [conversation]);
+  assert.deepEqual(reads.rows.map(row => [row.user_id, Number(row.position)]), [["ada", 4], ["bob", 3]]);
+  const alerts = async (user: string) => (await chat.notifications(workspace, user, { limit: 5 })).map(row => [row.message, row.readAt]);
+  assert.deepEqual(await alerts("ada"), [["two", 4], ["old", 2]]);
+  assert.deepEqual(await alerts("bob"), [["three", undefined], ["one", 3]]);
+  assert.equal((await send("two", "bob", 5))?.message, undefined);
+  assert.equal((await outbox.undispatched(10)).length, 8);
 });
 
 test("RT1: a projected commit filters paused recipients, rolls back the outbox and fences competing APIs", { timeout: LIMIT }, async () => {
@@ -996,13 +1091,25 @@ test("RT1: a uniform live audience stops matching on removal, suspension or role
   assert.deepEqual(await active(users), all);
   const subset = users.slice(4).reverse();
   const selected = new Map(subset.map(id => [id, "member"]));
+  const access = postgresAccess(peer);
+  const rules = () => access.readerRules!(workspace, "chat.conversation", [room]);
+  await rules();
   const proofs = context.mock.method(peer.primary, "query");
   const returned = await readers.readerRoles(workspace, room, subset);
   assert.deepEqual(returned, selected);
   returned.clear();
   assert.deepEqual(await readers.readerRoles(workspace, room, subset), selected);
   assert.deepEqual(await active(subset), selected);
-  assert.deepEqual(proofs.mock.calls.map(call => call.arguments[1]), [[workspace, room], [workspace, room], [workspace]]);
+  assert.deepEqual(proofs.mock.calls.map(call => call.arguments[1]), [
+    [workspace, ["conversation"], [room]], [workspace, ["conversation"], [room]], [workspace, ["organization"], [null]],
+  ]);
+  const joint = await Promise.all([readers.readerRoles(workspace, room, subset), active(subset), rules()]);
+  assert.deepEqual(joint, [selected, selected, { grants: [], settings: [] }]);
+  assert.equal(proofs.mock.callCount(), 4, "the three fresh primary proofs share a statement");
+  const parallel = await Promise.all([readers.readerRoles(workspace, room, subset), readers.readerRoles(workspace, room, users),
+    active(users), active(subset)]);
+  assert.deepEqual(parallel, [selected, all, all, selected]);
+  assert.equal(proofs.mock.calls.length, 5, "overlapping readers and scopes share one new primary statement");
   proofs.mock.restore();
   const versions = async () => (await database.pool.query(
     "SELECT kind, slot, revision FROM authorization_revisions WHERE workspace_id = $1 ORDER BY kind, slot", [workspace])).rows;
@@ -1060,6 +1167,7 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   const flags = (user: string, ids: string[]) => chat.pageFeatures!(workspace, room, user, ids);
   const pages = await Promise.all([flags("ada", ["post1", "post2"]), flags("grace", ["post2"]), flags("ada", ["post1"])]);
   assert.deepEqual(pages.map(item => item.stars), [true, false, false]);
+  assert.deepEqual(pages.map(item => item.replies), [false, false, false]);
   await writer.unstarMessage(workspace, "ada", "post2");
   assert.equal((await flags("ada", ["post2"])).stars, false);
   const fetch = () => chat.providerEventsByIds(workspace, room, ["post1", "post2"]);
@@ -1076,6 +1184,10 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   await writer.clearHistory(workspace, room, "ada", 2, 12);
   await compare("ada", 13);
   assert.equal((await snapshot("ada", 13)).details.get(room)?.last, undefined);
+  await writer.putMessage({ workspace, conversation: room, id: "reply", eventId: "reply", position: 3,
+    thread: "post1", sender: "grace", mentions: [], everyone: false, files: [], sentAt: 13 });
+  const changed = await Promise.all([flags("grace", ["post2", "post1"]), flags("grace", ["post2"]), flags("grace", [""])]);
+  assert.deepEqual(changed.map(item => item.replies), [true, false, false]);
   await writer.putMember({ ...member(workspace, "ada"), state: "left" });
   assert.deepEqual(await snapshot("ada", 14), { details: new Map(), unread: [] });
 });
@@ -1271,6 +1383,24 @@ test("postgres: fresh index pages fence duplicate reservations and scope changes
   assert.equal(await index.passage("default", "b"), undefined);
   assert.equal((await index.passage("default", "a"))?.text, "a");
   assert.equal((await index.passage("default", "c"))?.text, "c");
+});
+
+test("RT1: the last slot skips a saturated workspace and fences an expired owner", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const tasks = postgresTasks(database);
+  await tasks.add(task("due", { state: "queued", runAfter: 500 }));
+  await tasks.add(task("expired", { state: "running", workspace: "other", leaseOwner: "old", leaseUntil: 500 }));
+  await tasks.inQueue!("test", async store => {
+    await store.running("test", 501);
+    const claimed = await store.takeNext!("test", 501, ["default"], "next", 900);
+    assert.equal(claimed?.id, "expired");
+    assert.equal(claimed?.leaseOwner, "next");
+    assert.equal(claimed?.state, "running");
+    assert.equal(await store.takeNext!("test", 501, ["default"], "another", 900), undefined);
+  });
+  assert.equal((await tasks.renew("expired", "old", 1000)).held, false);
+  assert.deepEqual((await tasks.due("test", 502, 2)).map(item => item.id), ["due"]);
 });
 
 test("postgres: expired leases stay available from the share count through takeover (CL-04)", { timeout: LIMIT }, async () => {

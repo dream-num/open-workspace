@@ -28,6 +28,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
+import { displayNumber } from "@open-workspace/client-core/localization";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -438,7 +439,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
           </div>
           <div className="td-limit-cell">
             <dt>{t("drive.teamDrives.itemsLimit")}</dt>
-            <dd>{storageStatus.itemCount.toLocaleString()} / {storageStatus.maxItems.toLocaleString()}</dd>
+            <dd>{displayNumber(storageStatus.itemCount)} / {displayNumber(storageStatus.maxItems)}</dd>
           </div>
           <div className="td-limit-cell">
             <dt>{t("drive.teamDrives.depthLimit")}</dt>

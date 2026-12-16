@@ -249,7 +249,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   await expect(nonManager.locator(".ch-conversation > header [data-testid='conversation-avatar']")).toHaveAttribute("data-mode", "collage", { timeout: 10_000 });
 
   // 6. Discoverable Space (Ada + Grace + Hedy; Katherine is outside): Space settings upload, Browse Spaces preview, and MCP parity!
-  const spaceName = `Design Squad ${tag}`;
+  const spaceName = `Design Squad ${tag} ${"InternationalLaunch".repeat(3)}`;
   const space = await call<Conversation>(ada, "chat.conversation.create", {
     kind: "space",
     name: spaceName,
@@ -277,6 +277,11 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   await expect(browseCard).toBeVisible();
   const browseAvatar = browseCard.locator("[data-testid='conversation-avatar']");
   await expect(browseAvatar).toHaveAttribute("data-mode", "cover");
+  await katherine.setViewportSize({ width: 320, height: 844 });
+  const label = browseCard.locator(".ch-row-name > span").first();
+  await expect(label).toHaveAttribute("title", spaceName);
+  expect(await label.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  expect(await browseCard.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   const spaceCoverSrc = await browseAvatar.locator("img").getAttribute("src");
   expect((await katherine.request.get(`${new URL(api("session")).origin}${spaceCoverSrc!}`)).status()).toBe(200);
 
@@ -305,6 +310,12 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   // 7. Mobile viewport (390x844): zero horizontal overflow and >=44px touch targets on cover controls.
   await ada.setViewportSize({ width: 390, height: 844 });
   await openConversation(ada, space.id);
+  for (const width of [320, 390]) {
+    await ada.setViewportSize({ width, height: 844 });
+    const bar = ada.locator(".ch-bar-end");
+    expect(await bar.evaluate(node => node.clientHeight), `Chat toolbar at ${width}px`).toBeLessThanOrEqual(48);
+    expect(await bar.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  }
   const mobileOverflow = await ada.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(mobileOverflow).toBe(false);
   await ada.locator(".ch-conversation > header button.ch-avatar-trigger").click();

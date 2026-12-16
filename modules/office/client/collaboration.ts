@@ -12,6 +12,7 @@ import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
 import { flushCollaborationCache, waitForCollaborationFlush } from "./collaboration-cache";
 import type { CollaborationState } from "@open-workspace/client-core/editor/session";
+import { isFileOffline } from "@open-workspace/client-core/home/offline";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import { routes } from "@open-workspace/core/api";
@@ -184,8 +185,8 @@ export async function collaborationPlugins(
     ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
     [UniverCollaborationClientPlugin, {
       socketService: BrowserCollaborationSocketService,
-      // A protected file or a call presentation (AGH-131) keeps nothing in the browser: no offline editing or cache.
-      enableOfflineEditing: !protectedFile && !view && !presenting,
+      // A protected file, a call presentation (AGH-131), or a file not marked available offline keeps no offline cache.
+      enableOfflineEditing: !protectedFile && !view && !presenting && Boolean(unit && isFileOffline(unit, protectedFile)),
       // Several tabs of one person each take part on their own, as several people do.
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
@@ -279,17 +280,22 @@ export function takePresentationTarget(container: HTMLElement) {
 export async function prepare(univer: Univer, api: FUniver, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }, container?: HTMLElement) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
-  // A protected file or a call presentation (AGH-131): the local cache is off before anything loads so nothing persists.
-  if (file?.protected || options.view || options.presentation) {
+  // A protected file, a call presentation (AGH-131), or a file not marked available offline disables local cache before load.
+  const disableCache = Boolean(file?.protected || options.view || options.presentation || (file && !isFileOffline(file.id, file.protected)));
+  if (disableCache) {
     const cache = injector.get(ILocalCacheService);
     cache.disableLocalCache();
     // Turned off, the SDK's cache still saves a tab's waiting changes, and copies them aside, when a change meets a
     // conflict: for a protected file nothing is kept, on this instance alone, whatever path asks (EAT-09).
-    cache.saveOfflineData = async () => false;
-    cache.updateOfflineData = () => undefined;
-    cache.backupOfflineData = async () => undefined;
-    cache.loadOfflineData = async () => null;
-    if (file?.protected) await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
+    if (file?.protected || options.view || options.presentation) {
+      cache.saveOfflineData = async () => false;
+      cache.updateOfflineData = () => undefined;
+      cache.backupOfflineData = async () => undefined;
+      cache.loadOfflineData = async () => null;
+    }
+    if (file && (file.protected || !isFileOffline(file.id, file.protected))) {
+      await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
+    }
   }
   if (options.presentation && container && file && isPresentableKind(kind)) {
     presentationTargets.set(container, { univer, kind, fileId: file.id });

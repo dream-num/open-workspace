@@ -3,7 +3,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appFor, appName, StaticIdentity, type AppIdentity } from "@open-workspace/client-core/apps";
-import { openAttentionDetail } from "@open-workspace/client-core/attention";
+import { attentionText, openAttentionDetail } from "@open-workspace/client-core/attention";
 import { translate, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { activityCalendar, displayDateFormatter } from "@open-workspace/client-core/model";
 import { ProductIcon } from "@open-workspace/client-core/shell";
@@ -186,9 +186,9 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
             </span>
             <span className="nt-text">
               <span className="nt-title-row">
-                <span className="nt-title">{entry.title}</span>
+                <span className="nt-title">{attentionText(t, entry, entry.title)}</span>
               </span>
-              {entry.body && <span className="nt-body">{entry.body}</span>}
+              {entry.body && <span className="nt-body">{attentionText(t, entry, entry.body)}</span>}
               <span className="nt-meta">
                 <span>
                   {entry.personalAgent ? <UserText>{entry.personalAgent.id === identity?.id ? identity.name : entry.personalAgent.name}</UserText> : sourceName(entry.app, locale)}

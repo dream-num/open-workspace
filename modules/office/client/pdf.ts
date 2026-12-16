@@ -22,6 +22,7 @@ import { phoneFor } from "./phone";
 import { commandBridge, packLanguage } from "./commands";
 import { watchPermissionAlerts } from "./permission-alerts";
 import { createProUniver } from "./pro";
+import { rebindSnapshotUnitId } from "./snapshot-unit";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import {
@@ -105,7 +106,8 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     if (together) await together.prepare(univer, api, "pdf", options, file, container);
     const loaded = together && await together.loadUnit(univer, "pdf", file.id, !options.view) ? api.getPdf(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this PDF.");
-    const pdf = loaded || api.createPdf({ ...(data as Data | undefined ?? getPdfsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
+    const initial = data ? rebindSnapshotUnitId(data as Data, file.id) : getPdfsEmptySnapshot(file.id, file.name);
+    const pdf = loaded || api.createPdf({ ...initial, id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, undefined) } : {}),

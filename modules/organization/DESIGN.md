@@ -70,6 +70,10 @@ In the workspace database, in both of its forms ([platform/database](../../platf
 
 Matching (PEO-003, G5): from the start of the name and of each word of it, of the reading and, as aliases, the reading in one piece and its initials, and of the address before the @ (the whole address once an @ is typed), each folded by the language it is written in through `platform/intl/src/search.ts`. People rank in the place, then recent, then the directory; within each a name before a reading before an address, then by the reader's language's order. A membership is found from the moment it exists, signed in or not (PAT-10).
 
+Directory and address-book searches apply the same group discovery rule before ranking. Members of a hidden group and administrators can find it. Its membership list has a separate visibility rule. The address book retains its department filter, while name lookup follows the organization policy for finding colleagues.
+
+SQLite and PostgreSQL narrow candidates by a plain search term or a batch of addresses. They retain complex Unicode spellings and possible reading aliases. The server applies the caller's policy and the language-aware matcher to those candidates before taking a page. The client cancels superseded requests and scopes answers to the session and query. An unavailable optional Contacts module can fall back to directory search. An authorization refusal cannot.
+
 Readings are data, not derived: a member gives their own and an administrator anyone's (`memberships.reading`, migration 177), published as `organization.member.changed` with `reading`. A dictionary (pinyin of Han characters, readings of kanji) would add readings nobody typed, polyphonic characters ranked by likelihood, and syllable initials of a reading written without spaces; it is a dependency G5 left open, so it is not added here.
 
 The card's time zone is the person's effective one from `LOCALIZATION`. Free and busy wait for a port of the calendar (PEO-051), and the card says so.
@@ -126,7 +130,7 @@ An organization may structure its members into a rooted tree of departments insi
 ## Open
 
 - **A dictionary for readings.** Readings are given by hand today. Whether to add a dictionary (and which, under decision 0019) is the owner's choice; it would fill readings and initials for names nobody gave one.
-- **The 200 ms at 50,000 members (PEO-050).** A search reads the organization's members and matches in the process; the load test is not written. An index kept per organization, or the database's own prefix search over folded terms, is the next step if it fails.
+- **The 200 ms at 50,000 members (PEO-050).** The candidate filter reduces transfer and matching work for selective queries. Broad terms can still match much of the organization. Measuring end-to-end latency and indexing folded search terms remain open.
 - **Readings of groups.** Groups are found by name and address only.
 - **Telling the author before sending (PEO-005, PAT-04).** The module that keeps the text asks the authorization service whether each person named can read the place, and publishes `readable` in `MentionCreated`; the organization cannot, as said above. A shared helper in server-core for it is not built.
 - **A former member in an old mention** reads as an unknown person, since nobody finds them.
@@ -138,4 +142,3 @@ An organization may structure its members into a rooted tree of departments insi
 The pages are Admin pages of `client/` (`@open-workspace/organization-client`): Directory › Users and Groups, Account › Account settings, Admin roles and Domains, and for the deployment's administrators Account › Organizations. They follow the Google Admin console's pages of those names ([docs/ui/admin.md](../../docs/ui/admin.md)) and call the capabilities above, which decide whatever the page shows. The page's frame has the rest: the account menu names the organization one works in, switches to another and answers invitations; someone signed in to no organization sees a page saying so, with their invitations (`platform/client-core`, [docs/ui/sign-in.md](../../docs/ui/sign-in.md)).
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
-

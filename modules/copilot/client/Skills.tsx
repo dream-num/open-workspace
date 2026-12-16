@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import type { EmbeddedPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
-import { BookOpen, Copy, Plus, UserPlus } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, ChevronDown, ChevronUp, Copy, Plus, UserPlus } from "@open-workspace/client-core/ui/icons";
 import { administers } from "@open-workspace/core/organization";
 import { SKILL_LIMITS, skillCapabilities as ids, skillTemplateCategories, type SkillTemplate, type SkillTemplateCategory, type SkillText, type SkillView } from "@open-workspace/core/skills";
 import { changeSkill, loadSkills, localizedSkillTemplate, useSkills } from "./skill-store";
+import "./copilot.css";
 
 /*
  * The person's skills (WA6, WSA-006), after Workspace Studio's Skills page (docs/ui/flows.md, "What Studio can do"):
@@ -133,10 +135,11 @@ function Describe({ onDrafted, onCancel }: { onDrafted(text: SkillText): void; o
   </form>;
 }
 
-function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: string }): void; onCancel(): void }) {
+function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: string }): void; onCancel?(): void }) {
   const t = useT();
   const locale = useLocale();
   const modelsConfigured = useModelsConfigured();
+  const [expanded, setExpanded] = useState(false);
   const [templates, setTemplates] = useState<SkillTemplate[]>();
   const [category, setCategory] = useState<"all" | SkillTemplateCategory>("all");
   const [error, setError] = useState("");
@@ -144,7 +147,9 @@ function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: 
     if (!modelsConfigured) return;
     void callCapability<SkillTemplate[]>("copilot.skill.template.list").then(setTemplates, (failure: unknown) => setError(errorText(failure)));
   }, [modelsConfigured]);
-  const visible = (templates ?? []).filter((entry) => category === "all" || entry.category === category || entry.source === "organization");
+  const filtered = (templates ?? []).filter((entry) => category === "all" || entry.category === category || entry.source === "organization");
+  const limited = !onCancel && filtered.length > 6;
+  const visible = limited && !expanded ? filtered.slice(0, 6) : filtered;
   return <section className="cp-skill" aria-label={t("copilot.skills.templates")}>
     <h3>{t("copilot.skills.templates")}</h3>
     <div className="cp-category-pills" role="group" aria-label={t("copilot.skillPicker.categories")}>
@@ -153,7 +158,7 @@ function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: 
         type="button"
         className="cp-category-pill"
         aria-pressed={category === entry}
-        onClick={() => setCategory(entry)}
+        onClick={() => { setCategory(entry); setExpanded(false); }}
       >
         {entry === "all" ? t("copilot.skillPicker.category.all") : t(`copilot.skillPicker.category.${entry}`)}
       </button>)}
@@ -170,13 +175,35 @@ function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: 
           onClick={() => onPick({ name: loc.name, description: loc.description, instructions: loc.instructions, template: template.id })}>{t("copilot.skills.customize")}</button>
       </li>;
     })}</ul>
-    <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>
+    {limited && <button type="button" className="cp-link cp-skill-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {t(expanded ? "copilot.skills.viewLess" : "copilot.skills.viewMore")}
+      {expanded ? <ChevronUp size={18}/> : <ChevronDown size={18}/>}
+    </button>}
+    {onCancel && <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>}
   </section>;
 }
 
 const blank = { name: "", description: "", instructions: "" };
 
-export function Skills({ open: first, create }: { open?: string; create?: boolean } = {}) {
+export function SkillsPage({ base, route }: EmbeddedPageProps) {
+  const t = useT();
+  const section = route.split("?")[0].slice(base.length + 1);
+  const back = () => { window.location.hash = base; };
+  const open = (id: string) => { window.location.hash = `${base}/${encodeURIComponent(id)}`; };
+  return <main className="cp-skills-page">
+    <div className="cp-skills-head">
+      <h1>{t("copilot.skills.title")}</h1>
+      {!section && <button type="button" className="primary" onClick={() => { window.location.hash = `${base}/new`; }}>
+        <BookOpen size={18}/>{t("copilot.skills.create")}
+      </button>}
+    </div>
+    {section === "new" ? <NewSkill start={blank} onMade={(view) => open(view.id)} onCancel={back}/> :
+      section ? <SkillEditor key={section} id={decodeURIComponent(section)} onOpen={open} onClose={back}/> :
+      <Skills onOpen={open}/>}
+  </main>;
+}
+
+export function Skills({ open: first, create, onOpen }: { open?: string; create?: boolean; onOpen?: (id: string) => void } = {}) {
   const t = useT();
   const modelsConfigured = useModelsConfigured();
   const { skills, error } = useSkills();
@@ -188,9 +215,13 @@ export function Skills({ open: first, create }: { open?: string; create?: boolea
     </div>;
   }
   if (editing?.kind === "open") return <SkillEditor key={editing.id} id={editing.id} onClose={() => setEditing(undefined)} onOpen={(id) => setEditing({ kind: "open", id })}/>;
-  if (editing?.kind === "new") return <NewSkill start={editing.text} onMade={(view) => setEditing({ kind: "open", id: view.id })} onCancel={() => setEditing(undefined)}/>;
+  if (editing?.kind === "new") return <NewSkill start={editing.text} onMade={(view) => onOpen ? onOpen(view.id) : setEditing({ kind: "open", id: view.id })} onCancel={() => setEditing(undefined)}/>;
   if (mode === "describe") return <Describe onDrafted={(text) => { setMode(undefined); setEditing({ kind: "new", text }); }} onCancel={() => setMode(undefined)}/>;
-  if (mode === "templates") return <Templates onPick={({ name, description, instructions }) => { setMode(undefined); setEditing({ kind: "new", text: { name, description, instructions } }); }} onCancel={() => setMode(undefined)}/>;
+  const templates = <Templates onPick={({ name, description, instructions }) => {
+    setMode(undefined);
+    setEditing({ kind: "new", text: { name, description, instructions } });
+  }} onCancel={onOpen ? undefined : () => setMode(undefined)}/>;
+  if (mode === "templates") return templates;
   const groups = [
     { key: "yours", skills: (skills ?? []).filter((skill) => skill.scope === "personal" && skill.mine) },
     { key: "organization", skills: (skills ?? []).filter((skill) => skill.scope === "organization") },
@@ -199,21 +230,24 @@ export function Skills({ open: first, create }: { open?: string; create?: boolea
   return <div className="cp-skills">
     <p className="cp-intro">{t("copilot.skills.intro")}</p>
     <div className="cp-skills-new" role="group" aria-label={t("copilot.skills.newTitle")}>
-      <button type="button" className="secondary" onClick={() => setEditing({ kind: "new", text: blank })}><Plus size={18}/>{t("copilot.skills.write")}</button>
-      <button type="button" className="secondary" onClick={() => setMode("templates")}><BookOpen size={18}/>{t("copilot.skills.fromTemplate")}</button>
+      {!onOpen && <>
+        <button type="button" className="secondary" onClick={() => setEditing({ kind: "new", text: blank })}><Plus size={18}/>{t("copilot.skills.write")}</button>
+        <button type="button" className="secondary" onClick={() => setMode("templates")}><BookOpen size={18}/>{t("copilot.skills.fromTemplate")}</button>
+      </>}
       <button type="button" className="secondary" onClick={() => setMode("describe")}><AgentEntryMark size={18}/>{t("copilot.skills.describe")}</button>
     </div>
     {error && <p className="cp-error" role="alert">{error}</p>}
-    {skills && !skills.length && <p className="cp-help">{t("copilot.skills.none")}</p>}
+    {!onOpen && skills && !skills.length && <p className="cp-help">{t("copilot.skills.none")}</p>}
     {groups.filter((group) => group.skills.length).map((group) => <section key={group.key} aria-label={t(`copilot.skills.group.${group.key}`)}>
       <h3 className="cp-skills-heading">{t(`copilot.skills.group.${group.key}`)}</h3>
       <ul className="cp-skill-list">{group.skills.map((skill) => <li key={skill.id} data-state={skill.state}>
-        <button type="button" className="cp-skill-open" onClick={() => setEditing({ kind: "open", id: skill.id })}>
+        <button type="button" className="cp-skill-open" onClick={() => onOpen ? onOpen(skill.id) : setEditing({ kind: "open", id: skill.id })}>
           <strong>{skill.name}</strong><span>{skill.description}</span>
         </button>
         {skill.mine && <input type="checkbox" role="switch" checked={skill.state === "on"} aria-label={t("copilot.skills.turnOnNamed", { name: skill.name })}
           onChange={(event) => void changeSkill(event.target.checked ? ids.turnOn : ids.turnOff, { id: skill.id }).catch(() => loadSkills(true))}/>}
       </li>)}</ul>
     </section>)}
+    {onOpen && templates}
   </div>;
 }

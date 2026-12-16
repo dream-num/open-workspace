@@ -39,10 +39,14 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
       const keys = new Set<K>();
       // Full batches leave early. A transaction never joins this window.
       let flush: (() => void) | undefined;
-      const ready = live ? Promise.resolve() : new Promise<void>(resolve => {
+      // A quiet Live sweep already produces a full page in one microtask.
+      // Under load, per-socket refreshes arrive from separate IO callbacks.
+      // Let them join the same bounded window as foreground reads.
+      const quiet = pool.outstanding < busyBatches && !primary.congested?.();
+      const ready = live && quiet ? Promise.resolve() : new Promise<void>(resolve => {
         // A remote primary may already be reading this partition while the
         // rest of the pool is idle. Group the next wave, never reuse that read.
-        if (pool.outstanding < busyBatches && !reading.has(partition)) {
+        if (quiet && !reading.has(partition)) {
           setImmediate(resolve);
           return;
         }

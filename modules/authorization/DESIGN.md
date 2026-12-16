@@ -107,6 +107,8 @@ Ordinary action checks, lists and live deliveries collect the resource ids and e
 
 ## Live readers (RT1)
 
+A resolver with only direct rules can start its resource query in parallel with placement. Wait for both before deciding. If the actual placement has a parent or creator defaults, load the complete set of inputs instead. Transactional checks keep their existing ordering.
+
 Read current permissions for every delivery, including after a missed broker message. A primary revision match only permits reuse of the corresponding inputs. Active organization and conversation roles require independent validation. See [0114](../../docs/decisions/0114-authorization-revisions.md).
 
 The live hub can await one batch of read decisions. Return a boolean for each immediately decidable placement and an independent promise for each unresolved reader. A slow lookup cannot hold up another reader after the shared facts arrive. No decision survives the batch. Keep the per-reader promise interface for existing callers.

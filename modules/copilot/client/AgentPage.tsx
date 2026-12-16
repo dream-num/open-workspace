@@ -5,7 +5,7 @@ import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
 import { PendingChangesPanel } from "./PendingChangesPanel";
 import { ScheduledActions } from "./ScheduledActions";
@@ -313,7 +313,7 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
           <h2 id="ag-outputs">{t("copilot.work.outputs")}</h2>
           {status.outputs.length
             ? <ul className="ag-list">{status.outputs.map((entry) => <li key={entry.id} className="ag-row">
-              <span className="ag-text">{entry.title}</span>
+              <span className="ag-text">{capabilityText(t, entry.title)}</span>
               {hrefOf(entry.resource) && <a className="ag-link" href={hrefOf(entry.resource)}><ExternalLink size={16}/>{t("copilot.work.open")}</a>}
             </li>)}</ul>
             : <p className="ag-empty">{t("copilot.work.noOutputs")}</p>}
@@ -345,6 +345,16 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
   </>;
 }
 
+// Show the target beside the translated action. A proposal's description can also be generic API prose.
+function proposalSubject(request: WorkspaceRequest) {
+  if (request.kind === "plan") return;
+  const { capability, description, input } = request;
+  if (capability === "drive.file.update" && input?.starred === true && description !== capability) return description;
+  if (capability === "automation.flow.create" && description !== capability) return description;
+  const subject = request.shown?.calendar?.title ?? input?.title ?? input?.name;
+  return typeof subject === "string" ? subject : undefined;
+}
+
 /**
  * A request the person's agent asked of them (AP3): what it would do, to whom, why, and the request's own page, where
  * the same decision is made with everything it binds shown. Approving here is the same decision as there.
@@ -353,12 +363,19 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
   const t = useT();
   const to = request.shown?.recipients ?? request.shown?.guests ?? [];
   const description = request.description?.split(/(?<=[.!?])\s/)[0];
-  const action = request.capability && capabilityLabel(t, request.capability, { input: request.input });
-  const title = request.kind === "plan" ? request.plan?.title ?? request.description ?? request.id
-    : description && description !== request.capability ? description : action ?? request.id;
+  const action = request.capability && capabilityLabel(t, request.capability, { input: request.input, description });
+  const subject = proposalSubject(request);
+  let title = action || description || t("copilot.work.openRequest");
+  if (request.kind === "plan") {
+    title = request.plan?.title ?? request.description ?? t("workspace.capability.ask_for_plan");
+  } else if (request.capability === "automation.flow.run" && request.description?.startsWith("Run ")) {
+    // Stored agent proposals carry the flow name in their title. The input only has the flow id.
+    title = t("copilot.work.runFlow", { name: request.description.slice(4) });
+  }
   return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
       <strong><UserText>{title}</UserText></strong>
+      {subject && subject !== title && <span className="ag-detail"><UserText>{subject}</UserText></span>}
       {to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: to.join(", ") })}</span>}
       {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
       {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}

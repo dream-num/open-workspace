@@ -111,7 +111,8 @@ export function provideAdminSurface(
 }
 
 let secretaryFocusRelease: (() => void) | undefined;
-let secretaryPrompt: string | undefined;
+type SecretaryPrompt = string | { starter: string };
+let secretaryPrompt: SecretaryPrompt | undefined;
 let panelOpener: ((id: string) => void) | undefined;
 const secretaryListeners = new Set<() => void>();
 let hashListenerBound = false;
@@ -149,15 +150,15 @@ export function askSecretary(options: (
   focusSecretaryComposer(options.prompt);
 }
 
-/** Brings the conversation to its composer while keeping any unfinished message. */
-export function focusSecretaryComposer(prompt = ""): void {
+/** A starter fills an empty draft. Explicit questions from askSecretary replace the draft. */
+export function focusSecretaryComposer(prompt: SecretaryPrompt = ""): void {
   secretaryPrompt = prompt;
   for (const listener of secretaryListeners) listener();
   panelOpener?.("copilot");
 }
 
 /** Returns and clears any pending prompt passed by `askSecretary`. */
-export function consumeSecretaryPrompt(): string | undefined {
+export function consumeSecretaryPrompt(): SecretaryPrompt | undefined {
   const next = secretaryPrompt;
   secretaryPrompt = undefined;
   return next;

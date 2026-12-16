@@ -13,7 +13,7 @@ import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
  * 3. Personal time-allocation insights (Time Insights panel: hours, 1:1/group/focus breakdown, busiest day, collaborators)
  * 4. Shared team calendars (create team calendar, share with writers & readers, browse & subscribe)
  * 5. Automatically populate a calendar with events (Events from Mail dialog, scan inbox, provenance link, idempotency)
- * 6. Calendar assistant for scheduling (disabled reason without model; multi-attendee + room slot suggestion with model)
+ * 6. Calendar assistant for scheduling (hidden without model; multi-attendee + room slot suggestion with model)
  */
 
 const MAIL_SECRET = "bp34-e2e-mail-secret";
@@ -137,7 +137,8 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
     await visit(hedy, "#/calendar/week/2036-05-20");
 
     // Set repeating weekly location to Office, then override 2036-05-20 to Home.
-    await side(hedy).getByRole("button", { name: "Working location", exact: true }).click();
+    await hedy.getByRole("button", { name: "Settings", exact: true }).click();
+    await hedy.getByRole("button", { name: "Working location", exact: true }).click();
     const wl = dialog(hedy, "Working location");
     await wl.getByRole("radio", { name: "Weekly schedule" }).click();
     await wl.getByLabel("Location").selectOption("office");
@@ -167,6 +168,7 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
     const oooDlg = dialog(hedy, "New event");
     await oooDlg.getByRole("radio", { name: "Out of office" }).click();
     await oooDlg.getByLabel("Add title").fill(`Vacation ${stamp}`);
+    await oooDlg.getByLabel("Decline message for the organizer").fill("Please book next week.");
     await oooDlg.getByLabel("Start date").fill("2036-05-21");
     await oooDlg.getByLabel("Start time").fill("09:00");
     await oooDlg.getByLabel("End time").fill("17:00");
@@ -182,6 +184,9 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
       time: { kind: "instant", start: "2036-05-21T11:00:00.000Z", end: "2036-05-21T12:00:00.000Z" },
     });
     expect(inv.responses?.find((r) => r.person === hedyCal.owner.id)?.response).toBe("declined");
+    await visit(grace, "#/calendar/day/2036-05-21");
+    await grace.getByRole("button", { name: new RegExp(`^Sync during leave ${stamp},`) }).click();
+    await expect(dialog(grace, `Sync during leave ${stamp}`)).toContainText("Please book next week.");
   } finally {
     await call(hedy, "calendar.worklocation.clear", { date: "2036-05-20" }).catch(() => {});
     await closeAccounts(pages);
@@ -232,6 +237,10 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
   const [hedy, grace] = pages;
   const stamp = Date.now().toString(36);
   const teamCalName = `Product Launches ${stamp}`;
+  const fullLists: string[] = [];
+  hedy.on("request", request => {
+    if (/capabilities\/organization\.(member|group)\.list$/.test(request.url())) fullLists.push(request.url());
+  });
   try {
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/calendar/week/2036-06-18");
@@ -247,7 +256,42 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
     // Hedy grants Grace write access on the team calendar via SharingDialog.
     await side(hedy).getByRole("button", { name: `Settings and sharing for ${teamCalName}` }).click();
     const sharing = dialog(hedy, `Share ${teamCalName}`);
-    await sharing.getByLabel("Add people").fill("Grace Hopper");
+    const search = sharing.getByRole("combobox", { name: "Add people" });
+    await search.focus();
+    await expect(sharing.getByRole("listbox")).toHaveCount(0);
+    // A refused address-book search cannot be retried against a broader directory.
+    const fallbackQueries: string[] = [];
+    hedy.on("request", request => {
+      if (request.url().endsWith("/organization.people.search") && request.postDataJSON()?.query) fallbackQueries.push(request.postDataJSON().query);
+    });
+    await hedy.route("**/capabilities/contacts.addressbook.search", route => {
+      const { query } = route.request().postDataJSON();
+      if (query === "Denied") return route.fulfill({ status: 403, json: { code: "forbidden", message: "Directory search denied" } });
+      if (query === "Grace") return route.fulfill({ json: {
+        results: ["first", "second"].map(id => ({ source: "directory", kind: "person", id, name: "Grace Hopper", email: `${id}@example.com`, rank: "directory" })),
+        more: false,
+      } });
+      return route.continue();
+    });
+    await search.fill("Denied");
+    await expect(sharing.getByRole("listbox")).toContainText("The directory can't be reached");
+    expect(fallbackQueries).toEqual([]);
+
+    // A namesake must not receive the grant. Changing the query clears the old choice immediately.
+    await search.fill("Grace");
+    await expect(sharing.getByRole("option", { name: /Grace Hopper/ })).toHaveCount(2);
+    await sharing.getByRole("option", { name: /second@example/ }).click();
+    await expect(sharing.getByText("second@example.com")).toBeVisible();
+    await sharing.getByLabel("Permission").selectOption("manage");
+    await sharing.getByRole("button", { name: "Cancel", exact: true }).click();
+    await search.fill("Grace Hopper");
+    await expect(sharing.getByRole("option", { name: /first@example/ })).toHaveCount(0);
+    const result = sharing.getByRole("option", { name: /Grace Hopper.*grace@example\.com/ });
+    await expect(result.locator(".pp-avatar")).toBeVisible();
+    await expect(sharing.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+    await result.click();
+    expect(fullLists).toEqual([]);
+    await expect(sharing.getByLabel("Permission")).toHaveValue("freeBusy");
     await sharing.getByLabel("Permission").selectOption("write");
     await sharing.getByRole("button", { name: "Share", exact: true }).click();
     await expect(sharing.getByRole("list", { name: "Shared with" })).toContainText("Grace Hopper");
@@ -317,7 +361,8 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
 
     await grace.setViewportSize({ width: 1440, height: 900 });
     await visit(grace, "#/calendar/week/2036-09-18");
-    await side(grace).getByRole("button", { name: "Events from Mail", exact: true }).click();
+    await grace.getByRole("button", { name: "Settings", exact: true }).click();
+    await grace.getByRole("button", { name: "Events from Mail", exact: true }).click();
     const mailDlg = dialog(grace, "Events from Mail");
     await expect(mailDlg.getByLabel("Automatically add events from Mail")).toBeChecked();
     await mailDlg.getByRole("button", { name: "Scan Mail now" }).click();
@@ -344,7 +389,7 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
   }
 });
 
-test("BP34: Calendar AI scheduling assistant disables cleanly without a model and recommends group slots with a room once configured", async ({ page, browser }) => {
+test("BP34: Calendar AI scheduling assistant stays hidden without a model and recommends group slots with a room once configured", async ({ page, browser }) => {
   test.setTimeout(120_000);
   page.setDefaultTimeout(12_000);
   const server = await freshServer(CORE + ",files,drive,features,models,calendar", "embedded");
@@ -362,15 +407,16 @@ test("BP34: Calendar AI scheduling assistant disables cleanly without a model an
     const session = async (reader: Page) => (await (await reader.request.get(server.origin + "/workspace-api/session")).json()).principal;
     await expect.poll(async () => (await session(page))?.user?.name).toBe("Ada Lovelace");
 
-    // 1. Before configuring a model: AI scheduling assistant shows disabled with clear reason!
+    // 1. Before configuration, the editor offers only manual scheduling.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(server.origin + "/#/calendar/day/2037-05-11");
     await side(page).getByRole("button", { name: "Create", exact: true }).click();
     await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
     const dlgNoModel = dialog(page, "New event");
-    await dlgNoModel.getByRole("button", { name: "AI schedule assistant" }).click();
-    await expect(dlgNoModel.getByRole("button", { name: "Find optimal times" })).toBeDisabled();
-    await expect(dlgNoModel.getByTestId("ai-schedule-disabled-reason")).toBeVisible();
+    await expect(dlgNoModel.getByRole("button", { name: "Add a Drive attachment" })).toBeVisible();
+    await expect(dlgNoModel.getByRole("button", { name: "Add Open Meet video conferencing" })).toHaveCount(0);
+    await expect(dlgNoModel.getByRole("button", { name: "Create meeting notes" })).toHaveCount(0);
+    await expect(dlgNoModel.getByRole("button", { name: "AI schedule assistant" })).toHaveCount(0);
     await dlgNoModel.getByRole("button", { name: "Close" }).click();
 
     // 2. Invite Grace, configure model + enable calendar.scheduling + add conference room.

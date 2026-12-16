@@ -17,7 +17,8 @@ function registerRoutes(app: FastifyInstance, registry: CapabilityRegistry, pipe
 
 ## How it works
 
-- A route validates nothing itself: the pipeline does.
+- The pipeline validates capability inputs. The catalog route accepts an optional `availability` query with 1 to 50 comma-separated capability IDs. The registry looks up only those IDs before checking visibility and availability. The response contains only `id` and `availability` for visible entries.
+- The full catalog includes schemas and uses gzip when the caller accepts it. Both forms are specific to the caller and carry `Cache-Control: no-store`.
 - Inline capabilities describe their declared output as JSON. The page-render capability sends the PNG as bytes. Task capabilities return a task to follow, with the callback subscription if one was requested.
 - Documented error statuses use the same mapping as the routes. Workspace refusals carry `code` and `message`. Fastify also reports malformed requests, oversized bodies and unsupported media types before calling the capability.
 - The operation ID is the capability ID. The operation keeps the capability's catalog description and carries its required scopes in `x-workspace-scopes`. Send `{}` for a capability with no arguments. Commands document `Idempotency-Key` for safe retries.

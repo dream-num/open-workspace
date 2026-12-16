@@ -1,5 +1,6 @@
 import { API } from "@open-workspace/core/api";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { translate } from "@open-workspace/client-core/i18n";
 import type {
   EffectiveFormsPolicy,
   FileUploadAnswerItem,
@@ -148,7 +149,7 @@ export const formsApi = {
       body: JSON.stringify({ questionId, fileName: file.name, mediaType: file.type || "application/octet-stream", contentBase64 }),
     });
     const body = await res.json();
-    if (!res.ok) throw new Error(body?.message || "Upload failed");
+    if (!res.ok) throw new Error(body?.message || translate("forms.runner.uploadFailed"));
     return body as FileUploadAnswerItem;
   },
 
@@ -159,7 +160,7 @@ export const formsApi = {
       body: JSON.stringify({ values }),
     });
     const body = await res.json();
-    if (!res.ok) throw new Error(body?.message || "Prefill failed");
+    if (!res.ok) throw new Error(body?.message || translate("forms.publish.prefillFailed"));
     return body as { query: string; url: string };
   },
 
@@ -173,7 +174,7 @@ export const formsApi = {
   async issuePublicChallenge(token: string): Promise<PublicChallengePayload> {
     const res = await fetch(`${API}/forms/public/${encodeURIComponent(token)}/challenge`, { method: "POST" });
     const body = await res.json();
-    if (!res.ok) throw new Error(body?.message || "Challenge failed");
+    if (!res.ok) throw new Error(body?.message || translate("forms.runner.challengeFailed"));
     return body as PublicChallengePayload;
   },
 

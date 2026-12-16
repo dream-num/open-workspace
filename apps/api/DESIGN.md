@@ -4,6 +4,8 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
+The Live endpoint authenticates the request and reserves the user's bus subscription before the handshake. Both the normal endpoint and the [transport experiment](../../docs/decisions/0119-native-live-transport.md) bind the peer to this same hub. An abort releases the reservation even when the remote peer leaves during authentication. Only the test host starts the native child. It passes the request headers on a private pipe and receives no permission database or credentials for a service. A unique local socket ID and expiry accompany each approved event. No event is retried on another socket.
+
 `apps/api`: `server.ts` lists the installed modules, opens the database, binds the repositories and, without accounts, who is asking, has the host start the modules by their manifests, registers their capabilities and serves the routes, the catalog and MCP. `main.ts` reads the environment, calls `compose`, listens, prints the notes and closes on a signal. A setting, a manifest or a capability that is wrong stops it with one line.
 
 ## Contracts
@@ -36,6 +38,14 @@ For AP8.3 the API binds the public HTTPS transport for identity. Composed tests 
 The speaker-link integration tests inject the clock and a recorder for private requests. Signed Slack events, confirmation, and HTTP and MCP link management run through the composed server against its database.
 
 ## Live routing (RT1)
+
+Respond to capability POSTs on PostgreSQL with a per-route concurrency hint in `x-workspace-window`. Advertise twice the configured pool size, reduced to one turn per connection when a full pool is waiting. An explicit `x-workspace-admission: refused` identifies an overload response before execution. The built-in gateway consumes both headers and never interprets this refusal as a machine failure. The caller receives the existing 503 with `admitted: false` and a retry delay. Other upstream failures retain the ordinary failover path.
+
+PostgreSQL APIs share one FIFO across capability POST requests within each process. Allow four active requests per pool slot while healthy to overlap non-SQL work. Halve the active window when as many checkouts are waiting as there are pool slots. Allow at most eight waiting requests per slot for the overlapping sends, message reads and read marks. A waiting request owns no connection. Expire it at ten seconds and release disconnected callers. Overflow and expiry return HTTP 503 with `Retry-After` and `admitted: false` before running a capability. Other errors give no such assurance. Health, upgrades and control routes bypass the FIFO.
+
+Count running and waiting calls separately for each registered capability route. Each route may run two calls per pool slot and queue six. This leaves at least two of the eight waiting slots per connection available to other routes during a single-route burst. Start the oldest eligible request, skipping a full route so that reads and marks can proceed. Preserve FIFO order within a route. Query strings cannot create another allowance.
+
+The deployment divides the database connection budget among APIs. The sum bounds admission across those processes without a central service. A busy process cannot borrow permits from a quiet peer. Other protocols and background jobs retain their own limits. SQLite has no checkout queue and bypasses this admission policy.
 
 The API composition names the Chat events eligible for directed delivery. A WebSocket upgrade waits for its workspace and actor reservation on the shared bus when enabled. The built-in gateway extracts a conversation key only from buffered JSON writes. Its [routing policy](../../docs/decisions/0110-live-pool-and-chat-admission.md) leaves final decisions to the API and database.
 

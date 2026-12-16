@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
@@ -21,6 +21,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { SPACE_TODOS } from "@open-workspace/server-core/space-todos";
 import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { APPROVAL_TODOS_PORT } from "@open-workspace/server-core/approvals";
+import settingsZhCN from "./settings.zh-CN.ts";
 import { primaryList, PRIMARY_TITLE } from "./repository.ts";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
@@ -92,7 +93,7 @@ export const todos: ServerModule = {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
     provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, RESOURCE_LINKS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
     resourceLinks: [todoResourceLinks],
-    configuration: settings, events: Object.values(todoEvents),
+    configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: Object.values(todoEvents),
     resourceRoles: [
       { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "todos.todo", label: "Task item", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },

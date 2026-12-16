@@ -28,6 +28,12 @@ export * from "./forward.ts";
 export * from "./flow-message.ts";
 export * from "./forward-rules.ts";
 
+/** A page of shared rooms, without message previews or membership lists. */
+export interface CommonConversations {
+  items: { id: string; name: string; avatarUrl?: string; avatarPeople?: Pick<ChatPerson, "id" | "name" | "picture">[] }[];
+  next?: { lastActivityAt: number; id: string };
+}
+
 /**
  * Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and
  * settings. A person's conversation with themselves (`self`, BRG-012) has them alone: nobody else reads or joins it,
@@ -508,10 +514,10 @@ export type MessageQuote = { state: "unavailable" } | {
   state: "available"; message: string; thread?: string; sender: ChatAuthor; text: string; kind: "text" | "file" | "voice" | "meeting";
 };
 
-export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "text" | "removed" | "unavailable"> & { voice?: unknown; meeting?: unknown; files: readonly unknown[] }): MessageQuote {
+export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "text" | "removed" | "unavailable" | "pendingCards"> & { voice?: unknown; meeting?: unknown; files: readonly unknown[] }): MessageQuote {
   if (source.removed || source.unavailable) return { state: "unavailable" };
   return { state: "available", message: source.id, ...(source.thread && { thread: source.thread }), sender: source.sender,
-    text: snippet(source.text), kind: source.voice ? "voice" : source.files.length ? "file" : source.meeting ? "meeting" : "text" };
+    text: snippet(source.text), kind: source.voice ? "voice" : source.files.length || source.pendingCards?.files ? "file" : source.meeting ? "meeting" : "text" };
 }
 
 /** Live interactive approval card posted into Chat: approvers decide directly from the card (BP55 Step 2; B.2). */
@@ -588,6 +594,8 @@ export interface ChatMessage {
   task?: ThreadTask;
   everyone: boolean;
   files: FileCard[];
+  /** Counts only, when the timeline reader requested deferred attachments. */
+  pendingCards?: { files: number; links: number };
   /** Per-reader resolved cards for workspace links recognized in this message (LK3; CHAT-130, CHAT-134). */
   links?: ResolvedCard[];
   meeting?: MeetingCard;
@@ -899,6 +907,8 @@ export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyo
 
 export interface ConversationView {
   id: string;
+  /** On request, validates the reader's latest plain timeline page against chat.message.list. */
+  timelineRevision?: string;
   kind: ConversationKind;
   /** A space's name; empty for direct and group conversations, which the page names after their people, and for the conversation with oneself. */
   name: string;

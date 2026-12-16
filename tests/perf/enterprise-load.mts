@@ -17,7 +17,7 @@ import { seedWorkday, workdayQueues, workdayWal } from "../../platform/database/
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { checkAgent, configureAgent, type TestAgent } from "./enterprise-agent.mts";
 import { suiteOwner } from "./enterprise-suite.mts";
-import { runWorkday, suiteSchedule, workdayApi, workdayPlacement, type WorkdayOptions } from "./enterprise-workday.mts";
+import { AdmissionRefused, runWorkday, suiteSchedule, workdayApi, workdayPlacement, type WorkdayOptions } from "./enterprise-workday.mts";
 
 const { values } = parseArgs({ options: {
   large: { type: "boolean", default: false },
@@ -47,6 +47,7 @@ const { values } = parseArgs({ options: {
   httpGateway: { type: "boolean", default: false },
   compare: { type: "boolean", default: false },
   rates: { type: "string" },
+  rateSeconds: { type: "string" },
   seconds: { type: "string", default: "30" },
   active: { type: "string" },
   drainRate: { type: "string" },
@@ -103,7 +104,8 @@ async function startNode(url: string, directory: string, pool: number, workday?:
     assert(sample && Number.isSafeInteger(sample.calls));
     return sample;
   }
-  return { address: String(ready.address), scrape: ready.scrape as string | undefined, calls, resources, async close() {
+  return { address: String(ready.address), ...(typeof ready.live === "string" && { live: ready.live, nativePid: Number(ready.nativePid) }),
+    scrape: ready.scrape as string | undefined, calls, resources, async close() {
     if (child.connected) child.disconnect();
     await exited;
   } };
@@ -122,6 +124,7 @@ async function request(node: Pick<Node, "address">, session: Pick<Session, "cook
 async function call<T>(node: Pick<Node, "address">, session: Session, operation: string, input: object) {
   const response = await request(node, session, operation, input);
   const { body } = response;
+  if (response.status === 503 && body?.admitted === false) throw new AdmissionRefused(operation);
   if (response.status !== 200) throw new Error(operation + " " + response.status + " " + (body as { message?: string }).message);
   return body as T;
 }
@@ -471,6 +474,10 @@ export async function workdayTrial(url: string, sessions: Session[], options: Wo
         formsEntry = { address: "http://127.0.0.1:" + await formsGateway.listen(0) };
       }
     }
+    if (process.env.CHAT_LOAD_NATIVE) {
+      assert(nodes.every(node => node.live && node.nativePid), "Every API must use the selected Live transport");
+      console.log(JSON.stringify({ nativeLivePids: nodes.map(node => node.nativePid) }));
+    }
     console.log(JSON.stringify({ nodes: nodes.length, pool, readyMs: Math.round(performance.now() - started) }));
     await runWorkday(options, nodes, sessions, {
       exercise: (i, operation) => exercise(entry ?? nodes[i % nodes.length], sessions[i], operation),
@@ -516,6 +523,7 @@ if (import.meta.main) {
         apiCount: values.apiCount === undefined ? undefined : Number(values.apiCount), writers: values.writers === undefined ? undefined : Number(values.writers),
         workerPool: Number(values.workerPool),
         soakSeconds: Number(values.soakSeconds), primaryWriter: values.primaryWriter, httpGateway: values.httpGateway, rates: rates.length ? rates : [30, 200],
+        rateSeconds: values.rateSeconds?.split(",").map(Number),
         baseRate: Number(values.baseRate), searchRate: Number(values.searchRate) };
       const agent = options.agentEvery ? {
         endpoint: process.env.ENTERPRISE_TEST_AGENT_URL ?? "", token: process.env.ENTERPRISE_TEST_AGENT_TOKEN ?? "",

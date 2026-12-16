@@ -3,19 +3,17 @@ import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appById } from "@open-workspace/client-core/apps";
 import { useBrand } from "@open-workspace/client-core/brand";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Building, ChevronDown, ChevronUp, CirclePause, Play, StopCircle, Users } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type AgentOwnerBadge, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgentState, CallActPolicy, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
-import type { CatalogEntry } from "@open-workspace/core/capability";
 import { ROLE_INSTRUCTIONS_LIMIT, type ActivitySkillRef, type RoleSkillSummary } from "@open-workspace/core/skills";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 
@@ -36,11 +34,8 @@ const capability = (id: string) => id;
 const LISTEN_SET = capability("meet.listening.set");
 
 async function listeningAvailability(): Promise<string | undefined> {
-  const response = await fetch(routes.capabilities, { cache: "no-store" });
-  if (!response.ok) return undefined;
-  const entry = (await response.json() as CatalogEntry[]).find((each) => each.id === LISTEN_SET);
-  if (!entry) return "";
-  return entry.availability.state === "ready" ? undefined : entry.availability.reason ?? "";
+  const availability = await capabilityAvailability(LISTEN_SET);
+  return availability?.state === "ready" ? undefined : availability?.reason ?? "";
 }
 
 export interface HostingAgent {

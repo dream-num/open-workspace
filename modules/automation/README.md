@@ -26,7 +26,7 @@ The weekly space announcement template runs as an organization's service account
 
 A second Discover template receives a goal when an employee selects the organization's agent in its configured Chat space. It binds the signed message to one enabled flow revision and writes from those words. The named employee must approve the proposed response. [Setup and use](../chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements). [SQLite and PostgreSQL coverage](../../apps/api/src/organization-goals.test.ts).
 
-Discover and the editor follow the [Studio authoring measurements](../../docs/ui/flows.md#authoring-review-on-2026-12-11). A person can prepare an inactive draft from a template, a description or a secretary conversation, edit it with undo and redo, then test and activate it.
+Studio hosts [Flows, Skills and Approvals](../../docs/ui/flows.md#studio-navigation-measured-on-2026-12-15) under the existing `#/flows` route. Discover and the editor follow the [Studio authoring measurements](../../docs/ui/flows.md#authoring-review-on-2026-12-11). A person can prepare an inactive draft from a template, a description or a secretary conversation, edit it with undo and redo, then test and activate it.
 
 ## Owns
 
@@ -41,7 +41,7 @@ Discover and the editor follow the [Studio authoring measurements](../../docs/ui
 - Connectors to outside MCP servers and the connections through them, a person's own and the organization's, with the tools read from each server and whether they are allowed; Settings › Connections and Admin › Connections › Outside services and agents ([DESIGN.md](DESIGN.md#connections-for-people-and-agents))
 - In Settings or a private secretary chat, a member can authorize, check, reconnect and disconnect an allowed personal MCP account. A new server can use OAuth with PKCE, a key or anonymous access. Admin and Settings share [service presets](../../docs/ui/flows.md#connections-for-people-and-agents). Settings and the private secretary list personal services by name, including GitHub with a fine-grained personal token. Supported providers can register a public OAuth client when the connector is created. Its first catalog enables tools explicitly marked read-only. Current credentials, operation review, audience and restrictions on outside data still govern every question.
 - Outside connections for flows: the services administrators authorize, the steps that call through them and wait for their callbacks, and the approvals before calling out ([DESIGN.md](DESIGN.md#outside-connections))
-- The Flows app: the launcher entry and the quick panel in Chat, Discover, My flows and Activity, the flowchart editor and the checks before turning on ([decision 0034](../../docs/decisions/0034-flows.md))
+- Studio, its launcher entry and quick panel in Chat, Discover, Flows and Activity, the flowchart editor and the checks before turning on ([decision 0034](../../docs/decisions/0034-flows.md))
 
 The **Send message** step previews the selected text for every destination before the author applies it. It accepts a fixed recipient or a member ID from flow data. Me belongs to an individually owned, unshared flow. Programs inspect the same result with `chat.flowmessage.preview` and run the action through `automation.flow.run`. See [the measured editor](../../docs/ui/flows.md#preview-a-chat-message).
 

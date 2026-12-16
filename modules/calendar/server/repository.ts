@@ -1,6 +1,7 @@
+import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
 import type { OccurrenceTimeChoice } from "@open-workspace/calendar-contracts/coexistence";
 import type { GoogleChange, GoogleDate } from "./providers/google-meetings.ts";
-import type { AppointmentSchedule, BookingAnswer } from "@open-workspace/calendar-contracts/booking";
+import type { AppointmentSchedule, BookingAnswer, DescriptionLine } from "@open-workspace/calendar-contracts/booking";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
@@ -209,6 +210,9 @@ export interface EventRecord {
   attachments: { type: string; id: string }[];
   /** Optional structured meeting agenda attached to the event (MA5; AGH-140). */
   agenda?: CalendarEventAgenda;
+  color?: string;
+  descriptionLines?: DescriptionLine[];
+  guestPermissions?: GuestPermissions;
   /** Whether it counts as busy time in free and busy. */
   busy: boolean;
   /** `private`: only those who may change the calendar see more than that it is busy. */
@@ -233,6 +237,8 @@ export interface EventResponseRecord {
   person: string;
   recurrenceId?: string;
   response: EventResponse;
+  /** The note sent with this automatic decline, private to its sender and the organizer. */
+  declineMessage?: string;
   /** The attending agent's name when `response === "agent"`, shown to attendees as "Pico · attending for Carol" (AGH-190). */
   agentName?: string;
   /** Private prepared update text for the attending agent; visible ONLY to `person` (AGH-192). */

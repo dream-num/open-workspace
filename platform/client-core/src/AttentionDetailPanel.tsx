@@ -5,7 +5,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { ATTENTION_LIVE_EVENTS, safeAttentionHref, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
 import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
 import { useSession } from "./account";
-import { attentionDefaultText, attentionSource, closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
+import { attentionDefaultText, attentionSource, attentionText, closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { useLiveEvents } from "./live";
@@ -214,11 +214,12 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
   const levelClass = item ? `at-badge at-badge-${item.level.toLowerCase()}` : "at-badge";
   const isOpenTodo = item ? (item.state === "new" || item.state === "presented" || item.state === "seen" || item.state === "snoozed") : false;
 
+  const title = item ? attentionText(t, item, item.title) : t("workspace.attention.detailsTitle");
   return <aside
     className="at-drawer"
     role="dialog"
     aria-modal="false"
-    aria-label={item ? item.title : t("workspace.attention.detailsTitle")}
+    aria-label={title}
     data-testid="attention-detail-panel"
     data-item-id={id}
   >
@@ -239,9 +240,9 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
       {item && <>
         {/* 1. Conclusion + priority reason */}
         <section className="at-section" aria-label={t("workspace.attention.sectionConclusion")}>
-          <h2>{item.title}</h2>
-          {item.body && <p>{item.body}</p>}
-          {item.levelReason && <p className="at-note">{t("workspace.attention.levelReason", { reason: item.levelReason })}</p>}
+          <h2>{title}</h2>
+          {item.body && <p>{attentionText(t, item, item.body)}</p>}
+          {item.levelReason && <p className="at-note">{t("workspace.attention.levelReason", { reason: attentionText(t, item, item.levelReason) })}</p>}
           <p className="at-note">
             <span>{attentionSource(t, item)}</span> · {t(`workspace.attention.state.${item.state}`)}
             {item.decidedVia && <> · {t(`workspace.attention.via.${item.decidedVia}`)}</>}
@@ -251,7 +252,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
         {/* 2. Secretary's account + computed facts + contributed app content */}
         {(item.account || item.facts || contributed) && <section className="at-section" aria-label={t("workspace.attention.sectionAccount")}>
           <h3>{t("workspace.attention.sectionAccount")}</h3>
-          {item.account && item.account !== item.body && <p>{item.account}</p>}
+          {item.account && item.account !== item.body && <p>{attentionText(t, item, item.account)}</p>}
           {item.facts && <dl className="at-facts">
             <div><dt>{t("workspace.attention.factKind")}</dt><dd>{t(`workspace.attention.factType.${item.facts.kind}`)}</dd></div>
             {item.facts.summaryLines.length > 0 && <div><dt>{t("workspace.attention.factSummary")}</dt><dd>{item.facts.summaryLines.map((line) => attentionDefaultText(t, line)).join(" · ")}</dd></div>}
@@ -287,7 +288,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
         {/* 4. Effect, risk, deadline & undo warning */}
         <section className="at-section" aria-label={t("workspace.attention.sectionEffect")}>
           <h3>{t("workspace.attention.sectionEffect")}</h3>
-          {item.effect?.summary && !item.facts?.summaryLines.includes(item.effect.summary) && <p>{attentionDefaultText(t, item.effect.summary)}</p>}
+          {item.effect?.summary && !item.facts?.summaryLines.includes(item.effect.summary) && item.facts?.summaryLines.join("; ") !== item.effect.summary && <p>{attentionDefaultText(t, item.effect.summary)}</p>}
           {item.effect?.affected && item.effect.affected.length > 0 && (
             <p className="at-note"><strong>{t("workspace.attention.effectAffected")}:</strong> {item.effect.affected.join(", ")}</p>
           )}
@@ -300,11 +301,11 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
           {(item.deadlineAt ?? item.effect?.deadlineAt) !== undefined && (
             <p className="at-note"><Clock3 size={14}/> {t("workspace.attention.deadline", { when: formatTime((item.deadlineAt ?? item.effect?.deadlineAt)!) })}</p>
           )}
-          {item.effect?.undoNote && <p className="at-note">{item.effect.undoNote}</p>}
-          {item.decision && !item.canUndo && !item.effect?.undoNote && (
+          {item.effect?.undoNote && <p className="at-note">{attentionDefaultText(t, item.effect.undoNote)}</p>}
+          {item.actions.length > 0 && item.decision && !item.canUndo && !item.effect?.undoNote && (
             <p className="at-warn"><TriangleAlert size={14}/> {t("workspace.attention.cannotUndo")}</p>
           )}
-          {item.canUndo && !item.effect?.undoNote && <p className="at-note">{t("workspace.attention.canUndoHint")}</p>}
+          {item.actions.length > 0 && item.canUndo && !item.effect?.undoNote && <p className="at-note">{t("workspace.attention.canUndoHint")}</p>}
         </section>
 
         {/* 5. Trigger & provenance */}
@@ -374,12 +375,12 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
                       kind: item.kind,
                       level: item.level,
                       state: item.state,
-                      title: item.title,
+                      title,
                       decision: item.decision,
                       ...(item.account ? { account: item.account } : {}),
                     },
                   },
-                  prompt: t("workspace.attention.askSecretaryPrompt", { title: item.title }),
+                  prompt: t("workspace.attention.askSecretaryPrompt", { title }),
                 });
               }}
             >

@@ -9,6 +9,7 @@ export default {
   "localization.catalogMode": {
     label: "语言包来源",
     description: "使用随工作区一起发布的语言包。",
+    options: { "bundled": "内置语言包", "managed": "受管理的语言包" },
   },
   "localization.fallbackUiLocale": {
     label: "后备语言",

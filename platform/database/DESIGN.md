@@ -86,6 +86,24 @@ Tasks join the publishing transaction. Publishers from different stores or organ
 
 ## Writer admission (RT1)
 
+The PostgreSQL page probe checks for replies in the nonempty thread range of the timeline index. A room with only top-level messages can otherwise scan its history on each page when the planner estimates the selectivity of a batch of unknown ids. A positive probe still goes through the ordinary visibility checks.
+
+Concurrent ordinary posts may share a transaction even in one room. A local successor can collect work while its predecessor uses the primary. The database still orders transactions across processes. Reserve a contiguous range only for prepared entries. Update room activity and each author's cursor once, using the last position and the maximum activity timestamp. A retry key or a changed recipient set cannot skip the locked snapshot.
+
+The primary adapter can prove organization, room and direct resource rule revisions in one statement. Each scope must match its own marker. Missing role inputs, a different revision or an unseen reader require a fresh lookup. No check joins a statement after dispatch.
+
+Concurrent primary configuration snapshots and point reads share a bounded query. Complete places cover matching points and the remaining exact triples are disjoint. Each caller receives only its requested rows. A transaction keeps its own snapshot. Busy primary pools use the same short collection window for Live credential reads as for HTTP requests. Neither collector retains a result across queries.
+
+For a single remaining scheduler slot, select the first due task and update its lease in one statement under the named queue lock. Keep the preceding running count and its expired lease locks in the same transaction. Reuse the full candidate ordering and saturated workspace exclusions.
+
+When a writer takes an exclusive lock on an unpartitioned store, admit one such writer per local pool and store before checkout. Leave concurrent reads and partitioned writers on their existing paths. Keep the same PostgreSQL lock plan across nodes. The local queue protects pool slots and cannot declare success for a transaction.
+
+The ordinary Chat projector collects up to eight posts. Posts to one room share a membership snapshot under the ordered resource locks. Repeated message or provider event ids take separate turns. A single counter update assigns the committed range in input order. Keep the organization counter through commit so that synchronization cannot advance past an unseen post on a different connection.
+
+PostgreSQL sibling writes see one snapshot. Advance a room once to the last position and the greatest activity timestamp. Advance each sender once to their last post. Clear older notifications at their first reply. For notifications created inside this same statement, use the first subsequent reply as the read time on insert. The pause predicate still selects the actual rows. Only their notification ids may cause matching outbox entries. An oversized publication returns to the ordinary path before allocation.
+
+Concurrent cache hits for one role scope may share a primary revision query until it starts. A later caller must obtain another proof. A transaction always checks its own snapshot. Queue readiness seeks the existing task index in priority and creation order for each runnable state and expired leases. Idle queues can skip unrelated history.
+
 Ordinary unbounded PostgreSQL writers can start their transaction and acquire the ordered advisory locks in one round trip. Only internal integer keys enter the lock plan. A read-only primary cannot take those locks. Business reads still start in the following statement after any wait.
 
 Primary read batches share a count of outstanding batches per primary adapter. Only the count crosses repository boundaries. Each collector still owns its partitions, keys and results. When eight or more batches overlap or a query for the same partition is still in flight, allow a new ordinary batch up to three milliseconds to fill across poll callbacks. Release a full batch immediately. Live credential sweeps start on their existing microtask schedule. Transactions and replicas bypass the collector. Remove a batch before starting SQL and release the pressure count on success or failure. A later request must observe a new primary read.

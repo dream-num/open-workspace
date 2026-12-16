@@ -1,3 +1,4 @@
+import { authorizationRevisions } from "./authorization-revisions.ts";
 import type { Queryable } from "./database.ts";
 
 type Source = "organization" | "conversation";
@@ -11,6 +12,7 @@ const maxMembers = 16_384;
  * Retain the input roles only. Never infer access for an unobserved id. */
 export function roleInputs<R extends string>(primary: Queryable, source: Source) {
   const cache = new Map<string, Audience<R>>();
+  const prove = authorizationRevisions(primary);
   const organization = source === "organization";
   const revision = `SELECT revision::text FROM authorization_revisions
     WHERE workspace_id = $1 AND kind = '${source}' AND slot = ${organization ? "''" : "left(md5($2), 2)"}`;
@@ -31,8 +33,7 @@ export function roleInputs<R extends string>(primary: Queryable, source: Source)
     if (known && users.every(user => known.roles.has(user))) {
       // A hit sends only the scope. A lost broker notice or stale local
       // entry cannot authorize a reader without the matching primary proof.
-      const { rows } = await on.query<{ revision: string }>(revision, scope);
-      if (rows[0]?.revision === known.revision) {
+      if (await prove(workspace, source, room) === known.revision) {
         const result = new Map<string, R>();
         for (const user of users) result.set(user, known.roles.get(user)!);
         return result;

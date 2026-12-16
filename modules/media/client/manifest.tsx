@@ -18,6 +18,8 @@ export const media: AppManifest = {
   name: "Images",
   color: "#d93025",
   icon: FileImage,
+  // Pictures open from Drive. Keep the file editor and existing links without a separate app tile.
+  offered: async () => false,
   Page: FileAppHome,
   kinds: [{
     // Written into every image file; the contract names it IMAGE_KIND. Spelled out here so the first script stays small.

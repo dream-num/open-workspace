@@ -9,6 +9,7 @@ import {
   type FormSection,
 } from "@open-workspace/forms-contracts";
 import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+import { starterDefaults } from "./starters.ts";
 import { scanPromptInjection } from "@open-workspace/server-core/prompt-injection";
 
 /*
@@ -125,13 +126,14 @@ export const summarizeResponsesOutputSchema = {
   },
 };
 
-function sanitizeDraftedQuestions(rawList: unknown[], sectionId: string, startOrder = 0): FormQuestion[] {
+function sanitizeDraftedQuestions(rawList: unknown[], sectionId: string, locale?: string, startOrder = 0): FormQuestion[] {
+  const words = starterDefaults(locale);
   const validTypes = new Set<string>(formQuestionTypes);
   const out: FormQuestion[] = [];
   for (let i = 0; i < rawList.length && out.length < 30; i++) {
     const item = rawList[i] as Record<string, unknown> | undefined;
     if (!item || typeof item !== "object") continue;
-    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0, 200) : `Question ${out.length + 1}`;
+    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0, 200) : words.numberedQuestion(out.length + 1);
     const rawType = typeof item.type === "string" && validTypes.has(item.type) ? item.type as FormQuestion["type"] : "short_answer";
     const opts = Array.isArray(item.options)
       ? item.options.filter((o): o is string => typeof o === "string" && o.trim().length > 0).map((label, idx) => ({ id: `opt-${i}-${idx}`, label: label.trim() }))
@@ -145,7 +147,7 @@ function sanitizeDraftedQuestions(rawList: unknown[], sectionId: string, startOr
       ...(typeof item.description === "string" && item.description.trim() ? { description: item.description.trim() } : {}),
       required: Boolean(item.required),
       ...((rawType === "multiple_choice" || rawType === "checkboxes" || rawType === "dropdown")
-        ? { options: opts?.length ? opts : [{ id: `opt-${i}-0`, label: "Option 1" }, { id: `opt-${i}-1`, label: "Option 2" }] }
+        ? { options: opts?.length ? opts : words.options.map((label, index) => ({ id: `opt-${i}-${index}`, label })) }
         : {}),
       ...(typeof item.points === "number" && item.points > 0
         ? {
@@ -180,6 +182,8 @@ export async function draftFormWithModel(
   input: { prompt: string; quiz?: boolean; language?: string },
 ): Promise<DraftedFormSpec> {
   if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  const language = input.language ?? context.localization?.uiLocale;
+  const words = starterDefaults(language);
   const result = await models.generate({
     use: FORMS_DRAFT_USE,
     messages: [
@@ -189,23 +193,23 @@ export async function draftFormWithModel(
       },
       {
         role: "user",
-        content: `Draft a ${input.quiz ? "graded quiz form with points and correctAnswers" : "form"} based on this description${input.language ? ` in ${input.language}` : ""}:\n\n${input.prompt}`,
+        content: `Draft a ${input.quiz ? "graded quiz form with points and correctAnswers" : "form"} based on this description${language ? ` in ${language}` : ""}:\n\n${input.prompt}`,
       },
     ],
     output: draftFormOutputSchema,
   }, context);
 
   const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
-  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 160) : input.prompt.trim().slice(0, 80) || "Untitled form";
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 160) : input.prompt.trim().slice(0, 80) || words.title;
   const description = typeof raw.description === "string" ? raw.description.trim() : "";
   const sectionId = "sec-1";
   const questions = Array.isArray(raw.questions) && raw.questions.length > 0
-    ? sanitizeDraftedQuestions(raw.questions, sectionId)
-    : [{ id: "q-1", sectionId, order: 0, type: "short_answer" as const, title: "Name", required: true }];
+    ? sanitizeDraftedQuestions(raw.questions, sectionId, language)
+    : [{ id: "q-1", sectionId, order: 0, type: "short_answer" as const, title: words.name, required: true }];
   return {
     title,
     description,
-    sections: [{ id: sectionId, title: "Section 1", order: 0, nextAction: { kind: "submit" } }],
+    sections: [{ id: sectionId, title: words.section, order: 0, nextAction: { kind: "submit" } }],
     questions,
     isQuiz: Boolean(input.quiz),
   };
@@ -234,7 +238,7 @@ export async function suggestQuestionsWithModel(
   const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
   const sectionId = form.sections[0]?.id ?? "sec-1";
   const startOrder = form.questions.length;
-  return Array.isArray(raw.questions) ? sanitizeDraftedQuestions(raw.questions, sectionId, startOrder) : [];
+  return Array.isArray(raw.questions) ? sanitizeDraftedQuestions(raw.questions, sectionId, context.localization?.uiLocale, startOrder) : [];
 }
 
 export async function summarizeResponsesWithModel(

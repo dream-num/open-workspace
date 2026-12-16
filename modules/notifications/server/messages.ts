@@ -1,6 +1,7 @@
 // The texts of the notifications this module writes itself, in English, their source (ICU MessageFormat): for the
 // events it listens to, which carry no text of their own, and for its test notification.
 export default {
+  "notifications.unavailable": "Notification details are unavailable.",
   "notifications.someone": "Someone",
   "notifications.time.origin": "{time} ({origin})",
   "notifications.mention.title": "{where, select, comment {{actor} mentioned you in a comment} message {{actor} mentioned you in a message} todo {{actor} mentioned you in a to-do} other {{actor} mentioned you}}",

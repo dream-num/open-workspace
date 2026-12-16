@@ -15,11 +15,12 @@ import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
 import { activityCalendar, formatActivity, isTrashed, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
-import { createFile, filesChanged, filesPlace, sharingHere, updateFile } from "../storage";
+import { createFile, filesChanged, filesPlace, markFreshFile, sharingHere, updateFile } from "../storage";
 import { byName, nameFilter } from "../names";
 import { composing, UserText } from "../text";
 import { FilePicker } from "../files/FilePicker";
 import { HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
+import { useOfflineFiles, toggleFileOffline } from "./offline";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
 import { homeFrame, shellBarFrame } from "../frames/own";
 import { PageSurface } from "../frames/PageSurface";
@@ -75,6 +76,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const { phone, view, setView } = useFileLayout();
   const navButton = useRef<HTMLButtonElement>(null);
   const storedSort = usePreference("home-sort");
+  const offlineFiles = useOfflineFiles();
   const sort: Sort = storedSort && storedSort in sorts ? storedSort as Sort : "opened";
   const templatesHidden = usePreference("templates") === "hidden";
   const supportsOrgTemplates = sharingHere() && isOrgTemplateKind(kind);
@@ -131,6 +133,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
     const template = made!.templates?.find((entry) => entry.id === templateId);
     return perform(async () => {
       const file = await createFile(kind, null, { templateId, name: template ? templateText(kind, template, "name", locale) : describe(kind, locale).title });
+      markFreshFile(file.id);
       window.location.hash = filePath(file);
     });
   }
@@ -141,6 +144,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
     }
     return perform(async () => {
       const file = await callCapability<WorkspaceFile>("office.template.org.use", { id: template.id });
+      markFreshFile(file.id);
       filesChanged();
       window.location.hash = filePath(file);
     });
@@ -164,13 +168,23 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const homeLabel = t("workspace.productHome", { name: product });
   const other = nextInterfaceLocale(locale);
 
-  const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" align="center" label={t("workspace.actionsForName", { name: file.name })} icon={<EllipsisVertical size={20}/>}>
-    <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("workspace.rename")}</button>
-    <button type="button" onClick={() => void perform(() => updateFile(file.id, { trashedAt: Date.now() }), "workspace.movedToTrash")}><Trash2 size={20}/>{t("workspace.remove")}</button>
-    <a href={filePath(file)} target="_blank" rel="noreferrer"><ExternalLink size={20}/>{t("workspace.openInNewTab")}</a>
-    <button type="button" disabled title={t(filesPlace().note)}>
-      <CircleCheck size={20}/>{t("workspace.availableOffline")}<span className="ph-switch" aria-hidden/></button>
-  </Popover>;
+  const fileMenu = (file: WorkspaceFile) => {
+    const serverFiles = sharingHere();
+    const offlineOn = !serverFiles ? true : !file.protected && offlineFiles.has(file.id);
+    const offlineDisabled = !serverFiles || Boolean(file.protected);
+    const offlineTitle = !serverFiles ? t(filesPlace().note) : file.protected ? t("workspace.offlineProtectedNote") : undefined;
+    return <Popover className="ph-menu ph-file-menu" align="center" label={t("workspace.actionsForName", { name: file.name })} icon={<EllipsisVertical size={20}/>}>
+      <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("workspace.rename")}</button>
+      <button type="button" onClick={() => void perform(() => updateFile(file.id, { trashedAt: Date.now() }), "workspace.movedToTrash")}><Trash2 size={20}/>{t("workspace.remove")}</button>
+      <a href={filePath(file)} target="_blank" rel="noreferrer"><ExternalLink size={20}/>{t("workspace.openInNewTab")}</a>
+      <button type="button" role="menuitemcheckbox" aria-checked={offlineOn} disabled={offlineDisabled} title={offlineTitle}
+        onClick={() => {
+          const next = toggleFileOffline(file.id, file.protected);
+          setNotice(next ? "workspace.madeAvailableOffline" : "workspace.removedFromOffline");
+        }}>
+        <CircleCheck size={20}/>{t("workspace.availableOffline")}<span className="ph-switch" aria-hidden/></button>
+    </Popover>;
+  };
 
   function closeDrawer() {
     setDrawer(false);

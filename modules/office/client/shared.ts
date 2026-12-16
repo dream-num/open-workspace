@@ -4,6 +4,7 @@ import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
 import { localeNames, locales, translateText } from "@open-workspace/client-core/i18n";
 import { fileKinds } from "@open-workspace/client-core/apps";
 import { can } from "@open-workspace/client-core/model";
+import { isFileOffline, toggleFileOffline } from "@open-workspace/client-core/home/offline";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext, EditorSession } from "./session";
@@ -123,8 +124,11 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
           : !session.collaboration?.history ? (server && (kind === "pdf" || Boolean(session.collaboration)) ? "unsupported" : "offline")
           : !file || !can(file, "canReadHistory") ? "access" : false,
         run: ({ session }) => session.collaboration?.history?.() },
-      // A local workspace is always available offline; the entry stays where the reference product has it.
-      { id: "file.offline", label: "Make available offline", checked: () => true, reason: "local" },
+      // A local workspace is always available offline; on a server each non-protected file is toggled individually.
+      { id: "file.offline", label: "Make available offline",
+        checked: ({ file, server }) => !server ? true : Boolean(file && isFileOffline(file.id, file.protected)),
+        blocked: ({ file, server }) => !server ? "local" : file?.protected ? "access" : false,
+        run: ({ file }) => { if (file) toggleFileOffline(file.id, file.protected); } },
       "separator",
       { id: "file.details", label: "Details", run: ({ app }) => app.details() },
       // The document's own locale (G6), after Google Sheets' File › Settings; Language above stays the interface's.

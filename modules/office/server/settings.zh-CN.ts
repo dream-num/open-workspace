@@ -13,6 +13,7 @@ export default {
   "exchange.unitRuntime": {
     label: "文档的处理位置",
     description: "协作服务在何处把更改应用到打开的文档、导出时在何处读取文档：worker 表示在独立线程中，in-process 表示在服务器自身的线程中。",
+    options: { "worker": "后台处理程序", "in-process": "当前进程" },
   },
   "exchange.unitWorkers": {
     label: "文档线程数",
@@ -45,6 +46,17 @@ export default {
   "office.branding.fontFamily": {
     label: "默认文档字体",
     description: "新建文档、表格和演示文稿使用的默认字体；选择 inherit 则继承组织品牌字体。",
+    options: {
+      "inherit": "继承组织字体",
+      "Arial": "Arial",
+      "Roboto": "Roboto",
+      "DM Sans": "DM Sans",
+      "Google Sans": "Google Sans",
+      "Georgia": "Georgia",
+      "Times New Roman": "Times New Roman",
+      "Courier New": "Courier New",
+      "Noto Sans SC": "Noto Sans SC",
+    },
   },
   "office.branding.accentColor": {
     label: "默认文档强调色",
@@ -57,6 +69,7 @@ export default {
   "office.branding.slideTheme": {
     label: "默认幻灯片主题",
     description: "新建演示文稿使用的默认幻灯片背景主题：light（浅色）、tinted（品牌浅色调）或 dark（深色）。",
+    options: { "light": "浅色", "tinted": "淡彩", "dark": "深色" },
   },
   "office.branding.sheetHeaderStyle": {
     label: "默认表格表头样式",

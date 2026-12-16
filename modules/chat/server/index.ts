@@ -596,18 +596,24 @@ export const chat: ServerModule = {
     // Bulk admission can move a backlog into indexing faster than a shared API pool can drain it.
     // Keep embedded work demand-driven. Only a separate worker has its own connection budget.
     const prefetch = config.worker === "only";
+    // Even an embedded worker can reuse a room lookup within one dispatch
+    // page. Start it on demand. A retry creates a new page and reads again.
+    function byRoom<T>(read: (conversation: string) => Promise<T>) {
+      const seen = new Map<string, Promise<T>>();
+      return (conversation: string) => {
+        const known = seen.get(conversation);
+        if (known) return known;
+        const pending = read(conversation);
+        seen.set(conversation, pending);
+        return pending;
+      };
+    }
     const readAppointments = async (workspace: string, page: readonly EventEnvelope[]) => {
       if (!prefetch) {
-        const seen = new WeakMap<EventEnvelope, ReturnType<typeof repository.spaceAgent>>();
+        const appointment = byRoom(room => repository.spaceAgent(workspace, room));
         return (event: EventEnvelope) => {
           const conversation = conversationOf(event);
-          if (!conversation) return undefined;
-          let pending = seen.get(event);
-          if (!pending) {
-            pending = repository.spaceAgent(workspace, conversation);
-            seen.set(event, pending);
-          }
-          return pending;
+          return conversation ? appointment(conversation) : undefined;
         };
       }
       const records = await repository.spaceAgents(workspace, conversationsOf(page));
@@ -903,10 +909,13 @@ export const chat: ServerModule = {
       async select(workspace, type, page) {
         // Rule edits and progress must still wake the delivery handler.
         if (type !== "chat.message.created") return () => true;
-        if (!prefetch) return async event => {
-          const conversation = conversationOf(event);
-          return !!conversation && (await repository.forwardingRules(workspace, conversation, "", 1)).length > 0;
-        };
+        if (!prefetch) {
+          const hasRule = byRoom(async room => (await repository.forwardingRules(workspace, room, "", 1)).length > 0);
+          return event => {
+            const conversation = conversationOf(event);
+            return conversation ? hasRule(conversation) : false;
+          };
+        }
         const sources = new Set(await repository.forwardingSources(workspace, conversationsOf(page)));
         return event => sources.has(conversationOf(event) ?? "");
       },

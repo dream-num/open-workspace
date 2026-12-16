@@ -158,7 +158,8 @@ import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { installationSignIn } from "./installation.ts";
-import { serveLive } from "./live.ts";
+import { serveLive, type AttachLive } from "./live.ts";
+import { admitCapabilities } from "./admission.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
 import { collaborationChanges, collaborationRooms, createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
 import { createMonitoring } from "./monitoring.ts";
@@ -214,6 +215,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * `accounts` lets a test that stands in for a port of Identity's take it from Identity's own modules.
    */
   machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[];
+    liveTransport?: (attach: AttachLive) => void;
+    /** Optional benchmark adapter. Production installation requires no native routing artifact. */
+    liveBinding?: Parameters<typeof serveLive>[1]["localBinding"];
     /** How outside WebSockets are opened, and how fast kept connections change hands: the tests' stand-ins. */
     clock?: () => number; taskClock?: () => number; outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
@@ -1051,6 +1055,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path.startsWith("/p/") || path === "/_workspace/bridge.js")) return;
     return reply.code(404).header("Cache-Control", "no-store").send({ message: "Not found." });
   });
+  app.addHook("onRequest", admitCapabilities(() => database.pool()));
   // Collects the schema of every route declared from here on into one description of the interface.
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version } } });
   setup?.serve(app);
@@ -1337,11 +1342,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
-  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
+  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff, transport: machine.liveTransport, localBinding: machine.liveBinding });
   // The worker, beside the API unless the deployment runs it apart.
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;
   const runWorker = () => startWorker({
+      databasePool: config.worker === "embedded" ? () => database.pool() : undefined,
       tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, now: machine.clock, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
       async purge(now) {
         // Requests nobody decided within their life pass to their next deciders or lapse; decided ones are kept a quarter.

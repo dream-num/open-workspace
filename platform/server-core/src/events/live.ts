@@ -39,6 +39,7 @@ export interface LiveSource {
   definition?(type: string): EventDefinition | undefined;
   listen(listener: (event: EventEnvelope, liveCandidates?: readonly string[]) => void): () => void;
   listenLive?(listener: (event: EventEnvelope, liveCandidates?: readonly string[], recipient?: string) => void): () => void;
+  prepareLive?(select: (candidates: readonly string[]) => void): () => void;
   /** Says since when events committed elsewhere may not have been heard (N3). */
   missed?(listener: (since: number) => void): () => void;
 }
@@ -53,7 +54,8 @@ export interface LivePeer {
   queued?: {
     transitMs: number;
     writable(): Promise<void> | undefined;
-    sendApproved(text: string, expiresAt: number): void;
+    /** Only a definitive refusal before the first byte is safe to retry. */
+    sendApproved(text: string, expiresAt: number): void | Promise<"written" | "expired" | "closed">;
   };
   /** The opaque key is shared only by sends of the same encoded event. */
   send(text: string, broadcast?: object): void;
@@ -104,6 +106,10 @@ const REMEMBERED = 1000;
 const MAX_IDENTITY_AGE_MS = 5_000;
 // At 10,000 readers even 64 undelivered events represent 640,000 pending writes.
 const MAX_PENDING_DELIVERIES = 64;
+// One missing reader can cover the recovery headroom of one stalled peer.
+// With 1,024 reader positions the two limits meet at 512 * 256 references.
+const MAX_RECOVERY_DELIVERIES = 256;
+const BROADCAST_BURST = 4;
 const CREDENTIAL_BATCH = 128;
 // Yield between dense batches so heartbeats, HTTP and database callbacks get a turn.
 const READ_BATCH = 1024;
@@ -131,12 +137,18 @@ interface Connection {
   focus?: LiveFocus;
   /** Sending in order: what is resumed goes before what arrives meanwhile. */
   queue: Delivery[];
+  recovering?: boolean;
   closed: boolean;
   sent?: LiveRecord["sent"];
 }
 
 interface ReadApproval { identityKey: string; startedAt: number }
-type Delivery = (connection: Connection) => Promise<void>;
+interface Broadcast {
+  event: EventEnvelope;
+  read(connection: Connection): Promise<boolean>;
+  encode(): string;
+}
+type Delivery = ((connection: Connection) => Promise<void>) & { broadcast?: Broadcast };
 
 export function createLiveHub(options: {
   now?: () => number;
@@ -165,18 +177,22 @@ export function createLiveHub(options: {
   const maxReplay = options.maxReplay ?? 1000;
   const log = options.log ?? (() => {});
   const connections = new Set<Connection>();
+  let borrowed = 0;
   // A private inbox update can reach several devices but never needs the entire subscriber list.
   const byRecipient = new Map<string, Set<Connection>>();
   // A bus outage overlaps events already handled here. Keep only routing hints
   // for that overlap. An unknown event must still be checked against everyone.
   const hints = new Map<string, readonly string[]>();
   let local = options.localBinding ? localCandidates<Connection>(options.localBinding) : undefined;
+  const prepared = new WeakMap<readonly string[], { generation: number; peers: Connection[] }>();
+  let generation = 0;
   function discardLocal(error: unknown) {
     local = undefined;
     log(error);
   }
 
   function addRecipient(connection: Connection) {
+    generation++;
     const id = connection.context.actor.id;
     const devices = byRecipient.get(id);
     if (devices) devices.add(connection);
@@ -188,6 +204,7 @@ export function createLiveHub(options: {
   }
 
   function removeRecipient(connection: Connection) {
+    generation++;
     const id = connection.context.actor.id;
     const devices = byRecipient.get(id);
     if (devices?.delete(connection) && !devices.size) byRecipient.delete(id);
@@ -292,6 +309,7 @@ export function createLiveHub(options: {
     const queue = connection.peer.queued;
     const reserve = queue ? Math.min(MAX_IDENTITY_AGE_MS / 2, Math.max(0, queue.transitMs)) : 0;
     let text: string | undefined;
+    let refreshIdentity = false;
     while (!connection.closed && now() < deadline) {
       if (!typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
       if (queue) {
@@ -302,7 +320,8 @@ export function createLiveHub(options: {
           continue;
         }
       }
-      if (!fresh(connection) || (queue && now() + reserve >= connection.checkedAt + MAX_IDENTITY_AGE_MS)) {
+      if (refreshIdentity || !fresh(connection) || (queue && now() + reserve >= connection.checkedAt + MAX_IDENTITY_AGE_MS)) {
+        refreshIdentity = false;
         try {
           const { principal, checkedAt } = await confirm(connection);
           applyIdentity(connection, principal, checkedAt);
@@ -359,13 +378,24 @@ export function createLiveHub(options: {
       if (!usable(connection, approval, at + reserve)) continue;
       if (queue) {
         const expires = Math.min(deadline, connection.checkedAt + MAX_IDENTITY_AGE_MS, approval.startedAt + MAX_IDENTITY_AGE_MS);
-        queue.sendApproved(personal ?? text!, wall + Math.floor(expires - at));
+        const submitted = queue.sendApproved(personal ?? text!, wall + Math.floor(expires - at));
+        if (submitted) {
+          // Keep the head of this device's queue until the transport confirms
+          // the write. A refused frame must get a new identity and resource
+          // check. Never resend an ambiguous write after a broken connection.
+          const status = await submitted;
+          if (connection.closed) return;
+          if (status === "closed") return unconfirmed(connection);
+          if (status === "expired") {
+            refreshIdentity = true;
+            continue;
+          }
+        }
       } else write(connection, message, personal ?? text, personal ? undefined : encode);
       // One cursor can consume only one private page. Until the device
       // advances it, keep delivering envelopes without rebuilding that page.
       if (personal && connection.focus === focus) connection.focus = undefined;
-      connection.recent.add(event.id);
-      if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
+      remember(connection, event);
       return;
     }
     if (!connection.closed) unconfirmed(connection);
@@ -375,8 +405,11 @@ export function createLiveHub(options: {
   function listenWhileOpen() {
     if (connections.size && !stopListening) {
       const stopEvents = options.source.listenLive?.(deliver) ?? options.source.listen(deliver);
+      const stopPreparing = options.source.prepareLive?.(ids => {
+        prepared.set(ids, { generation, peers: selectRecipients(ids) });
+      });
       const stopMissed = options.source.missed?.((since) => void catchUp(since).catch(log));
-      stopListening = () => { stopEvents(); stopMissed?.(); };
+      stopListening = () => { stopEvents(); stopPreparing?.(); stopMissed?.(); };
     } else if (!connections.size && stopListening) {
       stopListening();
       stopListening = undefined;
@@ -456,8 +489,10 @@ export function createLiveHub(options: {
       if (scheduled) return;
       // Give readers finishing different credential queries a chance to join their
       // event. A full batch can start immediately. Never wait for a missing reader.
-      if (audience >= READ_BATCH && pending.length < READ_BATCH && requested < audience) {
-        collecting ??= setTimeout(flush, 100);
+      if (audience >= CREDENTIAL_BATCH && pending.length < READ_BATCH && requested < audience) {
+        // A transport may acknowledge a room across several pipe reads.
+        // Allow a partial shard to regroup without delaying a full cohort.
+        collecting ??= setTimeout(flush, audience >= READ_BATCH ? 100 : 8);
         return;
       }
       clearTimeout(collecting);
@@ -496,9 +531,19 @@ export function createLiveHub(options: {
     if (connection.sent.length > REMEMBERED) connection.sent.shift();
   }
 
+  // Only entries above a device's normal allowance occupy shared space.
+  // A draining burst, a reload and a disconnect must all return that space.
+  function discard(connection: Connection, start: number, count: number) {
+    const { queue } = connection;
+    if (queue.length > MAX_PENDING_DELIVERIES) borrowed -= Math.min(count, queue.length - MAX_PENDING_DELIVERIES);
+    if (start + count >= queue.length) queue.length = start;
+    else if (!start && count === 1) queue.shift();
+    else queue.splice(start, count);
+  }
+
   function detach(connection: Connection) {
     connection.closed = true;
-    connection.queue.length = 0;
+    discard(connection, 0, connection.queue.length);
     indexed(index => index.update(connection, new Set()));
     connections.delete(connection);
     removeRecipient(connection);
@@ -512,12 +557,56 @@ export function createLiveHub(options: {
     connection.peer.close(code, last?.type === "error" ? last.message : last?.type === "reset" ? last.reason : "");
   }
 
+  function remember(connection: Connection, event: EventEnvelope) {
+    connection.recent.add(event.id);
+    if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
+  }
+
+  // A synchronous peer can drain adjacent broadcasts in one turn. Start
+  // a separate final decision for each event together, so their primary
+  // reads can share a statement. Never cross replay, an inbox change, a
+  // personalized view or an asynchronous transport wait.
+  async function drainBroadcasts(connection: Connection, first: Broadcast) {
+    const { queue } = connection;
+    const batch = [first];
+    while (batch.length < BROADCAST_BURST) {
+      const next = queue[batch.length]?.broadcast;
+      if (!next || next.event.type !== first.event.type || next.event.subject !== first.event.subject) break;
+      batch.push(next);
+    }
+    if (batch.length === 1) return false;
+    const approval = { identityKey: connection.identityKey, startedAt: now() };
+    const allowed = await Promise.all(batch.map(item => item.read(connection)));
+    // After any wait, validate the actual queue head before each write.
+    let consumed = 0;
+    for (const [i, item] of batch.entries()) {
+      if (connection.closed || connection.focus || queue[i]?.broadcast !== item || !typeMatches(connection.types, item.event.type)
+        || !usable(connection, approval, now())) break;
+      if (allowed[i] && !connection.recent.has(item.event.id)) {
+        const encoded = item.encode();
+        if (!canWrite(connection) || !usable(connection, approval, now())) break;
+        write(connection, { type: "event", event: item.event }, encoded, item.encode);
+        remember(connection, item.event);
+      }
+      consumed++;
+    }
+    if (consumed > 1 && queue.length > 1) discard(connection, 1, consumed - 1);
+    return consumed > 0;
+  }
+
   // Only this connection waits for its earlier sends and replay.
   async function drain(connection: Connection) {
     while (connection.queue.length) {
-      try { await connection.queue[0](connection); }
+      const head = connection.queue[0];
+      try {
+        const together = head.broadcast && connection.queue.length > 1 && !connection.focus && !connection.peer.queued
+          && fresh(connection) && typeMatches(connection.types, head.broadcast.event.type)
+          && await drainBroadcasts(connection, head.broadcast);
+        if (!together && !connection.closed) await head(connection);
+      }
       catch (error) { log(error); }
-      connection.queue.shift();
+      discard(connection, 0, 1);
+      if (connection.recovering && connection.queue.length < MAX_PENDING_DELIVERIES / 2) connection.recovering = false;
     }
   }
 
@@ -530,10 +619,23 @@ export function createLiveHub(options: {
     for (const connection of ready) void drain(connection);
   }
 
-  function enqueue(connection: Connection, work: Delivery) {
+  function enqueue(connection: Connection, work: Delivery, sharedStall = false) {
     if (connection.closed) return;
+    // Additional space is only for a cohort that can drain together.
+    // A socket with a pending write, replay or private view has no reserve.
+    if (sharedStall && connection.queue.length >= MAX_PENDING_DELIVERIES / 2
+      && !connection.peer.queued && !connection.focus && connection.queue[0]?.broadcast && !connection.peer.buffered()) {
+      connection.recovering = true;
+    }
+    // A notification behind the same blocked head must not close an
+    // otherwise healthy device part-way through a shared recovery.
     if (connection.queue.length >= MAX_PENDING_DELIVERIES) {
-      return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
+      const reserve = (READ_BATCH - connections.size) * (MAX_RECOVERY_DELIVERIES - MAX_PENDING_DELIVERIES);
+      if (!connection.recovering || borrowed >= reserve || connection.queue.length >= MAX_RECOVERY_DELIVERIES
+        || connection.peer.buffered() || connection.focus || connection.peer.queued) {
+        return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
+      }
+      borrowed++;
     }
     if (connection.queue.push(work) !== 1) return;
     starting.push(connection);
@@ -544,22 +646,29 @@ export function createLiveHub(options: {
     send(connection, { type: "reset", reason: "Too many events arrived together. Reload what this connection shows." });
   }
 
+  function selectRecipients(ids: readonly string[]) {
+    if (local && ids.length >= CREDENTIAL_BATCH) {
+      try { return local.select(ids); }
+      catch (error) { discardLocal(error); }
+    }
+    const selected: Connection[] = [];
+    for (const id of new Set(ids)) {
+      const devices = byRecipient.get(id);
+      if (devices) selected.push(...devices);
+    }
+    return selected;
+  }
+
   function candidatesFor(event: EventEnvelope, liveCandidates?: readonly string[]) {
     if (event.subject && definitionOf(event.type)?.liveRecipient === "subject") {
       return [...(byRecipient.get(event.subject) ?? [])];
     }
     // A hint can only narrow the queue. Every selected device still runs the full delivery checks.
     if (Array.isArray(liveCandidates) && liveCandidates.length) {
-      if (local && liveCandidates.length >= CREDENTIAL_BATCH) {
-        try { return local.select(liveCandidates); }
-        catch (error) { discardLocal(error); }
-      }
-      const selected: Connection[] = [];
-      for (const id of new Set(liveCandidates)) {
-        const devices = byRecipient.get(id);
-        if (devices) selected.push(...devices);
-      }
-      return selected;
+      const ready = prepared.get(liveCandidates);
+      if (ready) prepared.delete(liveCandidates);
+      // Device joins and identity changes invalidate an in-flight selection.
+      return ready?.generation === generation ? ready.peers : selectRecipients(liveCandidates);
     }
     return indexed(index => index.candidates(event.workspace, event.type, connections.size)) ?? [...connections];
   }
@@ -578,17 +687,22 @@ export function createLiveHub(options: {
     let encoded: string | undefined;
     const encode = () => encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
     const work: Delivery = connection => deliverReadable(connection, event, read, encode);
+    if (event.subject && interested.length >= CREDENTIAL_BATCH) work.broadcast = { event, read, encode };
     // A backlog shared by a whole audience is server overload. Keep writable sockets open
     // and order a reload after the active delivery, as for missed broker history. A lone
     // stalled connection still follows the slow-reader close policy.
-    const overloaded = dense && interested.filter(c => c.queue.length >= MAX_PENDING_DELIVERIES / 2).length >= READ_BATCH / 2;
+    const behind = dense || work.broadcast ? interested.filter(c => c.queue.length >= MAX_PENDING_DELIVERIES / 2).length : 0;
+    const overloaded = dense && behind >= READ_BATCH / 2;
+    // One room can stall while another keeps up. Share spare entries only
+    // among blocked readers, with the normal allowance reserved for everyone.
+    const sharedStall = connections.size < READ_BATCH && behind >= CREDENTIAL_BATCH && behind * 2 >= interested.length;
     for (const connection of interested) {
       if (overloaded && connection.queue.length > 1) {
         // Resume at a common boundary. Independent resets scatter the next authorization
         // across dozens of different events, each with its own database queries.
-        connection.queue.length = 1;
+        discard(connection, 1, connection.queue.length - 1);
         connection.queue.push(reload);
-      } else enqueue(connection, work);
+      } else enqueue(connection, work, sharedStall);
     }
   }
 

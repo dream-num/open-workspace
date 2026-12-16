@@ -2,6 +2,7 @@ import { CellValueType, type ICellData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { ToolInputError } from "./define.ts";
 import { mentionFields, withCurrentNames } from "../mentions.ts";
+import { rebindSnapshotUnitId } from "../snapshot-unit.ts";
 
 /*
  * What a program does with a spreadsheet, through the Facade: read a block of cells, write one, and change
@@ -52,7 +53,8 @@ function block(sheet: Worksheet, range: string) {
 
 export function openWorkbook(api: FUniver, id: string, name: string, snapshot: unknown): Workbook {
   // The file's id and name are the catalog's, whatever a snapshot that was copied or imported says.
-  return api.createWorkbook({ ...(snapshot as object | undefined), id, name });
+  const rebound = snapshot ? rebindSnapshotUnitId(snapshot, id) : undefined;
+  return api.createWorkbook({ ...(rebound as object | undefined), id, name });
 }
 
 function sheetNamed(workbook: Workbook, name: string | undefined, includeSheets = true): Worksheet {

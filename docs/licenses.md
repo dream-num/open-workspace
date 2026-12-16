@@ -105,6 +105,8 @@ Native mail interoperability tests use `imapflow` 2.12.2 (MIT) and `nodemailer` 
 
 Accessibility end-to-end verification (BP47) uses `@axe-core/playwright` 4.14.1 (MPL-2.0, devDependency only), which brings `axe-core` 4.14.1 (MPL-2.0) with no other dependencies. Both are used unmodified as published ([decision 0019](decisions/0019-licenses.md)) and never enter the production client or server build.
 
+The [Live transport experiment](../engines/network/examples/live_gateway.rs) uses `tokio-tungstenite` 0.28.0 (MIT) and its WebSocket implementation `tungstenite` 0.28.0 (MIT or Apache-2.0) as Cargo development dependencies. They handle framing, masking, fragmentation and close handshakes on an upgraded Hyper stream. The example stays outside the installation. Mail and the example share existing Tokio, Axum, Hyper and hyper-util components under MIT. The [engine inventory](../engines/crates.json) records the transitive licenses.
+
 ## Planned
 
 What the designs name, with the license it comes under. "Ours" is code or binaries the project ships; "theirs" is a server a company runs, reached over its protocol.

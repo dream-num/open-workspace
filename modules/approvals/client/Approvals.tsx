@@ -1,8 +1,9 @@
+import { capabilityText } from "@open-workspace/client-core/capabilities";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
-import type { AppPageProps } from "@open-workspace/client-core/apps";
+import type { AppPageProps, EmbeddedPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
@@ -35,6 +36,11 @@ function formatTime(ts: number, locale: string) {
 }
 
 export default function Approvals({ app, route }: AppPageProps) {
+  return <ApprovalInbox app={app} base="/approvals" route={route}/>;
+}
+
+export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: AppPageProps["app"] }) {
+  const embedded = !app;
   const t = useT();
   const headerAction = useSidebarHeaderAction();
   const locale = useLocale();
@@ -48,14 +54,14 @@ export default function Approvals({ app, route }: AppPageProps) {
   const canManage = baseCanManage || canManageFromServer;
 
   const [pathPart, queryPart = ""] = route.split("?");
-  const [, , segment = ""] = pathPart.split("/");
+  const segment = pathPart.slice(base.length + 1).split("/")[0];
   const isTemplatesRoute = segment === "templates";
   const initialStarterSlug = new URLSearchParams(queryPart).get("starter") ?? undefined;
   const detailId = segment && segment !== "templates" ? decodeURIComponent(segment) : "";
 
   const [view, setView] = useState<ApprovalHubView>("awaiting_me");
   const [kindFilter, setKindFilter] = useState<ApprovalSubjectKind | "">("");
-  const [stateFilter, setStateFilter] = useState<ApprovalRequestStatus | "">("");
+  const [stateFilter, setStateFilter] = useState<ApprovalRequestStatus | "">(embedded ? "pending" : "");
   const [templateFilter, setTemplateFilter] = useState("");
   const [personFilter, setPersonFilter] = useState<{ id: string; name: string } | null>(null);
   const [dateFrom, setDateFrom] = useState("");
@@ -88,14 +94,14 @@ export default function Approvals({ app, route }: AppPageProps) {
     void Promise.all([
       approvalsApi.listTemplates({ includeAll: true }),
       approvalsApi.listStarters(),
-      approvalsApi.listHub({ view: "awaiting_me", state: "pending", limit: 100 }),
+      embedded ? undefined : approvalsApi.listHub({ view: "awaiting_me", state: "pending", limit: 100 }),
     ])
       .then(([tplRes, starterRes, awaitingRes]) => {
         if (!live) return;
         setTemplates(tplRes.templates);
         setCanManageFromServer(Boolean(tplRes.canManageTemplates));
         setStarters(starterRes.starters);
-        setAwaitingCount(awaitingRes.items.length);
+        if (awaitingRes) setAwaitingCount(awaitingRes.items.length);
       })
       .catch(() => {
         /* Handled by primary hub query */
@@ -103,7 +109,7 @@ export default function Approvals({ app, route }: AppPageProps) {
     return () => {
       live = false;
     };
-  }, [baseCanManage, refreshTick]);
+  }, [baseCanManage, embedded, refreshTick]);
 
   // Load unified hub list whenever view/filters change
   useEffect(() => {
@@ -115,7 +121,7 @@ export default function Approvals({ app, route }: AppPageProps) {
     const parsedTo = dateTo ? Date.parse(`${dateTo}T23:59:59Z`) : undefined;
     approvalsApi
       .listHub({
-        view,
+        view: embedded && stateFilter !== "pending" ? "all" : view,
         ...(kindFilter ? { kind: kindFilter } : {}),
         ...(stateFilter ? { state: stateFilter } : {}),
         ...(templateFilter ? { templateId: templateFilter } : {}),
@@ -138,7 +144,7 @@ export default function Approvals({ app, route }: AppPageProps) {
     return () => {
       live = false;
     };
-  }, [view, kindFilter, stateFilter, templateFilter, personFilter, dateFrom, dateTo, isTemplatesRoute, detailId, refreshTick]);
+  }, [embedded, view, kindFilter, stateFilter, templateFilter, personFilter, dateFrom, dateTo, isTemplatesRoute, detailId, refreshTick]);
 
   async function quickDecide(item: ApprovalHubItem, decision: "approved" | "declined") {
     setBusyId(item.id);
@@ -170,19 +176,19 @@ export default function Approvals({ app, route }: AppPageProps) {
     setView(nextView);
     setNotice("");
     setError("");
-    if (isTemplatesRoute || detailId) go("#/approvals");
+    if (isTemplatesRoute || detailId) go(`#${base}`);
   }
 
   return (
     <PageSurface
       mode="workspace"
       app={app}
-      className="ph ap-page"
+      className={embedded ? undefined : "ph ap-page"}
       chrome={{ bodyClassName: "ap-layout" }}
-      sidebarAction={headerAction ? (
+      sidebarAction={!embedded && headerAction ? (
         <IconButton icon={FilePlus} size="sm" label={t("approvals.nav.newRequest")} onClick={() => setNewModalTemplateId("")}/>
       ) : undefined}
-      sidebar={(
+      sidebar={!embedded && (
         <nav className="ap-nav" aria-label={t("approvals.nav.label")}>
           {!headerAction && (
             <button
@@ -245,7 +251,7 @@ export default function Approvals({ app, route }: AppPageProps) {
           <button
             type="button"
             className={isTemplatesRoute ? "ap-active" : undefined}
-            onClick={() => go("#/approvals/templates")}
+            onClick={() => go(`#${base}/templates`)}
           >
             <LayoutTemplate size={18} />
             <span>{t("approvals.nav.templates")}</span>
@@ -263,14 +269,14 @@ export default function Approvals({ app, route }: AppPageProps) {
             templates={templates}
             onOpenTemplates={canManage ? () => {
               setNewModalTemplateId(null);
-              go("#/approvals/templates");
+              go(`#${base}/templates`);
             } : undefined}
             initialTemplateId={newModalTemplateId || undefined}
             onClose={() => setNewModalTemplateId(null)}
             onCreated={(created) => {
               setNewModalTemplateId(null);
               refreshAll();
-              go(`#/approvals/${encodeURIComponent(created.id)}`);
+              go(`#${base}/${encodeURIComponent(created.id)}`);
             }}
           />
         )}
@@ -283,11 +289,11 @@ export default function Approvals({ app, route }: AppPageProps) {
         )}
       </>}
     >
-        <main className="ap-panel">
+        <main className={embedded ? "ap-panel ap-inbox" : "ap-panel"}>
           {detailId ? (
             <RequestDetail
               id={detailId}
-              onBack={() => go("#/approvals")}
+              onBack={() => go(`#${base}`)}
               onChanged={refreshAll}
             />
           ) : isTemplatesRoute ? (
@@ -302,7 +308,7 @@ export default function Approvals({ app, route }: AppPageProps) {
           ) : (
             <>
               <div className="ap-panel-head">
-                <h1>{t(`approvals.view.${view}`)}</h1>
+                <h1>{embedded ? t("approvals.inbox.title") : t(`approvals.view.${view}`)}</h1>
                 <button
                   type="button"
                   className="ap-primary ap-btn-inline"
@@ -314,7 +320,7 @@ export default function Approvals({ app, route }: AppPageProps) {
 
               <div className="ap-filters">
                 <label>
-                  <span>{t("approvals.filter.kind")}</span>
+                  <span className={embedded ? "sr-only" : undefined}>{t("approvals.filter.kind")}</span>
                   <SelectControl value={kindFilter} onChange={(e) => setKindFilter(e.target.value as ApprovalSubjectKind | "")}>
                     <option value="">{t("approvals.filter.all")}</option>
                     {approvalSubjectKinds.map((k) => (
@@ -326,7 +332,7 @@ export default function Approvals({ app, route }: AppPageProps) {
                 </label>
 
                 <label>
-                  <span>{t("approvals.filter.state")}</span>
+                  <span className={embedded ? "sr-only" : undefined}>{t("approvals.filter.state")}</span>
                   <SelectControl value={stateFilter} onChange={(e) => setStateFilter(e.target.value as ApprovalRequestStatus | "")}>
                     <option value="">{t("approvals.filter.all")}</option>
                     {approvalRequestStatuses.map((s) => (
@@ -337,51 +343,53 @@ export default function Approvals({ app, route }: AppPageProps) {
                   </SelectControl>
                 </label>
 
-                <label>
-                  <span>{t("approvals.filter.template")}</span>
-                  <SelectControl value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
-                    <option value="">{t("approvals.filter.all")}</option>
-                    {templates.map((tpl) => (
-                      <option key={tpl.id} value={tpl.id}>
-                        {tpl.name}
-                      </option>
-                    ))}
-                  </SelectControl>
-                </label>
+                {!embedded && <>
+                  <label>
+                    <span>{t("approvals.filter.template")}</span>
+                    <SelectControl value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
+                      <option value="">{t("approvals.filter.all")}</option>
+                      {templates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name}
+                        </option>
+                      ))}
+                    </SelectControl>
+                  </label>
 
-                <label>
-                  <span>{t("approvals.filter.from")}</span>
-                  <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-                </label>
+                  <label>
+                    <span>{t("approvals.filter.from")}</span>
+                    <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+                  </label>
 
-                <label>
-                  <span>{t("approvals.filter.to")}</span>
-                  <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-                </label>
+                  <label>
+                    <span>{t("approvals.filter.to")}</span>
+                    <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                  </label>
 
-                <div className="ap-filter-person">
-                  <span>{t("approvals.filter.person")}</span>
-                  {personFilter ? (
-                    <span className="ap-pill">
-                      {personFilter.name}
-                      <button
-                        type="button"
-                        aria-label={t("approvals.filter.clearPerson")}
-                        style={{ padding: 2 }}
-                        onClick={() => setPersonFilter(null)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </span>
-                  ) : (
-                    <PeoplePicker
-                      label={t("approvals.filter.person")}
-                      placeholder={t("approvals.filter.personPlaceholder")}
-                      kinds={["person"]}
-                      onPick={(entry) => setPersonFilter({ id: entry.id, name: entry.name })}
-                    />
-                  )}
-                </div>
+                  <div className="ap-filter-person">
+                    <span>{t("approvals.filter.person")}</span>
+                    {personFilter ? (
+                      <span className="ap-pill">
+                        {personFilter.name}
+                        <button
+                          type="button"
+                          aria-label={t("approvals.filter.clearPerson")}
+                          style={{ padding: 2 }}
+                          onClick={() => setPersonFilter(null)}
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ) : (
+                      <PeoplePicker
+                        label={t("approvals.filter.person")}
+                        placeholder={t("approvals.filter.personPlaceholder")}
+                        kinds={["person"]}
+                        onPick={(entry) => setPersonFilter({ id: entry.id, name: entry.name })}
+                      />
+                    )}
+                  </div>
+                </>}
               </div>
 
               {error && (
@@ -395,8 +403,9 @@ export default function Approvals({ app, route }: AppPageProps) {
                 <p className="ap-muted">{t("approvals.loading")}</p>
               ) : items.length === 0 ? (
                 <div className="ap-empty">
-                  <h2>{t("approvals.empty.title")}</h2>
-                  <p className="ap-muted">{t("approvals.empty.body")}</p>
+                  {embedded && <CircleCheckBig size={64}/>}
+                  <h2>{t(embedded && stateFilter === "pending" ? "approvals.inbox.noPending" : "approvals.empty.title")}</h2>
+                  <p className="ap-muted">{t(embedded && stateFilter === "pending" ? "approvals.inbox.pendingHint" : "approvals.empty.body")}</p>
                 </div>
               ) : (
                 <div className="ap-list">
@@ -411,13 +420,13 @@ export default function Approvals({ app, route }: AppPageProps) {
                           {item.kind === "template" ? (
                             <a
                               className="ap-card-title"
-                              href={`#/approvals/${encodeURIComponent(item.id)}`}
+                              href={`#${base}/${encodeURIComponent(item.id)}`}
                             >
                               {item.title}
                             </a>
                           ) : (
                             <a className="ap-card-title ap-btn-inline" href={item.link}>
-                              <span>{item.title}</span>
+                              <span>{item.kind === "agent" ? capabilityText(t, item.title) : item.title}</span>
                               <ExternalLink size={14} />
                             </a>
                           )}
@@ -450,7 +459,7 @@ export default function Approvals({ app, route }: AppPageProps) {
                             <button
                               type="button"
                               className="ap-secondary"
-                              onClick={() => go(`#/approvals/${encodeURIComponent(item.id)}`)}
+                              onClick={() => go(`#${base}/${encodeURIComponent(item.id)}`)}
                             >
                               {t("approvals.action.open")}
                             </button>
@@ -470,7 +479,7 @@ export default function Approvals({ app, route }: AppPageProps) {
                         <span>{formatTime(item.updatedAt, locale)}</span>
                       </div>
 
-                      {item.summary && <p className="ap-muted">{item.summary}</p>}
+                      {item.summary && item.summary !== item.title && <p className="ap-muted">{item.kind === "agent" ? capabilityText(t, item.summary) : item.summary}</p>}
                     </article>
                   ))}
                 </div>

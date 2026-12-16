@@ -1,7 +1,8 @@
 import { AgentEntryMark } from "./AgentEntryMark";
 import { SelectControl } from "./ui/Select";
-import { displayDate } from "./model";
-import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { displayDate, type WorkspaceFile } from "./model";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { passageAnchorHref } from "@open-workspace/core/anchors";
 import { conversationRoute, isInternalRoute } from "@open-workspace/core/navigation";
 import { passageFields, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage, type PassageField } from "@open-workspace/core/knowledge";
@@ -12,7 +13,8 @@ import { appById, appName } from "./apps";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { displayTimeZone } from "./localization";
-import { errorText, Modal } from "./shell";
+import { uploadIcon } from "./uploads";
+import { errorText, Modal, ProductIcon } from "./shell";
 import { Search, X } from "./ui/icons";
 import { loadSkinPart } from "./interface";
 
@@ -57,8 +59,9 @@ function highlightedSnippet(text: string, query?: string): ReactNode {
   return parts.map((part, idx) => idx % 2 === 1 ? <mark key={idx}>{part}</mark> : <Fragment key={idx}>{part}</Fragment>);
 }
 
-export function PassageLinks({ passages, name, newTab, highlight, action }: {
+export function PassageLinks({ passages, files, name, newTab, highlight, action }: {
   passages: KnowledgePassage[];
+  files?: WorkspaceFile[];
   name?(source: KnowledgePassage): string | undefined;
   newTab?: boolean;
   highlight?: string;
@@ -66,12 +69,15 @@ export function PassageLinks({ passages, name, newTab, highlight, action }: {
 }) {
   const t = useT();
   const locale = useLocale();
+  const catalog = useMemo(() => files && new Map(files.map(file => [file.id, file])), [files]);
   return <ol className="ws-sources">{passages.map(source => {
     const { anchor } = source;
     const href = passageHref(source);
     const moduleId = source.resource.type.split(".")[0];
     const badge = sourceModuleLabel(moduleId, t);
-    const label = name?.(source) ?? badge ?? t("workspace.search.openSource");
+    const file = source.resource.type === FILE_RESOURCE_TYPE ? catalog?.get(source.resource.id) : undefined;
+    const Upload = file?.kind === "upload" ? uploadIcon(file) : undefined;
+    const label = name?.(source) ?? file?.name ?? badge ?? t("workspace.search.openSource");
     const position = anchor.kind === "cell" ? columnName(anchor.column) + (anchor.row + 1)
       : anchor.kind === "range" ? columnName(anchor.startColumn) + (anchor.startRow + 1) + "–" + columnName(anchor.endColumn) + (anchor.endRow + 1)
       : anchor.kind === "page" ? t("workspace.search.page", { number: anchor.page })
@@ -80,7 +86,8 @@ export function PassageLinks({ passages, name, newTab, highlight, action }: {
     const when = source.updatedAt > 0 ? displayDate(source.updatedAt, locale, { dateStyle: "medium" }) : "";
     return <li key={source.id} className="ws-result-card">
       <div className="ws-result-head">
-        <span className="ws-result-badge">{badge}</span>
+        {Upload ? <Upload size={20}/> : <ProductIcon kind={file?.kind ?? moduleId} size={20}/>}
+        {label !== badge && <span className="ws-result-badge">{badge}</span>}
         {href ? <a href={href} target={newTab ? "_blank" : undefined} rel={newTab ? "noopener noreferrer" : undefined}>{label}{position && " · " + position}</a>
           : <strong>{label}{position && " · " + position}</strong>}
         {when && <span className="ws-result-meta">{when}</span>}
@@ -109,6 +116,7 @@ const time = createTimeService();
 type Place = { place?: ResourceRef; module?: string; label: string };
 
 interface SearchBodyProps {
+  files?: WorkspaceFile[];
   initial?: string;
   scope?: Place;
   name?(source: KnowledgePassage): string | undefined;
@@ -118,7 +126,7 @@ interface SearchBodyProps {
   action?(source: KnowledgePassage): ReactNode;
 }
 
-function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(), inputRef, action }: SearchBodyProps) {
+function SearchBody({ files, initial = "", scope, name, newTab, zone = displayTimeZone(), inputRef, action }: SearchBodyProps) {
   const t = useT();
   const fallbackInput = useRef<HTMLInputElement>(null);
   const input = inputRef ?? fallbackInput;
@@ -281,7 +289,7 @@ function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(
         <p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
         {answer.found && <AiReportProblemMenu outputId={`search-answer:${query.trim().slice(0, 120)}`} outputKind="search_result"/>}
       </div>
-      {answer.found && <PassageLinks passages={answer.sources} name={name} newTab={newTab} highlight={query}/>}</section>}
+      {answer.found && <PassageLinks files={files} passages={answer.sources} name={name} newTab={newTab} highlight={query}/>}</section>}
     {results?.unavailableModules?.length ? <p role="status">{t("workspace.search.partial", { sources: results.unavailableModules.join(", ") })}</p> : null}
     {results && <section aria-label={t("workspace.search.sources")}>
       <div className="ws-result-head">
@@ -290,7 +298,7 @@ function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(
       </div>
       {results.passages.length ? <>{Identity && <Identity>{identity => identity?.active && <button type="button" className="ws-ask" disabled={Boolean(busy)} onClick={() => void ask()}>
         <AgentEntryMark size={24}/>{t("workspace.search.ask", { name: identity.name })}</button>}</Identity>}
-        <PassageLinks passages={results.passages} name={name} newTab={newTab} highlight={query} action={action}/></> : <p>{t("workspace.search.empty")}</p>}
+        <PassageLinks files={files} passages={results.passages} name={name} newTab={newTab} highlight={query} action={action}/></> : <p>{t("workspace.search.empty")}</p>}
       {results.nextCursor && <button type="button" className="text-button" disabled={Boolean(busy)} onClick={() => search(undefined, results.nextCursor)}>{t("workspace.search.more")}</button>}
     </section>}
   </>;

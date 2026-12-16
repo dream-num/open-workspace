@@ -1,8 +1,8 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import {
   imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
-  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type CommonConversations, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadListInput, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -161,6 +161,60 @@ function formatMessageWindowError(action: "edited" | "deleted", minutes: number)
   return `Messages can be ${action} within ${minutes} ${minutes === 1 ? "minute" : "minutes"} of sending.`;
 }
 const PAGE = 50;
+
+interface TimelineSync {
+  known: Set<string>;
+  versions: Map<string, string>;
+  plain: boolean;
+}
+
+// Keep only opaque per-row hashes. Entries are disposable, including on a restart or a different API node.
+function timelineWindows() {
+  const windows = new Map<string, { through: number; versions: string[] }>();
+  return {
+    find(token: string, first: number) {
+      const previous = windows.get(token);
+      return previous && previous.through >= first ? previous.versions : [];
+    },
+    describe(previous: string[], versions: string[], through: number) {
+      const retained = versions.filter(Boolean);
+      if (!retained.length) return {};
+      // Each version already includes the reader, room and history grant. Preserve order in the key.
+      const windowToken = createHash("sha256").update(retained.join(",")).digest("base64url");
+      windows.delete(windowToken);
+      windows.set(windowToken, { through, versions: retained });
+      // Bound this process cache like the Matrix event cache, regardless of organization count.
+      if (windows.size > 5000) windows.delete(windows.keys().next().value!);
+      const reuse = versions.map(version => version ? previous.indexOf(version) : -2);
+      return reuse.every(index => index === -1) ? { windowToken } : { windowToken, reuse };
+    },
+  };
+}
+
+// Provider events are immutable. Bind the body to the current history grant and to the mutable
+// information drawn beside it. Deferred file and link slots carry counts only, never access to a file.
+function messageVersion(member: StoredMember, row: StoredMessage, sender: ChatPerson, reactions: Map<string, string[]> | undefined, starred: boolean) {
+  if (row.app || row.thread || row.historyEnabled === false || row.expiresAt !== undefined || row.mentions.length ||
+      row.voice || row.clip || row.meeting || row.linkPreview || row.id.startsWith("approval-card:")) return "";
+  return createHash("sha256").update(JSON.stringify([
+    member.workspace, member.user, member.conversation, member.addedAt, readableFloor(member),
+    row.id, row.position, row.eventId, row.editEvent, row.sentAt, row.editedAt, row.removedAt, row.removedBy,
+    row.removedKind, row.removedMode, row.notice, row.everyone, row.files.length, row.links?.length,
+    sender, reactions && [...reactions], starred,
+  ])).digest().subarray(0, 16).toString("base64url");
+}
+
+/** Bind a plain page to the exact provider events and the reader's current grant, including personal history clears. */
+function timelineRevision(conversation: StoredConversation, member: StoredMember, rows: StoredMessage[], older: boolean) {
+  if (conversation.kind === "ephemeral" || conversation.encrypted || conversation.historyEnabled === false || !rows.length ||
+      rows.some(row => row.app || row.thread || row.expiresAt !== undefined || row.historyEnabled === false ||
+        row.files.length || row.links?.length || row.voice || row.clip || row.meeting || row.linkPreview || row.mentions.length)) return;
+  return createHash("sha256").update(JSON.stringify([
+    member.workspace, member.user, member.conversation, member.addedAt, readableFloor(member), older,
+    rows.map(row => [row.id, row.position, row.eventId, row.editEvent, row.removedAt, row.notice]),
+  ])).digest("base64url");
+}
+
 const MAX_PEOPLE = 50;
 /** The most a transcript keeps: what one event of the provider holds beside its own fields (Matrix: 65 536 bytes). */
 const TRANSCRIPT_LIMIT = 16_000;
@@ -222,6 +276,7 @@ function receiptCounts(messages: StoredMessage[]) {
 
 export function createChat(deps: ChatDeps) {
   const { repository, provider, settings, memberships, documents, authorization, events, models } = deps;
+  const windows = timelineWindows();
   const now = deps.now ?? Date.now;
   const emojiService = createEmojiService(repository, settings, deps.emojiBlobs, events);
   /** Transcripts being made: work that goes on after the message was sent, and that closing waits for. */
@@ -684,7 +739,7 @@ export function createChat(deps: ChatDeps) {
     return { details, unread };
   }
 
-  async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
+  async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[], omitPreview = false): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
     const at = now();
@@ -734,12 +789,15 @@ export function createChat(deps: ChatDeps) {
       const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id || (peerDeparted && user === peerId));
       const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
       for (const user of shown) profileIds.add(user);
-      const latest = details.get(conversation.id)?.last;
+      // The open timeline already reads its last message. Resolving a list preview here would block on Drive again.
+      const latest = omitPreview ? undefined : details.get(conversation.id)?.last;
       const last = conversation.lastPosition && latest && latest.position >= readableFloor(member) ? latest : undefined;
       previews.push({ conversation, member, members, shown, avatarPeople: [] as ChatPerson[], last, peerState, peerDeparted });
     }
     const { people, latest } = await previewViews(context, previews, profileIds, memberDisplays);
-    await fillCollages(workspace, previews, people);
+    // One of the visible profile slots is reserved for the reader.
+    const groups = previews.filter(({ conversation }) => conversation.kind === "group" || conversation.kind === "space");
+    await fillCollages(workspace, groups, people, MAX_PEOPLE - 1);
     const views: ConversationView[] = [];
     for (const { conversation, member, members, shown, avatarPeople, peerState, peerDeparted } of previews) {
       const counts = byConversation.get(conversation.id);
@@ -806,21 +864,20 @@ export function createChat(deps: ChatDeps) {
     return views;
   }
 
-  async function fillCollages(workspace: string, previews: { conversation: StoredConversation; members: string[]; avatarPeople: ChatPerson[] }[],
-    people: Map<string, ChatPerson>) {
-    // The visible profiles already cover the first joiners. Only erased accounts can
-    // force a longer scan. Batch that fallback across rooms, preserving join order.
-    let pending = previews.filter(({ conversation }) => conversation.kind === "group" || conversation.kind === "space");
-    const page = MAX_PEOPLE - 1; // One visible slot is reserved for the reader.
+  async function fillCollages(workspace: string, previews: { members: string[]; avatarPeople: ChatPerson[] }[],
+    people: Map<string, ChatPerson>, page = CHAT_COLLAGE_MAX_MEMBERS) {
+    // Reuse profiles already shown in the list or picker. Batch missing tiles across rooms,
+    // paging past erased accounts without changing the join order.
+    let pending = previews;
     for (let start = 0; pending.length; start += page) {
-      if (start) {
-        const missing = pending.flatMap(({ members }) => members.slice(start, start + page).filter(id => !people.has(id)));
+      const missing = pending.flatMap(({ members }) => members.slice(start, start + page).filter(id => !people.has(id)));
+      if (missing.length) {
         for (const [id, person] of await peopleOf(workspace, missing)) people.set(id, person);
       }
       pending = pending.filter(({ members, avatarPeople }) => {
         for (const id of members.slice(start, start + page)) {
           const person = people.get(id);
-          if (person && person.state !== "erased") avatarPeople.push(person);
+          if (person && person.state !== "erased" && person.state !== "departed") avatarPeople.push(person);
           if (avatarPeople.length === CHAT_COLLAGE_MAX_MEMBERS) return false;
         }
         return members.length > start + page;
@@ -1001,12 +1058,51 @@ export function createChat(deps: ChatDeps) {
     return quotes;
   }
 
-  function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, messages: StoredMessage[]) {
-    return messageViewsAcross(context, [{ conversation, member, messages }]);
+  // Both the full page and the deferred batch apply the same file and link permissions.
+  async function attachmentViews(context: ExecutionContext, pages: { conversation: StoredConversation; readable: StoredMessage[] }[]) {
+    const [cards, { files: resolvedFiles, links: resolvedLinkCards }] = await Promise.all([
+      cardsFor(context, pages.flatMap(page => page.readable.flatMap(message => message.files))),
+      messageResourceCards(context, deps.resourceLinks,
+        pages.filter(page => page.conversation.kind !== "ephemeral").map(page => ({ conversation: page.conversation.id, messages: page.readable })),
+        { repository, authorization, documents, rolesOf }),
+    ]);
+    return (message: StoredMessage) => ({
+      files: message.files.map((id) => {
+        const base = cards.get(id) ?? { id, state: "restricted" as const };
+        const resolved = resolvedFiles.get(message.conversation)?.get(id);
+        // These two reads may straddle a revocation. Neither may restore metadata withheld by the other.
+        if (resolved && (base.state === "deleted" || resolved.state === "deleted")) {
+          return { id, state: "deleted" as const, card: { ref: resolved.ref, state: "deleted" as const } };
+        }
+        if (resolved && (base.state === "restricted" || resolved.state === "restricted")) {
+          const card = resolved.state === "restricted" ? resolved : { ref: resolved.ref, state: "restricted" as const };
+          return { id, state: "restricted" as const, card };
+        }
+        if (resolved && (base.state === "trashed" || resolved.state !== "ok")) {
+          return { id, state: "trashed" as const, card: resolved.state === "ok" ? undefined : resolved };
+        }
+        // What its posting gave the conversation is said on the card, to whoever may open the file (the owner's answer of 2026-12-04, item 10).
+        return {
+          ...(base.state === "ok" && message.shared?.[id] ? { ...base, shared: message.shared[id] } : base),
+          ...(resolved ? { card: resolved } : {}),
+        };
+      }),
+      ...((resolvedLinkCards.get(message.id)?.length ?? 0) > 0 ? { links: resolvedLinkCards.get(message.id)! } : {}),
+    });
+  }
+
+  function deferredAttachments(message: StoredMessage) {
+    const files = message.files.length;
+    const links = message.links?.length ?? 0;
+    return { files: [], ...(files + links > 0 && { pendingCards: { files, links } }) };
+  }
+
+  function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, messages: StoredMessage[], deferCards = false, sync?: TimelineSync) {
+    return messageViewsAcross(context, [{ conversation, member, messages }], deferCards, sync);
   }
 
   /** Message IDs are workspace-wide. Provider bodies, history floors and sharing information stay scoped to their room. */
-  async function messageViewsAcross(context: ExecutionContext, groups: { conversation: StoredConversation; member: StoredMember; messages: StoredMessage[] }[]): Promise<ChatMessage[]> {
+  async function messageViewsAcross(context: ExecutionContext, groups: { conversation: StoredConversation; member: StoredMember; messages: StoredMessage[] }[], deferCards = false, sync?: TimelineSync): Promise<ChatMessage[]> {
     const { workspace } = context;
     const at = now();
     const pages = groups.flatMap(({ conversation, member, messages }) => {
@@ -1023,11 +1119,16 @@ export function createChat(deps: ChatDeps) {
     if (!pages.length) return [];
     const stored = pages.flatMap(page => page.stored);
     const readable = pages.flatMap(page => page.readable);
-    const rooms = new Map<string, string[]>();
-    for (const { conversation, readable } of pages) {
-      if (!conversation.room) continue;
-      const events = readable.flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId]);
-      rooms.set(conversation.room, events);
+    const reused = new Set<string>();
+    function readBodies() {
+      const rooms = new Map<string, string[]>();
+      for (const { conversation, readable } of pages) {
+        if (!conversation.room) continue;
+        const events = (reused.size ? readable.filter(row => !reused.has(row.id)) : readable)
+          .flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId]);
+        if (events.length) rooms.set(conversation.room, events);
+      }
+      return readProviderRooms(provider, workspace, rooms);
     }
     const roots = pages.flatMap(({ conversation, member, stored }) => stored
       .filter(message => !message.thread && !message.notice)
@@ -1040,8 +1141,8 @@ export function createChat(deps: ChatDeps) {
     const messageIds = stored.map(message => message.id);
     // A single undecorated page is the common live refresh. Cross-room search
     // still needs the batched lookups and the distinct history floor per room.
-    const [byRoom, features] = await Promise.all([
-      readProviderRooms(provider, workspace, rooms),
+    const [initialBodies, features] = await Promise.all([
+      sync?.known.size ? undefined : readBodies(),
       pages.length === 1 ? repository.pageFeatures?.(workspace, pages[0].conversation.id, context.actor.id, messageIds) : undefined,
     ]);
     const noThreads = features && !features.replies && !features.follows && !features.resolutions;
@@ -1072,23 +1173,36 @@ export function createChat(deps: ChatDeps) {
     const proposalByMessage = new Map(proposals.filter(entry => entry.pollMessageId && spaceIds.has(entry.pollMessageId)).map(entry => [entry.pollMessageId!, meetingViewOf(entry)]));
     const starredSet = new Set(starredIds);
     const readableIds = new Set(readable.map(message => message.id));
-    const [people, ownerDisplays, cards, resources, organizations, pollCards, surveyCards, origins] = await Promise.all([
+    const [people, ownerDisplays, attachments, organizations, pollCards, surveyCards, origins] = await Promise.all([
       peopleOf(workspace, [
         ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
         ...stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : []),
         ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
       ]),
       ownerDisplaysOf(workspace, stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : [])),
-      cardsFor(context, readable.flatMap(message => message.files)),
-      messageResourceCards(context, deps.resourceLinks,
-        pages.filter(page => page.conversation.kind !== "ephemeral").map(page => ({ conversation: page.conversation.id, messages: page.readable })),
-        { repository, authorization, documents, rolesOf }),
+      deferCards ? deferredAttachments : attachmentViews(context, pages),
       organizationAuthors(workspace, stored),
       polls.length && deps.pollCards ? deps.pollCards(context, polls).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
       surveys.length && deps.surveyCards ? deps.surveyCards(context, surveys).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
       originalForwardReceipts(repository, workspace, [...readableIds], forwards.filter(receipt => readableIds.has(receipt.message))),
     ]);
-    const { files: resolvedFiles, links: resolvedLinkCards } = resources;
+    // Only the latest main timeline opts in. Read reactions, stars and thread changes before
+    // deciding which bodies to ask the provider for. Cold reads stay parallel with those lookups.
+    if (sync) {
+      const dynamic = new Set([
+        ...threadByRoot.keys(), ...followByRoot.keys(), ...resolutionByRoot.keys(), ...proposalByMessage.keys(),
+        ...polls.map(item => item.messageId), ...surveys.map(item => item.messageId), ...forwards.map(item => item.message),
+      ]);
+      sync.plain = !dynamic.size && !reactionsByMessage.size && !starredSet.size;
+      for (const row of stored) {
+        const version = dynamic.has(row.id) ? "" : messageVersion(pages[0].member, row, personOf(people, row.sender),
+          reactionsByMessage.get(row.id), starredSet.has(row.id));
+        sync.versions.set(row.id, version);
+        if (version && sync.known.has(version)) reused.add(row.id);
+      }
+      if (reused.size === stored.length) return [];
+    }
+    const byRoom = initialBodies ?? await readBodies();
     const roomViews = new Map<string, {
       conversation: StoredConversation; contents: Map<string, ProviderEvent>; quotes: Map<string, MessageQuote>;
       names: Map<string, string>; approvalCards: Map<string, ChatApprovalCard>;
@@ -1110,7 +1224,8 @@ export function createChat(deps: ChatDeps) {
       const located = await service.locate(context, link);
       return [message, { conversationName, authorName, sentAt, ...(origin.platform && { platform: origin.platform }), ...(located.message === "ok" ? { source: link } : {}) }] as const;
     })));
-    return stored.map((message): ChatMessage => {
+    const changed = reused.size ? stored.filter(row => !reused.has(row.id)) : stored;
+    return changed.map((message): ChatMessage => {
       const { conversation, contents, quotes, names, approvalCards } = roomViews.get(message.conversation)!;
       const record = contentOf(contents.get(message.editEvent ?? message.eventId));
       const quoted = contentOf(contents.get(message.eventId))?.quote;
@@ -1146,27 +1261,7 @@ export function createChat(deps: ChatDeps) {
           task: message.app.task, state: message.app.state, requester: message.app.requester, ...(message.app.kept && { kept: message.app.kept }),
           canCancel: personWriting(context) && context.actor.id === message.app.requester && ["queued", "running", "waiting_for_input"].includes(message.app.state),
         } } : {}),
-        everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => {
-          const base = cards.get(id) ?? { id, state: "restricted" as const };
-          const resolved = resolvedFiles.get(message.conversation)?.get(id);
-          // These two reads may straddle a revocation. Neither may restore metadata withheld by the other.
-          if (resolved && (base.state === "deleted" || resolved.state === "deleted")) {
-            return { id, state: "deleted" as const, card: { ref: resolved.ref, state: "deleted" as const } };
-          }
-          if (resolved && (base.state === "restricted" || resolved.state === "restricted")) {
-            const card = resolved.state === "restricted" ? resolved : { ref: resolved.ref, state: "restricted" as const };
-            return { id, state: "restricted" as const, card };
-          }
-          if (resolved && (base.state === "trashed" || resolved.state !== "ok")) {
-            return { id, state: "trashed" as const, card: resolved.state === "ok" ? undefined : resolved };
-          }
-          // What its posting gave the conversation is said on the card, to whoever may open the file (the owner's answer of 2026-12-04, item 10).
-          return {
-            ...(base.state === "ok" && message.shared?.[id] ? { ...base, shared: message.shared[id] } : base),
-            ...(resolved ? { card: resolved } : {}),
-          };
-        }),
-        ...(!removed && (resolvedLinkCards.get(message.id)?.length ?? 0) > 0 ? { links: resolvedLinkCards.get(message.id)! } : {}),
+        everyone: !removed && message.everyone, ...(removed ? { files: [] } : attachments(message)),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(!removed && message.linkPreview ? { linkPreview: message.linkPreview } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
@@ -1790,10 +1885,35 @@ export function createChat(deps: ChatDeps) {
   // ---------------------------------------------------------------------------------------------------------------
   // What the capabilities call.
 
+  /** Check the index without reading 50 message bodies from the provider. Rich pages always go through messageViews. */
+  async function checkTimeline(conversation: StoredConversation, member: StoredMember) {
+    if (conversation.kind === "ephemeral" || conversation.encrypted || conversation.historyEnabled === false) return;
+    const { workspace, user } = member;
+    const from = readableFloor(member);
+    const at = now();
+    const found = await repository.timeline(workspace, conversation.id, { thread: "", from, now: at, limit: PAGE + 1, order: "desc" });
+    const rows = found.slice(0, PAGE).reverse();
+    const revision = timelineRevision(conversation, member, rows, found.length > PAGE);
+    if (!revision) return;
+    const ids = rows.map(row => row.id);
+    if (repository.pageFeatures) {
+      const flags = await repository.pageFeatures(workspace, conversation.id, user, ids);
+      if (Object.values(flags).some(Boolean)) return;
+    } else {
+      const [details, threads] = await Promise.all([
+        repository.messageDetails(workspace, user, ids),
+        repository.threadDetails(workspace, user, ids.map(root => ({ conversation: conversation.id, root, from })), at),
+      ]);
+      if (threads.threads.length || threads.follows.length || threads.resolutions.length || Object.values(details).some(entries => entries.length)) return;
+    }
+    return revision;
+  }
+
   const service = {
     emoji: emojiService,
     repository,
     rolesOf,
+    fillCollages,
     people: peopleOf,
 
     async permitsDepartment(workspace: string, id: string, allowed: string[]) {
@@ -1911,6 +2031,52 @@ export function createChat(deps: ChatDeps) {
       return rows.map(row => row.conversation.id);
     },
 
+    async commonConversations(context: ExecutionContext, user: string, after?: CommonConversations["next"]): Promise<CommonConversations> {
+      const role = await callerRole(context);
+      if (context.actor.id === user) return { items: [] };
+      const other = (await rolesOf(context.workspace, [user])).get(user);
+      if (!other) return { items: [] };
+      const limit = 10;
+      const rows = await repository.commonConversations(context.workspace, context.actor.id, user, role === "guest" || other === "guest", after, limit + 1);
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      const items: CommonConversations["items"] = page.map(({ id, name, avatarKey }) => ({
+        id, name, ...(avatarKey ? { avatarUrl: chatConversationAvatarUrl(id, avatarKey) } : {}),
+      }));
+      // Resolve only the tiles on this page. A cover needs no profiles unless the group has no title.
+      let pending = items.filter(item => !item.avatarUrl || !item.name);
+      const size = CHAT_COLLAGE_MAX_MEMBERS;
+      for (let offset = 0; pending.length; offset += size) {
+        const byRoom = await repository.avatarMemberIds(context.workspace, pending.map(item => item.id), offset, size);
+        const ids = [...new Set([...byRoom.values()].flat())];
+        if (pending.some(item => !item.name)) ids.push(user);
+        const roles = await rolesOf(context.workspace, ids);
+        const people = await peopleOf(context.workspace, [...roles.keys()], roles);
+        pending = pending.filter(item => {
+          const members = byRoom.get(item.id) ?? [];
+          const eligible = members.flatMap(id => {
+            const person = people.get(id);
+            return person && person.state !== "erased" && person.state !== "departed" ? [person] : [];
+          });
+          if (!item.name) {
+            const peer = eligible.find(person => person.id !== user && person.id !== context.actor.id);
+            item.name = [people.get(user)?.name, peer?.name].filter(Boolean).join(", ");
+          }
+          if (item.avatarUrl) return false;
+          const tiles = item.avatarPeople ??= [];
+          for (const { id, name, picture } of eligible) {
+            tiles.push({ id, name, ...(picture ? { picture } : {}) });
+            if (tiles.length === size) return false;
+          }
+          return members.length === size;
+        });
+      }
+      return {
+        items,
+        ...(rows.length > limit && last ? { next: { lastActivityAt: last.lastActivityAt, id: last.id } } : {}),
+      };
+    },
+
     async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean; ids?: string[]; limit?: number } = {}) {
       const rows = (await visibleMemberships(context, filter.ids)).filter(({ conversation, member }) =>
         (!filter.kind || conversation.kind === filter.kind) && (!filter.starred || member.starred));
@@ -1920,9 +2086,13 @@ export function createChat(deps: ChatDeps) {
       return views.filter(view => view.unread > 0 || view.threadUnread > 0 || view.mentions > 0).slice(0, filter.limit);
     },
 
-    async conversation(context: ExecutionContext, id: string) {
+    async conversation(context: ExecutionContext, id: string, options: { checkTimeline?: boolean; omitPreview?: boolean } = {}) {
       const { conversation, member } = await within(context, id);
-      const view = (await conversationViews(context, [{ conversation, member }]))[0];
+      const [[view], revision] = await Promise.all([
+        conversationViews(context, [{ conversation, member }], options.omitPreview),
+        options.checkTimeline ? checkTimeline(conversation, member) : undefined,
+      ]);
+      if (revision) view.timelineRevision = revision;
       if (deps.connectors && offersApps(context, conversation)) {
         view.mentionableConnectors = await filterMentionableConnectors(context.workspace, await deps.connectors.list(context.workspace, context.actor.id, "chat"));
       }
@@ -2135,9 +2305,14 @@ export function createChat(deps: ChatDeps) {
       await repository.atomically(workspace, async (store) => {
         await store.putConversation(conversation);
         for (const member of members) await store.putMember(member);
-        await publish(context, "chat.conversation.created", { conversation: id, kind: input.kind }, id);
+        // A burst of join events can fill unrelated subscribers' queues before
+        // they reach the read check. This transaction knows the entire initial
+        // membership. Never truncate it or include invitees awaiting acceptance.
+        const liveCandidates = immediateUsers.length <= MAX_LIVE_MEMBERS ? immediateUsers : undefined;
+        const audience = { subject: id, liveCandidates };
+        await events?.publish(context, "chat.conversation.created", { conversation: id, kind: input.kind }, audience);
         for (const member of members) {
-          await publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, id);
+          await events?.publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, audience);
           await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
         }
         for (const user of invitedUsers) {
@@ -2989,7 +3164,7 @@ export function createChat(deps: ChatDeps) {
       return { after, message: body, activity };
     },
 
-    async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
+    async messages(context: ExecutionContext, input: { conversation: string; deferCards?: boolean; knownVersions?: string[]; windowToken?: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
       if ((input.forAssistant || context.actor.agent || context.channel === "automation") && (conversation.encrypted || conversation.kind === "ephemeral")) {
         throw new WorkspaceError("forbidden", conversation.kind === "ephemeral"
@@ -3048,7 +3223,52 @@ export function createChat(deps: ChatDeps) {
         stored = found.slice(0, limit).reverse();
         newer = input.before !== undefined;
       }
-      return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: floor };
+      const defer = input.deferCards && !thread && !conversation.encrypted && conversation.kind !== "ephemeral";
+      const latest = !thread && !input.around && input.after === undefined && input.before === undefined && limit === PAGE;
+      // Compare real window boundaries. Position gaps alone can be traffic in other conversations.
+      const previous = input.windowToken !== undefined && stored.length
+        ? windows.find(input.windowToken, stored[0].position) : undefined;
+      const known = previous ?? input.knownVersions;
+      const sync: TimelineSync | undefined = latest && defer && conversation.historyEnabled !== false && known
+        ? { known: new Set(known), versions: new Map(), plain: false } : undefined;
+      const messages = await messageViews(context, conversation, member, stored, defer, sync);
+      if (sync) {
+        // References and quotes can change independently of the event that mentions them.
+        for (const item of messages) {
+          if (item.unavailable || item.quote || item.mentions.length || item.forwarded || item.approvalCard || item.meeting) {
+            sync.versions.set(item.id, "");
+          }
+        }
+      }
+      const versions = sync && [...sync.versions.values()];
+      // A successful plain delta can use the single header check again on the next visit.
+      const plain = sync ? sync.plain && versions?.length === stored.length && versions.every(Boolean)
+        : latest && messages.length === stored.length && messages.every(item => !item.unavailable && !item.quote && !item.forwarded &&
+          !item.starred && !item.reactions.length && !item.replies?.replies && !item.replies?.following && !item.replies?.resolved &&
+          !item.poll && !item.survey && !item.meetingProposal && !item.approvalCard && !item.meeting);
+      const revision = plain ? timelineRevision(conversation, member, stored, older) : undefined;
+      const delta = versions && previous ? windows.describe(previous, versions, stored.at(-1)!.position) : versions && { versions };
+      return { messages, older, newer, ...(root ? { root } : {}), firstPosition: floor, ...(revision && { timelineRevision: revision }), ...delta };
+    },
+
+    async messageCards(context: ExecutionContext, input: { conversation: string; messages: string[] }) {
+      const { conversation, member } = await within(context, input.conversation);
+      if (conversation.encrypted || conversation.kind === "ephemeral") throw messageNotFound();
+      const ids = [...new Set(input.messages)];
+      if (!ids.length || ids.length > PAGE) throw new WorkspaceError("invalid_input", "Choose up to 50 timeline messages.");
+      const visible = async (reader: StoredMember) => {
+        const rows = await repository.messagesById(context.workspace, ids);
+        const at = now();
+        return rows.filter(row => row.conversation === conversation.id && !row.thread && !row.notice && canReadMessage(reader, row, at));
+      };
+      const readable = await visible(member);
+      if (!readable.length) return [];
+      const attachments = await attachmentViews(context, [{ conversation, readable }]);
+      // A clear, edit or removal can happen while Drive resolves the batch.
+      const current = await within(context, conversation.id);
+      const latest = new Map((await visible(current.member)).map(row => [row.id, row]));
+      return readable.filter(row => latest.get(row.id)?.eventId === row.eventId && latest.get(row.id)?.editEvent === row.editEvent)
+        .map(row => ({ id: row.id, ...attachments(row) }));
     },
 
     async message(context: ExecutionContext, input: { conversation: string; message: string; forAssistant?: boolean }) {

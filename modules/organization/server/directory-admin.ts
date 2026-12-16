@@ -191,12 +191,12 @@ export function createDirectoryAdmin(options: {
   async function effectiveSettings(workspace: string): Promise<DirectoryAdminSettings> {
     const at = { organization: workspace };
     const [rawSharing, rawExternal, rawVisible, rawEditable, rawDeptVis, rawDeptList, org, customAttributes] = await Promise.all([
-      configuration?.value<string>(directorySettingKeys.sharing, at).catch(() => undefined),
-      configuration?.value<string>(directorySettingKeys.externalSharing, at).catch(() => undefined),
-      configuration?.value<string[]>(directorySettingKeys.visibleFields, at).catch(() => undefined),
-      configuration?.value<string[]>(directorySettingKeys.editableFields, at).catch(() => undefined),
-      configuration?.value<string>(departmentSettingKeys.directoryVisibility, at).catch(() => undefined),
-      configuration?.value<string[]>(departmentSettingKeys.directoryVisibleDepartments, at).catch(() => undefined),
+      configuration?.value<string>(directorySettingKeys.sharing, at),
+      configuration?.value<string>(directorySettingKeys.externalSharing, at),
+      configuration?.value<string[]>(directorySettingKeys.visibleFields, at),
+      configuration?.value<string[]>(directorySettingKeys.editableFields, at),
+      configuration?.value<string>(departmentSettingKeys.directoryVisibility, at),
+      configuration?.value<string[]>(departmentSettingKeys.directoryVisibleDepartments, at),
       repository.organization(workspace),
       repository.directoryAttributes(workspace),
     ]);

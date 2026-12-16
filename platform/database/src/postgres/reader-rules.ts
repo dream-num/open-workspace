@@ -1,5 +1,6 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import { grantRow, settingRow, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
+import { authorizationRevisions } from "./authorization-revisions.ts";
 import { primaryBatch } from "./credential-reads.ts";
 import type { Queryable } from "./database.ts";
 
@@ -24,6 +25,7 @@ const statement = `SELECT r.id, coalesce(v.revision::text, '-') AS revision,
  * identity, membership and subject for every principal and every action. */
 export function readerRules(primary: Queryable) {
   const entries = new Map<string, Snapshot>();
+  const prove = authorizationRevisions(primary);
   const load = primaryBatch(primary, async (on, partition, requests: string[][]) => {
     const [workspace, type] = JSON.parse(partition) as [string, string];
     const ids = [...new Set(requests.flat())];
@@ -53,6 +55,14 @@ export function readerRules(primary: Queryable) {
   return async (on: Queryable, workspace: string, type: string, ids: string[]) => {
     const result: Rules = { grants: [], settings: [] };
     if (!ids.length) return result;
+    // A single live resource can share the membership proof, even across
+    // repositories. A missing marker represents an empty, untouched slot.
+    if (on === primary && ids.length === 1) {
+      const cached = entries.get(JSON.stringify([workspace, type, ids[0]]));
+      if (cached && (await prove(workspace, "rules", ids[0]) ?? "-") === cached.revision) {
+        return cached.rules.grants.length || cached.rules.settings.length ? structuredClone(cached.rules) : result;
+      }
+    }
     const snapshots = await load(on, JSON.stringify([workspace, type]), ids);
     for (const id of new Set(ids)) {
       const rules = snapshots.get(id);

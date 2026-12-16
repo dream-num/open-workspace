@@ -142,6 +142,8 @@ test("the catalog shows a caller what its scopes allow and nothing else", async 
   registry.register([note(), note({ definition: definition({ id: "notes.note.list", kind: "query", effect: "none", requires: { scopes: ["read"] } }) })]);
   assert.deepEqual((await registry.catalog(person(["read"]))).map((entry) => entry.id), ["notes.note.list"]);
   assert.deepEqual((await registry.catalog(person())).map((entry) => entry.id), ["notes.note.add", "notes.note.list"]);
+  assert.deepEqual(await registry.catalog(person(["read"]), ["notes.note.add", "notes.note.missing"]), []);
+  assert.deepEqual((await registry.catalog(person(), ["notes.note.list", "notes.note.list"])).map(entry => entry.id), ["notes.note.list"]);
 });
 
 test("what an implementation throws becomes a refusal with a code", async () => {

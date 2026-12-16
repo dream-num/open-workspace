@@ -590,18 +590,29 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-rec button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .ch-rec .ch-rec-mic, .ch-tools .ow-voice-mic { touch-action: none; user-select: none; -webkit-touch-callout: none; }
 .ch-tools .ow-voice .ow-voice-mic[aria-pressed="true"], .ch-rec .ch-rec-mic[aria-pressed="true"], .ch-rec button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
-.ch-rec .ch-rec-send { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-rec .ch-rec-send:not(:disabled) { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-rec .ch-rec-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); }
+.ch-tools .ch-voice-tools :is(.ch-rec-stop, .ow-voice-stop):not(:disabled) { color: var(--ow-color-error); }
 .ch-tools:has(.ow-voice-mic[aria-pressed="true"], .ch-rec:not([data-phase="idle"])) > :not(.ch-voice-tools),
 .ch-voice-tools:has(.ow-voice-mic[aria-pressed="true"]) > :not(.ow-voice),
 .ch-voice-tools:has(.ch-rec:not([data-phase="idle"])) > :not(.ch-rec) { display: none; }
 .ch-voice-tools:has(.ch-voice-more) :is(.ch-rec-mic, .ow-voice-mic)[aria-pressed="false"] { width: 32px; padding-inline-start: 8px; border-radius: var(--ow-radius-18); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); }
 .ch-tools .ow-voice-words { order: -1; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 4px; color: var(--ow-color-on-surface-variant); }
 .ch-tools .ow-voice-words:empty { display: none; }
-.ch-tools .ow-voice-meter, .ch-rec-meter { display: flex; align-items: center; height: 22px; margin-inline: 8px 4px; }
-.ch-rec-meter i { display: block; width: 5px; height: 100%; border-radius: var(--ow-radius-4); background: var(--ow-color-primary); }
+.ch-tools :is(.ow-voice-meter, .ch-rec-meter) { display: flex; align-items: center; flex: 1 1 0; min-width: 0; max-width: 190px; height: 32px; gap: 0; padding: 0; margin-inline: 8px 4px; }
+.ch-tools :is(.ow-voice-meter, .ch-rec-meter) i { display: block; flex: 1; min-width: 0; height: 100%; margin-inline: 0.6%; border-radius: var(--ow-radius-4); background: var(--ow-color-primary); transition: none; }
 .ch-tools .ow-voice-time, .ch-rec-time { margin-inline-end: auto; padding-inline: 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); font-variant-numeric: tabular-nums; }
-.ch-tools .ow-voice-status, .ch-rec-status { order: 9; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 2px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-tools .ow-voice-status, .ch-rec-status { order: 9; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 2px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); overflow-wrap: anywhere; }
 .ch-rec-status:empty { display: none; }
+/* Keep the live region mounted across recording, review and delivery. On wide fields it fills the space
+   between the timer and actions, or between the idle voice picker and Send after delivery. */
+@container (min-width: 560px) {
+  .ch-tools :is(.ow-voice-meter, .ch-rec-meter, .ch-rec .ch-voice-bars) { flex: 0 0 190px; }
+  .ch-tools .ow-voice-time, .ch-rec-time { margin-inline-end: 0; }
+  .ch-tools .ow-voice-status, .ch-rec-status { order: 1; flex: 1 1 0; min-width: 0; padding: 0 8px; }
+  .ch-voice-tools :is(.ch-rec-time, .ow-voice-time) ~ button, .ch-tools > .ch-send { order: 2; }
+  .ch-voice-tools:has(:is(.ch-rec-status, .ow-voice-status):not(:empty)) + .ch-grow { display: none; }
+}
 /* On a phone the microphone stands where Send is while the composer is empty, a target for a finger (VOI-031, decision 0062). */
 :root[data-form-factor="mobile"] .ch-field { --ch-tool-target: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ch-tools .ch-plus .popover-trigger { width: var(--ch-tool-target); height: var(--ch-tool-target); }
@@ -1970,20 +1981,10 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-capture-panel.paused .ch-capture-dot { animation: none; opacity: 0.4; }
 @keyframes ch-capture-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .ch-capture-dot { animation: none; } }
-.ch-plus .ch-narrow-only { display: none; }
+.ch-plus .popover-items > button.ch-narrow-only { display: none; }
 @container (max-width: 419.98px) {
   .ch-tools > .ch-capture { display: none; }
-  .ch-plus .ch-narrow-only { display: flex; }
-}
-/* Keep Send on the same line as the split control. Both attachment actions remain in Add. */
-@container (max-width: 359px) {
-  :root[data-form-factor="mobile"] .ch-tools:has(.ch-voice-more) > .ch-device-attachment { display: none; }
-}
-@container (max-width: 315px) {
-  :root[data-form-factor="mobile"] .ch-tools:has(.ch-voice-more) > .ch-drive-attachment { display: none; }
-}
-@container (max-width: 339px) {
-  .ch-tools > .ch-device-attachment { display: none; }
+  .ch-plus .popover-items > button.ch-narrow-only { display: flex; }
 }
 /* What a screen recording shows in the field: an outlined card with one row of content and its actions at the end. */
 .ch-capture-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 12px 8px; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
@@ -1997,6 +1998,8 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-capture-panel .ch-capture-go { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ch-capture-panel .ch-capture-go:has(> svg) { padding-inline: 16px 24px; }
 .ch-capture-panel .ch-capture-go:hover { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
+.ch-capture-panel .ch-capture-stop { background: var(--ow-color-error); color: var(--ow-color-on-error); }
+.ch-capture-panel .ch-capture-stop:hover { background: color-mix(in srgb, var(--ow-color-error) 90%, var(--ow-color-on-error)); }
 .ch-capture-panel .ch-capture-outlined { border: 1px solid var(--ow-color-outline); background: transparent; color: var(--ow-color-primary); }
 .ch-capture-panel .ch-capture-text { padding: 0 12px; border: 0; background: transparent; color: var(--ow-color-primary); }
 .ch-capture-panel .ch-capture-outlined:hover, .ch-capture-panel .ch-capture-text:hover { background: var(--ow-color-primary-hover); }

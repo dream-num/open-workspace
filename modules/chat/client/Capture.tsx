@@ -9,7 +9,7 @@ import { clock, COUNTDOWN_SECONDS, recordingHref, screenRecording, type ScreenRe
  * The composer's capture button and what a screen recording shows while it is made (CHAT-172, CHAT-168;
  * docs/ui/chat.md, "Capture"). One split button: its main part takes a screenshot at once, since that is what people
  * capture most, and its arrow opens Screenshot and Screen recording. While a recording runs, the main part is how it
- * is stopped. Google Chat has no such button; it stands after Google's own upload buttons and before the microphone.
+ * is stopped. Google Chat has no such button; it stands between Emoji and the recording tools.
  */
 
 export interface CaptureOffer {
@@ -75,6 +75,12 @@ export function RecordingPanel({ state, onPause, onResume, onStop, onDiscard, on
   onPause(): void; onResume(): void; onStop(): void; onDiscard(): void; onAdd(): void; onAgain(): void;
 }) {
   const t = useT();
+  if (state.phase === "failed") return <div className="ch-capture-panel" role="alert">
+    <span>{t("chat.capture.problem.failed")}</span>
+    <span className="ch-grow"/>
+    <button type="button" className="ch-capture-text" onClick={onDiscard}>{t("chat.capture.cancel")}</button>
+    <button type="button" className="ch-capture-outlined" onClick={onAgain}>{t("chat.capture.rerecord")}</button>
+  </div>;
   if (state.phase === "starting") return <div className="ch-capture-panel" role="status" data-testid="chat-recording-starting">
     <ScreenRecord size={20} aria-hidden="true"/><span>{t("chat.capture.picking")}</span>
     <span className="ch-grow"/>
@@ -97,7 +103,7 @@ export function RecordingPanel({ state, onPause, onResume, onStop, onDiscard, on
         ? <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.resume")} title={t("chat.capture.resume")} onClick={onResume}><Play size={20}/></button>
         : <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.pause")} title={t("chat.capture.pause")} onClick={onPause}><Pause size={20}/></button>}
       <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.discard")} title={t("chat.capture.discard")} onClick={onDiscard}><Trash2 size={20}/></button>
-      <button type="button" className="ch-capture-go" data-testid="chat-recording-stop" onClick={onStop}><StopCircle size={18}/>{t("chat.capture.stop")}</button>
+      <button type="button" className="ch-capture-go ch-capture-stop" data-testid="chat-recording-stop" onClick={onStop}><StopCircle size={18}/>{t("chat.capture.stop")}</button>
     </div>;
   }
   const { recording } = state;
@@ -133,7 +139,8 @@ function RecordingDock() {
   </a>;
   const discard = <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.discard")} title={t("chat.capture.discard")} onClick={() => screenRecording.discard()}><Trash2 size={20}/></button>;
   let body;
-  if (state.phase === "starting") body = <><ScreenRecord size={20} aria-hidden="true"/><span className="ch-capture-dock-text">{t("chat.capture.picking")}</span></>;
+  if (state.phase === "failed") body = <span role="alert">{t("chat.capture.problem.failed")}</span>;
+  else if (state.phase === "starting") body = <><ScreenRecord size={20} aria-hidden="true"/><span className="ch-capture-dock-text">{t("chat.capture.picking")}</span></>;
   else if (state.phase === "countdown") body = <><span className="ch-capture-count" aria-hidden="true">{Math.min(COUNTDOWN_SECONDS, state.left)}</span>
     <span className="ch-capture-dock-text">{t("chat.capture.countdown", { seconds: state.left })}</span></>;
   else if (state.phase === "recording") {
@@ -150,7 +157,7 @@ function RecordingDock() {
     {body}
     {discard}
     {back}
-    {state.phase === "recording" && <button type="button" className="ch-capture-go" onClick={() => screenRecording.stop()}><StopCircle size={18}/>{t("chat.capture.stop")}</button>}
+    {state.phase === "recording" && <button type="button" className="ch-capture-go ch-capture-stop" onClick={() => screenRecording.stop()}><StopCircle size={18}/>{t("chat.capture.stop")}</button>}
   </section>;
 }
 

@@ -19,7 +19,7 @@ type Phase =
   | { at: "recording"; seconds: number; paused: boolean }
   | { at: "review"; recording: Recording; url: string; atLimit: boolean }
   | { at: "sending"; recording: Recording; url: string }
-  | { at: "failed"; problem: "denied" | "noCamera" | "failed" };
+  | { at: "failed"; problem: "denied" | "noCamera" | "busy" | "failed" };
 
 export function VideoMessage({ maxSeconds, onSend, onClose }: {
   maxSeconds: number;
@@ -42,16 +42,22 @@ export function VideoMessage({ maxSeconds, onSend, onClose }: {
     let opened: MediaStream | undefined;
     setPhase({ at: "opening" });
     if (!navigator.mediaDevices?.getUserMedia) { setPhase({ at: "failed", problem: "noCamera" }); return; }
-    void navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    }).then((stream) => {
+    async function open() {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       opened = stream;
       if (!live) { stream.getTracks().forEach((track) => track.stop()); return; }
       setCamera(stream);
       setPhase({ at: "ready" });
-    }, (error: unknown) => {
-      if (live) setPhase({ at: "failed", problem: (error as DOMException)?.name === "NotAllowedError" ? "denied" : "noCamera" });
+    }
+    void open().catch((error: unknown) => {
+      if (!live) return;
+      const name = (error as DOMException)?.name;
+      if (name === "NotAllowedError" || name === "SecurityError") setPhase({ at: "failed", problem: "denied" });
+      else if (name === "NotReadableError" || name === "AbortError") setPhase({ at: "failed", problem: "busy" });
+      else setPhase({ at: "failed", problem: "noCamera" });
     });
     return () => { live = false; opened?.getTracks().forEach((track) => track.stop()); };
     // Only a re-record opens the camera again: `t` changes with every drawing and must not close it.
@@ -71,7 +77,7 @@ export function VideoMessage({ maxSeconds, onSend, onClose }: {
       left -= 1;
       if (left > 0) { setPhase({ at: "countdown", left }); return; }
       window.clearInterval(timer.current);
-      const recorder = startRecording(new MediaStream(camera.getVideoTracks()), [new MediaStream(camera.getAudioTracks())], {
+      const recorder = startRecording(camera, [], {
         maxSeconds, videoBitsPerSecond: CAMERA_BITS,
         onTick: (seconds) => setPhase((now) => now.at === "recording" ? { ...now, seconds } : now),
       });
@@ -134,7 +140,7 @@ export function VideoMessage({ maxSeconds, onSend, onClose }: {
             ? <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.resume")} title={t("chat.capture.resume")} onClick={() => { active.current?.resume(); setPhase({ ...phase, paused: false }); }}><Play size={20}/></button>
             : <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.pause")} title={t("chat.capture.pause")} onClick={() => { active.current?.pause(); setPhase({ ...phase, paused: true }); }}><Pause size={20}/></button>}
           <span className="ch-grow"/>
-          <button type="button" className="ch-capture-go" onClick={() => void active.current?.stop()}><StopCircle size={18}/>{t("chat.capture.stop")}</button>
+          <button type="button" className="ch-capture-go ch-capture-stop" onClick={() => void active.current?.stop()}><StopCircle size={18}/>{t("chat.capture.stop")}</button>
         </>}
         {reviewing && <>
           <button type="button" className="ch-capture-text" disabled={phase.at === "sending"} onClick={onClose}>{t("chat.capture.discard")}</button>

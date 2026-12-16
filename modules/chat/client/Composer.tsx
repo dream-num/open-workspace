@@ -18,7 +18,7 @@ import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/reso
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Check, ChevronDown, Copy, Crop, FolderOpen, Mic, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, Copy, Crop, FolderOpen, Mic, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Type, Upload, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
@@ -59,9 +59,6 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 /** The shared voice input and Chat's recorder, each a chunk of its own, fetched when a composer shows it (VOI-053). */
 const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
-const VideoMessage = lazy(() => import("./VideoMessage").then((module) => ({ default: module.VideoMessage })));
-/** The annotator opens only when a picture was captured or is edited: a chunk of its own. */
-const ImageAnnotator = lazy(() => import("@open-workspace/client-core/annotator"));
 
 const emojiPattern = draftPattern(animatedEmoji);
 
@@ -567,7 +564,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
   const recordingHere = recordingState.phase !== "idle" && sameRecordingPlace(recordingState, place) ? recordingState : undefined;
   // While this composer is shown, a recording made here is seen in its panel; elsewhere it stands in the dock (CAP-003).
   useEffect(() => screenRecording.show(place), [place]);
-  const [shot, setShot] = useState<{ image: HTMLCanvasElement | ImageBitmap; replaces?: QueuedAttachment }>();
+  const [shot, setShot] = useState<{ Annotator: typeof import("@open-workspace/client-core/annotator").default; image: HTMLCanvasElement | ImageBitmap; replaces?: QueuedAttachment }>();
   const [recordingOptions, setRecordingOptions] = useState(false);
   const capturable = canAttachFiles && postPermission.allowed && form !== "mobile" && canCapture();
   const recordingReason = calling ? t("chat.capture.inCall") : recordingState.phase !== "idle" && !recordingHere ? t("chat.capture.elsewhere") : undefined;
@@ -580,7 +577,17 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
   };
   const fileLink = (id: string) => new URL(`/#/file/${encodeURIComponent(id)}`, window.location.origin).href;
   // Video messages (CHAT-166): the sender's camera from the button beside the microphone, where the organization offers them.
-  const [video, setVideo] = useState(false);
+  const [VideoMessage, setVideoMessage] = useState<typeof import("./VideoMessage").VideoMessage>();
+  // Resolve optional tools before rendering so a failed chunk stays local to the draft.
+  async function openVideoMessage() {
+    setError("");
+    try {
+      const tool = await import("./VideoMessage");
+      setVideoMessage(() => tool.VideoMessage);
+    } catch {
+      setError(t("chat.capture.loadFailed"));
+    }
+  }
   const [videoChecking, setVideoChecking] = useState<Draft>();
   // Not on a phone, where the microphone stands in Send's place and the row has no room, as for the captures.
   const videoMessages = form !== "mobile" && canAttachFiles && postPermission.allowed && Boolean(allowed?.videoMessage) && canRecord() && Boolean(navigator.mediaDevices?.getUserMedia);
@@ -596,7 +603,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     // Who cannot open it, and whether people from outside are here, is asked as for any file (CHAT-041); the composer's
     // own text and attachments stay as they were.
     const check = await chatApi.checkFiles(conversation.id, [made.id]);
-    setVideo(false);
+    setVideoMessage(undefined);
     if (check.external || check.files.some((entry) => entry.cannotOpen.length)) { setVideoChecking(draft); return; }
     await sendVideoDraft(draft);
   }
@@ -609,6 +616,15 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     }
   }
 
+  async function annotate(image: HTMLCanvasElement | ImageBitmap, replaces?: QueuedAttachment) {
+    try {
+      const { default: Annotator } = await import("@open-workspace/client-core/annotator");
+      setShot({ Annotator, image, replaces });
+    } catch {
+      setError(t("chat.capture.loadFailed"));
+    }
+  }
+
   async function takeScreenshot() {
     if (!offer.screenshot) return;
     setError("");
@@ -618,7 +634,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       return;
     }
     try {
-      setShot({ image: await grabFrame(picked.stream) });
+      void annotate(await grabFrame(picked.stream));
     } catch {
       setError(t("chat.capture.problem.failed"));
     } finally {
@@ -651,7 +667,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
   async function editPicture(entry: QueuedAttachment) {
     if (!entry.file) return;
     try {
-      setShot({ image: await createImageBitmap(entry.file), replaces: entry });
+      void annotate(await createImageBitmap(entry.file), entry);
     } catch {
       setError(t("chat.capture.problem.failed"));
     }
@@ -1026,7 +1042,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
             </button>
           </div>;
         })}
-        {meeting && <span className="ch-chip file" role="listitem"><Video size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
+        {meeting && <span className="ch-chip file" role="listitem"><VideoCall size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
       </div>}
       <div className="ch-draft">
         {rich && <RichEditor editor={editor} draft={model} slots={view.slots} label={label} disabled={!postPermission.allowed}
@@ -1095,7 +1111,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Paperclip size={20}/>{t("chat.uploadFromDevice")}</button>
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><FolderOpen size={20}/>{t("chat.addFromDrive")}</button>
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
-            onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
+            onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><VideoCall size={20}/>{t("chat.videoMeeting")}</button>
           {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
           {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors className="ch-screenshot-icon" size={20}/>{t("chat.capture.screenshot")}</button>}
           {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
@@ -1105,13 +1121,11 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
           <button ref={emojiTrigger} type="button" aria-expanded={emoji} aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={24}/></button>
           {emoji && <EmojiPicker trigger={emojiTrigger} onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
         </span>
-        {!isEphemeral && <button type="button" className="ch-device-attachment" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!canAttachFiles} onClick={() => upload.current?.click()}><Paperclip size={24}/></button>}
-        {!isEphemeral && <button type="button" className="ch-drive-attachment" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><FolderOpen size={24}/></button>}
         {!isEphemeral && !editing && <CaptureButton offer={offer}
           {...(recordingHere?.phase === "recording" ? { running: { seconds: recordingHere.seconds } } : {})}
           onScreenshot={() => void takeScreenshot()} onRecording={() => setRecordingOptions(true)} onStop={screenRecording.stop}/>}
         {!isEphemeral && !editing && videoMessages && <button type="button" className="ch-video-message" aria-label={t("chat.video.record")} title={t("chat.video.record")}
-          onClick={() => { setError(""); setVideo(true); }}>
+          onClick={() => void openVideoMessage()}>
           <svg width="24" height="24" viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3">
             <rect x="3" y="9" width="19.5" height="18" rx="4"/>
             <path d="M27 16q0-1 .7-1.7l3.6-3.6a1 1 0 0 1 1.7.7v13.2a1 1 0 0 1-1.7.7l-3.6-3.6Q27 21 27 20Z"/>
@@ -1149,12 +1163,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     </div>
     {linkPreview && <OutsideLinkPreviewCard preview={linkPreview} onRemove={() => { setDismissedPreviewUrl(linkPreview.url); setLinkPreview(null); }}/>}
     {error && <p className="ch-error" role="alert">{error}</p>}
-    {video && <Suspense fallback={null}>
-      <VideoMessage maxSeconds={allowed?.videoMessageSeconds ?? VIDEO_MESSAGE_SECONDS} onSend={sendVideoMessage} onClose={() => setVideo(false)}/>
-    </Suspense>}
-    {shot && <Suspense fallback={null}>
-      <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); focusEditor(); }}/>
-    </Suspense>}
+    {VideoMessage && <VideoMessage maxSeconds={allowed?.videoMessageSeconds ?? VIDEO_MESSAGE_SECONDS} onSend={sendVideoMessage} onClose={() => setVideoMessage(undefined)}/>}
+    {shot && <shot.Annotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); focusEditor(); }}/>}
     {/* The workspace's one picker (OD3): a message carries at most 20 files, those still uploading among them; uploads go to Chat/<conversation>. */}
     {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple protectedFiles limit={Math.max(0, 20 - attached.filter((entry) => !entry.id).length)}
       already={attached.flatMap((entry) => entry.id ? [entry.id] : [])} {...(shareFiles.allowed ? { uploadFolder: resolveUploadFolder } : {})}

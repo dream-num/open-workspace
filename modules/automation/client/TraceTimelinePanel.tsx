@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { stepName } from "./Chart";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
@@ -314,7 +315,8 @@ export function TraceTimelinePanel({
                       <div className="fl-trace-hop-head">
                         <span className="fl-badge">{t(`flows.trace.direction.${span.direction}`)}</span>
                         <span className="fl-badge">{t(`flows.trace.channel.${span.channel}`)}</span>
-                        <strong>{span.operationName}</strong>
+                        <strong>{span.operationName.startsWith("flow.run.started:") ? t("flows.trace.started")
+                          : span.channel === "flow" && span.operationName.includes(":") ? stepName(span.operationName, t) : span.operationName}</strong>
                         <span className={`fl-badge ${span.status === "error" ? "failed" : "done"}`}>
                           {t(`flows.trace.status.${span.status}`)}
                         </span>

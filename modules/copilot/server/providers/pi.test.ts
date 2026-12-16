@@ -49,6 +49,27 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
+test("a linked manual run accepts a complete input without the outer brace, checks the gate and never guesses a field", async () => {
+  const given = { id: "report", mode: "live", manualRevision: 17, input: { update: "Five done" } };
+  const invoked: unknown[] = [];
+  const tool: AgentTool = {
+    name: "automation_flow_run", capability: "automation.flow.run", effect: "write", description: "Queue the report.",
+    input: { type: "object", required: ["id", "mode", "manualRevision", "input"], properties: {
+      id: { type: "string" }, mode: { const: "live" }, manualRevision: { type: "integer" }, input: { type: "object" },
+    } },
+    execute: async (_call, input) => { invoked.push(input); return { text: "Queued", isError: false }; },
+  };
+  for (const missing of [1, 2]) {
+    const { models } = scriptedModels([{ toolCalls: [{ id: "run", name: tool.name, input: JSON.stringify(given).slice(0, -missing) }] }]);
+    const { hooks } = recorder((_tool, input) => {
+      if (missing === 1) assert.deepEqual(input, given);
+      return { allow: true };
+    });
+    await piProvider(models).start({ system: "S", history: [], prompt: "Run", use: "copilot.chat", maxTurns: 3, context }, [tool], hooks).done;
+  }
+  assert.deepEqual(invoked, [given]);
+});
+
 test("a guessed Office link is withheld and the model gets one chance to use a tool before any write", async () => {
   const officeFiles = new Map<string, string>();
   const create: AgentTool = {

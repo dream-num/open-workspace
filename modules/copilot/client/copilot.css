@@ -556,6 +556,15 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-skill h3 { margin: 0; font: var(--ow-font-weight-medium) 22px/28px var(--ow-font-family-display); }
 .cp-skill-meta, .cp-skill-how { margin: 0; color: var(--ow-color-on-surface-variant); }
 .cp-skill-switch { display: inline-flex; align-items: center; gap: 8px; }
+.cp-skill-flows, .cp-skill-flow-options { display: grid; gap: 8px; min-width: 0; }
+.cp-skill-flows .cp-link { display: inline-flex; align-items: center; justify-self: start; gap: 6px; min-height: 36px; }
+.cp-skill-flow-options { max-height: 240px; overflow: auto; }
+.cp-skill-flow { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--ow-color-surface-tonal); color: inherit; font: inherit; text-align: start; }
+button.cp-skill-flow { cursor: pointer; }
+button.cp-skill-flow:hover { background: var(--ow-color-secondary-container); }
+.cp-skill-flow span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cp-skill-flow small { display: block; color: var(--ow-color-on-surface-variant); }
+.cp-skill-flow .cp-link { justify-content: center; min-width: 36px; }
 .cp-skill-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(247px, 100%), 1fr)); gap: 12px; }
 .setup-step .cp-skill-cards { grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); }
 .cp-skill-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface); }

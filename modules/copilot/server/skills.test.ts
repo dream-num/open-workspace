@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readSkillFlows, writeSkillFlows } from "@open-workspace/copilot-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import { BUILTIN_ROLE_SKILLS, readSkillMarkdown, ROLE_INSTRUCTIONS_LIMIT, SKILL_KIND, skillMarkdown, skillProblem, skillTemplateCategories } from "@open-workspace/core/skills";
@@ -61,6 +62,25 @@ function makeHarness() {
 
 const ctx = (workspace: string, id: string, role: ExecutionContext["role"], extra: Partial<ExecutionContext> = {}): ExecutionContext => ({
   workspace, role, actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: `req-${id}`, ...extra,
+});
+
+test("a skill carries versioned Studio links through SKILL.md, but an Ask step gets only the instructions (WSA-006, FLW-016)", async () => {
+  const { skills } = makeHarness();
+  const ada = ctx("org-a", "ada", "owner");
+  const body = "Read [the checklist](#/flows/f/other).\n\nExtract the topic.";
+  const flows = [{ name: "Digest [Q1] \\ <draft>", id: "first", revision: 123 }, { name: "Notes", id: "second", revision: 17 }];
+  const instructions = writeSkillFlows(body, flows);
+  assert.deepEqual(readSkillFlows(instructions), { body, flows });
+  for (const plain of [body, instructions + "\nKeep this line.", instructions.replace("first", "second"), instructions.replace("v123", "v-1")])
+    assert.deepEqual(readSkillFlows(plain), { body: plain, flows: [] });
+  const skill = await skills.create(ada, { name: "Deliver", description: "When delivering a digest.", instructions });
+  await skills.turnOn(ada, skill.id);
+  const chosen = await skills.forRun(ada, "@Deliver the notes");
+  assert.deepEqual(chosen.applied[0].flows, flows);
+  assert.equal(chosen.applied[0].instructions, body);
+  const step = await skills.port.applicable(ada, [skill.id]);
+  assert.equal(step.applied[0].instructions, body);
+  assert.ok(!("flows" in step.applied[0]));
 });
 
 test("shipped host-a-meeting and manage-a-space skills load from SKILL.md and frame instructions safely (AGH-020, WSA-006)", () => {

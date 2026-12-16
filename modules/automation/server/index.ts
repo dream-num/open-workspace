@@ -216,10 +216,10 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       });
       return flow;
     }),
-    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" | "incoming_webhook"; uses?: FlowCallFilter }>({
+    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" | "incoming_webhook"; uses?: FlowCallFilter; activeAsCaller?: boolean }>({
       ...query, id: ops.list.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
-    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter, input.uses) : repository.flows(context.workspace)),
+    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter, input.uses, input.activeAsCaller) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
       // Switching a flow on here turns it on to run continuously, which is granted apart from editing it (AGP-025).

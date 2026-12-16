@@ -453,7 +453,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     }));
     const own = options.steps?.[entry.id];
     if (own) checks.push(own(context, definition, pointer, node.task, options.flow).then((found) => {
-      for (const finding of found) (finding.severity === "error" ? error : warning)(finding.code, finding.message, finding.fix, `${pointer}${finding.path ? `/with${finding.path}` : ""}`);
+      for (const { path, ...finding } of found) findings.push({ ...finding, pointer: path ? `${pointer}/with${path}` : pointer });
     }));
     if (entry.effect === "external") warning("acts_outside", `${titleOf(entry)} reaches outside the workspace.`, "A test run asks before it acts for real.", pointer);
     if (entry.effect === "destructive") warning("cannot_undo", `${titleOf(entry)} cannot be undone.`, "A test run asks before it acts for real.", pointer);

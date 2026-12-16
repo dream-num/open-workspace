@@ -1,4 +1,5 @@
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { approvalStarterTemplates } from "@open-workspace/core/approvals";
 import { useId, useMemo, useRef, useState } from "react";
@@ -82,7 +83,12 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
       const flow = await api.create(proposal.definition, proposal.name);
       open(`#/flows/f/${flow.id}`);
     } catch (error) {
-      setProblem(errorText(error));
+      const code = error instanceof CapabilityRefusal ? error.code : "";
+      if (code === "not_enabled") setProblem(t("flows.describe.disabled"));
+      else if (code === "not_configured") setProblem(t("flows.describe.unavailable"));
+      else if (code === "rate_limited" || code === "unavailable") setProblem(t("flows.describe.busy"));
+      else if (code === "forbidden") setProblem(t("flows.describe.forbidden"));
+      else setProblem(t("flows.describe.failed"));
     } finally {
       setDrafting(false);
     }
@@ -123,7 +129,7 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void describe(); }
           }} onChange={(event) => setWords(event.target.value)}/>
         <div className="fl-describe-actions">
-          <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? drafts.reason ?? t("flows.describe.unavailable") : t("flows.describe.note")}</p>
+          <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? t(drafts.state === "not_enabled" ? "flows.describe.disabled" : "flows.describe.unavailable") : t("flows.describe.note")}</p>
           <button type="submit" className="fl-button primary fl-describe-create" disabled={!ready || drafting || !words.trim()}>
             <AgentEntryMark size={18}/>{drafting ? t("flows.describe.creating") : t("flows.describe.create")}</button>
         </div>

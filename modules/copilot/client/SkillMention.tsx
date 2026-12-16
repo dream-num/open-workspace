@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { sourceKey, sourceName, type SourceOption } from "./turn-sources";
 import type { RunView } from "@open-workspace/copilot-contracts";
 import { loadSkills, useSkills } from "./skill-store";
+import { useManualFlows } from "./SkillFlows";
 
 /*
  * Skills in the composer (WA6, WSA-006): typing @ offers the person's skills that are used now, and choosing one puts
@@ -22,7 +23,7 @@ function mentionAt(text: string, caret: number) {
   return { at, typed };
 }
 
-type MentionOption = { id: string; name: string; detail: string; source?: SourceOption };
+type MentionOption = { id: string; name: string; detail: string; source?: SourceOption; flow?: boolean };
 
 export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElement | null>, sources?: {
   onlySources: boolean; options: SourceOption[]; add(option: SourceOption): void;
@@ -50,10 +51,14 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
   }, [draft, field]);
   const found = mentionAt(draft, caret);
   const typed = found?.typed.toLocaleLowerCase() ?? "";
+  const { choices } = useManualFlows(Boolean(modelsConfigured && found && closed !== draft && !sources?.onlySources));
   const options: MentionOption[] = [];
   if (found && closed !== draft) {
     const matching = sources?.onlySources ? [] : (skills ?? []).filter(skill => skill.active && (skill.name.toLocaleLowerCase().startsWith(typed) || skill.slug.startsWith(typed) || skill.name.toLocaleLowerCase().includes(` ${typed}`)));
     for (const skill of matching.slice(0, 8)) options.push({ id: skill.id, name: skill.name, detail: skill.description ?? "" });
+    for (const flow of (choices ?? []).filter(item => item.name.toLocaleLowerCase().includes(typed)).slice(0, 8)) {
+      options.push({ id: `flow:${flow.id}`, name: flow.name, detail: t("copilot.skills.manualFlow"), flow: true });
+    }
     for (const source of (sources?.options ?? []).filter(item => sourceName(item).toLocaleLowerCase().includes(typed)).slice(0, 8)) {
       options.push({ id: sourceKey(source.selection), name: source.name, detail: source.detail || t("copilot.source.workspace"), source });
     }
@@ -91,7 +96,8 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
 export function SkillMenu({ mention, onPick }: { mention: ReturnType<typeof useSkillMention>; onPick(text: string): void }) {
   const t = useT();
   if (!mention.options.length) return null;
-  return <ul id={mention.id} className="cp-mention" role="listbox" aria-label={t(mention.withSources ? "copilot.source.mentions" : "copilot.skills.mention")}>
+  const label = mention.options.some(item => item.flow) ? "copilot.skills.studioMentions" : mention.withSources ? "copilot.source.mentions" : "copilot.skills.mention";
+  return <ul id={mention.id} className="cp-mention" role="listbox" aria-label={t(label)}>
     {mention.options.map((option, index) => <li key={option.id} id={`${mention.id}-${index}`} role="option" aria-selected={index === mention.active}
       onMouseDown={event => event.preventDefault()} onClick={() => onPick(mention.pick(option))}>
       <strong>{option.name}</strong><span>{option.detail}</span>

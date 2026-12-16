@@ -2,7 +2,7 @@ import { DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
 import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { englishStarterWords } from "./starter-words.ts";
-import { chineseStarterWords } from "./starter-words.zh-CN.ts";
+import { chineseStarterWords, draftActionNames, draftKeywords } from "./starter-words.zh-CN.ts";
 import { secretaryTemplates } from "./secretary-templates.ts";
 import { Ajv } from "ajv";
 import { isDeepStrictEqual } from "node:util";
@@ -47,6 +47,16 @@ const ATTEMPTS = 2;
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
 const validPlan = ajv.compile(flowPlanSchema);
 
+// Providers can loop on recursive JSON schemas. Supply the top-level fields, then validate
+// every branch and loop locally against the full recursive contract before building a draft.
+const modelPlan = {
+  type: "object", required: flowPlanSchema.required, additionalProperties: false,
+  properties: {
+    ...flowPlanSchema.properties,
+    steps: { type: "array", items: { type: "object", description: "A step, checkIf, or forEach. Nested steps use the same shape." } },
+  },
+};
+
 export interface PlanCatalog {
   /** The capabilities the plan may name, by id: those its person may use in flows now. */
   functions: ReadonlyMap<string, Pick<CapabilityDefinition, "id" | "version">>;
@@ -68,6 +78,7 @@ export function buildPlan(plan: FlowPlan, catalog: PlanCatalog, namespace: strin
   const title = plan.name.trim().slice(0, 120) || "Untitled flow";
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "flow";
   const head: FlowDocument = { document: { dsl: flowDslVersion, namespace, name: slug, version: "1.0.0", title }, do: [] };
+  const names = new Map<string, string>();
   const taken = new Set<string>();
   const named = (base: string) => { const name = uniqueName(head, base, taken); taken.add(name); return name; };
   let count = 0;
@@ -82,7 +93,10 @@ export function buildPlan(plan: FlowPlan, catalog: PlanCatalog, namespace: strin
         const found = catalog.functions.get(id);
         if (!found) { problems.push(`${step.function} is not a function of the list: use only the ids given.`); continue; }
         const name = named(step.name);
-        tasks.push({ [name]: { call: flowFunctionName(found), with: step.input ?? {}, export: exportAs(name) } });
+        const input = step.input ?? {};
+        const args = id === "automation.decision.ask" ? approvalInput(input, names, problems) : input;
+        tasks.push({ [name]: { call: flowFunctionName(found), with: args, export: exportAs(name) } });
+        names.set(step.name, name);
       } else if (step.kind === "checkIf") {
         const name = named(step.name ?? "checkIf");
         const condition = named(`${name}Condition`);
@@ -156,20 +170,82 @@ export function isReportDelivery(definition: FlowDocument) {
 function fieldsOf(schema: Record<string, unknown> | undefined): Record<string, string> {
   const properties = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>;
   const required = new Set((schema?.required ?? []) as string[]);
-  return Object.fromEntries(Object.entries(properties).map(([name, field]) => {
-    const type = Array.isArray(field.enum) ? `one of ${field.enum.map((value) => JSON.stringify(value)).join(", ")}` : [field.type].flat().filter(Boolean).join(" or ") || "any";
-    const says = typeof field.description === "string" ? `: ${field.description.slice(0, 160)}` : "";
+  const fields = Object.entries(properties).sort(([a], [b]) => Number(required.has(b)) - Number(required.has(a)));
+  return Object.fromEntries(fields.slice(0, 12).map(([name, field]) => {
+    const type = Array.isArray(field.enum) && JSON.stringify(field.enum).length < 160 ? `one of ${field.enum.map((value) => JSON.stringify(value)).join(", ")}` : [field.type].flat().filter(Boolean).join(" or ") || "any";
+    const says = typeof field.description === "string" ? `: ${field.description.slice(0, 90)}` : "";
     return [name, `${type}${required.has(name) ? ", required" : ""}${says}`];
   }));
 }
 
 const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 240);
 
+// Rank before expanding schemas. Only the prompt is bounded, the full authorized catalog still validates the plan.
+function relevant(description: string) {
+  const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const terms = new Set(words(description).filter(term => term.length > 1 && !/^(the|and|this|that|when|then|from|with|into|in|on|for|of|to|an|it|is|me|my|if|flow)$/.test(term)));
+  for (const [keyword, value] of Object.entries(draftKeywords)) {
+    if (description.includes(keyword)) for (const term of words(value)) terms.add(term);
+  }
+  const matches = (value: string) => [...new Set(words(value))].filter(word => terms.has(word)).length;
+  const rank = (id: string, detail: string) => (description.includes(id) ? 1000 : 0) + matches(id) * 10 + matches(firstSentence(detail))
+    + (id === aiSteps.ask.id ? 2 : 0);
+  return function select<T, U>(items: T[], score: (item: T, ranker: typeof rank) => number, show: (item: T) => U, limit: number, budget: number) {
+    const ordered = items.map(item => ({ item, score: score(item, rank) }));
+    if (items.length > limit) ordered.sort((a, b) => b.score - a.score);
+    const result: U[] = [];
+    for (const { item, score } of ordered) {
+      if (result.length === limit || budget < 100 || (items.length > limit && result.length >= 3 && !score)) break;
+      const row = show(item);
+      const size = JSON.stringify(row).length;
+      if (size > budget) continue;
+      result.push(row);
+      budget -= size;
+    }
+    return result;
+  };
+}
+
+// Build the same variable chip as the editor when a model puts a label before a result.
+// Only interpolate a text result from a known earlier step. Keep arbitrary expressions out of literals.
+function approvalInput(input: Record<string, unknown>, names: Map<string, string>, problems: string[]) {
+  const { message, approvers } = input;
+  if (Array.isArray(approvers) && approvers.some(person => person === "me" || person === "self")) {
+    problems.push("Do not use me or self as a person ID. Omit approvers for the person running the flow.");
+  }
+  if (typeof message !== "string") return input;
+  const text = /^([^$]*)\$\{\s*\$context\.([\p{L}\p{N}_-]+)\.text\s*\}([^$]*)$/u.exec(message);
+  const step = text && names.get(text[2]);
+  if (text && step) {
+    const reference = { variable: "context", path: [step, "text"] };
+    const pieces = [text[1], reference, text[3]].filter(Boolean);
+    return { ...input, message: valueOf(pieces) };
+  }
+  if (/\$\{\s*\$(context|workflow)\./.test(message) && !isExpression(message)) {
+    problems.push("Use the expression alone as the approval message, without any prefix or suffix.");
+  }
+  return input;
+}
+
+// Ask can also rewrite text. Keep the person's named action (and its skill picker) when
+// a provider chooses Write for a single plain text request. Both export the same text field.
+function keepNamedAsk(plan: FlowPlan) {
+  if (plan.steps.some(step => step.kind !== "step")) return;
+  const ai = plan.steps.filter(step => step.kind === "step" && step.function.startsWith("automation.ai."));
+  const [step] = ai;
+  if (ai.length !== 1 || step.kind !== "step" || step.function !== aiSteps.write.id || !step.input) return;
+  const { instructions, ...rest } = step.input;
+  if (typeof instructions !== "string" || Object.keys(rest).some(key => key !== "material")) return;
+  step.function = aiSteps.ask.id;
+  step.input = { prompt: instructions, ...rest };
+}
+
 const PLAN_RULES = [
   "You draft automations, called flows, for a person in Open Workspace. You are given the events a flow may start on and the functions it may call. Answer with a plan as JSON that fits the schema you are given, and nothing else. You run nothing: the person reads your plan as a flowchart and decides.",
   "Rules of a plan:",
-  "- The starter is an event of the list, a schedule (cron), or manual, when a person starts it with values they give.",
+  "- The starter is an event of the list, a schedule (cron), or manual. For a manual start use exactly {\"kind\":\"manual\"} with optional values. Never use manual as an event name.",
   "- Use office.sheet.range.edited or office.sheet.range.changed with sheetRange for a worksheet region. Keep the given workbook, worksheet, A1 address or defined name. For a meeting-relative starter use calendar.occurrence.due with calendarOffset, the specified calendar, start/end and signed minutes. Keep any specific event reference. Set event to null only when the person means every event on that calendar. Use exact names or supplied IDs, leave missing fields for the editor, and never substitute a broader event.",
+  '- A step is {"kind":"step","name":"shortName","function":"function.id","input":{}}. A branch is {"kind":"checkIf","when":"expression","yes":{"steps":[]},"otherwise":{"steps":[]}}. A loop is {"kind":"forEach","in":"expression","steps":[]}.',
   "- A step calls one function of the list by its id. Never name a function or an event that is not in the list. When no function does what is asked, leave that part out.",
   "- A step's input is the function's input fields. A value is a literal, or a runtime expression in ${ } that reads what came before: ${ $workflow.input[0].data.<field> } for a field of the starting event, ${ $workflow.input.<name> } for a manual value, ${ $context.<stepName>.<field> } for a field of an earlier step's output, ${ $item.<field> } inside forEach. Text with values in it is written ${ \"Invoice from \\($context.read.from)\" }.",
   "- A checkIf takes one path when its condition holds and the other otherwise: ${ $context.extract.values.amount > 1000 }. A forEach repeats its steps for each item of a list.",
@@ -208,30 +284,64 @@ export function startDrafts(options: DraftOptions) {
     if (!models) throw new WorkspaceError("not_configured", "Describing a flow in words needs the models module, which this server has not loaded.");
     if (!await options.allowed(context.workspace)) throw new WorkspaceError("forbidden", "Your organization does not let people make flows. An administrator can allow it in Admin › Apps › Flows.");
     const { entries, events, catalog } = await catalogFor(context);
+    const manual = /\bmanual(?:ly)?\b|\u624b\u52a8/i.test(description);
+    const compact = description.replace(/\s/g, "").toLowerCase();
+    const explicit = Object.entries(draftActionNames).filter(([key, label]) =>
+      compact.includes("ai" + label) || compact.includes("automation.ai." + key) || (key === "ask" && /\bask ai\b/i.test(description))
+    ).map(([key]) => "automation.ai." + key).filter(id => catalog.functions.has(id));
+    const select = relevant(description + " " + explicit.join(" "));
     const listed = {
-      events: events.map((event) => ({ type: event.type, when: firstSentence(event.description), data: fieldsOf(event.data as Record<string, unknown>) })),
-      functions: entries.map((entry: CatalogEntry) => ({
+      events: manual ? [] : select(events, (event, rank) => rank(event.type, event.description), event => ({ type: event.type, when: firstSentence(event.description), data: fieldsOf(event.data as Record<string, unknown>) }), 6, 2600),
+      functions: select(entries, (entry, rank) => rank(entry.id, entry.description), (entry: CatalogEntry) => ({
         id: entry.id, does: firstSentence(entry.description), input: fieldsOf(entry.input), output: fieldsOf(entry.output as Record<string, unknown>),
         ...(entry.effect === "external" ? { reachesOutside: true } : {}), ...(entry.effect === "destructive" ? { cannotBeUndone: true } : {}),
-      })),
+      }), 12, 8500),
     };
-    const system = `${PLAN_RULES}\n\nWhat this person may use, as data:\n<catalog>\n${JSON.stringify(listed)}\n</catalog>`;
+    const offered = new Set(listed.functions.map(entry => entry.id));
+    const guidance = [
+      "- Use simple, unique ASCII lowerCamelCase identifiers for step names and references. Write the flow title and user-facing text in the language of the request. Use only declared manual values for a manual starter. Keep literal material from the request as a literal. An expression must occupy the entire field, with no surrounding text.",
+      explicit.length && `The person explicitly selected these actions. Use their exact function IDs: ${explicit.join(", ")}.`,
+      offered.has(aiSteps.ask.id) && '- When the person names Ask AI, use automation.ai.ask with prompt and material. Its answer is the text field.',
+      offered.has("automation.decision.ask") && '- For personal approval omit approvers, set requirePerson to true, and pass the actual result as message. Never invent a person ID or an event.',
+      manual && offered.has(aiSteps.ask.id) && offered.has("automation.decision.ask") &&
+        'Example JSON structure for a manual AI request followed by approval. Include only requested actions and adapt the text:\n' +
+        JSON.stringify({
+          name: "Review summary", starter: { kind: "manual" }, steps: [
+            { kind: "step", name: "prepare", function: aiSteps.ask.id, input: { prompt: "Summarize the notes.", material: "Meeting notes" } },
+            { kind: "step", name: "review", function: "automation.decision.ask", input: { message: "${ $context.prepare.text }", requirePerson: true } },
+          ],
+        } satisfies FlowPlan),
+    ].filter(Boolean).join("\n");
+    const system = `${PLAN_RULES}\n${guidance}\n\nWhat this person may use, as data:\n<catalog>\n${JSON.stringify(listed)}\n</catalog>`;
     let problems: string[] = [];
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      const again = problems.length ? `\n\nYour last plan could not be built:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nAnswer with a corrected plan.` : "";
+      const again = problems.length ? `\n\nYour last plan could not be built:\n${problems.slice(0, 4).map((problem) => `- ${problem.slice(0, 300)}`).join("\n")}\nAnswer with a corrected plan.` : "";
       const result = await models.generate({
-        use: aiUses.draft, output: flowPlanSchema, ...(signal ? { signal } : {}),
+        use: aiUses.draft, output: modelPlan, maxOutputTokens: 4096, ...(signal ? { signal } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: `Draft a flow for this:\n<description>\n${description}\n</description>${again}` }],
       }, context);
       let plan: unknown = result.output;
       if (plan === undefined) { try { plan = JSON.parse(result.text); } catch { plan = undefined; } }
       if (!validPlan(plan)) { problems = [`The plan does not fit its schema: ${ajv.errorsText(validPlan.errors, { dataVar: "plan" })}.`]; continue; }
-      const built = buildPlan(plan as unknown as FlowPlan, catalog, context.workspace);
+      const candidate = plan as unknown as FlowPlan;
+      if (explicit.length === 1 && explicit[0] === aiSteps.ask.id) keepNamedAsk(candidate);
+      // Some providers encode an explicit manual starter as an event. Never discard a filter or a real event.
+      if (manual && !catalog.events.has("manual") && isDeepStrictEqual(candidate.starter, { kind: "event", event: "manual" })) {
+        candidate.starter = { kind: "manual" };
+      }
+      const built = buildPlan(candidate, catalog, context.workspace);
       if (!built.definition) { problems = built.problems; continue; }
       // The checks of every flow, as the person: the proposal says what is still to fill in before it may be turned on.
       const definition = await resolveDraftScope(registry, context, built.definition);
       const { findings } = await options.verify(context, definition);
-      return { name: definition.document.title ?? (plan as unknown as FlowPlan).name, definition, findings };
+      // Missing user input is editable. A reference to a nonexistent result needs a corrected plan.
+      const invalid = findings.filter(finding => finding.severity === "error" && (finding.code === "variable_unavailable" || finding.code === "expression_invalid"));
+      if (invalid.length) {
+        problems = invalid.slice(0, 3).map(finding => finding.message.slice(0, 250));
+        problems.push("Use lowerCamelCase ASCII identifiers like prepare for step names. For its text use exactly ${ $context.prepare.text }.");
+        continue;
+      }
+      return { name: definition.document.title ?? candidate.name, definition, findings };
     }
     throw new WorkspaceError("precondition_failed", `No flow could be drafted from this description. ${problems[0] ?? ""}`.trim(), {
       hint: "Describe it in other words, naming the apps involved, or build it by hand from Start from scratch.", retryable: true,

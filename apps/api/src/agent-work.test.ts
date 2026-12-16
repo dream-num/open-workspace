@@ -134,6 +134,27 @@ copilotScenario("a product declares who should see an assignment and the secreta
   assert.ok(!prompts.includes(item.id) && !prompts.includes("old assignment payload"));
 });
 
+copilotScenario("a private task handed to the agent applies the same active Studio skill as Copilot and respects turning it off (WSA-006, WSA-026)", async (context, db) => {
+  const { ok, ada, until, idle } = await workspace(context, db);
+  const skill = await ok<{ id: string }>("copilot.skill.create", {
+    name: "Team digest", description: "When preparing a team digest.", instructions: "Use the purple heading."
+  }, ada);
+  await ok("copilot.skill.turnon", { id: skill.id }, ada);
+  const run = async (topic: string) => {
+    const task = `@Team digest ${topic}`;
+    await script([{ text: "Prepared it." }]);
+    await ok("copilot.agent.wake", { task }, ada);
+    const requests = async () => (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as { messages?: { role: string; content: unknown }[] }[];
+    const matches = (request: Awaited<ReturnType<typeof requests>>[number]) => request.messages?.some(m => m.role === "user" && JSON.stringify(m.content).includes(task));
+    const calls = await until(requests, found => found.some(matches), "the agent reads the private task");
+    await idle(ada);
+    return JSON.stringify(calls.find(matches)?.messages?.find(m => m.role === "system")?.content);
+  };
+  assert.match(await run("Monday"), /Use the purple heading/);
+  await ok("copilot.skill.turnoff", { id: skill.id }, ada);
+  assert.doesNotMatch(await run("Tuesday"), /Use the purple heading/);
+});
+
 copilotScenario("wakes with nothing new make no model call; the Agent page reads proactive mode, its state and budget, and the mode turned off says so (WAT-11, WAT-19, WSA-016)", async (context, db) => {
   const server = await workspace(context, db, MODULES + ",knowledge");
   const search = context.mock.method(server.database.knowledge, "search");

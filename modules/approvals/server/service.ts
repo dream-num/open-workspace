@@ -2914,6 +2914,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const flowPort = options.flowApprovals?.();
     if (flowPort && (!filter.kind || filter.kind === "flow") && !filter.templateId && view !== "copied_to_me") {
       const flowDecisions = await flowPort.listDecisions(context, { limit }).catch(() => []);
+      const t = await summaryMessages(context);
       for (const fd of flowDecisions) {
         const mappedStatus: ApprovalRequestStatus =
           fd.state === "cancelled" ? "withdrawn" : fd.state;
@@ -2931,7 +2932,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           id: `flow:${fd.id}`,
           kind: "flow",
           subjectRefId: fd.id,
-          title: fd.name ? `Flow: ${fd.name}` : `Flow approval (${fd.step})`,
+          title: fd.name ? t("approvals.summary.flow", { name: fd.name }) : t("approvals.summary.flowApproval"),
           status: mappedStatus,
           requester: { id: fd.asker.id, name: fd.asker.name || fd.asker.id },
           summary: fd.message,

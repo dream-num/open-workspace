@@ -142,6 +142,8 @@ The Flows column measured 800 px across at (688, 88). The heading used 32 px typ
 
 When Copilot and a model are available, Create offers a new skill or a flow. Otherwise it creates a blank flow directly. Skills shows the person's skills and six templates with a control to reveal more. Approvals opens the person's pending requests with a type filter, individual decisions and a New request action. Standalone Copilot and Approvals remain available.
 
+The skill editor follows [Google's manual flow interaction](https://support.google.com/workspace-studio/answer/17307546?hl=en-CA) (WSA-006, FLW-016, carry out). Add a flow lists active manual flows that run as the person and shows their input names. Selecting one adds a removable reference. The person describes when to use the flow and how to fill its inputs. Saving and turning on a skill never run a flow. A changed active version requires selecting the flow again. The picker uses the workspace's existing controls. Its dimensions were not measured in Google.
+
 At 1920 × 889 in local Chrome the three sections share an 800 px column starting at (688, 88). The expanded links match the Google positions and sizes above. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
 
 At 390×844 and 320×640 in touch Chromium, the Workspace navigation scrolls horizontally within its row. Selecting Activity, refreshing with a filter and clearing the filter stayed within the viewport. The Google references above cover the light desktop.
@@ -199,7 +201,7 @@ What differs from Studio and why:
 - Studio turns a template on in one step from its card, with no editor in between. Flows opens the template as a flow that is off, so that its checks are read before it is turned on, as for a described flow (FLW-010, FLW-020).
 - Studio's Ask takes its skills and web search. Skills are built (WA6): the step's panel lists the owner's skills that are on, as checkboxes under "Skills", not compared with Studio's chooser; web search is not built ([modules/automation](../../modules/automation/DESIGN.md#open)). Its "Create with Gemini" makes a document or a presentation; Flows' step makes a document.
 - Studio's Check if after a Decide holds substeps for the yes case only; Flows draws both paths, as for every Check if.
-- In Gemini, @ offers the flows by name. Copilot's composer has no such list yet: a person types the name, and Copilot finds the flow by its tools.
+- In Copilot, @ offers active skills and enabled manual flows that run as the person. Choosing a flow inserts its name. Copilot uses the flow tools after the person sends the message.
 - On a phone the template cards wrap to one column and the describe box takes the page's width; neither was looked at on a device.
 
 ## Connections

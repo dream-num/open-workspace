@@ -44,7 +44,7 @@ export interface DurableOptions {
   repository: AutomationRepository;
   tasks: Tasks;
   events: Events;
-  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext" | "readableEvent" | "timeWait">;
+  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "waitContext" | "readableEvent" | "timeWait">;
   authorizeGoal?(context: ExecutionContext): Promise<void>;
   announcements?: () => ChatAnnouncements | undefined;
   serviceAccounts?: ServiceAccounts;
@@ -212,7 +212,7 @@ export function startDurable(options: DurableOptions) {
       };
       await repository.atomically(async (store) => {
         if (!await store.addWait(made)) return;
-        await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
+        await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.waitContext(run, context), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
         await events.publish(context, durableEvents.decisionRequested.type, { id: made.id, run: run.id, flow: run.flow, approvers: asked.map((entry) => entry.id), ...(requirePerson && { requirePerson: true }), until: made.until }, { subject: made.id });
         const personal = needsPersonalActivation(definition) && asked[0].id === run.actor.id;
         if (announcement || (personal && asked.length === 1)) {
@@ -331,8 +331,8 @@ export function startDurable(options: DurableOptions) {
   }
 
   const announcement = reviewedAnnouncement(() => options.announcements?.(), ask, (run, step) => repository.waitOf(run, step), options.owners, options.localize, options.authorizeGoal);
-  const until: EngineStep = async ({ run, key, input }) => {
-    const held = await runner.timeWait(run, key, async () => {
+  const until: EngineStep = async ({ run, key, input, context }) => {
+    const held = await runner.timeWait(run, key, context, async () => {
       const at = (input as { at?: unknown })?.at;
       if (!isInstant(at)) throw new WorkspaceError("invalid_input", "Give a UTC date and time ending in Z.");
       const target = epochMilliseconds(at);

@@ -186,7 +186,10 @@ function Step({ step, labelKey, scoped = false }: { step: RunStep; labelKey?: st
     <Build size={18} className="cp-step-tool"/>
     <div className="cp-step-title">
       <details><summary>{title || capabilityLabel(t, step.capability, { description: step.title, key: labelKey })}</summary><code>{step.capability}</code></details>
-      {step.reason && step.outcome !== "done" && <span className="cp-step-reason">{step.reason}</span>}</div>
+      {step.reason && step.outcome !== "done" && <span className="cp-step-reason">
+        {step.capability === "automation.flow.run" && step.outcome === "failed" ? t("copilot.step.flowFailed")
+          : step.capability === "automation.flow.get" && step.outcome === "failed" ? t("copilot.step.flowUnavailable") : step.reason}
+      </span>}</div>
     <span className="cp-step-outcome">{outcomeIcon(step.outcome)}{t(`copilot.step.${step.outcome}`)}</span>
   </li>;
 }

@@ -178,9 +178,9 @@ Needs: WA1, F2. Requirements: WSA-006; FLW-016 where it names skills; AGF-018 fo
 
 | Id | Scenario | Held by |
 | --- | --- | --- |
-| WAT-29 | A skill described to the agent, drafted, named and made off; turned on, @ and its name applies it and the answer names it; turned off, @ no longer offers it | `apps/api/src/skills.test.ts` over HTTP and MCP on both databases; `tests/skills.spec.ts`, written and not run |
-| WAT-30 | Shared with Bob, who has a copy that is off; "Brand voice" published and offered to everyone; a skill that says to send outside the company: the agent's rules hold as without it and the refusal names the rule; people's own skills switched off | `apps/api/src/skills.test.ts`; `tests/skills.spec.ts` for publishing and unpublishing, written and not run. Mail is not built: the rule is held on the fixture's capability that leaves the workspace (`copilot.agentExternalActions`), and `copilot.policy.explain` for `mail.message.send` |
-| FAT-14 | A skill chosen in an Ask step; the run's answer follows it and names it; off, the checks before turning on name the step | `apps/api/src/skills.test.ts`, `modules/automation/server/ai.test.ts`; `tests/skills.spec.ts`, written and not run |
+| WAT-29 | A skill described to the agent, drafted, named and made off; turned on, @ and its name applies it and the answer names it; turned off, @ no longer offers it | `apps/api/src/skills.test.ts` over HTTP and MCP on both databases; `tests/skills.spec.ts` in Chrome |
+| WAT-30 | Shared with Bob, who has a copy that is off; "Brand voice" published and offered to everyone; a skill that says to send outside the company: the agent's rules hold as without it and the refusal names the rule; people's own skills switched off | `apps/api/src/skills.test.ts`; `tests/skills.spec.ts` for publishing and unpublishing in Chrome. Mail is not built: the rule is held on the fixture's capability that leaves the workspace (`copilot.agentExternalActions`), and `copilot.policy.explain` for `mail.message.send` |
+| FAT-14 | A skill chosen in an Ask step; the run's answer follows it and names it; off, the checks before turning on name the step | `apps/api/src/skills.test.ts`, `modules/automation/server/ai.test.ts`; `tests/skills.spec.ts` in Chrome |
 
 Left: skills in the agent's work on its own (WA2's background runs); a fast model choosing which skills fit; an administrator switching off one person's skill. All under Open in the design.
 

@@ -20,6 +20,20 @@ const head = (name: string, title: string) => ({ dsl: "1.0.0", namespace: "defau
 test.describe("Durable runs in Flows", () => {
   test.beforeEach(startEmpty);
 
+  test("a review card shows the referenced output without exposing expression syntax", async ({ page, request }) => {
+    const { id } = await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+      document: head("report", "Review report"),
+      do: [
+        { prepare: { set: { text: "Weekly report" }, export: { as: "${ $context + { prepare: . } }" } } },
+        { review: { call: "automation.decision.ask:1@default", with: { message: "${ $context.prepare.text }" } } },
+      ],
+    } });
+    await page.goto(`/#/flows/f/${id}`);
+    const card = page.locator('[data-pointer="/do/1/review"]');
+    await expect(card).toContainText("Text from prepare");
+    await expect(card).not.toContainText("$context");
+  });
+
   test("a meeting offset keeps the selected calendar, end time and minutes after reloading", async ({ page, request }) => {
     const calendar = (await capability<{ id: string }[]>(request, "calendar.calendar.list"))[0].id;
     const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("after-meeting", "After a meeting"), do: [{ recorded: { set: { seen: true } } }] } });

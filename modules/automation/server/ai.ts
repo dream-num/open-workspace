@@ -232,7 +232,7 @@ export function startAi(options: AiOptions) {
     if (!options.skills) throw new WorkspaceError("not_configured", "Skills need Copilot, which this server has not loaded.", { hint: "Take the skills out of the step, or ask an administrator to install Copilot." });
     const { applied, refused } = await options.skills.applicable(context, ids);
     if (refused.length) {
-      throw new WorkspaceError("precondition_failed", `The skill ${refused[0].name ?? refused[0].id} cannot be applied: ${refused[0].reason}`, { hint: "Turn the skill on in Copilot's Skills, or take it out of the step.", retryable: false });
+      throw new WorkspaceError("precondition_failed", `The skill ${refused[0].name ?? "selected for this step"} cannot be applied: ${refused[0].reason}`, { hint: "Turn the skill on in Studio under Skills, or remove it from the step.", retryable: false });
     }
     return applied;
   }
@@ -345,8 +345,9 @@ export function startAi(options: AiOptions) {
         for (const refused of (await options.skills!.applicable(context, ids)).refused) {
           findings.push({
             severity: "error", code: "skill_off", path: "/skills",
-            message: `The step ${name} applies the skill ${refused.name ?? refused.id}, which cannot be used: ${refused.reason}`,
-            fix: "Turn the skill on in Copilot's Skills, or take it out of the step.",
+            ...(refused.name ? { skillName: refused.name } : {}),
+            message: `The step ${name} applies ${refused.name ? `the skill ${refused.name}` : "a skill"}, which cannot be used: ${refused.reason}`,
+            fix: "Turn the skill on in Studio under Skills, or remove it from the step.",
           });
         }
       }

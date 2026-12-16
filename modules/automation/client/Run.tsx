@@ -68,7 +68,7 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
         <span className={`fl-badge ${step.preview ? "preview" : step.confirm ? "confirm" : step.state}`}>{t(`flows.state.${step.preview && step.state === "done" ? "preview" : step.confirm && step.state === "waiting" ? "confirm" : step.state}`)}</span></div>
       <p className="fl-panel-lead">{t("flows.run.attempt", { count: String(step.attempt) })}{step.durationMs !== undefined ? ` · ${t("flows.run.took", { ms: String(step.durationMs) })}` : ""}{step.path ? ` · ${t("flows.run.path", { name: step.path })}` : ""}</p>
       {step.error && <div className="fl-failure" role="alert">
-        <p className="fl-failure-message">{step.error.message}</p>
+        <p className="fl-failure-message">{locale === "zh-CN" && step.error.code === "forbidden" ? t("flows.run.forbidden") : step.error.message}</p>
         <p>{hintText(step.error.code, run.actor?.name ?? "", t)}</p>
         {run.state === "failed" && mine && <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id))}><RotateCw size={18}/>{t("flows.run.resume")}</button>}
       </div>}
@@ -155,7 +155,7 @@ export function RunSummary({ run, flow, mine, onChanged }: { run: FlowRunView; f
     <span>{formatWhen(run.at, locale)}</span>
     {run.actor && <span>{t("flows.run.as", { name: run.actor.name })}</span>}
     {flow && <span>{run.revision === flow.activeRevision ? t("flows.run.activeRevision") : t("flows.run.revision", { when: formatWhen(run.revision, locale) })}</span>}
-    {run.error && <span className="fl-run-error">{run.error.message}</span>}
+    {run.error && <span className="fl-run-error">{locale === "zh-CN" && run.error.code === "forbidden" ? t("flows.run.forbidden") : run.error.message}</span>}
     {run.state === "waiting" && run.reason && <span className="fl-run-note">{run.reason}</span>}
     {!finished(run.state) && (mine || flow?.canEdit) && <button type="button" className="fl-text-button" disabled={busy} onClick={cancel}><X size={16}/>{t("flows.run.cancel")}</button>}
     {failure && <span className="fl-error" role="alert">{failure}</span>}

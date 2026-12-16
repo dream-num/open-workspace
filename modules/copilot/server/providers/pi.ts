@@ -24,6 +24,21 @@ const slideTitle = { type: "object", additionalProperties: false, required: ["ti
 const slideText = { type: "object", additionalProperties: false, required: ["paragraphs"],
   properties: { paragraphs: { type: "array", items: { type: "array", items: { type: "string" } } } } };
 
+// Some providers return a linked flow's arguments as JSON text with just the outer closing
+// brace missing. Only accept a complete input object. Pi still validates and gates the entire call.
+function toolArguments(name: string, input: unknown): JsonObject {
+  if (typeof input === "string" && name === "automation_flow_run" && input.trimEnd().endsWith("}")) {
+    for (const json of [input, input + "}"]) {
+      try {
+        const args = JSON.parse(json);
+        if (args?.mode === "live" && typeof args.id === "string" && Number.isSafeInteger(args.manualRevision)
+          && args.input && typeof args.input === "object" && !Array.isArray(args.input)) return args;
+      } catch { /* Incomplete values must fail schema validation. */ }
+    }
+  }
+  return (input && typeof input === "object" ? input : {}) as JsonObject;
+}
+
 function textParagraphs(value: unknown): value is string[][] {
   return Array.isArray(value) && value.every(line => Array.isArray(line) && line.every(text => typeof text === "string"));
 }
@@ -312,7 +327,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const written = text as TextContent | undefined;
         if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });
         for (const call of calls) {
-          const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: (call.input && typeof call.input === "object" ? call.input : {}) as JsonObject };
+          const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: toolArguments(call.name, call.input) };
           partial.content.push(toolCall);
           const at = partial.content.length - 1;
           stream.push({ type: "toolcall_start", contentIndex: at, partial });

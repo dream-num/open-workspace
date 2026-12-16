@@ -485,7 +485,11 @@ export function documentCapabilities(options: DocumentOptions) {
       }));
   }
 
-  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule" | "incoming_webhook", uses?: FlowCallFilter): Promise<FlowView[]> {
+  function activeAsCaller(flow: DocumentFlow, context: ExecutionContext) {
+    return flow.enabled && flow.activeRevision !== undefined && flow.enabledBy?.kind !== "service" && flow.enabledBy?.id === context.actor.id;
+  }
+
+  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule" | "incoming_webhook", uses?: FlowCallFilter, activeOnly = false): Promise<FlowView[]> {
     const found: FlowView[] = [];
     const containsCall = (document: FlowDocument, filter: FlowCallFilter) => {
       for (const node of walk(readFlow(document))) {
@@ -496,15 +500,15 @@ export function documentCapabilities(options: DocumentOptions) {
       return false;
     };
     for (const flow of await repository.documentFlows(context.workspace)) {
-      if (isApprovalFlowId(flow.id)) continue;
+      if (isApprovalFlowId(flow.id) || (activeOnly && !activeAsCaller(flow, context))) continue;
       const file = await documents().find(callerOf(context), flow.id);
       if (!file) continue;
-      const shown = await view(context, { ...flow, name: file.name }, file);
+      const shown = await view(context, { ...flow, name: file.name }, file, activeOnly ? flow.activeRevision : undefined);
       if (isApprovalDefinition(shown.definition)) continue;
       const kind = startsOnIncomingWebhook(shown.definition) ? "incoming_webhook" : !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
       if (starter && starter !== kind) continue;
       if (uses && !containsCall(shown.definition, uses)) {
-        if (!flow.enabled || !flow.activeRevision || flow.activeRevision === shown.draftRevision) continue;
+        if (activeOnly || !flow.enabled || !flow.activeRevision || flow.activeRevision === shown.draftRevision) continue;
         const active = await repository.revision(context.workspace, flow.id, flow.activeRevision);
         if (!active || !containsCall(active.definition, uses)) continue;
       }
@@ -546,7 +550,7 @@ export function documentCapabilities(options: DocumentOptions) {
     return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
   }
 
-  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number }; syncNowFileId?: string }, context: ExecutionContext) {
+  async function run(input: { id: string; mode: "live" | "test"; revision?: number; manualRevision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number }; syncNowFileId?: string }, context: ExecutionContext) {
     checkFlowRun(input);
     const { flow, file } = input.mode === "test"
       ? await editable(context, input.id)
@@ -564,6 +568,10 @@ export function documentCapabilities(options: DocumentOptions) {
       if (!flow.enabled || flow.activeRevision === undefined || !flow.enabledBy) throw new WorkspaceError("precondition_failed", `${file.name} is off. Turn it on first, or test it.`);
       revision = flow.activeRevision;
       definition = (await repository.revision(context.workspace, flow.id, revision))!.definition;
+      // A skill can be copied or approved much later. Check its reference again at the point of dispatch.
+      if (input.manualRevision !== undefined && (input.manualRevision !== revision || !activeAsCaller(flow, context)
+        || definition.schedule || startsOnIncomingWebhook(definition) || isApprovalDefinition(definition) || isApprovalFlowId(flow.id)))
+        throw new WorkspaceError("precondition_failed", "Choose the current version of a manual flow that runs as you.");
       // Only the prescribed report proposal can be started by another member under a service account.
       const report = flow.enabledBy.kind === "service" && flow.service?.reviewActivation && isReportDelivery(definition);
       if (report || input.reportProposal) {
@@ -802,7 +810,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       const { file } = await flows.editable(context, id);
       return flows.view(context, await flows.turnOff(id, context), file);
     }),
-    capability<{ id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number } }>({
+    capability<{ id: string; mode: "live" | "test"; revision?: number; manualRevision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number } }>({
       ...command, id: ops.run.id, idempotent: false, input: ops.run.input, output: ops.run.output,
       acts: [{ act: "run_once", resource: "automation.flow", target: "id" }],
       description: `${ops.run.description} Members with sharing rights on a reviewed report may propose delivery through a shared report flow using reportProposal with its current service id and active revision. Its designated reviewer confirms the send. Follow the run with automation.run.get.`,

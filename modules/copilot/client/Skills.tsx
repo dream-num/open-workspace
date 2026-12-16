@@ -7,9 +7,11 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
 import { BookOpen, ChevronDown, ChevronUp, Copy, Plus, UserPlus } from "@open-workspace/client-core/ui/icons";
+import { readSkillFlows, writeSkillFlows } from "@open-workspace/copilot-contracts";
 import { administers } from "@open-workspace/core/organization";
 import { SKILL_LIMITS, skillCapabilities as ids, skillTemplateCategories, type SkillTemplate, type SkillTemplateCategory, type SkillText, type SkillView } from "@open-workspace/core/skills";
 import { changeSkill, loadSkills, localizedSkillTemplate, useSkills } from "./skill-store";
+import { SkillFlows } from "./SkillFlows";
 import "./copilot.css";
 
 /*
@@ -21,9 +23,16 @@ import "./copilot.css";
 
 type Editing = { kind: "new"; text: SkillText } | { kind: "open"; id: string };
 
+function ready(text: SkillText) {
+  return text.name.trim() && text.description.trim() && readSkillFlows(text.instructions).body.trim()
+    && text.instructions.length <= SKILL_LIMITS.instructions;
+}
+
 /** A skill's three parts, to write or change. */
 function SkillForm({ text, onChange, disabled }: { text: SkillText; onChange(text: SkillText): void; disabled?: boolean }) {
   const t = useT();
+  const { body, flows } = readSkillFlows(text.instructions);
+  const remaining = SKILL_LIMITS.instructions - text.instructions.length;
   return <>
     <div className="cp-field">
       <label htmlFor="cp-skill-name">{t("copilot.skills.name")}</label>
@@ -36,9 +45,11 @@ function SkillForm({ text, onChange, disabled }: { text: SkillText; onChange(tex
     </div>
     <div className="cp-field">
       <label htmlFor="cp-skill-instructions">{t("copilot.skills.instructions")}</label>
-      <textarea id="cp-skill-instructions" rows={10} value={text.instructions} maxLength={SKILL_LIMITS.instructions} disabled={disabled}
-        onChange={(event) => onChange({ ...text, instructions: event.target.value })}/>
+      <textarea id="cp-skill-instructions" rows={10} value={body} maxLength={Math.max(0, body.length + remaining)} disabled={disabled}
+        onChange={(event) => onChange({ ...text, instructions: writeSkillFlows(event.target.value, flows) })}/>
+      {remaining < 0 && <p className="cp-error" role="alert">{t("copilot.skills.flowLength", { count: -remaining })}</p>}
     </div>
+    <SkillFlows selected={flows} disabled={disabled} onChange={(next) => onChange({ ...text, instructions: writeSkillFlows(body, next) })}/>
   </>;
 }
 
@@ -80,7 +91,7 @@ export function SkillEditor({ id, onClose, onOpen }: { id: string; onClose?: () 
         {skill.scope === "personal" && skill.mine && <button type="button" className="secondary" onClick={() => setSharing(!sharing)}><UserPlus size={18}/>{t("copilot.skills.share")}</button>}
         {admin && skill.scope === "personal" && <button type="button" className="secondary" onClick={() => void act(ids.publish, { id: skill.id }, t("copilot.skills.published")).then(() => callCapability<SkillView>("copilot.skill.get", { id: skill.id }).then(take))}>
           {t("copilot.skills.publish")}</button>}
-        {skill.canEdit && <button type="submit" className="primary" disabled={!changed}>{t("copilot.skills.save")}</button>}
+        {skill.canEdit && <button type="submit" className="primary" disabled={!changed || !ready(text)}>{t("copilot.skills.save")}</button>}
       </div>
     </form>
     {sharing && <div className="cp-skill-share">
@@ -106,7 +117,7 @@ function NewSkill({ start, onMade, onCancel }: { start: SkillText; onMade(view: 
     {error && <p className="cp-error" role="alert">{error}</p>}
     <div className="cp-profile-actions">
       <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>
-      <button type="submit" className="primary" disabled={!text.name.trim() || !text.description.trim() || !text.instructions.trim()}>{t("copilot.skills.create")}</button>
+      <button type="submit" className="primary" disabled={!ready(text)}>{t("copilot.skills.create")}</button>
     </div>
   </form>;
 }

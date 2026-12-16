@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { readSkillFlows, type SkillFlow } from "@open-workspace/copilot-contracts";
 import { personInPerson } from "@open-workspace/core/agent-delegation";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -31,6 +32,8 @@ import { resolveSkillTemplate, skillTemplates } from "./skill-templates.ts";
  * for a run are text in its instructions, under the agent's rules, and every call the run makes passes the same gate
  * as without them (WSA-002, WSA-030).
  */
+
+export type RunSkill = AppliedSkill & { flows?: SkillFlow[] };
 
 /** How many skills one run loads, named ones first (DESIGN.md, Open). */
 export const SKILLS_PER_RUN = 5;
@@ -531,7 +534,7 @@ export function createSkills(options: SkillsOptions) {
    * The skills a run is given (DESIGN.md, "Which skills a run uses"): those named, with @ in the prompt or by id, then
    * those whose line fits what was asked, at most SKILLS_PER_RUN, within SKILLS_TEXT characters together.
    */
-  async function forRun(context: ExecutionContext, prompt: string, given: readonly string[] = []): Promise<{ used: UsedSkill[]; applied: AppliedSkill[] }> {
+  async function forRun(context: ExecutionContext, prompt: string, given: readonly string[] = []): Promise<{ used: UsedSkill[]; applied: RunSkill[] }> {
     const usable = await active(context).catch(() => []);
     const named = [...usable.filter((skill) => given.includes(skill.id)), ...mentionedSkills(prompt, usable)];
     const asked = words(prompt);
@@ -543,13 +546,15 @@ export function createSkills(options: SkillsOptions) {
     ].slice(0, SKILLS_PER_RUN);
     let room = SKILLS_TEXT;
     const used: UsedSkill[] = [];
-    const applied: AppliedSkill[] = [];
+    const applied: RunSkill[] = [];
     for (const { skill, how } of chosen) {
       if (room <= 0) break;
-      const instructions = skill.instructions.slice(0, room);
-      room -= instructions.length;
+      const { body, flows } = readSkillFlows(skill.instructions);
+      const instructions = body.slice(0, room);
+      const includeFlows = flows.length && skill.instructions.length <= room;
+      room -= includeFlows ? skill.instructions.length : instructions.length;
       used.push({ id: skill.id, name: skill.name, scope: skill.scope, how });
-      applied.push({ id: skill.id, name: skill.name, description: skill.description, instructions, scope: skill.scope });
+      applied.push({ id: skill.id, name: skill.name, description: skill.description, instructions, scope: skill.scope, ...(includeFlows ? { flows } : {}) });
     }
     return { used, applied };
   }
@@ -572,10 +577,12 @@ export function createSkills(options: SkillsOptions) {
         if (!file || file.kind !== SKILL_KIND) { refused.push({ id, reason: "The skill is in Trash, gone, or no longer shared with whom the flow runs as." }); continue; }
         if (stored.owner.id !== context.actor.id) { refused.push({ id, name: file.name, reason: `${file.name} is ${stored.owner.name}'s skill. Make a copy and choose your own.` }); continue; }
         if (!personal) { refused.push({ id, name: file.name, reason: "The organization switched people's own skills off." }); continue; }
-        if (stateOf(stored, chosen) !== "on") { refused.push({ id, name: file.name, reason: `${file.name} is off. Turn it on in Copilot's Skills to use it in a flow.` }); continue; }
+        if (stateOf(stored, chosen) !== "on") { refused.push({ id, name: file.name, reason: `${file.name} is off. Turn it on in Studio under Skills to use it in a flow.` }); continue; }
         const { text } = await textOf(context, file);
         applied.push({ id, scope: "personal", ...text });
       }
+      // A flow's Ask step has no tools. Give it the instructions without links to other flows.
+      for (const skill of applied) skill.instructions = readSkillFlows(skill.instructions).body;
       return { applied, refused };
     },
     forRole,

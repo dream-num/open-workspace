@@ -82,14 +82,14 @@ test("a manual plan asks for its values, a schedule keeps its zone, and two step
   assert.deepEqual([timed.schedule, timed.document.metadata], [{ cron: "0 9 * * 1" }, { schedule: { timeZone: "Europe/Berlin" } }]);
 });
 
-function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[] } = {}) {
+function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[]; entries?: CatalogEntry[] } = {}) {
   const asked: GenerateInput[] = [];
   const verified: FlowDocument[] = [];
   const models = {
     async generate(input: GenerateInput) { asked.push(input); return { text: "", output: answers.shift(), toolCalls: [], finish: "stop" as const, usage: {} }; },
     available: async () => ({ state: "ready" as const }),
   } as unknown as ModelService;
-  const registry = { catalog: async (context: ExecutionContext) => { assert.equal(context.channel, "automation"); return entries; } } as unknown as CapabilityRegistry;
+  const registry = { catalog: async (context: ExecutionContext) => { assert.equal(context.channel, "automation"); return more.entries ?? entries; } } as unknown as CapabilityRegistry;
   const made = startDrafts({
     models, registry, events: () => events, blocked: async () => more.blocked ?? ["secret"], allowed: async () => more.allowed ?? true, limits: async () => ({ steps: 500 }),
     verify: async (_context, definition) => { verified.push(definition); return { findings: [{ severity: "error", code: "input_missing", message: "Add row needs table.", fix: "Fill in table.", pointer: "/do/1/addRow/with/table" }] }; },
@@ -106,6 +106,7 @@ test("a draft is a proposal: built from what the person may use in flows, checke
   const [call] = asked;
   assert.equal(call.use, aiUses.draft);
   assert.equal(call.tools, undefined, "the model drafts and is given nothing to act with");
+  assert.doesNotMatch(JSON.stringify(call.output), /\$ref/, "the generation schema is non-recursive");
   const system = String(call.messages[0].content);
   const listed = JSON.parse(/<catalog>\n(.*)\n<\/catalog>/s.exec(system)![1]) as { events: { type: string }[]; functions: { id: string; does: string; input: Record<string, string>; reachesOutside?: boolean }[] };
   // Not offered to flows, kept from them by the organization, or turned off: none of these is in the list.
@@ -116,6 +117,71 @@ test("a draft is a proposal: built from what the person may use in flows, checke
   // Offered to people and programs, never as a step; it is a query: it changes nothing.
   const definition = capabilities[0].definition;
   assert.deepEqual([definition.id, definition.kind, definition.effect, definition.channels], ["automation.flow.draft", "query", "none", ["http", "mcp", "cli"]]);
+});
+
+test("manual drafts keep relevant actions in a bounded catalog, even past thousands of unrelated actions", async () => {
+  const large = [
+    ...Array.from({ length: 1500 }, (_, index) => entry(`demo.attachment${index}.read`)),
+    entry("automation.ai.ask"), entry("automation.decision.ask"), entry("rare.telescope.locate"),
+  ];
+  const { draft, asked } = drafts([{ name: "Report", starter: { kind: "event", event: "manual" }, steps: [
+    { kind: "step", name: "write", function: "automation.ai.ask", input: { prompt: "Write." } },
+    { kind: "step", name: "approve", function: "automation.decision.ask", input: { message: "${ $context.write.text }" } },
+  ] }, invoices], { entries: [...large, ...entries] });
+  const result = await draft("手动启动，用 AI 提问润色简报，然后请求我本人审批", ada);
+  assert.equal(result.definition.schedule, undefined);
+  const system = String(asked[0].messages[0].content);
+  assert.ok(system.length < 16_000, String(system.length));
+  assert.match(system, /"id":"automation.ai.ask"/);
+  assert.match(system, /"id":"automation.decision.ask"/);
+  await draft("Locate with rare.telescope.locate", ada);
+  assert.match(String(asked[1].messages[0].content), /"id":"rare.telescope.locate"/);
+});
+
+test("an explicitly named Ask step retains its skill picker for writing tasks", async () => {
+  const entries = [entry(aiSteps.ask.id), entry(aiSteps.write.id)];
+  const plan = { name: "Report", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "prepare", function: aiSteps.write.id, input: { instructions: "Polish.", material: "Notes" } },
+  ] };
+  for (const named of [true, false]) {
+    const { draft } = drafts([structuredClone(plan)], { entries });
+    const { definition } = await draft(named ? "用 AI 提问润色简报" : "润色简报", ada);
+    const { prepare } = definition.do[0];
+    assert.ok("call" in prepare);
+    assert.equal(prepare.call, named ? "automation.ai.ask:1@default" : "automation.ai.write:1@default");
+    assert.deepEqual(prepare.with, named ? { prompt: "Polish.", material: "Notes" } : plan.steps[0].input);
+  }
+});
+
+test("approval text keeps the label and binds a localized step name to the exported text", async () => {
+  const { draft, asked } = drafts([{ name: "Report", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "润色简报", function: "automation.ai.ask", input: { prompt: "Summarize." } },
+    { kind: "step", name: "approve", function: "automation.decision.ask", input: { message: "请审批：${ $context.润色简报.text }" } },
+  ] }], { entries: [entry("automation.ai.ask"), entry("automation.decision.ask")] });
+  const { definition } = await draft("手动启动，用 AI 提问润色简报，然后请求我本人审批", ada);
+  assert.equal(asked.length, 1);
+  const { approve } = definition.do[1];
+  assert.ok("with" in approve);
+  assert.deepEqual(approve.with, { message: '${ "请审批：\\($context.step.text)" }' });
+});
+
+test("a draft never treats a filtered event as a manual starter or passes a literal reference to an approver", async () => {
+  const entries = [entry("automation.decision.ask")];
+  const plan: FlowPlan = {
+    name: "Report", starter: { kind: "manual" }, steps: [
+      { kind: "step", name: "review", function: "automation.decision.ask", input: { message: "Approve?" } },
+    ],
+  };
+  for (const invalid of [
+    { ...plan, starter: { kind: "event", event: "manual", where: { id: "only" } } },
+    { ...plan, steps: [{ ...plan.steps[0], input: { message: "Approve: ${ $context.prepare.text }" } }] },
+    { ...plan, steps: [{ ...plan.steps[0], input: { message: "Approve?", approvers: ["me"] } }] },
+  ]) {
+    const { draft, asked, verified } = drafts([invalid, plan], { entries });
+    await draft("Start manually, ask for approval", ada);
+    assert.equal(asked.length, 2);
+    assert.equal(verified.length, 1);
+  }
 });
 
 test("a plan that cannot be built is handed back to the model once with the reasons, and then refused", async () => {

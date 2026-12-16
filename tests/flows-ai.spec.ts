@@ -281,6 +281,66 @@ test("FAT-07: a Decide step's answer and its reason show in the run, and the pat
   expect(await chatTexts(request, "support")).toEqual([...previousMessages, "A complaint arrived."]);
 });
 
+test("Studio links an enabled manual flow to a skill and Copilot runs it with named data (FAT-09, WAT-29)", async ({ page, request }) => {
+  const name = `Send digest ${Date.now()}`;
+  const title = "Digest [team]";
+  const previous = await chatTexts(request, "team");
+  const definition = {
+    document: head("digest", title),
+    input: { schema: { format: "json", document: { type: "object", required: ["topic"], properties: { topic: { type: "string" } } } } },
+    do: [{ post: { call: "flowsfixture.chat.message.send:1@default", with: { space: "team", text: "${ $workflow.input.topic }" }, export: exported("post") } }],
+  };
+  const flow = await capability<Flow>(request, "automation.flow.create", { definition });
+  await capability(request, "automation.flow.create", { definition: { ...definition, document: head("draft", "Draft only") } });
+  await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+  await page.goto("/#/flows/skills/new");
+  const draft = page.getByRole("form", { name: "New skill" });
+  await draft.getByRole("textbox", { name: "Name" }).fill(name);
+  await draft.getByRole("textbox", { name: "When it applies" }).fill("When asked to deliver a digest.");
+  const instructions = "Use the supplied topic to run the team digest.";
+  await draft.getByRole("textbox", { name: "Instructions" }).fill(instructions);
+  await draft.getByRole("button", { name: "Add a flow" }).click();
+  const option = draft.getByRole("button", { name: /Digest \[team\]/ });
+  await expect(option).toContainText("Inputs: topic");
+  await expect(draft.getByText("Draft only")).toHaveCount(0);
+  await option.click();
+  await draft.getByRole("button", { name: "Create" }).click();
+  const editor = page.getByRole("region", { name });
+  const toggle = editor.getByRole("switch");
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.reload();
+  await expect(editor.getByRole("textbox", { name: "Instructions" })).toHaveValue(instructions);
+  await expect(editor.getByText("Inputs: topic")).toBeVisible();
+  const skillUrl = page.url();
+  expect(await capability(request, "automation.run.list", { format: "document", flow: flow.id })).toEqual([]);
+
+  await page.goto("/#/copilot");
+  const composer = page.getByRole("textbox", { name: /^Ask / });
+  await script([
+    { toolCalls: [{ name: "automation_flow_get", arguments: { id: flow.id, revision: flow.draftRevision } }] },
+    { toolCalls: [{ name: "automation_flow_run", arguments: { id: flow.id, mode: "live", manualRevision: flow.draftRevision, input: { topic: "Budget" } } }] },
+    { say: "Queued the team digest." },
+  ]);
+  await composer.fill(`@${name} Budget`);
+  await composer.press("Enter");
+  await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
+  await expect.poll(() => chatTexts(request, "team"), { timeout: 20_000 }).toEqual([...previous, "Budget"]);
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { role: string; content: unknown }[] }[];
+  expect(requests.some(r => r.messages?.some(m => m.role === "system" && JSON.stringify(m.content).includes(flow.id)))).toBe(true);
+
+  await capability(request, "automation.flow.turnoff", { id: flow.id });
+  await page.goto(skillUrl);
+  await expect(editor.getByText(/Unavailable. Check/)).toBeVisible();
+  await editor.getByRole("button", { name: `Remove ${title}` }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("status")).toHaveText("Saved.");
+  await page.reload();
+  await expect(editor.getByRole("button", { name: `Remove ${title}` })).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+});
+
 test("FAT-09: in Copilot, Ada types @ and a flow's name; Copilot asks for the value the flow needs and runs it", async ({ page, request }) => {
   const previousMessages = await chatTexts(request, "team");
   const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
@@ -295,7 +355,9 @@ test("FAT-09: in Copilot, Ada types @ and a flow's name; Copilot asks for the va
   const composer = panel.getByRole("textbox", { name: /^Ask / });
 
   await script([{ toolCalls: [{ name: "automation_flow_list", arguments: { format: "document", starter: "manual" } }] }, { say: "Weekly digest needs a topic. What should it be about?" }]);
-  await composer.fill("@Weekly digest");
+  await composer.fill("@Weekly dig");
+  await panel.getByRole("option", { name: "Weekly digest Manual flow" }).click();
+  await expect(composer).toHaveValue("@Weekly digest ");
   await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByText("Weekly digest needs a topic. What should it be about?")).toBeVisible({ timeout: 30_000 });
   expect(await capability(request, "automation.run.list", { format: "document", flow: flow.id })).toEqual([]);
@@ -304,7 +366,7 @@ test("FAT-09: in Copilot, Ada types @ and a flow's name; Copilot asks for the va
   await composer.fill("Budget");
   await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.locator('.cp-step[data-capability="automation.flow.run"]')).toBeVisible({ timeout: 30_000 });
-  await expect(panel.getByText("Weekly digest is running.")).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByText(/The flow was queued/)).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => chatTexts(request, "team"), { timeout: 20_000 }).toEqual([...previousMessages, "Digest: Budget"]);
 });
 

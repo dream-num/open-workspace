@@ -601,6 +601,59 @@ async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], b
   return offered;
 }
 
+test("only a private task can match Studio skills and a linked flow needs its exact version before proposal (WSA-006, WSA-026)", async () => {
+  const repository = memoryCopilot();
+  const systems: string[] = [];
+  const decisions: boolean[] = [];
+  const skill = { id: "brief", scope: "personal" as const, name: "Prepare brief" };
+  const flow = { id: "weekly", name: "Team digest", revision: 37 };
+  const entries = [
+    ...Array.from({ length: 150 }, (_, i) => catalogTool(`other${i}.thing.list`, `other${i}`)),
+    catalogTool("automation.flow.get", "automation"), catalogTool("automation.flow.run", "automation", "command"),
+    catalogTool("automation.connection.operations", "automation"), catalogTool("automation.connection.read", "automation"),
+  ];
+  const catalog = registry(entries);
+  catalog.execute = async () => Array.from({ length: 20 }, (_, i) => ({
+    connector: "notes", connectorName: "Notes", connection: "mine", kind: "personal", operation: "read" + i, reads: true,
+  }));
+  const runs = createRuns({
+    repository, contexts, profiles, settings, registry: catalog,
+    skills: { forRun: async () => ({
+      used: [{ ...skill, how: "named" }],
+      applied: [{ ...skill, description: "When preparing the brief", instructions: "Private directions", flows: [flow] }],
+    }) },
+    provider: {
+      ...scripted(async () => ({ state: "done", answer: "" })),
+      start(task, tools, hooks) {
+        systems.push(task.system);
+        return scripted(async () => {
+          if (task.system.includes("Private directions")) {
+            assert.ok(tools.some(item => item.capability === "automation.connection.read"));
+            assert.ok(tools.length <= 12);
+            const tool = tools.find(item => item.capability === "automation.flow.run")!;
+            assert.ok(tool && tools.some(item => item.capability === "automation.flow.get"));
+            for (const revision of [undefined, 12, 37]) {
+              const input = { id: flow.id, mode: "live", manualRevision: revision };
+              decisions.push((await hooks.before({ id: `call-${revision}`, tool, input })).allow);
+            }
+          }
+          return { answer: "Done.", state: "done" };
+        }).start(task, tools, hooks);
+      },
+    },
+  });
+  const prompt = "@Prepare brief";
+  const signal = AbortSignal.timeout(10_000);
+  const direct = await runs.background({ prompt, source: { kind: "person" }, personalTask: true }, ada, signal);
+  assert.deepEqual((await repository.run(ada.workspace, direct.id))?.skills, [{ ...skill, how: "named" }]);
+  await runs.background({ prompt, source: { kind: "event", name: "mail.arrived" } }, ada, signal);
+  await runs.background({ prompt, source: { kind: "flow", name: "step" } }, ada, signal);
+  await runs.background({ prompt, source: { kind: "person" } }, ada, signal);
+  assert.deepEqual(systems.map(system => system.includes("Private directions")), [true, false, false, false]);
+  assert.deepEqual(decisions, [false, false, true]);
+  runs.close();
+});
+
 test("past the most tools a request takes, a tool the person named by a word of it is not the one cut", async () => {
   const entries = [
     ...Array.from({ length: 140 }, (_, index) => catalogTool(`drive.thing${index}.list`, "drive")),

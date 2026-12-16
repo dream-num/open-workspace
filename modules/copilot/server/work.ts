@@ -242,7 +242,7 @@ export interface Routine {
 /** What a run of the agent's own needs from the runs (runs.ts), which are given to the work once both are made. */
 export interface BackgroundRuns {
   /** Runs the agent on a prompt in the background, as its person, and answers once it has ended. */
-  background(input: { prompt: string; source: WorkSource }, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: string; error?: string }>;
+  background(input: { prompt: string; source: WorkSource; personalTask?: boolean }, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: string; error?: string }>;
   /** Stops at once every run of the person's agent, conversations included. */
   halt(workspace: string, person: string, reason: string): number;
   /** What the agent is doing in the background now. */
@@ -997,7 +997,7 @@ export function createWork(options: WorkOptions) {
       for (const prompt of prompts) {
         if (!runs) break;
         calls++;
-        const ended = await runs.background({ prompt: prompt.prompt, source: prompt.source }, context, run.signal);
+        const ended = await runs.background({ prompt: prompt.prompt, source: prompt.source, personalTask: prompt.source.kind === "person" }, context, run.signal);
         if (ended.state === "failed") {
           const refused = trouble.get(keyOf(workspace, person));
           if (refused) throw refused;

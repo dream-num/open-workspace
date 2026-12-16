@@ -237,6 +237,10 @@ export function startRunner(options: RunnerOptions) {
   const taskContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string, traceparent?: string): ExecutionContext =>
     run.actor.kind === "service" ? { ...runContext(run, causation, traceparent), actor: SYSTEM_ACTOR } : runContext(run, causation, traceparent);
 
+  // A child task must retain the calling agent and its grant, including while the flow is asleep.
+  const waitContext = (run: DocumentRun, context: ExecutionContext) =>
+    run.actor.kind === "service" ? taskContext(run, run.id) : { ...context, causationId: run.id };
+
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
   /** Keep the run and its outbox event before competing for the last queue slot. Admission failure rolls back all three. */
@@ -400,20 +404,20 @@ export function startRunner(options: RunnerOptions) {
    * Keeps what a step waits for, once, with the task that ends it when its time comes (F3, EVT-04). Both are in the
    * database, so a server that stops loses neither; a step read again finds the wait it made.
    */
-  async function hold(run: DocumentRun, key: string, wait: Omit<RunWait, "id" | "workspace" | "run" | "flow" | "step" | "state" | "createdAt">) {
+  async function hold(run: DocumentRun, key: string, context: ExecutionContext, wait: Omit<RunWait, "id" | "workspace" | "run" | "flow" | "step" | "state" | "createdAt">) {
     const made: RunWait = { id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: key, state: "pending", createdAt: now(), ...wait };
     const added = await repository.atomically(async (store) => {
       if (!await store.addWait(made)) return false;
-      await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
+      await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, waitContext(run, context), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
       return true;
     });
     return added ? made : (await repository.waitOf(run.id, key))!;
   }
 
   /** Keep the first deadline across retries, including when the step's input depends on the clock. */
-  async function timeWait(run: DocumentRun, key: string, deadline: () => Promise<number> | number) {
+  async function timeWait(run: DocumentRun, key: string, context: ExecutionContext, deadline: () => Promise<number> | number) {
     let held = await repository.waitOf(run.id, key);
-    if (!held) held = await hold(run, key, { kind: "time", until: await deadline() });
+    if (!held) held = await hold(run, key, context, { kind: "time", until: await deadline() });
     if (held.state === "pending" && now() >= held.until) {
       await repository.settleWait(held.id, "received", now());
       held = (await repository.waitOf(run.id, key))!;
@@ -724,7 +728,7 @@ export function startRunner(options: RunnerOptions) {
       async function waitFor(name: string, task: FlowTask & { wait: unknown }, pointer: string, key: string, iteration: number[]): Promise<Flow> {
         const known = recorded.get(key);
         if (known?.state === "done") return { kind: "next" };
-        const { until, createdAt, awaiting } = await timeWait(run, key, () => {
+        const { until, createdAt, awaiting } = await timeWait(run, key, context, () => {
           const parts = durationParts(task.wait);
           if (!parts) throw new Stop("failed", fail("invalid_input", `${name} does not say how long to wait: give an ISO 8601 duration such as PT1H, or days, hours, minutes and seconds.`));
           const from = now();
@@ -763,7 +767,7 @@ export function startRunner(options: RunnerOptions) {
           const refused = tooLong(name, until - from);
           if (refused) throw refused;
           const { type: _type, ...rest } = filter;
-          held = await hold(run, key, { kind: "event", until, eventType: type, ...(Object.keys(rest).length ? { filter: rest } : {}) });
+          held = await hold(run, key, context, { kind: "event", until, eventType: type, ...(Object.keys(rest).length ? { filter: rest } : {}) });
         }
         if (held.state === "pending" && now() >= held.until) {
           await repository.settleWait(held.id, "expired", now());
@@ -1179,7 +1183,7 @@ export function startRunner(options: RunnerOptions) {
     },
   });
 
-  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin, startIncomingWebhook, readableEvent };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, waitContext, hold, timeWait, begin, startIncomingWebhook, readableEvent };
 }
 
 /** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */

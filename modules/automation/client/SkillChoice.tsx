@@ -8,7 +8,7 @@ import type { SkillView } from "@open-workspace/core/skills";
 /*
  * The skills an Ask step applies (FLW-016; Workspace Studio's "Ask Gemini with skills", docs/ui/flows.md): chosen by
  * name among the skills the flow's owner turned on, read from Copilot's capability. A skill the step already names
- * that is off, gone or not listed stays shown by its name or id, with what the checks say of it, until it is taken out.
+ * that is off, gone or not listed stays removable even when its name is no longer visible.
  */
 export function SkillChoice({ value, onChange, problem, disabled }: { value: unknown; onChange(value: string[] | undefined): void; problem?: FlowFinding; disabled?: boolean }) {
   const t = useT();
@@ -29,16 +29,16 @@ export function SkillChoice({ value, onChange, problem, disabled }: { value: unk
     <legend>{t("flows.skills.label")}</legend>
     <p id={`${id}-hint`} className="fl-field-hint">{t("flows.skills.hint")}</p>
     {error && <p className="fl-field-hint" role="note">{error}</p>}
-    {skills && !usable.length && <p className="fl-field-hint">{t("flows.skills.none")}</p>}
+    {!error && skills && !usable.length && <p className="fl-field-hint">{t("flows.skills.none")}</p>}
     {usable.map((skill) => <label key={skill.id} className="fl-check">
       <input type="checkbox" checked={chosen.includes(skill.id)} onChange={(event) => set(event.target.checked ? [...chosen, skill.id] : chosen.filter((entry) => entry !== skill.id))}/>
       {skill.name}
     </label>)}
-    {others.map((entry) => {
+    {others.map((entry, index) => {
       const known = skills?.find((skill) => skill.id === entry);
       return <label key={entry} className="fl-check">
         <input type="checkbox" checked onChange={() => set(chosen.filter((other) => other !== entry))}/>
-        {t("flows.skills.unusable", { name: known?.name ?? entry })}
+        {known ? t("flows.skills.unusable", { name: known.name }) : t("flows.skills.missing", { number: index + 1 })}
       </label>;
     })}
     {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}

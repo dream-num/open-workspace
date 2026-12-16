@@ -97,7 +97,11 @@ export function stepName(fn: string, t: (id: string) => string) {
 
 /** A chip's words: "Extract › amount", "Starter › subject". */
 export function chipLabel(reference: Reference, t: (id: string, params?: Record<string, string>) => string) {
-  if (reference.variable === "context") return reference.path.join(" › ");
+  if (reference.variable === "context") {
+    const [step, field] = reference.path;
+    if (reference.path.length === 2 && field === "text") return t("flows.chip.stepText", { step: String(step) });
+    return reference.path.join(" › ");
+  }
   if (reference.variable === "workflow" && reference.path[0] === "input") {
     const rest = reference.path.slice(1).filter((part) => part !== 0 && part !== "data");
     return [t("flows.chip.starter"), ...rest].join(" › ");
@@ -240,7 +244,7 @@ export function Chart(props: ChartProps) {
     const ai = isAiStep(id);
     if (id === decisionSteps.ask.id) {
       const asked = (node.task as { with?: { message?: unknown } }).with?.message;
-      return card(node, <Hand size={20}/>, t("flows.step.ask"), undefined, typeof asked === "string" ? asked.slice(0, 120) : "");
+      return card(node, <Hand size={20}/>, t("flows.step.ask"), undefined, valueLine(asked, t).slice(0, 120));
     }
     const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
     const mark = callMark(id, input, t);

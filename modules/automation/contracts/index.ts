@@ -166,6 +166,8 @@ export interface FlowFinding {
   code: string;
   message: string;
   fix: string;
+  /** Display name for a localized skill check, only when visible to the caller. */
+  skillName?: string;
   /** JSON Pointer to the task or field in the definition. */
   pointer?: string;
 }
@@ -186,7 +188,7 @@ export interface FlowImportResult {
 }
 
 export type FlowRunInput =
-  | { id: string; mode: "live"; input?: unknown; reportProposal?: { service: string; revision: number } }
+  | { id: string; mode: "live"; input?: unknown; manualRevision?: number; reportProposal?: { service: string; revision: number } }
   | {
     id: string;
     mode: "test";
@@ -324,7 +326,7 @@ const flowView = shape({
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({
-  severity: { enum: ["error", "warning"] }, code: id, message: text, fix: text, pointer,
+  severity: { enum: ["error", "warning"] }, code: id, message: text, fix: text, pointer, skillName: text,
 }, ["severity", "code", "message", "fix"]);
 
 const flowFunction = shape({
@@ -433,8 +435,9 @@ export const flowOperations = {
     input: {
       type: "object", additionalProperties: false,
       properties: { format: documentFormat, starter: { enum: ["manual", "event", "schedule", "incoming_webhook"], description: "Only flows a person runs (manual), flows an event starts, flows on a schedule, or flows started by an incoming HTTP webhook." },
+        activeAsCaller: { type: "boolean", description: "Only enabled flows that run as the caller. Return and filter their active definitions, even with a newer draft." },
         uses: { ...flowCallFilter, description: "Flows whose draft or active version calls the capability with one of these field values. Includes expressions that select a value at runtime." } },
-      dependencies: { starter: ["format"], uses: ["format"] },
+      dependencies: { starter: ["format"], uses: ["format"], activeAsCaller: ["format"] },
     },
     output: { anyOf: [list(legacyFlow), list(flowView)] },
   },
@@ -467,6 +470,7 @@ export const flowOperations = {
     description: "Queues a run and returns its run and task ids. Use live for the active revision. Test requires a draft revision and accepts confirmedTasks for steps allowed to act for real. Either mode accepts input.",
     input: shape({
       id, mode: runMode, revision, input: { description: "The value passed to the flow as its input." },
+      manualRevision: { ...revision, description: "In live mode, require this exact active version of a manual flow running as the caller. Use for a flow linked from a skill." },
       reportProposal: shape({ service: id, revision }, ["service", "revision"]),
       confirmedTasks: { ...list(pointer), uniqueItems: true },
     }, ["id", "mode"]),
@@ -541,7 +545,9 @@ export function checkFlowUpdate({ id, definition, expectedRevision, enabled }: R
   throw new WorkspaceError("invalid_input", "Give either id and enabled or a non-empty id, definition and expectedRevision.");
 }
 
-export function checkFlowRun({ mode, revision, confirmedTasks, reportProposal }: Record<string, unknown>): void {
+export function checkFlowRun({ mode, revision, confirmedTasks, reportProposal, manualRevision }: Record<string, unknown>): void {
+  if (manualRevision !== undefined && (mode !== "live" || reportProposal !== undefined))
+    throw new WorkspaceError("invalid_input", "A manual revision is only for live runs as the caller.");
   if (mode === "live" && revision === undefined && confirmedTasks === undefined) return;
   if (mode === "test" && revision !== undefined && reportProposal === undefined) return;
   throw new WorkspaceError("invalid_input", "Test mode requires a revision. Revision and confirmedTasks are only valid in test mode.");

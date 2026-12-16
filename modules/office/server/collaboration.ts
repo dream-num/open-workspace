@@ -76,7 +76,7 @@ export interface Collaboration {
    * The unit of a file, made from the content Drive keeps when there is none yet; for a file with no content, from
    * `initial` when the caller may edit, else empty. Answers the unit's type and newest revision.
    */
-  open(caller: Caller, id: string, initial?: unknown): Promise<{ type: UniverType; revision: number }>;
+  open(caller: Caller, id: string, initial?: unknown): Promise<{ type: UniverType; revision: number; presentedSlides?: ISlideData }>;
   /** The newest content of a file, in the shape its editor saves, and its revision. Needs `read`. */
   read(caller: Caller, id: string): Promise<{ snapshot: unknown; revision: number; kind: string }>;
   /**
@@ -554,7 +554,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (!context || context.workspace !== found.file.workspace || !documents) return false;
     if (await documents.allowed(callerOf(context), unitID, action)) return true;
     // AGH-131: temporary view-only access during an active call presentation (never edit, comment, export or history).
-    return action === "read" && await mayViewPresented(context, unitID);
+    return action === "read" && found.unit.type !== UniverType.UNIVER_SLIDE && await mayViewPresented(context, unitID);
   }
   /** A document's content, the newest or at a revision, with changes put on it that are not committed yet. */
   async function contentAt(unitID: string, revision = 0, beyond: readonly IChangeset[] = []) {
@@ -750,7 +750,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (agentCall(context) && !await options.pipeline?.admits(context, standsFor("read"), { id: unitID })) return undefined;
     const capabilities = await documents.capabilities(callerOf(context), unitID);
     if (capabilities?.canRead) return JSON.stringify(capabilities);
-    if (await mayViewPresented(context, unitID)) return "presented:view";
+    if (found.unit.type !== UniverType.UNIVER_SLIDE && await mayViewPresented(context, unitID)) return "presented:view";
     return undefined;
   }
 
@@ -943,6 +943,20 @@ export function setUpCollaboration(options: CollaborationOptions) {
         // EN2: enforce protected-file browser approval on presented files too, re-throwing refusal.
         await protectedFor(caller, id, "open");
         const hasDriveRead = documents ? await documents.allowed(caller, id, "read").catch(() => false) : false;
+        // The slide unit and its change history include speaker notes. A temporary viewer
+        // gets only the current audience copy, never access to the collaboration room.
+        if (!hasDriveRead && existing.unit.type === UniverType.UNIVER_SLIDE) {
+          const type = existing.unit.type;
+          const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 },
+            { userID: caller.user, customData: { trusted: true } });
+          const deck = await dataOf(type, loaded) as ISlideData;
+          const presentedSlides = { ...deck, slides: Object.fromEntries(Object.entries(deck.slides).map(([key, page]) => {
+            const { speakerNotes, ...visible } = page;
+            return [key, visible];
+          })) };
+          if (!await mayViewPresented(caller.context, id)) throw new WorkspaceError("forbidden", "The presentation has ended.");
+          return { type, revision: loaded.targetRevision, presentedSlides };
+        }
         if (!hasDriveRead) recordTemporaryViewer(id, caller.user);
         return { type: existing.unit.type, revision: existing.unit.headRevision };
       }
@@ -1417,6 +1431,7 @@ function extractPresentationPages(
     const pages: PresentationPageContent[] = [];
     let number = 0;
     for (const [slideId, slide] of visibleSlides(deck)) {
+      if (slide.skipped) continue;
       number++;
       let title: string | undefined;
       const parts: string[] = [];

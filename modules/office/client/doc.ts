@@ -68,7 +68,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     ...(together ? { collaboration: true as const } : {}),
   });
 
-  const stopTheme = syncEditorTheme(univerAPI);
+  const stopTheme = syncEditorTheme(univerAPI, { darkMode: options.presentation?.darkMode });
   const isCommentEditor = dressComments(univer, univerAPI, container, locale);
 
   try {

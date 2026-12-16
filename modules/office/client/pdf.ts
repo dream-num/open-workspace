@@ -100,7 +100,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
-    stopTheme = syncEditorTheme(api);
+    stopTheme = syncEditorTheme(api, { darkMode: options.presentation?.darkMode });
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
     watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, api, "pdf", options, file, container);

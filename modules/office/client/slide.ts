@@ -257,10 +257,14 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     if (joined) together!.register(univer, joined.plugins);
 
     const api = FUniver.newAPI(univer);
-    stopTheme = syncEditorTheme(api);
+    stopTheme = syncEditorTheme(api, { darkMode: options.presentation?.darkMode });
     const isCommentEditor = dressComments(univer, api, container, locale);
     watchPermissionAlerts(univer, file, options, joined?.worktree);
     if (together) await together.prepare(univer, api, "slide", options, file, container);
+    else if (options.presentation) {
+      const { registerPresentationTarget } = await import("./collaboration");
+      registerPresentationTarget(container, univer, "slide", file.id);
+    }
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
     const template = localTemplate(file.templateId, locale);

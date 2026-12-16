@@ -72,16 +72,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await test.info().attach(`space-decision-log-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
 
       // Bob was given nothing by name: the card opens the log for him, through the conversation.
-      await card.getByRole("link", { name: /Decision log · Sales/ }).click();
-      await expect(bob).toHaveURL(/#\/file\//);
-      const fileId = decodeURIComponent(new URL(bob.url()).hash.replace(/^#\/file\/([^?]+).*$/, "$1"));
-      const nameField = bob.getByLabel("File name");
+      const opening = bob.waitForEvent("popup");
+      await card.getByRole("link", { name: "Decision log · Sales", exact: true }).click();
+      const editor = await opening;
+      await expect(bob).toHaveURL(href);
+      await expect(editor).toHaveURL(/#\/file\//);
+      const fileId = decodeURIComponent(new URL(editor.url()).hash.replace(/^#\/file\/([^?]+).*$/, "$1"));
+      const nameField = editor.getByLabel("File name");
       await expect(nameField).toHaveValue("Decision log · Sales", { timeout: 30_000 });
       await expect(nameField).toBeEditable();
-      await expect(bob.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
+      await expect(editor.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
       const content = await call<string>(bob, "office.doc.read", { id: fileId });
       expect(content).toContain("We decided on a 5 percent increase");
-      await test.info().attach(`space-decision-log-open-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
+      await test.info().attach(`space-decision-log-open-${viewport.width}`, { body: await editor.screenshot(), contentType: "image/png" });
+      await editor.close();
     } finally {
       await bob.close();
     }

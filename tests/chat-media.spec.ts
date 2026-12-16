@@ -253,7 +253,7 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
     }
   });
 
-  test("CHAT-AT-152 (image & non-media): in-chat zoom/pan lightbox preserves route, focus & scroll; non-media opens viewer and returns", async () => {
+  test("CHAT-AT-152 (image & non-media): in-chat zoom/pan lightbox preserves route, focus & scroll; non-media opens in a new tab with a return link", async () => {
     test.setTimeout(180_000);
     const [, ada, grace] = accounts;
     const stamp = Date.now();
@@ -386,14 +386,18 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       await grace.setViewportSize({ width: 1440, height: 900 });
       await openConversation(grace, room.id);
 
-      // Non-media attachment (text file) still navigates to viewer and returns via Back to conversation.
+      // The text viewer opens separately and still links back to the original message.
       const returnRow = message(timeline(grace), anchorText);
       await returnRow.scrollIntoViewIfNeeded();
+      const opening = grace.waitForEvent("popup");
       await returnRow.getByRole("link", { name: textName, exact: true }).click();
-      await expect(grace.getByRole("heading", { name: textName })).toBeVisible({ timeout: 15_000 });
-      await expect(grace.getByText(`Spec body ${stamp}`)).toBeVisible();
-      await grace.getByRole("link", { name: "Back to conversation" }).click();
-      await expect(message(timeline(grace), anchorText)).toBeVisible({ timeout: 15_000 });
+      const viewer = await opening;
+      await expect(returnRow).toBeVisible();
+      await expect(viewer.getByRole("heading", { name: textName })).toBeVisible({ timeout: 15_000 });
+      await expect(viewer.getByText(`Spec body ${stamp}`)).toBeVisible();
+      await viewer.getByRole("link", { name: "Back to conversation" }).click();
+      await expect(message(timeline(viewer), anchorText)).toBeVisible({ timeout: 15_000 });
+      await viewer.close();
     } finally {
       await grace.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
       await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});

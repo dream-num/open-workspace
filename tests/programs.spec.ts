@@ -81,7 +81,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Effective document creation policy and organization classification labels (BP30).
     "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
     // BP32: PDF text read, AI organize apply, batch move, shared-drive storage and policy.
-    "drive_pdf_read", "drive_ai_organize_apply", "drive_file_move_batch", "drive_drive_storage_get", "drive_policy_shareddrive_get",
+    "drive_archive_read", "drive_image_read", "drive_pdf_read", "drive_ai_organize_apply", "drive_file_move_batch", "drive_drive_storage_get", "drive_policy_shareddrive_get",
     // BP55 Step 1: Drive file approvals, audited file locking/unlocking, version history stamps, and effective approval policy.
     "drive_approval_request", "drive_approval_list", "drive_approval_get", "drive_approval_decide", "drive_approval_cancel",
     "drive_file_lock", "drive_file_unlock", "drive_file_versions", "drive_policy_approvals_get",
@@ -205,7 +205,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_forwardrule_create", "chat_forwardrule_customize", "chat_forwardrule_list", "chat_forwardrule_members",
     "chat_forwardrule_pause", "chat_forwardrule_preview", "chat_forwardrule_remove", "chat_forwardrule_resume",
     "chat_inactive_decide", "chat_inactive_list", "chat_inactive_scan", "chat_invitation_list", "chat_invitation_respond",
-    "chat_join_request", "chat_link_preview", "chat_link_resolve", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
+    "chat_join_request", "chat_link_preview", "chat_link_read", "chat_link_resolve", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
     "chat_meeting_propose", "chat_meeting_vote", "chat_member_add", "chat_member_list", "chat_member_remove",
     "chat_member_update", "chat_mention_list", "chat_message_cards", "chat_message_edit", "chat_message_forward", "chat_message_get",
     "chat_message_list", "chat_message_locate", "chat_message_pin", "chat_message_remove", "chat_message_search",

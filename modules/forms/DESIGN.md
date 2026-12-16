@@ -17,3 +17,9 @@ How `modules/forms` is built (BP56, Part C of the 2026-12-06 supplementary requi
 5. **Mandatory sign-in** is enforced whenever `limitOneResponse`, `allowEditAfterSubmit`, `collectIdentity: "verified"`, `anonymousInternal`, or any `file_upload` question is present.
 6. **Anonymous internal forms** require sign-in, store `respondent_user_id = NULL`, and enforce one-response-per-person via a per-form sealed HMAC-SHA256 key (`forms_dedup_keys`).
 7. **Record-level edit locking** invokes Univer Bases record permissions (`record.getPermission().setReadOnly()`) and persists lock state on graded quizzes and closed forms (restricting editing only, never reading).
+
+## Authoring and display (FRM-BP-001 to FRM-BP-003)
+
+Forms extends the shared question model in its own contracts. Plain titles and descriptions remain the source for field names, exports, accessible labels and validation. Optional formatting stores one array of runs per line, with exclusive UTF-16 end offsets and an optional list type on description lines. The theme JSON holds form-level header formatting and attachments, plus font and size by text role. Section, layout and question JSON hold their own presentation. Older documents need no migration.
+
+The client renders a fixed vocabulary of marks. Links accept HTTP(S) only. Uploaded or selected images are rasterized in the browser for display without granting Drive access to respondents. The longest edge is at most 1440 pixels and each encoded copy is bounded to 512 KiB to limit repeated autosave payloads. Drive attachments are file IDs and display names. Following a link uses Drive access checks and publishing does not change sharing. None of these presentation fields adds answer columns.

@@ -388,17 +388,23 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   // --- COP-BP-AT-04: Produce research reports + export to Drive Doc ---
   const contact = await adaCap("contacts.contact.create", { contact: { name: { given: "Dana", family: "Patel" } } });
   assert.equal(contact.status, 200);
-  const researchRes = await adaCap("copilot.research.create", {
+  const researchHeaders = { ...ada, "idempotency-key": "flow:research:report" };
+  const researchInput = {
     query: "Acme Q4 renewal and billing engine readiness",
     sourceFiles: [privateDocId],
     connectorIds: [crmId, uploadId],
     exportToDoc: true,
-  });
+  };
+  const researchRes = await callHttp("copilot.research.create", researchInput, researchHeaders);
   assert.equal(researchRes.status, 200, JSON.stringify(researchRes.body));
   const report = researchRes.body.report as { id: string; title: string; sections: unknown[]; citations: unknown[]; exportedFileId?: string };
   assert.ok(report.sections.length >= 1);
   assert.ok(report.citations.length >= 2);
   assert.ok(report.exportedFileId, "exportToDoc must create a Drive document");
+  const replay = await callHttp("copilot.research.create", researchInput, researchHeaders);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.report.id, report.id);
+  assert.equal(replay.body.report.exportedFileId, report.exportedFileId);
   const stored = await database.copilot.researchReport("default", report.id);
   assert.ok(stored);
   const citation = stored.citations.find(item => item.source === "contacts");

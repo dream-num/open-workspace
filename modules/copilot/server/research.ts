@@ -507,11 +507,13 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
         };
 
         if (input.exportToDoc) {
+          // A Flow already holds the caller's key for the report. The nested write needs its own receipt.
+          const { idempotencyKey, ...caller } = context;
           const created = await registry.execute("office.document.create", {
             kind: "doc",
             name: report.title,
             text: formatReportForDoc(report),
-          }, context) as { id: string };
+          }, idempotencyKey ? { ...caller, idempotencyKey: `${idempotencyKey}:research-export` } : caller) as { id: string };
           if (created?.id) report.exportedFileId = created.id;
         }
 

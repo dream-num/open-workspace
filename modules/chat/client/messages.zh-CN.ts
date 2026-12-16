@@ -506,6 +506,7 @@ export default {
   "chat.removeAttachment": "移除 {name}",
   "chat.removeFromSpace": "移除",
   "chat.removeManager": "取消管理员身份",
+  "chat.removeMeeting": "移除会议",
   "chat.removePerson": "移除 {name}",
   "chat.replies": "{count} 条回复",
   "chat.replyField": "在话题中回复",

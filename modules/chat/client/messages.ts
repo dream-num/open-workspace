@@ -503,6 +503,7 @@ export default {
   "chat.removeAttachment": "Remove {name}",
   "chat.removeFromSpace": "Remove",
   "chat.removeManager": "Remove as manager",
+  "chat.removeMeeting": "Remove meeting",
   "chat.removePerson": "Remove {name}",
   "chat.replies": "{count, plural, one {# reply} other {# replies}}",
   "chat.replyField": "Reply in thread",

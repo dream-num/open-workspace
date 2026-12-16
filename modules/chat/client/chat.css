@@ -251,7 +251,7 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-call-menu.open .popover-trigger { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 .ch-call-menu.open .popover-trigger svg { transform: rotate(180deg); }
 .ch .ch-call-menu .popover-items { min-width: 164px; max-width: min(320px, calc(100vw - 16px)); border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); }
-.ch .ch-call-menu .popover-items > button { min-height: 36px; padding: 8px 12px; gap: 12px; overflow-wrap: anywhere; }
+.ch .ch-call-menu .popover-items > button { min-height: 36px; padding: 8px 12px; justify-content: flex-start; gap: 12px; border-radius: 0; white-space: normal; overflow-wrap: anywhere; }
 .ch-call-menu .popover-items svg { flex: none; }
 .ch-conversation-menu .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; }
 .ch-conversation-menu summary, .ch-conversation-menu details > button { display: flex; align-items: center; width: 100%; min-height: 40px; padding: 8px 16px; gap: 12px; border: 0; background: transparent; color: inherit; text-align: start; cursor: pointer; }

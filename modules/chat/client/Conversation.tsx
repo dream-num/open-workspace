@@ -1321,13 +1321,13 @@ export function Conversation({ calls, inHome, storage, initialView, summaryAvail
             : <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
                 aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
           <Popover className="ch-call-menu" label={t("chat.call.options")} icon={<ChevronDown size={16}/>}>
-            <button type="button" disabled={calling || !!huddle || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => void startCall()}>
+            <Button disabled={calling || !!huddle || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => void startCall()}>
               <Phone size={20}/>{view.kind === "direct" ? t("chat.call.person", { name }) : t("chat.call.start")}
-            </button>
-            <button type="button" disabled={!canSendLink} title={refused(view.may.post)} onClick={() => meetingPicker.current?.()}><Video size={20}/>{t("chat.call.sendLink")}</button>
-            <button type="button" disabled={calling || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => huddle ? openCall(huddle) : void startCall(true)}>
+            </Button>
+            <Button disabled={!canSendLink} title={refused(view.may.post)} onClick={() => meetingPicker.current?.()}><Video size={20}/>{t("chat.call.sendLink")}</Button>
+            <Button disabled={calling || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => huddle ? openCall(huddle) : void startCall(true)}>
               <Headphones size={20}/>{t(huddle ? "chat.huddle.join" : "chat.huddle.start")}
-            </button>
+            </Button>
           </Popover>
         </div>}
         {view.kind !== "ephemeral" && <a className="ch-icon-button" href={searchHref(new URLSearchParams({ conversation: id }), inHome)} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}

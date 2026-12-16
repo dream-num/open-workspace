@@ -12,7 +12,7 @@ Use this palette when designing icons for the `google` skin of Open Workspace. I
 | Agent halo, aqua | `#83D9F2` | `#72C6E6` |
 | Agent halo, lilac | `#ADC7FF` | `#9DAEEA` |
 
-The workspace monogram is a folded W on a 32-unit canvas. Three solid planes leave open seams between the folds. Entry pages use the on-surface color of the active workspace theme. The standalone browser tab icon follows the browser color scheme. Both render the same [artwork](../../public/favicon.svg).
+The [Open Workspace mark](../../public/favicon.svg) uses the original 1081 × 1081 artwork on a transparent background. The browser tab shows it in black in light mode and white in dark mode. Entry pages use the active theme’s on-surface color. The Slack navigation uses its on-chrome color when the organization has no custom mark or logo.
 
 **Create.** The flat-ended plus uses violet `#B37AF6` on top, blue `#5C99FF` on the right, cyan `#02B6CA` below and orange `#FD8B3F` on the left. Four solid arms meet at a diagonal joint. The blank template uses a 56 px mark and Drive's New button uses 24 px.
 

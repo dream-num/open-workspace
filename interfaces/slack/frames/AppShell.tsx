@@ -378,6 +378,7 @@ export function AppShell({
   }
 
   const brandMark = brand?.mark?.url ?? brand?.logo?.url;
+  const brandName = brand?.name ?? brand?.productName ?? t("workspace.brand.name");
 
   return (
     <div
@@ -421,8 +422,8 @@ export function AppShell({
             </button>
           )}
           {(phone || (fileMode && fileRailCollapsed)) && (
-            <a className="ow-slack-bar-home" href={homeHref} aria-label={brand?.name ?? "Open Workspace"}>
-              {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={18}/>}
+            <a className="ow-slack-bar-home" href={homeHref} aria-label={brandName}>
+              {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark entry={false} size={18}/>}
             </a>
           )}
         </div>
@@ -453,8 +454,8 @@ export function AppShell({
       <div className="ow-slack-body">
         {!railHidden && (
           <nav className="ow-app-rail ow-slack-rail" aria-label={t("workspace.interface.workspaceNav")} data-testid="slack-rail">
-            <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brand?.name ?? "Open Workspace"} title={brand?.name ?? "Open Workspace"}>
-              {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={22}/>}
+            <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brandName} title={brandName}>
+              {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark entry={false} size={22}/>}
             </a>
             <div className="ow-slack-rail-items" onScroll={closeFlyout}>
               {railEntries.map((entry) => {
@@ -506,10 +507,10 @@ export function AppShell({
         <Modal className="ow-slack-drawer" labelledBy={drawerTitle} focus={closeButton} onClose={() => setDrawerOpen(false)}>
           <nav aria-label={t("workspace.interface.workspaceNav")} data-testid="slack-phone-drawer">
             <div className="ow-slack-drawer-head">
-              <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brand?.name ?? "Open Workspace"} onClick={() => setDrawerOpen(false)}>
-                {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={20}/>}
+              <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brandName} onClick={() => setDrawerOpen(false)}>
+                {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark entry={false} size={20}/>}
               </a>
-              <span id={drawerTitle} className="ow-slack-drawer-brand">{brand?.name ?? "Open Workspace"}</span>
+              <span id={drawerTitle} className="ow-slack-drawer-brand">{brandName}</span>
               <button
                 type="button"
                 className="ow-slack-bar-btn"

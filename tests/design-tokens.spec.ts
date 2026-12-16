@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { paletteContexts, readTokens, tokenValue } from "../interfaces/tools/tokens.mjs";
+import { PAGE } from "./support/accounts";
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`the home page resolves its design tokens at ${viewport.width}px`, async ({ page }) => {
@@ -62,6 +63,18 @@ for (const pack of ["google", "slack"]) {
     await expect(face).toHaveCSS("box-shadow", "none");
   });
 }
+
+test("the sign-in page and browser tab share the square workspace mark", async ({ page }) => {
+  await page.goto(PAGE);
+  const icon = await page.locator('link[rel="icon"]').evaluate(link => new URL((link as HTMLLinkElement).href).pathname);
+  const mark = page.locator(".sign-in-brand .product-icon use");
+  await expect(mark).toHaveAttribute("href", /#workspace$/);
+  expect(await mark.evaluate(use => new URL(use.getAttribute("href")!, document.baseURI).pathname)).toBe(icon);
+  await expect.poll(() => mark.evaluate(use => {
+    const { width, height } = use.getBoundingClientRect();
+    return width > 0 && Math.abs(width - height) < 1;
+  })).toBe(true);
+});
 
 test("the launcher and product bar render the same app artwork in both themes", async ({ page }) => {
   await page.goto("/#/files");

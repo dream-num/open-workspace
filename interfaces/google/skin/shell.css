@@ -241,7 +241,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-shell { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 460px); align-items: center; gap: 56px; width: min(1080px, 100%); }
 .sign-in-showcase { display: grid; gap: 20px; align-content: center; min-width: 0; }
 .sign-in-brand { display: inline-flex; align-items: center; gap: 12px; }
-.sign-in-brand-name { font: var(--ow-font-weight-medium) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); letter-spacing: -0.015em; color: var(--ow-color-on-surface); }
+.sign-in-brand-name { min-width: 0; overflow-wrap: anywhere; font: var(--ow-font-weight-medium) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); letter-spacing: -0.015em; color: var(--ow-color-on-surface); }
 .sign-in-tagline { margin: 0; max-width: 44ch; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-28) var(--ow-font-family-display); letter-spacing: -0.01em; color: var(--ow-color-on-surface-variant); }
 .sign-in-stage { width: 100%; }
 .sign-in-pillars { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }

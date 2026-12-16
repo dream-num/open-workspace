@@ -36,6 +36,8 @@ export interface CallOriginRules {
 export interface StartCall {
   origin: CallOrigin;
   mode: CallMode;
+  /** Open an instant meeting now, with the usual empty-room deadline until the first join. */
+  openImmediately?: boolean;
   title?: string;
   /** People to ring, by user id: members of the organization the origin's rules admit. */
   invitees?: string[];

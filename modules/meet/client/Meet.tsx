@@ -5,6 +5,8 @@ import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { inCall as browserInCall } from "@open-workspace/client-core/capture/call-presence";
+import type { Floating } from "@open-workspace/client-core/floating";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { keep, KeptPlace } from "@open-workspace/client-core/kept";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -64,20 +66,27 @@ export default function Meet(props: AppPageProps) {
  * another app in the same tab, and shown here while its page is open (RTC-063, CAP-003). A tab is in one call at a
  * time: the page of another meeting offers to go back to the call or to leave it, and does not replace it.
  */
-function KeptRoom({ kind, id, answer, phone }: { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }) {
+export function KeptRoom({ kind, id, answer, phone, dismiss, takeFloating }: { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean; dismiss?(): void; takeFloating?(): Floating | undefined }) {
   const t = useT();
   const key = roomKey(kind, id);
   const inCall = useSyncExternalStore(keptCall.subscribe, keptCall.get, keptCall.get);
   const other = inCall && inCall.key !== key ? inCall : undefined;
+  const [otherTab] = useState(() => Boolean(dismiss && !inCall && browserInCall()));
   const [problem, setProblem] = useState<string>();
   useLayoutEffect(() => {
-    if (!other) keep(CALL_SLOT, key, <Room kind={kind} id={id} answer={answer} phone={phone} keptKey={key}/>);
-  }, [other, key, kind, id, answer, phone]);
+    if (other || otherTab) takeFloating?.()?.close();
+    else keep(CALL_SLOT, key, <Room kind={kind} id={id} answer={answer} phone={phone} keptKey={key} dismiss={dismiss} takeFloating={takeFloating}/>);
+  }, [other, otherTab, key, kind, id, answer, phone, dismiss, takeFloating]);
+  if (otherTab) return <div className="me" role="status">
+    <p>{t("meet.green.elsewhere")}</p>
+    <button type="button" className="me-home" onClick={dismiss}>{t("meet.close")}</button>
+  </div>;
   if (other) return <div className="me" role="region" aria-label={t("meet.elsewhere.title")}>
     <h1>{t("meet.elsewhere.title")}</h1>
     <p>{t("meet.elsewhere.text")}</p>
     {problem && <p role="alert">{problem}</p>}
     <div className="me-actions">
+      {dismiss && <button type="button" className="me-again" onClick={dismiss}>{t("meet.close")}</button>}
       <a className="me-home" href={other.href}>{t("meet.mini.back")}</a>
       <button type="button" className="me-again" onClick={() => { setProblem(undefined); void other.leave().catch((error: unknown) => setProblem(errorText(error))); }}>{t("meet.elsewhere.leave")}</button>
     </div>

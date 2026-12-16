@@ -1,3 +1,4 @@
+import "./mini-call.css";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ClosedCaption, Hand, Maximize, Mic, MicOff, PhoneOff, Video, VideoOff } from "@open-workspace/client-core/ui/icons";
 

@@ -1,0 +1,54 @@
+/* The browser copies these styles when Chat opens the window, before the room loads. */
+.mc-mini { position: fixed; z-index: 45; inset-block-end: 16px; inset-inline-start: calc(var(--ow-frame-start, 0px) + 16px); box-sizing: border-box; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - var(--ow-frame-start, 0px) - 32px); height: var(--ow-control-height-64); padding-block: 0; padding-inline: 16px 12px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-popup); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.mc-mini *, .mc-mini *::before, .mc-mini *::after { box-sizing: border-box; }
+.mc-mini-dot { flex: none; width: 8px; height: 8px; border-radius: var(--ow-radius-circle); background: var(--ow-color-success); }
+.mc-mini-title { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ow-font-weight-medium); }
+.mc-mini-controls { display: flex; flex: none; align-items: center; gap: 8px; }
+.mc-mini-icon { display: grid; place-items: center; width: var(--ow-control-height-40); height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.mc-mini-icon:where(:hover:not(:disabled)) { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.mc-mini-icon.off { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.mc-mini-icon.selected { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.mc-mini-icon:disabled { cursor: default; opacity: .38; }
+.mc-mini-back { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-40); padding-block: 0; padding-inline: 16px 24px; border-radius: var(--ow-radius-20); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-weight: var(--ow-font-weight-medium); text-decoration: none; white-space: nowrap; }
+.mc-mini-back:hover { box-shadow: var(--ow-elevation-control); }
+.mc-mini-leave { display: grid; place-items: center; width: var(--ow-control-height-56); height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-20); background: var(--ow-color-error); color: var(--ow-color-on-error); cursor: pointer; }
+.mc-mini-leave:hover { box-shadow: var(--ow-elevation-control); }
+.mc-mini :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .mc-mini { inset-inline: 8px; inset-block-end: 8px; max-width: none; padding-inline: 12px 8px; gap: 8px; }
+  .mc-mini-title { flex: 1 1 auto; max-width: none; }
+  .mc-mini-controls { gap: 4px; }
+  /* On a phone Back to meeting keeps its name for a screen reader and its tooltip, and shows its icon alone. */
+  .mc-mini-back { justify-content: center; width: var(--ow-control-height-40); padding: 0; gap: 0; }
+  .mc-mini-back-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+/* The call in picture-in-picture (MC2; docs/ui/meet.md "Picture-in-picture"): the floating window's own document,
+   dark like the call, as Google Meet's is. Back to tab at the top, the tiles in a column, the controls at the foot. */
+body:has(> .mc-float) { margin: 0; background: var(--ow-color-preview-stage); }
+.mc-float { box-sizing: border-box; display: flex; flex-direction: column; height: 100vh; background: var(--ow-color-preview-stage); color: var(--ow-palette-neutral-200); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.mc-float *, .mc-float *::before, .mc-float *::after { box-sizing: border-box; }
+.mc-float-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding-inline: 16px 8px; }
+.mc-float-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ow-font-weight-medium); }
+.mc-float-back { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-palette-primary-200); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
+.mc-float-back:hover { background: color-mix(in srgb, var(--ow-palette-primary-200) 8%, transparent); }
+.mc-float-stage { display: grid; flex: 1; grid-auto-rows: minmax(0, 1fr); gap: 8px; min-height: 0; padding: 0 8px; }
+.mc-float-tile { position: relative; display: grid; place-items: center; min-height: 0; margin: 0; overflow: hidden; border-radius: var(--ow-radius-8); background: var(--ow-color-preview-control-hover); }
+.mc-float-tile.speaking { outline: 3px solid var(--ow-palette-primary-200); outline-offset: -3px; }
+.mc-float-tile video { width: 100%; height: 100%; object-fit: cover; }
+.mc-float-tile.presenting video { object-fit: contain; background: var(--ow-color-preview-video); }
+.mc-float-tile video.mirror { transform: scaleX(-1); }
+.mc-float-initial { display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--ow-radius-circle); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font-size: 20px; }
+.mc-float-tile figcaption { position: absolute; inset-inline-start: 8px; inset-block-end: 6px; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-palette-neutral-0); font-size: var(--ow-font-size-12); text-shadow: 0 1px 2px color-mix(in srgb, var(--ow-palette-neutral-1000) 60%, transparent); }
+.mc-float-caption { flex: none; margin: 8px 8px 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: color-mix(in srgb, var(--ow-color-preview-stage) 90%, transparent); color: var(--ow-palette-neutral-0); }
+.mc-mini.floating { position: static; justify-content: center; width: 100%; max-width: none; height: var(--ow-control-height-64); padding-inline: 8px; border-radius: 0; background: var(--ow-color-preview-stage); color: var(--ow-palette-neutral-200); box-shadow: none; }
+.mc-mini.floating .mc-mini-icon { background: var(--ow-color-preview-control); color: var(--ow-palette-neutral-200); }
+.mc-mini.floating .mc-mini-icon:where(:hover:not(:disabled)) { background: var(--ow-color-preview-control-hover); color: var(--ow-color-on-preview-stage); }
+.mc-mini.floating .mc-mini-icon.off { background: var(--ow-color-error); color: var(--ow-color-on-error); }
+.mc-mini.floating .mc-mini-icon.selected { background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); }
+.mc-mini.floating .mc-mini-leave { background: var(--ow-color-error); color: var(--ow-color-on-error); }
+
+.mc-float-loading { align-items: center; justify-content: center; }
+@media (max-height: 360px) {
+  .mc-float-stage:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

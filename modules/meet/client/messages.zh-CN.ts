@@ -881,6 +881,8 @@ export default {
   "meet.recording.moreActions": "更多操作",
   "meet.evidence.useAsEvidence": "关联到已有决策…",
   "meet.green.elsewhere": "你正在此浏览器的另一个标签页中通话。请先在那里离开，再在这里加入。",
+  "meet.window.minimize": "最小化通话",
+  "meet.window.expand": "展开通话",
   "meet.mini.region": "你的通话",
   "meet.mini.back": "返回会议",
   "meet.elsewhere.title": "你正在另一个通话中",

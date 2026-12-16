@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { inCall, watchInCall } from "@open-workspace/client-core/capture/call-presence";
 import { useT } from "@open-workspace/client-core/i18n";
+import { useKept } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Phone, SupportAgent, Video } from "@open-workspace/client-core/ui/icons";
@@ -9,6 +10,8 @@ import type { InvitationView } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useSession } from "@open-workspace/client-core/account";
 import { errorText } from "@open-workspace/client-core/shell";
+import { answerInWindow } from "./CallWindow";
+import { CALL_SLOT, roomKey } from "./call/kept";
 import { Avatar, CALLS_SERVICE } from "./common";
 import "./ringer.css";
 
@@ -44,7 +47,8 @@ function IncomingCalls() {
     const timer = setTimeout(read, Math.max(0, next) + 500);
     return () => clearTimeout(timer);
   }, [ringing, read]);
-  const current = ringing.find((entry) => entry.call !== location.hash.split("?")[0].match(/^#\/meet\/call\/([^/]+)$/)?.[1]);
+  const held = useKept(CALL_SLOT);
+  const current = ringing.find((entry) => held !== roomKey("call", entry.call) && entry.call !== location.hash.split("?")[0].match(/^#\/meet\/call\/([^/]+)$/)?.[1]);
   const currentCall = current?.call;
   useEffect(() => {
     setProblem("");
@@ -63,7 +67,11 @@ function IncomingCalls() {
   }, [currentCall]);
   if (!current) return null;
   const answer = async (accept: boolean) => {
-    if (accept) { location.hash = `#/meet/call/${encodeURIComponent(current.call)}?answer=1`; setRinging([]); return; }
+    if (accept) {
+      if (!answerInWindow(current.call)) location.hash = `#/meet/call/${encodeURIComponent(current.call)}?answer=1`;
+      setRinging([]);
+      return;
+    }
     try { await callCapability("rtc.call.answer", { call: current.call, accept: false }); } catch (error) { setProblem(errorText(error)); }
     read();
   };

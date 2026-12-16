@@ -93,6 +93,8 @@ In a large room with healthy signaling, an admission burst is covered by the nex
 
 ## Interface
 
+During a discussion, a desktop conversation can host Meet's `embeddedPages.call` contribution. It registers a place to accept a ringing call while mounted. Start, Join and Accept request Document Picture-in-Picture during user activation when the automatic setting is Always (RTC-064, CAP-002). The contribution holds the window while the room loads and closes it on failure. Once admitted, the kept room owns it across navigation. Refusal or closing the window reveals the in-page call or the dock. The window, dock and full page share the same room key and endpoint (RTC-014, RTC-063). Minimizing removes the placement, so the shell moves the room to the dock. Opening the full call places it on the Meet page. Leaving or ending removes the window, and a failed join displays the reason in place. The [Chat browser scenarios](../../tests/chat.spec.ts) check these transitions and the phone fallback.
+
 The recording reader maps each delivered object's local clock onto verified meeting intervals. A joined recording counts only the media that filled it. A retained original segment starts at its own meeting offset. Unknown and excluded intervals have no transcript cursor. Video can cover multiple simultaneous microphones. Each microphone follows its own source track and capture epoch. A minutes timestamp resolves its exact revision and microphone independently of the currently selected video.
 
 

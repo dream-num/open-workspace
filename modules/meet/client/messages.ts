@@ -876,6 +876,8 @@ export default {
   "meet.recording.moreActions": "More actions",
   "meet.evidence.useAsEvidence": "Link to an existing decision…",
   "meet.green.elsewhere": "You're in a call in another tab of this browser. Leave it there to join here.",
+  "meet.window.minimize": "Minimize call",
+  "meet.window.expand": "Open full call",
   "meet.mini.region": "Your call",
   "meet.mini.back": "Back to meeting",
   "meet.elsewhere.title": "You're in another call",

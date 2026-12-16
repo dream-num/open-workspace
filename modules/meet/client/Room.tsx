@@ -18,7 +18,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, MessageSquare, Mic, MicOff, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, Maximize, MessageSquare, Mic, MicOff, Minus, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
@@ -64,6 +64,10 @@ interface Props {
   kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean;
   /** The key the shell holds this room by (Meet.tsx), when it is held above the routes (RTC-063). */
   keptKey?: string;
+  /** Remove the embedded placement without leaving an active call. */
+  dismiss?(): void;
+  /** Claim the window requested by Chat while the click still had user activation. */
+  takeFloating?(): Floating | undefined;
 }
 
 const panelIcons = {
@@ -115,7 +119,7 @@ export default function Room(props: Props) {
   return <ScopedRoom key={scope} {...props} storageKey={`meet.endpoint.${scope}`}/>;
 }
 
-function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { storageKey: string }) {
+function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, takeFloating }: Props & { storageKey: string }) {
   const t = useT();
   // Held by the shell, the room goes on while the person is elsewhere in the workspace, and stands in the dock (RTC-063).
   const placed = useKeptPlaced(CALL_SLOT) || !keptKey;
@@ -125,6 +129,10 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [snapshot, setSnapshot] = useState<CallSnapshot & { stage: boolean }>();
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
+  const compact = placed && !!dismiss;
+  useEffect(() => {
+    if (compact && (ended === "meet.ended.left" || ended === "meet.ended.ended")) dismiss();
+  }, [ended, compact, dismiss]);
   const [joining, setJoining] = useState(false);
   const [panel, setPanel] = useState<keyof typeof panelIcons>();
   const [presentDialog, setPresentDialog] = useState<boolean | string>(false);
@@ -201,7 +209,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     } catch (error) { if (valid.current) setProblem(errorText(error)); }
     finally { pending.current = false; if (valid.current) setJoining(false); }
   }, [kind, id, phone, storageKey, answer]);
-  useEffect(() => { if (kind === "call") void enter(); }, [kind, enter]);
+  // Expanding a call changes the page's answer flag, but the same endpoint is already in the room.
+  useEffect(() => { if (kind === "call" && !joined && !ended) void enter(); }, [kind, enter, joined, ended]);
 
   const call = joined?.call.id;
   const [notesRequested, setNotesRequested] = useState<string>();
@@ -373,6 +382,15 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     capture: (source, choice) => captureSource(source, choice, onPhone.current, noise.state().preferred),
     allowed: (source) => rules.current?.includes(actionOfSource(source)),
   }));
+  // Only an explicit join in Chat can start voice. Opening a shared URL never turns on a device.
+  const [fromChat] = useState(Boolean(dismiss));
+  const voiceStarted = useRef(false);
+  useEffect(() => {
+    if (fromChat && activeCall && joined?.call.mode === "meeting" && !voiceStarted.current) {
+      voiceStarted.current = true;
+      local.join({ microphone: true, camera: false });
+    }
+  }, [fromChat, activeCall, joined, local]);
   const own = useSyncExternalStore<LocalMediaState>(local.subscribe, local.state, local.state);
   const effects = useEffects(backgrounds, own.busy.includes("camera"), local.refreshCamera);
   // The devices to choose from in the call, again whenever one is plugged in or out (RTC-010).
@@ -388,6 +406,21 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const automatic = useSyncExternalStore(floatingChoice.subscribe, floatingChoice.get, floatingChoice.get);
   // One request at a time: a second one while the first is answered would close the first window the browser opens.
   const floatingAsked = useRef(false);
+  const showFloating = useCallback((opened: Floating) => {
+    setFloatingProblem(undefined);
+    floatingNow.current = opened;
+    setFloating(opened);
+    void opened.closed.then(() => { if (floatingNow.current === opened) floatingNow.current = undefined; setFloating((current) => current === opened ? undefined : current); });
+  }, []);
+  useEffect(() => {
+    if (!takeFloating) return;
+    if (ended || (problem && !snapshot) || joined?.admission.outcome === "wait") {
+      takeFloating()?.close();
+    } else if (activeCall && snapshot) {
+      const opened = takeFloating();
+      if (opened) showFloating(opened);
+    }
+  }, [takeFloating, activeCall, snapshot, ended, problem, joined, showFloating]);
   const openFloat = useCallback(async () => {
     if (floatingNow.current || floatingAsked.current) return;
     floatingAsked.current = true;
@@ -399,12 +432,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       window.setTimeout(() => setFloatingProblem(undefined), 8000);
       return;
     }
-    setFloatingProblem(undefined);
-    floatingNow.current = opened;
     floatingAsked.current = false;
-    setFloating(opened);
-    void opened.closed.then(() => { if (floatingNow.current === opened) floatingNow.current = undefined; setFloating((current) => current === opened ? undefined : current); });
-  }, []);
+    showFloating(opened);
+  }, [showFloating]);
   useEffect(() => { if (!activeCall) floatingNow.current?.close(); }, [activeCall]);
   useEffect(() => () => floatingNow.current?.close(), []);
   useEffect(() => (activeCall && opensOnTabSwitch(automatic) ? whenAutomatic(() => void openFloat()) : undefined), [activeCall, automatic, openFloat]);
@@ -440,6 +470,11 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   // In the dock only the call itself is drawn: what comes before it or after it belongs to the meeting's page.
   if (!placed && (!activeCall || !snapshot)) return null;
 
+  if (compact && (ended || (problem && !joined))) return <div className="me" role="status">
+    <h2>{t(ended ?? "meet.ended.failed")}</h2>
+    {problem && <p>{problem}</p>}
+    <button type="button" className="me-home" onClick={dismiss}>{t("meet.close")}</button>
+  </div>;
   if (ended) return <Ended title={t(ended)}/>;
   if (readError && !meeting && !joined) return <Ended title={t("meet.ended.failed")} text={readError}/>;
   if (problem && !joined) return <Ended title={t("meet.ended.failed")} text={problem}/>;
@@ -559,6 +594,10 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     ...(own.tracks.screen ? [{ key: "own", name: self?.user.name ?? "", track: own.tracks.screen }] : []),
     ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
   ];
+  // A caller waiting for an answer sees who is ringing, before there is a remote participant.
+  const ringing = snapshot.call.mode === "direct" && people.length === 1 && !screens.length
+    ? snapshot.invitations.find(entry => entry.state === "offered" && entry.invitedBy === self?.user.id)?.invitee
+    : undefined;
   // What the floating window shows: what is presented first, then the people, the one speaking marked, four at most.
   const floatingTiles = (): FloatingTile[] => [
     ...screens.filter((screen) => screen.track).slice(0, 1).map((screen) => ({ key: `screen:${screen.key}`, name: screen.name, track: screen.track, presenting: true })),
@@ -596,14 +635,20 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     </div>;
   });
   return <>
-    {placed && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
-    <div className={placed ? "mc" : "mc mc-away"}>
-    <div className="mc-top">
+    {placed && !compact && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
+    <div className={placed && !(compact && floating) ? "mc" : "mc mc-away"}>
+    {compact ? <header className="mc-window-head">
+      <span>{snapshot.call.title || t("meet.call.title")}</span>
+      <button type="button" aria-label={t("meet.float.open")} title={t(canFloat() ? "meet.float.open" : "meet.float.unsupported")}
+        disabled={!canFloat() || !!floating} onClick={() => void openFloat()}><PictureInPicture size={20}/></button>
+      <button type="button" aria-label={t("meet.window.minimize")} title={t("meet.window.minimize")} onClick={dismiss}><Minus size={20}/></button>
+      <a href={`#/meet/call/${encodeURIComponent(id)}`} aria-label={t("meet.window.expand")} title={t("meet.window.expand")}><Maximize size={20}/></a>
+    </header> : <div className="mc-top">
       <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>
       {panelButton("info")}
       {panelButton("people")}
       {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
-    </div>
+    </div>}
     <div className="mc-stage-pills">
       <RecordingPill status={recording.status}/>
       {own.camera === "on" && panel !== "effects" && <BackgroundStatus effects={effects}/>}
@@ -770,7 +815,11 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       interpretationPlaying={captions.interpretationPlaying}
       onOpenTranslation={() => setTranslationOpen(true)}
     />}
-    <footer className="mc-bar">
+    {compact ? <footer className="mc-controls">
+      {toggleButton("microphone")}
+      {toggleButton("camera")}
+      <HangUp mayEnd={mayEnd} leave={leave}/>
+    </footer> : <footer className="mc-bar">
       <div className="mc-bar-start">
         {panelButton("effects")}
         {kind === "meeting" && panelButton("assistant")}
@@ -803,7 +852,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         {host && panelButton("host")}
         {recording.status && panelButton("recording")}
       </nav>
-    </footer>
+    </footer>}
     {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}
       audio={<>
         {deviceSetting("microphone", devices.microphones)}
@@ -829,8 +878,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   </div>
   {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}
   {floating && createPortal(<FloatingCall
-    title={meeting?.title || meeting?.code || t("meet.call.title")}
-    tiles={floatingTiles()}
+    title={ringing ? t("meet.people.ringing") : meeting?.title || meeting?.code || snapshot.call.title || t("meet.call.title")}
+    tiles={ringing ? [{ key: ringing.id, name: ringing.name, user: ringing }] : floatingTiles()}
     caption={(() => {
       if (!captions.on) return undefined;
       const last = captions.captions.at(-1);
@@ -848,7 +897,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       onLeave: () => void leave(),
     }}
   />, floating.document.body)}
-  {!placed && <MiniCall
+  {!placed && !(dismiss && floating) && <MiniCall
     title={meeting?.title || meeting?.code || t("meet.call.title")}
     microphone={{ on: own.microphone === "on", why: whyNot("media.publishAudio"), busy: own.busy.includes("microphone") }}
     camera={{ on: own.camera === "on", why: whyNot("media.publishVideo"), busy: own.busy.includes("camera") }}

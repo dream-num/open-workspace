@@ -743,6 +743,7 @@ export interface BusinessVocabulary {
 }
 
 export interface DescribedType extends BusinessVocabulary {
+  events?: string[];
   id: string;
   /** `core`, or the module that declares it. */
   module: string;
@@ -904,7 +905,7 @@ const vocabulary = {
   outside: object({ connectionId: { ...nonempty, maxLength: 256 }, recordType: { ...nonempty, maxLength: 120 } }),
 };
 const typeSchema = object({
-  ...vocabulary,
+  ...vocabulary, events: words,
   id: nonempty, module: nonempty, moduleDisplay: displaySchema, description: nonempty, sameAs: nonempty, kindOf: nonempty,
   properties: { type: "array", items: object({ id: nonempty, description: nonempty, sameAs: nonempty }, ["id", "description"]) }, resources: words,
 }, ["id", "module", "description", "properties", "resources"]);

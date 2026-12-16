@@ -129,6 +129,8 @@ export interface KnowledgeDeclaration {
   types?: OntologyType[];
   relations?: OntologyRelation[];
   facts?: FactDeclaration[];
+  /** Resources and lifecycle events, including federated sources with no stored facts. */
+  bindings?: { type: string; resource: string; events: string[] }[];
 }
 
 const CORE_TYPE = /^[A-Z][A-Za-z0-9]*$/;
@@ -190,6 +192,11 @@ export function declarationProblems(module: string, declaration: KnowledgeDeclar
   }
 
   const declared = new Map(events.map(event => [event.type, event]));
+  for (const binding of declaration.bindings ?? []) {
+    if (!types.has(binding.type)) say(`unknown bound type ${binding.type}`);
+    if (!RESOURCE_TYPE.test(binding.resource) || !binding.resource.startsWith(module + ".")) say(`invalid bound resource ${binding.resource}`);
+    for (const event of binding.events) if (!declared.has(event)) say(`unknown bound event ${event}`);
+  }
   (declaration.facts ?? []).forEach((fact, position) => {
     const where = `fact ${position + 1} (${fact.event})`;
     const event = declared.get(fact.event);

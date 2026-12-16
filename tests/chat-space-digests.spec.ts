@@ -90,6 +90,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(mine).toContainText("We decided to ship on Friday");
       await expect(mine.getByRole("link", { name: "Open the thread" }).first()).toBeVisible();
       await test.info().attach(`space-digest-private-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
+      if (viewport.width === 1440) {
+        await bob.goto(href + "?pane=home");
+        await bob.reload();
+        await bob.setViewportSize({ width: 800, height: 800 });
+        await bob.getByRole("button", { name: /^Mochi, this space’s agent/ }).click();
+        await mine.getByRole("link", { name: "Open the thread" }).first().click();
+        await expect(mine).toBeHidden();
+        await bob.setViewportSize(viewport);
+        await expect(bob.getByRole("region", { name: "Home", exact: true })).toBeVisible();
+        await expect(bob.getByRole("complementary", { name: "Thread", exact: true })).toBeVisible();
+      }
       // Outside managed mode nothing was posted.
       expect((await call<{ messages: ChatMessage[] }>(page, "chat.message.list", { conversation: space.id })).messages.some((message) => message.sender.kind === "app")).toBe(false);
 

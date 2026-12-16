@@ -1,8 +1,9 @@
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
 import { googleMeeting, workspaceMeeting } from "./meeting-link";
-import { callCardState, chatRoute, extractFirstOutsideUrl, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, extractFirstOutsideUrl, DEFAULT_QUICK_REACTIONS, MESSAGE, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { MessageReceipt, Readers } from "./Receipts";
 import { Quote } from "./Quote";
+import { conversationHref, paneRoute, useHomePane } from "./home-pane";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
@@ -127,8 +128,8 @@ export function External() {
 }
 
 /** The way back from a file or resource link to the message that sent it (CHAT-043, CHAT-134). */
-export function fileLink(message: ChatMessage, file: string, target?: ResourceLinkTarget, type = DRIVE_FILE_TYPE) {
-  const route = chatRoute({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id });
+function fileLink(message: ChatMessage, file: string, inHome: boolean, target?: ResourceLinkTarget, type = DRIVE_FILE_TYPE) {
+  const route = paneRoute(chatRoute({ conversation: message.conversation, thread: message.thread, message: message.id }), inHome);
   const params = new URLSearchParams();
   if (target?.range) params.set("range", target.range);
   if (target?.slide) params.set("slide", target.slide);
@@ -184,9 +185,15 @@ export function MessageResourceCard({
   const t = useT();
   const [live, setLive] = useState<ResolvedCard>(card);
   useEffect(() => setLive(card), [card]);
-  const href = isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE
-    ? fileLink(message, live.ref.id, live.target, live.ref.type)
-    : live.url;
+  const inHome = useHomePane();
+  let href = live.url;
+  if (isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE) {
+    href = fileLink(message, live.ref.id, inHome, live.target, live.ref.type);
+  } else if (inHome && live.state === "ok" && live.kind === "message" && live.target?.params?.conversation) {
+    const conversation = live.target.params.conversation;
+    if (live.ref.type === "chat.thread") href = conversationHref({ conversation, thread: live.ref.id }, inHome);
+    else if (live.ref.type === MESSAGE) href = conversationHref({ conversation, thread: live.target.thread, message: live.ref.id }, inHome);
+  }
   if (live.state === "ok" && live.kind === "meeting" && live.url && workspaceMeeting(live.url)) {
     return <MeetingCardView meeting={{ link: live.url }} ready/>;
   }
@@ -218,7 +225,8 @@ function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card
   const imageTriggerRef = useRef<HTMLButtonElement>(null);
   const image = viewer === "image";
   const video = viewer === "video";
-  const driveHref = fileLink(message, card.id);
+  const inHome = useHomePane();
+  const driveHref = fileLink(message, card.id, inHome);
   const name = card.name ?? "";
   return <div className={`ch-card ${card.shared ? "shared" : ""} ${image ? "ch-card-image" : ""} ${video ? "ch-card-video" : ""}`} role="group" aria-label={t("chat.fileCard", { name })}>
     {image && (
@@ -692,6 +700,7 @@ function positionMoreMenu(menu: HTMLDivElement, trigger: HTMLButtonElement, clos
 
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, stanceTarget, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
+  const inHome = useHomePane();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
   // control under it that shows the original and the translation again (docs/ui/chat.md, "Translate").
   const [translation, setTranslation] = useState<Translation & { automatic?: true }>();
@@ -1024,11 +1033,11 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       }
       return undefined;
     })()}>
-      {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
+      {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me}/>}
       {message.forwarded && <p className="ch-forward-origin">
         {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
           time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
-        {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
+        {message.forwarded.source && <> <a href={conversationHref(message.forwarded.source, inHome)}>{t("chat.forward.original")}</a></>}
       </p>}
       {message.voice && !app ? <VoiceMessage message={message}/>
         : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>

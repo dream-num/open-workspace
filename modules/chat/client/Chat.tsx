@@ -32,7 +32,7 @@ import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDial
 import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ChatSettings } from "./Settings";
-import { conversationHref, inHomePane, searchHref } from "./home-pane";
+import { conversationHref, HomePane, inHomePane, searchHref } from "./home-pane";
 import { HomeColumn } from "./HomeColumn";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
@@ -107,7 +107,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [preferenceVersion, setPreferenceVersion] = useState(0);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
   const [splitPane, setSplitPane] = useState(() => storage?.splitPane.get() ?? true);
-  const inHome = (place.view === "conversation" || place.view === "search") && inHomePane(route);
+  const inHome = (place.view === "conversation" || place.view === "task" || place.view === "search") && inHomePane(route);
   const showHome = place.view === "home" || place.view === "threads" || inHome;
   const split = !narrow && (inHome || splitPane);
   const searchInHome = inHome || (showHome && split);
@@ -623,7 +623,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const floating = headerAction && narrow;
   const renderConversation = (id: string, floating: boolean) => {
     const target = !floating && place.view === "conversation" ? place : undefined;
-    return <Conversation calls={calls} narrow={narrow} inHome={!floating && inHome} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+    return <Conversation calls={calls} narrow={narrow} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           initialView={conversations?.find(row => row.id === id && row.people[0]?.id === me)}
           summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
           ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
@@ -760,7 +760,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       {sectionDialog && <SectionDialog section={sectionDialog.section} assignConversation={sectionDialog.assignConversation} onClose={() => setSectionDialog(undefined)} onSaved={() => { setSectionDialog(undefined); load(); }}/>}
     </>}
   >
-      <div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
+      <HomePane value={inHome}><div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
         {!inConversation && calls.placement}
         {showHome && <HomeColumn key={storage.scope} storage={storage} split={split}>
           <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current} currentThread={place.view === "conversation" ? place.thread : undefined} split={split}/>
@@ -773,6 +773,6 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>
           : place.view === "search" ? <SearchView key={route} inHome={inHome} place={place} conversations={conversations ?? []} me={me} people={people}/>
           : split && <HomeSelection/>}
-      </div>
+      </div></HomePane>
   </PageSurface>;
 }

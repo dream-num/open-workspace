@@ -381,7 +381,9 @@ test("CHT-BP-AT-11 and CHT-BP-AT-12: work offline with local draft persistence a
       },
     });
 
+    await member.goto(spaceUrl + "?pane=home");
     await member.reload();
+    await member.setViewportSize({ width: 800, height: 800 });
     await expect(member.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
     const sumBtn = member.getByRole("button", { name: "Summarize conversation" });
     await expect(sumBtn).toBeEnabled();
@@ -393,6 +395,11 @@ test("CHT-BP-AT-11 and CHT-BP-AT-12: work offline with local draft persistence a
     await expect(summaryPanel).toContainText("Shared Spec");
     await expect(summaryPanel).toContainText("1 attached file was omitted");
     await expect(summaryPanel).not.toContainText("Private HR Notes");
+    await summaryPanel.getByRole("link", { name: "Message 1" }).click();
+    await expect(summaryPanel).toBeHidden();
+    await expect(member.locator(".ch-main .highlighted")).toBeInViewport();
+    await member.setViewportSize({ width: 1440, height: 900 });
+    await expect(member.getByRole("region", { name: "Home", exact: true })).toBeVisible();
 
     // Verify model request included sharedDoc content and NEVER leaked privateDoc title or content!
     const recorded = await (await page.request.get(control + "requests")).json() as { path: string; messages: unknown[] }[];

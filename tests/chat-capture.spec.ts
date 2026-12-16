@@ -506,7 +506,9 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
     const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Recording that follows ${stamp}`, people: [ids.grace] });
     const go = (route: string) => ada.evaluate((hash) => { location.hash = hash; }, route);
     try {
-      await openConversation(ada, room.id);
+      await visit(ada, "#/chat");
+      const home = ada.getByRole("region", { name: "Home", exact: true });
+      await home.locator(`a[href="#/chat/c/${room.id}?pane=home"]`).click();
       const capture = ada.getByTestId("chat-capture");
       await capture.getByRole("button", { name: "More ways to capture" }).click();
       await ada.getByRole("button", { name: "Screen recording", exact: true }).click();
@@ -533,6 +535,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       // Back to conversation: the composer's bar again, and the same recording, still running.
       await dock.getByRole("link", { name: "Back to conversation" }).click();
       await expect(bar).toBeVisible();
+      await expect(home).toBeVisible();
       await expect(dock).toHaveCount(0);
 
       // Stopped from the dock elsewhere, it waits for its review in its conversation; nothing is added by itself.
@@ -542,6 +545,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await dock.getByRole("link", { name: "Back to conversation" }).click();
       const review = ada.getByTestId("chat-recording-review");
       await expect(review).toBeVisible();
+      await expect(home).toBeVisible();
       await expect(ada.locator(".ch-queue-item")).toHaveCount(0);
       await review.getByRole("button", { name: "Discard" }).click();
       await expect(review).toHaveCount(0);

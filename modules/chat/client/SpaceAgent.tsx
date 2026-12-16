@@ -387,7 +387,7 @@ export function SpaceAgentDialog({ navigation, conversation, catalog, onClose, o
       {faqList}
       {conversation.role === "manager" && <SpaceGovernance conversation={conversation} hasHousekeeping={agent.duties.includes("housekeeping")} onChanged={onChanged}/>}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
-      {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
+      {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages} onClose={onClose}/>}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
         ? t("chat.spaceAgent.until", { date: displayDate(agent.expiresAt, locale, { dateStyle: "long" }) }) : t("chat.spaceAgent.untilRevoked")}</p>
       <p className="ch-note">{t("chat.spaceAgent.whom", { name: appointedBy })}</p>

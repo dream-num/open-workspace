@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { chatRoute, type ConversationSummary } from "@open-workspace/chat-contracts";
+import type { ConversationSummary } from "@open-workspace/chat-contracts";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { File, X } from "@open-workspace/client-core/ui/icons";
 import { chatApi } from "./api";
+import { conversationHref, useHomePane } from "./home-pane";
 
 /*
  * Conversation + attached Drive files summary panel (BP33; CHT-BP-012).
@@ -17,6 +18,7 @@ export function ConversationSummaryPanel({ conversationId, thread, onClose }: {
   onClose(): void;
 }) {
   const t = useT();
+  const inHome = useHomePane();
   const [summary, setSummary] = useState<ConversationSummary>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -49,7 +51,7 @@ export function ConversationSummaryPanel({ conversationId, thread, onClose }: {
                 <p>{point.text}</p>
                 {point.links.length > 0 && <span className="ch-catchup-links">
                   {point.links.map((link, linkIndex) => (
-                    <a key={link.message} href={`#${chatRoute({ conversation: conversationId, ...(link.thread ? { thread: link.thread } : {}), message: link.message })}`}>
+                    <a key={link.message} onClick={inHome ? onClose : undefined} href={conversationHref({ conversation: conversationId, thread: link.thread, message: link.message }, inHome)}>
                       {t("chat.catchUp.source", { number: linkIndex + 1 })}
                     </a>
                   ))}

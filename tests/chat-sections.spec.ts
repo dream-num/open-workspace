@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { api, call, closeAccounts, make, prepareAccounts, remove, signInAs, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, signInAs, visit, workIn } from "./support/accounts";
 
 /*
  * Personal custom Chat sidebar sections (Google Chat / Slack model):
@@ -384,6 +384,106 @@ test("CHAT-020, CHAT-031, CHAT-070: search follows the conversation pane through
   } finally {
     await ada.setViewportSize(size);
     await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
+test("CHAT-014: following a quote keeps the Home list beside the original message or reply", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Home quotes", people: [ids.grace] });
+  const list = api("capabilities/chat.message.list");
+  try {
+    const root = await call<{ id: string }>(grace, "chat.message.send", { conversation: space.id, text: "First agenda" });
+    await call(ada, "chat.message.send", { conversation: space.id, text: "Noted", quote: root.id });
+    const reply = await call<{ id: string }>(grace, "chat.message.send", { conversation: space.id, thread: root.id, text: "Second item" });
+    await call(ada, "chat.message.send", { conversation: space.id, thread: root.id, text: "Agreed", quote: reply.id });
+
+    await visit(ada, "#/chat");
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    const main = home.locator(`a[href="#/chat/c/${space.id}?pane=home"]`);
+    const topic = home.locator(`a[href^="#/chat/c/${space.id}/t/${root.id}"]`);
+    // Keep the quoted original outside the first page without sending a full page of filler.
+    await ada.route(list, route => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), limit: 1 }) }), { times: 1 });
+    await main.click();
+    const timeline = ada.getByRole("log", { name: "Messages" });
+    await expect(timeline.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
+    await info.attach("Home before following a quote", { body: await ada.screenshot(), contentType: "image/png" });
+    await timeline.getByRole("link", { name: /First agenda/ }).click();
+    await expect(timeline.locator(`[id="message-${root.id}"].highlighted`)).toBeInViewport();
+    await expect(main).toBeVisible();
+    await expect(main).toHaveAttribute("aria-current", "true");
+    await info.attach("Home at the quoted message", { body: await ada.screenshot(), contentType: "image/png" });
+
+    await topic.click();
+    const thread = ada.getByRole("complementary", { name: "Thread" });
+    await thread.getByRole("link", { name: /Second item/ }).click();
+    await expect(thread.locator(`[id="message-${reply.id}"].highlighted`)).toBeInViewport();
+    await expect(topic).toBeVisible();
+    await expect(topic).toHaveAttribute("aria-current", "true");
+  } finally {
+    await ada.unroute(list);
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
+test("CHAT-013, CHAT-031: Home follows a forwarded reply and a pin without expanding the conversation", async () => {
+  const [, ada, grace] = accounts;
+  const size = ada.viewportSize()!;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Original discussion", people: [ids.grace] });
+  const destination = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Forwarded discussion", people: [ids.grace] });
+  try {
+    const root = await call<{ id: string }>(ada, "chat.message.send", { conversation: room.id, text: "Review dates" });
+    const reply = await call<{ id: string }>(grace, "chat.message.send", { conversation: room.id, thread: root.id, text: "Friday afternoon" });
+    const forward = { conversation: room.id, message: reply.id, recipients: [{ recipient: { kind: "conversation", id: destination.id } }] };
+    const { preview } = await call<{ preview: string }>(ada, "chat.forward.preview", forward);
+    await call(ada, "chat.message.forward", { ...forward, preview, operation: reply.id });
+    await call(ada, "chat.message.pin", { conversation: room.id, message: root.id });
+    await visit(ada, "#/chat");
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    await home.locator(`a[href="#/chat/c/${destination.id}?pane=home"]`).click();
+    await ada.getByRole("link", { name: "Open original message" }).click();
+    const thread = ada.getByRole("complementary", { name: "Thread", exact: true });
+    await expect(thread.locator(".highlighted")).toContainText("Friday afternoon");
+    await expect(home).toBeVisible();
+    await thread.getByRole("link", { name: "Back to main chat: Original discussion" }).click();
+
+    // Narrowing an open Home pane reveals the conversation tools and hides the list.
+    await ada.setViewportSize({ width: 800, height: 800 });
+    await ada.getByRole("button", { name: "Board", exact: true }).click();
+    await ada.getByRole("complementary", { name: "Pinned messages" }).getByRole("link", { name: /Review dates/ }).click();
+    await expect(ada.locator(".ch-main .highlighted")).toContainText("Review dates");
+    await ada.setViewportSize(size);
+    await expect(home).toBeVisible();
+  } finally {
+    await ada.setViewportSize(size);
+    await call(ada, "chat.conversation.delete", { conversation: destination.id });
+    await call(ada, "chat.conversation.delete", { conversation: room.id });
+  }
+});
+
+test("CHAT-043, CHAT-134: message cards and Drive return links keep the originating Home pane", async () => {
+  const [, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Linked messages", people: [] });
+  const folder = await make(ada, "folder", "Project materials");
+  try {
+    const root = await call<{ id: string }>(ada, "chat.message.send", { conversation: room.id, text: "Original plan" });
+    const path = `/chat/c/${room.id}`;
+    const links = await call<{ id: string }>(ada, "chat.message.send", {
+      conversation: room.id, text: `${PAGE}/#${path}/m/${root.id} ${PAGE}/#/drive/folder/${folder}`,
+    });
+    await visit(ada, `#${path}?pane=home`);
+    const cards = ada.getByTestId("resource-card");
+    const drive = cards.getByRole("link", { name: "Project materials", exact: true });
+    const folderHref = (pane: string) => `#/drive/folder/${folder}?from=${encodeURIComponent(path + "/m/" + links.id + pane)}&back=conversation`;
+    await expect(drive).toHaveAttribute("href", folderHref("?pane=home"));
+    await cards.getByRole("link", { name: "Original plan", exact: true }).click();
+    await expect(ada.locator(".ch-main .highlighted")).toContainText("Original plan");
+    await expect(ada.getByRole("region", { name: "Home", exact: true })).toBeVisible();
+    await ada.getByRole("link", { name: "Expand conversation" }).click();
+    await expect(ada.getByRole("region", { name: "Home", exact: true })).toHaveCount(0);
+    await expect(drive).toHaveAttribute("href", folderHref(""));
+  } finally {
+    await call(ada, "chat.conversation.delete", { conversation: room.id });
+    await remove(ada, folder);
   }
 });
 

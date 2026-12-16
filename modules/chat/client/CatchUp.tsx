@@ -1,4 +1,4 @@
-import { chatRoute, type CatchUp, type ConversationView } from "@open-workspace/chat-contracts";
+import type { CatchUp, ConversationView } from "@open-workspace/chat-contracts";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -6,6 +6,7 @@ import { Lock, X } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import { useEffect, useState } from "react";
 import { chatApi } from "./api";
+import { conversationHref, useHomePane } from "./home-pane";
 import { SUMMARY_CHOICE_MS } from "./arrivals";
 
 /*
@@ -17,6 +18,7 @@ import { SUMMARY_CHOICE_MS } from "./arrivals";
 
 export function CatchUpOffer({ conversation, readingSummary }: { conversation: ConversationView; readingSummary?: (active: boolean) => void }) {
   const t = useT();
+  const inHome = useHomePane();
   const locale = useLocale();
   const [availability, setAvailability] = useState<Availability | null>();
   const [busy, setBusy] = useState(false);
@@ -69,7 +71,7 @@ export function CatchUpOffer({ conversation, readingSummary }: { conversation: C
       {result.points.length ? <ul>
         {result.points.map((point, index) => <li key={index}>
           <span>{point.text}</span>
-          {point.links.map((link, at) => <a key={link.message} className="ch-catchup-link" href={`#${chatRoute({ conversation: conversation.id, ...(link.thread ? { thread: link.thread } : {}), message: link.message })}`}
+          {point.links.map((link, at) => <a key={link.message} className="ch-catchup-link" href={conversationHref({ conversation: conversation.id, thread: link.thread, message: link.message }, inHome)}
             aria-label={t("chat.catchUp.source", { number: at + 1 })}>{at + 1}</a>)}
         </li>)}
       </ul> : <p className="ch-note">{t("chat.catchUp.nothing")}</p>}

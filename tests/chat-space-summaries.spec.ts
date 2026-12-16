@@ -69,7 +69,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await call(bob, "chat.read.mark", { conversation: space.id });
       const sent: ChatMessage[] = [];
       for (const text of ["The quote goes out on Friday", "Pricing stays as agreed", "Who reviews the contract?"]) sent.push(await call<ChatMessage>(grace, "chat.message.send", { conversation: space.id, text }));
-      await bob.goto(href);
+      await bob.goto(href + (viewport.width === 1440 ? "?pane=home" : ""));
       await expect(bob.locator(".ch-unread-line")).toBeVisible();
       await bob.getByRole("button", { name: "Summarize unread" }).click();
       const card = bob.getByRole("region", { name: "Catch-up" });
@@ -80,6 +80,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(card.getByRole("listitem").first()).toContainText("The quote goes out on Friday");
       await expect(card.getByRole("link", { name: "Message 1" }).first()).toHaveAttribute("href", new RegExp(sent[0].id));
       await test.info().attach(`space-catch-up-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
+      await card.getByRole("link", { name: "Message 1" }).first().click();
+      await expect(bob.locator(".ch-main .highlighted")).toContainText(sent[0].text);
+      if (viewport.width === 1440) await expect(bob.getByRole("region", { name: "Home", exact: true })).toBeVisible();
 
       // Grace, who wrote them, has nothing unread and sees no catch-up; nothing was posted in the space.
       await grace.goto(href);

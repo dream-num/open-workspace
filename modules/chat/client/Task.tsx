@@ -1,4 +1,4 @@
-import { chatRoute, type ThreadTask } from "@open-workspace/chat-contracts";
+import type { ThreadTask } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -7,6 +7,7 @@ import { routes } from "@open-workspace/core/api";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
+import { conversationHref, paneRoute, useHomePane } from "./home-pane";
 
 export function taskPlace(route: string) {
   const match = /^\/chat\/([^/?]+)\/task\/([^/?]+)$/.exec(route.split("?")[0]);
@@ -94,8 +95,9 @@ export function ThreadTaskStatus({ conversation, task, me, onCancel }: {
   conversation: string; task: ThreadTask; me: string; onCancel(id: string): Promise<void>;
 }) {
   const t = useT();
+  const inHome = useHomePane();
   return <TaskStatus state={task.state} canCancel={task.requester === me && task.canCancel} onCancel={() => onCancel(task.task)}>
-    <a href={`#/chat/${encodeURIComponent(conversation)}/task/${encodeURIComponent(task.task)}`}>
+    <a href={"#" + paneRoute(`/chat/${encodeURIComponent(conversation)}/task/${encodeURIComponent(task.task)}`, inHome)}>
       {task.state === "completed" ? t("chat.task.viewAnswer") : t("chat.task.open")}</a>
     {task.state === "waiting_for_input" && task.requester === me && <ThreadGrant id={task.task} conversation={conversation} me={me}/>}
     {task.state === "completed" && task.kept && <span className="ch-task-kept">{t(`chat.task.kept.${task.kept}`)}</span>}
@@ -130,12 +132,13 @@ function AnswerForm({ id, ask, onAnswered }: { id: string; ask?: string; onAnswe
 export function TaskView({ conversation, id, me }: { conversation: string; id: string; me: string }) {
   const t = useT();
   const { task, error, refresh } = useMentionTask(id, conversation);
+  const inHome = useHomePane();
   const requester = me === task?.author;
   const question = task?.ask?.question ?? task?.question;
   const canAnswer = requester && task?.waitReason === "input";
   return <section className="ch-panel ch-task-view" aria-label={t("chat.task.details")}>
     <header className="ch-conversation-head">
-      <a className="ch-icon-button" href={`#${chatRoute({ conversation, thread: task?.thread })}`} aria-label={t("chat.task.back")} title={t("chat.task.back")}><ArrowLeft size={20}/></a>
+      <a className="ch-icon-button" href={conversationHref({ conversation, thread: task?.thread }, inHome)} aria-label={t("chat.task.back")} title={t("chat.task.back")}><ArrowLeft size={20}/></a>
       <div className="ch-conversation-title"><h1>{t("chat.task.details")}</h1></div>
     </header>
     <div className="ch-task-content">

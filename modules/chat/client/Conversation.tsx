@@ -44,7 +44,7 @@ import { Composer } from "./Composer";
 import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
-import { conversationHref, searchHref } from "./home-pane";
+import { conversationHref, searchHref, useHomePane } from "./home-pane";
 import { FollowedStar } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ConversationRules } from "./ForwardRules";
@@ -215,10 +215,10 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ calls, narrow, inHome, popup, onPopup, storage, initialView, summaryAvail, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+export function Conversation({ calls, narrow, popup, onPopup, storage, initialView, summaryAvail, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
   calls: ReturnType<typeof useChatCalls>;
   popup?: { minimize(): void; close(): void }; onPopup?(): void;
-  narrow: boolean; inHome: boolean; initialView?: ConversationView; summaryAvail?: Availability;
+  narrow: boolean; initialView?: ConversationView; summaryAvail?: Availability;
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
   quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; onQuickReactionUnavailable?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
@@ -226,6 +226,7 @@ export function Conversation({ calls, narrow, inHome, popup, onPopup, storage, i
 }) {
   const t = useT();
   const locale = useLocale();
+  const inHome = useHomePane();
   const [view, setView] = useState<ConversationView | undefined>(thread || message ? undefined : initialView);
   const [unavailable, setUnavailable] = useState("");
   const [banner, setBanner] = useState("");
@@ -587,17 +588,19 @@ export function Conversation({ calls, narrow, inHome, popup, onPopup, storage, i
       if (!where || !live || version !== historyVersion.current) return;
       if (where.conversation !== "ok") { setUnavailable(where.reason ?? t("chat.unavailable")); return; }
       setBanner(where.reason ?? "");
-      const next = where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined;
-      if (next && !messages.some(entry => entry.id === next)) {
-        const page = await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }), next).catch(failure => { if (live) setError(errorText(failure)); });
+      const nextThread = where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined;
+      const mainTarget = !thread && where.message === "ok" ? message : nextThread;
+      if (mainTarget && !messages.some(entry => entry.id === mainTarget)) {
+        const page = await linkedPage(around => mainPage({ conversation: id, around, limit: 50 }), mainTarget).catch(failure => { if (live) setError(errorText(failure)); });
         if (!live || !page || version !== historyVersion.current) return;
+        firstScroll.current = true;
         setMessages(page.messages);
         setMainGap(page.gap);
         setOlder(page.older);
         mainArrivals.current?.changed();
       }
-      setReplyTarget(next && message !== next && where.message === "ok" ? message : undefined);
-      setOpenThread(next);
+      setReplyTarget(nextThread && message !== nextThread && where.message === "ok" ? message : undefined);
+      setOpenThread(nextThread);
     })();
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps

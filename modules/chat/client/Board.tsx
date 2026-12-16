@@ -11,7 +11,7 @@ import { ChevronDown, FolderOpen, Link, Pin, Plus, Users, X } from "@open-worksp
 import { useEffect, useState } from "react";
 import { chatApi, type Member } from "./api";
 import { ConversationFileAccess } from "./Dialogs";
-import { conversationHref } from "./home-pane";
+import { conversationHref, useHomePane } from "./home-pane";
 import { messageId } from "./local";
 import { AuthorName, Avatar, Card, External } from "./Message";
 import { MessageText } from "./Text";
@@ -49,6 +49,7 @@ export function Board({ conversation, workspace, me, onClose }: {
   conversation: ConversationView; workspace: string; me: string; onClose(): void;
 }) {
   const { id } = conversation;
+  const inHome = useHomePane();
   const canPin = !conversation.people.find(person => person.id === me)?.external;
   const t = useT();
   const locale = useLocale();
@@ -115,7 +116,7 @@ export function Board({ conversation, workspace, me, onClose }: {
   }
   function row(pin: PinView) {
     return <li key={pin.message} className="ch-pin-row">
-      <a href={conversationHref({ conversation: id, thread: pin.thread, message: pin.message })} onClick={onClose}>
+      <a href={conversationHref({ conversation: id, thread: pin.thread, message: pin.message }, inHome)} onClick={onClose}>
         <Avatar person={pin.sender} size={28}/>
         <span><strong><AuthorName author={pin.sender}/></strong>
           <small>{pin.text.slice(0, 160) || pin.files?.[0].name || t("chat.attachment")}</small>

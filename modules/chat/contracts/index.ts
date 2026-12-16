@@ -433,9 +433,12 @@ export interface ThreadListInput extends ThreadFilters {
   before?: number;
   /** A short, unpaged preview that puts followed topics first. */
   followedFirst?: boolean;
+  /** Include the latest visible reply preview for each room thread on this page. */
+  includeLatestReply?: boolean;
 }
 
 export interface ThreadState {
+  latestReply?: MessageQuote;
   lastPosition?: number;
   replies: number;
   /** Replies this reader has not read. */
@@ -534,7 +537,7 @@ export interface ChatApprovalCard {
   decidedByName?: string;
 }
 
-export const DEFAULT_NOTIFICATION_PAUSE_MINUTES = [30, 60, 240, 480] as const;
+export const DEFAULT_NOTIFICATION_PAUSE_MINUTES = [30, 60, 120, 240, 480, 1440] as const;
 
 /** Google Chat's default three quick-reaction emoji used until a person fills their recent-3 list (CHAT-139). */
 export const DEFAULT_QUICK_REACTIONS = ["👍", "😂", "❤️"] as const;
@@ -726,6 +729,8 @@ export interface TodoReminderCard {
 
 /** One to-do on a space's shared task board (AGH-231). */
 export interface SpaceTodoBoardItem {
+  assignedTo?: { id: string; name?: string };
+  parent?: string;
   id: string;
   list: string;
   owner: { id: string; name?: string };
@@ -744,7 +749,7 @@ export interface SpaceTodoBoardView {
   conversation: string;
   list: string;
   items: SpaceTodoBoardItem[];
-  /** Unconfirmed proposals waiting for the signed-in caller alone (never visible to other members). */
+  /** Proposals and assignments the caller can accept. The sender can also see their outgoing assignment in items. */
   pending: SpaceTodoBoardItem[];
   canCreate: boolean;
   remindInPrivate: boolean;

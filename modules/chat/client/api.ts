@@ -311,7 +311,7 @@ export const chatApi = {
   spaceTodos: (conversation: string) => callCapability<SpaceTodoBoardView>("chat.todos.board", { conversation }),
   setSpaceTodoPreferences: (conversation: string, remindInPrivate: boolean) =>
     callCapability<{ conversation: string; remindInPrivate: boolean }>("chat.todos.preferences.set", { conversation, remindInPrivate }),
-  createSpaceTodo: (input: { list: string; title: string; notes?: string; due?: string }) =>
+  createSpaceTodo: (input: { list: string; title: string; notes?: string; due?: string; proposed?: boolean }) =>
     callCapability<SpaceTodoBoardItem>("todos.item.create", input),
   updateSpaceTodo: (item: string, changes: { title: string; notes: string; due?: string | null; expectedVersion: number }) =>
     callCapability<SpaceTodoBoardItem>("todos.item.update", { item, ...changes }),

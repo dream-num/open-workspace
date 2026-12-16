@@ -40,6 +40,17 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   const [showDone, setShowDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [members, setMembers] = useState<ChatPerson[]>();
+  const partial = conversation.people.length < conversation.memberCount;
+  const people = partial && members ? members : conversation.people;
+  useEffect(() => {
+    if (!partial) return;
+    let live = true;
+    void chatApi.members(conversation.id).then(rows => {
+      if (live) setMembers(rows);
+    }, failure => { if (live) setError(errorText(failure)); });
+    return () => { live = false; };
+  }, [conversation.id, conversation.memberCount, conversation.role, partial]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -66,7 +77,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
     setError("");
     setBusy(true);
     try { await work(); load(); }
-    catch (failure) { setError(errorText(failure)); }
+    catch (failure) { setError(errorText(failure)); load(); }
     finally { setBusy(false); }
   }
 
@@ -84,7 +95,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
     const waiting = item.state === "pending";
     const href = sourceHref(item, conversation.id);
     const owner = item.assignedTo ?? item.owner;
-    const person = conversation.people.find((entry) => entry.id === owner.id);
+    const person = people.find((entry) => entry.id === owner.id);
     const name = person?.name ?? owner.name ?? owner.id;
     const edit = () => { onAdding(false); setEditing(item); };
     return <li key={item.id} data-todo={item.id} data-state={item.state}>
@@ -123,13 +134,13 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   function editor(item?: SpaceTodoBoardItem) {
     if (!board) return null;
     const list = board.list;
-    return <TaskEditor item={item} conversation={conversation} me={me} busy={busy} cancel={cancelEditor}
+    return <TaskEditor item={item} people={people} me={me} busy={busy} cancel={cancelEditor}
       save={(title, notes, due, to) => void act(async () => {
+        // Keep new assignments private while the second request is in flight and if it fails.
         const saved = item
           ? await chatApi.updateSpaceTodo(item.id, { title, notes, expectedVersion: item.version,
             ...(due !== (item.due?.date ?? "") && { due: due || null }) })
-          : await chatApi.createSpaceTodo({ list, title, notes, ...(due && { due }) });
-        // A failed hand-off leaves a saved task owned by the caller. Never repeat creation on retry.
+          : await chatApi.createSpaceTodo({ list, title, notes, ...(due && { due }), ...(to !== me && { proposed: true }) });
         cancelEditor();
         if (to !== me) await chatApi.assignTodo(saved.id, to);
       })}/>;
@@ -196,8 +207,8 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   </aside>;
 }
 
-function TaskEditor({ item, conversation, me, busy, cancel, save }: {
-  item?: SpaceTodoBoardItem; conversation: ConversationView; me: string; busy: boolean;
+function TaskEditor({ item, people, me, busy, cancel, save }: {
+  item?: SpaceTodoBoardItem; people: ChatPerson[]; me: string; busy: boolean;
   cancel(): void; save(title: string, notes: string, due: string, to: string): void;
 }) {
   const t = useT();
@@ -217,7 +228,7 @@ function TaskEditor({ item, conversation, me, busy, cancel, save }: {
       <input type="date" className="ch-tasks-date" value={due} disabled={busy} aria-label={t("chat.tasks.dueDate")} onChange={event => setDue(event.target.value)}/>
       <select aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
         <option value={me}>{t("chat.tasks.mine")}</option>
-        {conversation.people.filter(person => person.id !== me && !person.external).map(person =>
+        {people.filter(person => person.id !== me && !person.external).map(person =>
           <option key={person.id} value={person.id}>{person.name}</option>)}
       </select>
     </div>

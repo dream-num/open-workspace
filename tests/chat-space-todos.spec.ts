@@ -72,6 +72,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const href = origin + "/#/chat/c/" + space.id;
 
       // AGH-231: Before any agent is appointed, Grace opens Tasks and adds a space task by hand.
+      // Model the truncated preview of a large space. Bob is still in the full member list.
+      await grace.route(api("chat.conversation.get"), async route => {
+        const response = await route.fetch();
+        const view: ConversationView = await response.json();
+        await route.fulfill({ response, json: { ...view, people: view.people.filter(person => person.id !== "bob") } });
+      });
       await grace.goto(href);
       await grace.getByRole("region", { name: "Sales" }).getByRole("button", { name: "Tasks", exact: true }).click();
       const gracePanel = grace.getByRole("complementary", { name: "Tasks" });
@@ -89,14 +95,37 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(bobPanel.getByRole("button", { name: "Mark Prepare renewal deck done" })).toBeDisabled();
 
       // Hand-off stays in Sales after acceptance. Only the owner can delete, and a mention stays a draft.
+      const board = (conversation: string) => call<{ items: { title: string }[]; pending: { title: string }[] }>(page, "chat.todos.board", { conversation });
+      await gracePanel.getByRole("button", { name: "Add a space task" }).click();
+      await gracePanel.getByLabel("Add a space task").fill("Private until accepted");
+      await gracePanel.getByLabel("Assign to a member").selectOption("bob");
+      await grace.route(api("todos.item.assign"), route => route.abort(), { times: 1 });
+      await gracePanel.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(gracePanel.getByRole("alert")).toBeVisible();
+      const failed = await board(space.id);
+      expect([...failed.items, ...failed.pending].map(item => item.title)).not.toContain("Private until accepted");
+      await gracePanel.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await expect(gracePanel.getByText("Private until accepted")).toHaveCount(0);
       await gracePanel.getByRole("button", { name: "Add a space task" }).click();
       await gracePanel.getByLabel("Add a space task").fill("Check contract terms");
       await gracePanel.getByLabel("Details").fill("Review delivery dates");
       await gracePanel.getByLabel("Due date").fill(friday);
       await gracePanel.getByLabel("Assign to a member").selectOption("bob");
-      await gracePanel.getByRole("button", { name: "Add", exact: true }).click();
+      const assigning = grace.waitForRequest(api("todos.item.assign"));
+      const release = Promise.withResolvers<void>();
+      await grace.route(api("todos.item.assign"), async route => {
+        await release.promise;
+        await route.continue();
+      }, { times: 1 });
+      try {
+        await gracePanel.getByRole("button", { name: "Add", exact: true }).click();
+        await assigning;
+        const during = await board(space.id);
+        expect([...during.items, ...during.pending].map(item => item.title)).not.toContain("Check contract terms");
+      } finally {
+        release.resolve();
+      }
       await expect(gracePanel.getByText(/Waiting for Bob/)).toBeVisible();
-      const board = (conversation: string) => call<{ items: { title: string }[]; pending: { title: string }[] }>(page, "chat.todos.board", { conversation });
       const before = await board(space.id);
       expect([...before.items, ...before.pending].map(item => item.title)).not.toContain("Check contract terms");
       await bobPanel.getByRole("button", { name: "Confirm", exact: true }).click();

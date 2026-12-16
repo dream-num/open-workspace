@@ -227,8 +227,12 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       });
       expect(strip, "no pixel of the covered text survives").toBe(0);
 
-      // Edit on the queued picture opens the same annotator and replaces the file.
-      await queued.getByRole("button", { name: /^Edit Screenshot / }).click();
+      // Preview first. Only Edit opens the annotator, with the original pixels rather than the thumbnail.
+      await queued.getByRole("button", { name: /^View image Screenshot / }).click();
+      const preview = ada.getByRole("dialog", { name: /^Image viewer: Screenshot / });
+      await expect(annotator).toBeHidden();
+      await preview.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(preview).toBeHidden();
       await expect(annotator).toBeVisible();
       await expect(ada.getByTestId("image-annotator-size")).toHaveText("960 × 540");
       await drag(ada, [0, 0], [0.5, 0.5]);

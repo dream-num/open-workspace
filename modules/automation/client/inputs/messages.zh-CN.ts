@@ -3720,6 +3720,8 @@ export default {
   "flows.actionInput.meet.present.stop.call.hint": "从入会结果或通话列表获取当前通话标识。",
   "flows.actionInput.meet.present.view.call.hint": "从入会结果或通话列表获取当前通话标识。",
   "flows.actionInput.meet.present.view.file.hint": "填写幻灯片、表格、文档、智能文档或 PDF 的文件标识。",
+  "flows.actionInput.meet.present.view.initial.hint": "仅在尚未共享演示位置时设置初始位置，避免覆盖演示者已切换到的页面。",
+  "flows.actionInput.meet.present.view.initial.label": "仅设置初始演示位置",
   "flows.actionInput.meet.present.view.memberID.hint": "可填当前标签页的协作成员标识，避免收到自身广播。",
   "flows.actionInput.meet.present.view.operation.hint": "仅允许使用绝对视图坐标的 Univer 视图操作，不允许修改内容。",
   "flows.actionInput.meet.present.view.operation.id.hint": "填写允许的 Univer 操作标识。",

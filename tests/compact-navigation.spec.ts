@@ -31,11 +31,11 @@ test("phone notification filters and the last launcher row have separate hit are
   await expect(page.getByRole("heading", { name: "欢迎使用云端硬盘" })).toBeVisible();
   await page.getByRole("button", { name: "应用", exact: true }).click();
   await expect(page.getByRole("link", { name: "群组", exact: true })).toBeVisible();
-  // The floating New button used to cover the caption below the icon.
+  // The floating New button used to cover the last launcher row at the bottom-right of Drive on phones.
   const source = page.url();
   const [admin] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("link", { name: "管理控制台", exact: true }).click({ position: { x: 42, y: 68 } }),
+    page.getByRole("link", { name: "管理控制台", exact: true }).click({ position: { x: 260, y: 24 } }),
   ]);
   await expect(admin).toHaveURL(/#\/admin/);
   await expect(page).toHaveURL(source);

@@ -194,7 +194,7 @@ test("the launcher groups Communication, Files & creation, Workflows, and full-w
     "Drive", "Docs", "Smart Docs", "Sheets", "Slides", "Smart Tables", "Whiteboard", "PDF",
   ]);
   await expect(card.getByRole("region", { name: "Workflows" }).locator("a > span:nth-child(2)")).toHaveText([
-    "Studio", "Approvals", "Decisions", "Forms", "Sites",
+    "Studio", "Approval Center", "Decisions", "Forms", "Sites",
   ]);
   const adminRow = card.locator('.apps-group[data-variant="row"]').getByRole("link", { name: "Admin", exact: true });
   await expect(adminRow).toBeVisible();
@@ -220,7 +220,7 @@ test("the launcher groups Communication, Files & creation, Workflows, and full-w
       "云端硬盘", "文档", "智能文档", "表格", "幻灯片", "智能表格", "白板", "PDF",
     ]);
     await expect(card.getByRole("region", { name: "工作流" }).locator("a > span:nth-child(2)")).toHaveText([
-      "自动化", "审批", "决策", "表单", "网站",
+      "自动化", "审批中心", "决策", "表单", "网站",
     ]);
     await expect(card.locator('.apps-group[data-variant="row"]').getByRole("link", { name: "管理控制台", exact: true })).toBeVisible();
   } finally {

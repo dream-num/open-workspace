@@ -492,6 +492,8 @@ test.describe("Flows in a workspace of one's own", () => {
     await add.click();
     const search = page.getByRole("searchbox", { name: "Search steps" });
     await expect(search).toBeFocused();
+    await expect(search).toHaveCSS("box-shadow", "none");
+    await expect(search.locator("..")).toHaveCSS("outline-style", "solid");
     await search.fill("unknown-step-xyz");
     await expect(page.getByText("No matching steps")).toBeVisible();
     await search.press("Escape");
@@ -531,11 +533,16 @@ test.describe("Flows in a workspace of one's own", () => {
       await page.locator('[data-pointer="/do/1/notify"]').click();
       const panel = page.getByRole("complementary", { name: "Step" });
       const field = panel.locator(".fl-field").filter({ has: page.getByRole("textbox", { name: "text", exact: true }) });
+      const text = field.getByRole("textbox", { name: "text", exact: true });
+      await text.focus();
+      await expect(text).toHaveCSS("box-shadow", "none");
+      await expect(text.locator("..")).toHaveCSS("outline-style", "solid");
       const insert = field.getByRole("button", { name: "Insert a variable" });
       await insert.click();
       const picker = page.getByRole("dialog", { name: "Insert a variable" });
       const search = picker.getByRole("searchbox", { name: "Search variables" });
       await expect(search).toBeFocused();
+      await expect(search).not.toHaveCSS("box-shadow", "none");
       const bounds = await picker.boundingBox();
       expect(bounds).toBeTruthy();
       expect(bounds!.x).toBeGreaterThanOrEqual(0);

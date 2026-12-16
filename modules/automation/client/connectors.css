@@ -78,7 +78,7 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
 .cn-search { box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 16px; width: min(586px, 100%); height: 56px; border-radius: 28px; background: var(--ow-color-surface-container); }
 .cn-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; }
 .cn-search:focus-within { outline: 2px solid var(--ow-color-primary); }
-.cn-search input:focus { outline: none; }
+.cn-search input:focus { outline: none; box-shadow: none; }
 .cn-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 24px; }
 .cn-filters .cn-filter { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 100px; height: 32px; padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: 8px; background: var(--ow-color-surface); color: inherit; font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
 .cn-filter::after { content: ""; border: 5px solid transparent; border-bottom: 0; border-top-color: currentColor; }

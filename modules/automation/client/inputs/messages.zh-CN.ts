@@ -713,6 +713,8 @@ export default {
   "flows.actionInput.chat.agent.update.welcome.intro.hint": "可填写欢迎消息开场白。",
   "flows.actionInput.chat.agent.update.welcome.startHere.hint": "指引新成员从哪里开始。",
   "flows.actionInput.chat.call.start.conversation.hint": "从会话列表或创建结果获取会话标识。",
+  "flows.actionInput.chat.call.start.huddle.hint": "开启后不会响铃，会话成员可以自行加入语音讨论。",
+  "flows.actionInput.chat.call.start.huddle.label": "发起即时语音讨论",
   "flows.actionInput.chat.conversation.avatar.clear.conversation.hint": "从会话列表或创建结果获取会话标识。",
   "flows.actionInput.chat.conversation.avatar.set.content.hint": "填写 Base64 编码的 PNG、JPEG 或 WebP 图片，最大 2 MB。",
   "flows.actionInput.chat.conversation.avatar.set.conversation.hint": "从会话列表或创建结果获取会话标识。",

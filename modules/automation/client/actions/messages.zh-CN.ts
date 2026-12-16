@@ -165,7 +165,7 @@ export default {
   "flows.actionDescription.chat.agent.todos.weekly": "向空间发布本周尚未完成的任务清单。",
   "flows.actionDescription.chat.agent.update": "修改专属助手的名称或工作说明。",
   "flows.actionDescription.chat.agent.welcome": "让智能体集中欢迎新成员并介绍空间规则。",
-  "flows.actionDescription.chat.call.start": "从当前会话向参与成员发起通话。",
+  "flows.actionDescription.chat.call.start": "在当前会话中发起通话或即时语音讨论。若已有通话或讨论，则加入其中。",
   "flows.actionDescription.chat.conversation.avatar.clear": "移除自定义头像，恢复默认图标。",
   "flows.actionDescription.chat.conversation.avatar.set": "上传图片并用作当前会话的头像。",
   "flows.actionDescription.chat.conversation.browse": "浏览组织中可发现的聊天空间。",

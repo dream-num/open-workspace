@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { test } from "node:test";
 import { sqlServiceKinds, type SqlServiceKind } from "@open-workspace/automation-contracts/data-sync";
-import { compileParameterizedSql, executeDatabaseQuery, testDataConnection } from "./data-sync-exec.ts";
+import { compileParameterizedSql, executeDatabaseQuery, testDataConnection, withMysqlSession } from "./data-sync-exec.ts";
 import type { OutsideRequest, OutsideTransport } from "./outside.ts";
 import type { StoredDataConnection } from "./repository.ts";
 import { sqlEndpoint } from "./sql-services.ts";
@@ -156,5 +156,29 @@ test("BP52 the native MySQL probe fails closed if the endpoint does not complete
     assert.equal(result.message.includes(secret), false);
   } finally {
     server.close();
+  }
+});
+
+test("BP52 MySQL lets TLS drain after success and query failure, and handles errors after QUIT", async () => {
+  for (const fail of [false, true]) {
+    const events: string[] = [];
+    const stream = { destroyed: false, destroy() { this.destroyed = true; events.push("destroy"); } };
+    let onError: (() => void) | undefined;
+    const open = () => ({
+      on(_event: "error", listener: () => void) { onError = listener; },
+      async connect() { events.push("connect"); },
+      async end() { events.push("quit"); },
+    });
+    const result = withMysqlSession(stream, open, async () => {
+      events.push("query");
+      if (fail) throw new Error("SQL failed");
+      return 42;
+    });
+    if (fail) await assert.rejects(result, /SQL failed/);
+    else assert.equal(await result, 42);
+    assert.deepEqual(events, ["connect", "query", "quit"]);
+    assert.ok(onError);
+    onError();
+    assert.equal(stream.destroyed, true);
   }
 });

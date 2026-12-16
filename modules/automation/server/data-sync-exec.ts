@@ -1324,7 +1324,36 @@ export function parsePostgresConnection(
   };
 }
 
-/** Executes a database query against a SQLite or PostgreSQL data connection with full guardrails. */
+interface MysqlSession {
+  on(event: "error", listener: () => void): unknown;
+  connect(): Promise<void>;
+  end(): Promise<void>;
+}
+
+/** After the handshake the driver owns TLS. Destroying the underlying socket before QUIT drains
+ * can cause a late shutdown error on Windows, even after a successful query. */
+export async function withMysqlSession<C extends MysqlSession, T>(
+  stream: { destroyed: boolean; destroy(): unknown },
+  open: () => C,
+  query: (client: C) => Promise<T>,
+): Promise<T> {
+  let client: C;
+  try {
+    client = open();
+    client.on("error", () => stream.destroy());
+    await client.connect();
+  } catch (error) {
+    stream.destroy();
+    throw error;
+  }
+  try {
+    return await query(client);
+  } finally {
+    if (!stream.destroyed) await client.end();
+  }
+}
+
+/** Executes a database query with the connection's network and query restrictions. */
 export async function executeDatabaseQuery(options: {
   connection: StoredDataConnection;
   secret?: string;
@@ -1372,24 +1401,23 @@ export async function executeDatabaseQuery(options: {
     const { host, user, database, port = 3306, timeoutMs = 30_000 } = connection.config;
     if (!host || !user || !database || !secret) throw new WorkspaceError("invalid_input", "Incomplete MySQL connection.");
     const pinned = await checkPostgresHost(host, rules, "MySQL");
-    const mysql = await import("mysql2/promise");
+    const mysql = await import("mysql2");
     const stream = connect({ host: pinned.ip, port });
-    const timer = setTimeout(() => stream.destroy(), timeoutMs);
+    const timer = setTimeout(() => stream.destroy(), timeoutMs).unref();
+    stream.once("close", () => clearTimeout(timer));
     try {
-      const client = await mysql.createConnection({
+      return await withMysqlSession(stream, () => mysql.createConnection({
         host, user, database, port, stream, password: secret, connectTimeout: Math.min(timeoutMs, 15_000),
         ssl: { rejectUnauthorized: true, verifyIdentity: true }, flags: ["-LOCAL_FILES"],
         dateStrings: true, supportBigNumbers: true, bigNumberStrings: true,
+      }).promise(), async client => {
+        if (readOnly) await client.query("START TRANSACTION READ ONLY");
+        const [result] = await client.execute(sql, values as (string | number | boolean | null)[]);
+        if (Array.isArray(result)) return projectRows(result as Record<string, unknown>[], allowedColumns, cap);
+        return projectRows([{ rowCount: result.affectedRows }], [], cap);
       });
-      if (readOnly) await client.query("START TRANSACTION READ ONLY");
-      const [result] = await client.execute(sql, values as (string | number | boolean | null)[]);
-      if (Array.isArray(result)) return projectRows(result as Record<string, unknown>[], allowedColumns, cap);
-      return projectRows([{ rowCount: result.affectedRows }], [], cap);
     } catch {
       throw new WorkspaceError("unavailable", "Could not run the MySQL query. Check the server, TLS, credentials and statement.");
-    } finally {
-      clearTimeout(timer);
-      stream.destroy();
     }
   }
 

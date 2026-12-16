@@ -6,6 +6,8 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 
 ## The inbox
 
+Add another mailbox (MAIL-007, MAIL-025) uses the same native modal as personal imports. Its maximum width is 560px with 16px viewport margins. Opening focuses Close. Escape dismisses it.
+
 | Part | Gmail |
 | --- | --- |
 | Page | `#f8fafd` behind everything |

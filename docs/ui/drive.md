@@ -6,7 +6,7 @@ The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive
 
 ## Layout
 
-On narrow screens the file filters wrap as whole buttons, keeping the Modified menu within the viewport.
+On narrow screens the file filters wrap as whole buttons, keeping the Modified menu within the viewport. Resizing the window dismisses point-anchored menus so they cannot remain beyond the new edge.
 
 Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, the page was measured at the same width and positions agree within 1px (Google's page sits 1px higher as a whole).
 

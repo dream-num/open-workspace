@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
@@ -22,6 +22,12 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
   onClose: () => void; onAdded: (address: string) => void;
 }) {
   const t = useT();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
   const [kind, setKind] = useState<"choose" | "imap" | "shared" | "delegated">(reconnect?.provider === "imap" ? "imap" : "choose");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -100,70 +106,69 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
       </SelectControl></label>
   </fieldset>;
 
-  return <div className="ml-dialog-backdrop">
-    <div className="ml-dialog" role="dialog" aria-modal="true" aria-label={t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}>
-      <header><h2>{t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}</h2>
-        <button type="button" className="ml-round" aria-label={t("mail.add.close")} title={t("mail.add.close")} onClick={onClose}><X size={20}/></button></header>
-      {reconnect && <p className="ml-why">{t("mail.add.reconnectHint", { address: reconnect.address })}</p>}
-      {kind === "choose" && <div className="ml-providers">
-        {(["gmail", "microsoft"] as const).filter((provider) => !reconnect || reconnect.provider === provider).map((provider) => {
-          const state = option(provider);
-          return <div key={provider}>
-            <button type="button" className="ml-outlined" disabled={busy || !state?.available} aria-describedby={state?.available ? undefined : `ml-why-${provider}`} onClick={() => void signIn(provider)}>
-              {t(`mail.add.${provider}`)}</button>
-            {!state?.available && <p className="ml-why" id={`ml-why-${provider}`}>{state?.reason ?? t("mail.add.notOffered")}</p>}
-          </div>;
-        })}
-        {!reconnect && <div>
-          <button type="button" className="ml-outlined" disabled={!option("imap")?.available} aria-describedby={option("imap")?.available ? undefined : "ml-why-imap"} onClick={() => setKind("imap")}>{t("mail.add.imap")}</button>
-          {!option("imap")?.available && <p className="ml-why" id="ml-why-imap">{option("imap")?.reason ?? t("mail.add.notOffered")}</p>}
-        </div>}
-        {!reconnect && microsoft.length > 0 && <div>
-          <button type="button" className="ml-outlined" onClick={() => choose("shared")}>{t("mail.add.shared")}</button>
-        </div>}
-        {!reconnect && gmail.length > 0 && <div>
-          <button type="button" className="ml-outlined" onClick={() => choose("delegated")}>{t("mail.add.delegated")}</button>
-        </div>}
+  return <dialog ref={dialog} className="ml-dialog ml-add-mailbox" onCancel={onClose}
+    aria-label={t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}>
+    <header><h2>{t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}</h2>
+      <button type="button" className="ml-round" aria-label={t("mail.add.close")} title={t("mail.add.close")} onClick={onClose}><X size={20}/></button></header>
+    {reconnect && <p className="ml-why">{t("mail.add.reconnectHint", { address: reconnect.address })}</p>}
+    {kind === "choose" && <div className="ml-providers">
+      {(["gmail", "microsoft"] as const).filter((provider) => !reconnect || reconnect.provider === provider).map((provider) => {
+        const state = option(provider);
+        return <div key={provider}>
+          <button type="button" className="ml-outlined" disabled={busy || !state?.available} aria-describedby={state?.available ? undefined : `ml-why-${provider}`} onClick={() => void signIn(provider)}>
+            {t(`mail.add.${provider}`)}</button>
+          {!state?.available && <p className="ml-why" id={`ml-why-${provider}`}>{state?.reason ?? t("mail.add.notOffered")}</p>}
+        </div>;
+      })}
+      {!reconnect && <div>
+        <button type="button" className="ml-outlined" disabled={!option("imap")?.available} aria-describedby={option("imap")?.available ? undefined : "ml-why-imap"} onClick={() => setKind("imap")}>{t("mail.add.imap")}</button>
+        {!option("imap")?.available && <p className="ml-why" id="ml-why-imap">{option("imap")?.reason ?? t("mail.add.notOffered")}</p>}
       </div>}
-      {kind === "imap" && <form className="ml-add-form" onSubmit={addImap} aria-label={t("mail.add.imap")}>
-        <label className="ml-option"><span>{t("mail.add.address")}</span><input type="email" required readOnly={Boolean(reconnect)} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })}/></label>
-        {!reconnect && <label className="ml-option"><span>{t("mail.add.name")}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })}/></label>}
-        <label className="ml-option"><span>{t("mail.add.user")}</span><input value={form.user} placeholder={form.address} autoComplete="username" onChange={(event) => setForm({ ...form, user: event.target.value })}/></label>
-        {oauth && <fieldset className="ml-servers">
-          <legend>{t("mail.add.method")}</legend>
-          <label className="ml-choice"><input type="radio" name="ml-method" checked={method === "password"} onChange={() => setMethod("password")}/> {t("mail.add.methodPassword")}</label>
-          <label className="ml-choice"><input type="radio" name="ml-method" checked={method === "oauth"} onChange={() => setMethod("oauth")}/> {t("mail.add.methodOAuth")}</label>
-        </fieldset>}
-        {method === "password" ? <>
-          <label className="ml-option"><span>{t("mail.add.password")}</span><input type="password" required autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })}/></label>
-          <p className="ml-why">{t("mail.add.passwordHint")}</p>
-        </> : <p className="ml-why">{t("mail.add.oauthHint")}</p>}
-        {server(t("mail.add.imapServer"), imap, setImap, ["993", "143"])}
-        {server(t("mail.add.smtpServer"), smtp, setSmtp, ["465", "587"])}
-        <div className="ml-option-actions">
-          {!reconnect && <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>}
-          <button type="submit" className="ml-filled" disabled={busy}>{t(busy ? "mail.add.checking" : method === "oauth" ? "mail.add.signIn" : reconnect ? "mail.add.reconnect" : "mail.add.add")}</button>
-        </div>
-      </form>}
-      {(kind === "shared" || kind === "delegated") && <form className="ml-add-form" onSubmit={addShared} aria-label={t(kind === "shared" ? "mail.add.shared" : "mail.add.delegated")}>
-        <p className="ml-why">{t(kind === "shared" ? "mail.add.sharedHint" : "mail.add.delegatedHint")}</p>
-        <label className="ml-option"><span>{t("mail.add.through")}</span>
-          <SelectControl value={via} onChange={(event) => setVia(event.target.value)}>{(kind === "shared" ? microsoft : gmail).map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</SelectControl></label>
-        {kind === "shared" && (found === undefined ? <p className="ml-why" role="status">{t("mail.add.finding")}</p>
-          : found.length ? <ul className="ml-found" aria-label={t("mail.add.found")}>
-            {found.map((entry) => <li key={entry.address}>
-              <span><b>{entry.name ?? entry.address}</b>{entry.name && <> <span className="ml-why">{entry.address}</span></>}</span>
-              {entry.opened ? <span className="ml-why">{t("mail.add.opened")}</span>
-                : <button type="button" className="ml-text-button" disabled={busy} aria-label={`${t("mail.add.open")} ${entry.address}`} onClick={() => openFound(entry.address)}>{t("mail.add.open")}</button>}
-            </li>)}
-          </ul> : <p className="ml-why">{t("mail.add.foundNone")}</p>)}
-        <label className="ml-option"><span>{t(kind === "shared" ? "mail.add.sharedAddress" : "mail.add.delegatedAddress")}</span><input type="email" required value={shared} onChange={(event) => setShared(event.target.value)}/></label>
-        <div className="ml-option-actions">
-          <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>
-          <button type="submit" className="ml-filled" disabled={busy}>{t("mail.add.open")}</button>
-        </div>
-      </form>}
-      {problem && <p className="ml-problem" role="alert">{problem}</p>}
-    </div>
-  </div>;
+      {!reconnect && microsoft.length > 0 && <div>
+        <button type="button" className="ml-outlined" onClick={() => choose("shared")}>{t("mail.add.shared")}</button>
+      </div>}
+      {!reconnect && gmail.length > 0 && <div>
+        <button type="button" className="ml-outlined" onClick={() => choose("delegated")}>{t("mail.add.delegated")}</button>
+      </div>}
+    </div>}
+    {kind === "imap" && <form className="ml-add-form" onSubmit={addImap} aria-label={t("mail.add.imap")}>
+      <label className="ml-option"><span>{t("mail.add.address")}</span><input type="email" required readOnly={Boolean(reconnect)} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })}/></label>
+      {!reconnect && <label className="ml-option"><span>{t("mail.add.name")}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })}/></label>}
+      <label className="ml-option"><span>{t("mail.add.user")}</span><input value={form.user} placeholder={form.address} autoComplete="username" onChange={(event) => setForm({ ...form, user: event.target.value })}/></label>
+      {oauth && <fieldset className="ml-servers">
+        <legend>{t("mail.add.method")}</legend>
+        <label className="ml-choice"><input type="radio" name="ml-method" checked={method === "password"} onChange={() => setMethod("password")}/> {t("mail.add.methodPassword")}</label>
+        <label className="ml-choice"><input type="radio" name="ml-method" checked={method === "oauth"} onChange={() => setMethod("oauth")}/> {t("mail.add.methodOAuth")}</label>
+      </fieldset>}
+      {method === "password" ? <>
+        <label className="ml-option"><span>{t("mail.add.password")}</span><input type="password" required autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })}/></label>
+        <p className="ml-why">{t("mail.add.passwordHint")}</p>
+      </> : <p className="ml-why">{t("mail.add.oauthHint")}</p>}
+      {server(t("mail.add.imapServer"), imap, setImap, ["993", "143"])}
+      {server(t("mail.add.smtpServer"), smtp, setSmtp, ["465", "587"])}
+      <div className="ml-option-actions">
+        {!reconnect && <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>}
+        <button type="submit" className="ml-filled" disabled={busy}>{t(busy ? "mail.add.checking" : method === "oauth" ? "mail.add.signIn" : reconnect ? "mail.add.reconnect" : "mail.add.add")}</button>
+      </div>
+    </form>}
+    {(kind === "shared" || kind === "delegated") && <form className="ml-add-form" onSubmit={addShared} aria-label={t(kind === "shared" ? "mail.add.shared" : "mail.add.delegated")}>
+      <p className="ml-why">{t(kind === "shared" ? "mail.add.sharedHint" : "mail.add.delegatedHint")}</p>
+      <label className="ml-option"><span>{t("mail.add.through")}</span>
+        <SelectControl value={via} onChange={(event) => setVia(event.target.value)}>{(kind === "shared" ? microsoft : gmail).map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</SelectControl></label>
+      {kind === "shared" && (found === undefined ? <p className="ml-why" role="status">{t("mail.add.finding")}</p>
+        : found.length ? <ul className="ml-found" aria-label={t("mail.add.found")}>
+          {found.map((entry) => <li key={entry.address}>
+            <span><b>{entry.name ?? entry.address}</b>{entry.name && <> <span className="ml-why">{entry.address}</span></>}</span>
+            {entry.opened ? <span className="ml-why">{t("mail.add.opened")}</span>
+              : <button type="button" className="ml-text-button" disabled={busy} aria-label={`${t("mail.add.open")} ${entry.address}`} onClick={() => openFound(entry.address)}>{t("mail.add.open")}</button>}
+          </li>)}
+        </ul> : <p className="ml-why">{t("mail.add.foundNone")}</p>)}
+      <label className="ml-option"><span>{t(kind === "shared" ? "mail.add.sharedAddress" : "mail.add.delegatedAddress")}</span><input type="email" required value={shared} onChange={(event) => setShared(event.target.value)}/></label>
+      <div className="ml-option-actions">
+        <button type="button" className="ml-text-button" onClick={() => setKind("choose")}>{t("mail.add.back")}</button>
+        <button type="submit" className="ml-filled" disabled={busy}>{t("mail.add.open")}</button>
+      </div>
+    </form>}
+    {problem && <p className="ml-problem" role="alert">{problem}</p>}
+  </dialog>;
 }

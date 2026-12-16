@@ -212,7 +212,8 @@
 .ml-reconnect p { flex: 1; margin: 0; }
 .ml-nav-note p { margin: 0 0 4px; }
 .ml-nav-note .ml-text-button { padding: 0; height: 28px; }
-.ml-dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: var(--ow-color-scrim); }
+.ml-dialog.ml-add-mailbox { box-sizing: border-box; width: min(560px, calc(100% - 32px)); border: 0; }
+.ml-add-mailbox::backdrop { background: var(--ow-color-scrim); }
 .ml-dialog { display: grid; gap: 12px; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 24px 24px; border-radius: 28px; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-dialog); }
 .ml-dialog header { display: flex; align-items: center; justify-content: space-between; }

@@ -63,7 +63,9 @@ test("MAT-EXT-02: Admin toggles external mail accounts policy while Web Mail con
     await expect(unconfiguredDialog.getByRole("button", { name: "Microsoft 365" })).toBeDisabled();
     await expect(unconfiguredDialog).toContainText("The organization has not set its application at Google.");
     await expect(unconfiguredDialog).toContainText("The organization has not set its application at Microsoft.");
-    await unconfiguredDialog.getByRole("button", { name: "Close" }).click();
+    await expect(unconfiguredDialog.getByRole("button", { name: "Close" })).toBeFocused();
+    await ada.keyboard.press("Escape");
+    await expect(unconfiguredDialog).toHaveCount(0);
 
     // 2. Configure Google & Microsoft OAuth apps, then Admin disables external mail accounts org-wide in Admin › Apps › Mail.
     for (const prefix of ["mail.google", "mail.microsoft"]) {

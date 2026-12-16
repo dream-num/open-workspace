@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { useMemo, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, type ReactNode, type RefObject } from "react";
 import { ArrowRight, Check } from "@open-workspace/client-core/ui/icons";
 
 /*
@@ -48,6 +48,11 @@ function Entries({ entries, container }: { entries: MenuEntry[]; container: RefO
 
 /** `container` is Drive's own element: the menu is drawn inside it so that Drive's colors and type apply. */
 export function FloatingMenu({ menu, container, onClose }: { menu: OpenMenu; container: RefObject<HTMLElement | null>; onClose: () => void }) {
+  // The pointer's original coordinates can end up outside the viewport after a resize.
+  useEffect(() => {
+    window.addEventListener("resize", onClose);
+    return () => window.removeEventListener("resize", onClose);
+  }, [onClose]);
   const point = useMemo(() => ({ getBoundingClientRect: () => new DOMRect(menu.x, menu.y, 0, 0) }), [menu.x, menu.y]);
   return <Menu.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Menu.Portal container={container}>

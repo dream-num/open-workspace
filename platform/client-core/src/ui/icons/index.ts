@@ -231,6 +231,7 @@ export { GripVertical } from "./GripVertical";
 export { ChevronLeft } from "./ChevronLeft";
 export { VideoCall } from "./VideoCall";
 export { Phone } from "./Phone";
+export { Headphones } from "./Headphones";
 export { PhoneOff } from "./PhoneOff";
 export { SwitchCamera } from "./SwitchCamera";
 export { MicOff } from "./MicOff";

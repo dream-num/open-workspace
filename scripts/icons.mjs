@@ -57,7 +57,7 @@ const map = {
   AtSign: "alternate_email", BellOff: "notifications_off", FormatQuote: "format_quote", Code: "code", Paperclip: "attach_file", Reply: "reply", SmilePlus: "add_reaction",
   Smile: "mood", Upload: "upload", MessageCircleReply: "forum",
   Workflow: ["flowchart", "account_tree"], ConversionPath: "conversion_path", GitBranch: "call_split", Repeat: "repeat", ZoomOut: "zoom_out", Fit: "fit_screen", GripVertical: "drag_indicator",
-  ChevronLeft: "chevron_left", VideoCall: "video_call", Phone: "call", PhoneOff: "call_end", SwitchCamera: "cameraswitch",
+  ChevronLeft: "chevron_left", VideoCall: "video_call", Phone: "call", Headphones: "headphones", PhoneOff: "call_end", SwitchCamera: "cameraswitch",
   MicOff: "mic_off", VideoOff: "videocam_off", ScreenShare: "present_to_all", Hand: "back_hand",
   ClosedCaption: "closed_caption",
   Mic: "mic", SpeechToText: "speech_to_text", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",

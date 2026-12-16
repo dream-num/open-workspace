@@ -57,7 +57,10 @@ test.describe("Tables and agents in Flows", () => {
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
     await panel.getByLabel("Starts").selectOption("files.folder.item.edited");
-    await panel.getByLabel("Folder or shared drive").selectOption({ label: "Invoices" });
+    await panel.getByRole("button", { name: "Choose folder from Drive" }).click();
+    const picker = page.getByRole("dialog", { name: "Choose folder from Drive" });
+    await picker.getByRole("option", { name: /Invoices/ }).click();
+    await picker.getByRole("button", { name: "Select", exact: true }).click();
     await expect.poll(async () => (await capability<{ definition: { schedule?: { on?: { one?: { with?: { subject?: string } } } } } }>(request, "automation.flow.get", { id: flow.id })).definition.schedule?.on?.one?.with?.subject).toBe(folder.id);
     await page.getByRole("switch").click();
     await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");
@@ -126,7 +129,7 @@ test.describe("Tables and agents in Flows", () => {
     await page.locator('[data-pointer="/do/0/find"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
     await expect(panel.getByRole("heading", { name: "Find records" })).toBeVisible();
-    await expect(panel.getByLabel("Spreadsheet")).toHaveValue(target.file);
+    await expect(panel.getByText("Orders book", { exact: true })).toBeVisible();
     await expect(panel.getByRole("combobox", { name: "Table or named range" }).locator("option:checked")).toHaveText(/^Orders · /);
     // The step to an outside agent chooses its connection as any step through a connection does.
     await page.locator('[data-pointer="/do/1/ask"]').click();

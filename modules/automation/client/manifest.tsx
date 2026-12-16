@@ -24,6 +24,7 @@ export const flows: AppManifest = {
       case "mine": return t("flows.nav.label");
       case "activity": return t("flows.nav.activity");
       case "traces": return t("flows.nav.traces");
+      case "connections": return t("flows.connectors.title");
       case "skills": return t("flows.nav.skills");
       case "approvals": return t("flows.nav.approvals");
       case "external-ref": return t("flows.extref.title");

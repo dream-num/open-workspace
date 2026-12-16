@@ -20,6 +20,7 @@ import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } fr
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { moduleLabel } from "./FlowMarks";
 import { actionDescription, actionHint, availabilityHint, diagnostic, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
+import { driveLabel, driveTarget } from "./drive-fields";
 import { Chart, STARTER, stepName, stepTitle } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
@@ -177,8 +178,10 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     const [pointer, key] = finding.pointer.split("/with/");
     const step = all.find(each => each.pointer === pointer);
     if (!key || step?.kind !== "call") return finding;
-    const path = `${step.function.split(":")[0]}.${key}`;
-    const field = inputText(path, "label", key);
+    const [capability] = step.function.split(":");
+    const path = `${capability}.${key}`;
+    const target = driveTarget(capability, key);
+    const field = target ? driveLabel(target, key, t) : inputText(path, "label", key);
     const action = stepName(step.function, t);
     if (finding.code === "input_unknown") {
       return { ...finding, message: t("flows.checks.unknownInput", { action, field: key }), fix: t("flows.checks.removeInput", { field: key }) };
@@ -194,7 +197,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         : t("flows.checks.changeInput", { field });
       return { ...finding, message: t("flows.checks.invalidInput", { field }), fix };
     }
-    return { ...finding, message: t("flows.checks.missingInput", { action, field }), fix: t("flows.checks.fillInput", { field }) };
+    return { ...finding, message: t("flows.checks.missingInput", { action, field }), fix: target ? t("flows.drive.fix") : t("flows.checks.fillInput", { field }) };
   });
   const errors = (findings ?? []).filter((finding) => finding.severity === "error");
 

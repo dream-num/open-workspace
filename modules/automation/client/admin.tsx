@@ -8,7 +8,7 @@ registerMessages("flows", { "en-US": () => import("./messages"), "zh-CN": () => 
  * Admin › Apps › Flows (FLW-041): every flow of the organization, pausing one, and the settings beside it; Admin ›
  * Connections › Outside services and agents (X8, AGF-028; the owner moved it out of Apps on 2026-11-28): connectors to
  * outside agents and MCP servers, who they are offered to, the organization's connections and the servers people
- * added; and Admin › Apps › Connections for flows (X6, AGF-013): the outside HTTP services flows may call, and the
+ * added; and Admin › Connections › Connections for flows (X6, AGF-013): the outside HTTP services flows may call, and the
  * approvals they wait for.
  */
 export const flowsPages: AdminPage[] = [
@@ -21,6 +21,6 @@ export const flowsPages: AdminPage[] = [
     },
     Page: lazy(() => import("./AdminConnectors")),
   },
-  { id: "automation.connections", section: "apps", name: "Connections for flows", messages: "flows", order: 42, Page: lazy(() => import("./AdminConnections")) },
-  { id: "automation.datasync", section: "apps", name: "Data connections & nodes", messages: "flows", order: 43, Page: lazy(() => import("./AdminDataSync")) },
+  { id: "automation.connections", section: "connections", name: "Connections for flows", messages: "flows", order: 42, Page: lazy(() => import("./AdminConnections")) },
+  { id: "automation.datasync", section: "connections", name: "Data connections & nodes", messages: "flows", order: 43, Page: lazy(() => import("./AdminDataSync")) },
 ];

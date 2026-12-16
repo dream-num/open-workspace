@@ -11,12 +11,12 @@ import { connectorCalls } from "@open-workspace/automation-contracts/connectors"
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import {
   DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP,
-  type UsableDataNode,
+  type DataConnectionView,
 } from "@open-workspace/automation-contracts/data-sync";
 import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
-import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
+import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
 import { isSheetRangeEvent, sheetWatch, withSheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
-import { isContainer, isFolderItemEvent } from "@open-workspace/core/files";
+import { isFolderItemEvent } from "@open-workspace/core/files";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { withCalendarOffset, type CalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
@@ -25,16 +25,25 @@ import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, val
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
-import { errorText, Popover } from "@open-workspace/client-core/shell";
+import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { api, useLoaded } from "./api";
+import { api, useAutomationAdminPrivileges, useLoaded } from "./api";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { AddPersonalDataConnectionDialog, FlowAccounts } from "./Connections";
+import { NewFlowConnection } from "./AdminConnections";
 import { ChatSendAction } from "./ChatSendAction";
 import { IncomingWebhookPanel } from "./IncomingWebhookPanel";
 import { SkillChoice } from "./SkillChoice";
 import { actionDescription, actionHint, displayProperties, eventName, inputChoices, inputOption, inputText, type InputSchema as Schema } from "./labels";
 import { moduleLabel } from "./FlowMarks";
-import { chipLabel, durationText, isTimed, scheduleLine, stepName, STARTER } from "./Chart";
+import { DriveField } from "./DriveField";
+import { driveAttachments, driveLabel, driveTarget } from "./drive-fields";
+import { SheetFields } from "./SheetFields";
+import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
+import { isQueuedOfficeTool, sheetFields, withDriveValue, withFields, type StepInput } from "@open-workspace/automation-contracts/action-inputs";
+import { Chip, typesOf, VariablePicker } from "./Variables";
+import { durationText, isTimed, scheduleLine, stepName, STARTER } from "./Chart";
 
 /*
  * The panel of the selected card (FLW-012): a form made from the step's capability's input schema, where what earlier
@@ -43,64 +52,6 @@ import { chipLabel, durationText, isTimed, scheduleLine, stepName, STARTER } fro
  */
 
 type T = (id: string, params?: Record<string, string>) => string;
-
-const typesOf = (schema: Schema | undefined): string[] => [schema?.type].flat().filter((type): type is string => typeof type === "string");
-const fits = (variable: Variable, schema: Schema | undefined) => {
-  const wanted = typesOf(schema);
-  const given = typesOf(variable.schema);
-  if (!wanted.length || !given.length || wanted.includes("string")) return true;
-  return given.some((type) => wanted.includes(type) || (type === "integer" && wanted.includes("number")));
-};
-
-/** Filters the variables already checked for type and scope, keeping outputs from each source together. */
-function VariableChoices({ variables, onPick }: { variables: Variable[]; onPick(reference: Reference): void }) {
-  const t = useT();
-  const [query, setQuery] = useState("");
-  const match = query.trim().toLocaleLowerCase();
-  const groups = new Map<string, { name: string; options: Variable[] }>();
-  for (const variable of variables) {
-    const reference = variable.reference;
-    const label = chipLabel(reference, t);
-    if (match && ![label, variable.label].some((text) => text.toLocaleLowerCase().includes(match))) continue;
-    const name = reference.variable === "workflow" ? t("flows.chip.starter")
-      : reference.variable === "context" ? String(reference.path[0]) : reference.variable;
-    const source = reference.variable === "context" ? writePath({ ...reference, path: reference.path.slice(0, 1) }) : reference.variable;
-    const group = groups.get(source);
-    if (group) group.options.push(variable);
-    else groups.set(source, { name, options: [variable] });
-  }
-  function output(variable: Variable) {
-    return <button type="button" key={writePath(variable.reference)} onClick={() => onPick(variable.reference)}>
-      {chipLabel(variable.reference, t)}
-    </button>;
-  }
-  return <div className="fl-variable-choices">
-    <input type="search" aria-label={t("flows.panel.searchVariables")} placeholder={t("flows.panel.searchVariables")}
-      value={query} onChange={(event) => setQuery(event.target.value)}/>
-    <p>{t("flows.panel.availableOutputs")}</p>
-    {groups.size === 0 && <p role="status">{t("flows.panel.noMatchingVariables")}</p>}
-    {[...groups].map(([source, { name, options }]) => match
-      ? <div key={source}>{options.map(output)}</div>
-      : <details key={source}><summary>{name}</summary>{options.map(output)}</details>)}
-  </div>;
-}
-
-function VariablePicker({ variables, schema, onPick }: { variables: Variable[]; schema?: Schema; onPick(reference: Reference): void }) {
-  const t = useT();
-  const offered = variables.filter((variable) => fits(variable, schema));
-  if (!offered.length) return <button type="button" className="fl-variable-trigger" disabled>{t("flows.panel.noVariables")}</button>;
-  return <Popover label={t("flows.panel.insertVariable")} className="fl-variable-menu" align="start"
-    icon={<><Plus size={16}/>{t("flows.panel.insertVariable")}</>}>
-    <VariableChoices variables={offered} onPick={onPick}/>
-  </Popover>;
-}
-
-function Chip({ reference, onRemove }: { reference: Reference; onRemove?(): void }) {
-  const t = useT();
-  return <span className="fl-chip">{chipLabel(reference, t)}
-    {onRemove && <button type="button" aria-label={t("flows.panel.removeVariable", { name: chipLabel(reference, t) })} onClick={onRemove}><X size={14}/></button>}
-  </span>;
-}
 
 /** Text with chips in it. A value that is a computation is shown as the expression it is. */
 function PiecesInput({ value, onChange, variables, label, schema }: { value: unknown; onChange(value: unknown): void; variables: Variable[]; label: string; schema?: Schema }) {
@@ -165,7 +116,7 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
   const t = useT();
   const id = useId();
   const path = parent && `${parent}.${key}`;
-  const name = inputText(path, "label", key);
+  const name = parent === officeJobCapabilities.result.id && key === "id" ? t("flows.drive.task") : inputText(path, "label", key);
   const types = typesOf(schema);
   const choices = inputChoices(schema);
   const item = schema.items as Schema | undefined;
@@ -229,15 +180,35 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
   </div>;
 }
 
+/** A check never calls the selected write operation. Access-only checks are labelled separately. */
+function ConnectionTest({ check, accessOnly = false, read = false }: { check(): Promise<boolean>; accessOnly?: boolean; read?: boolean }) {
+  const t = useT();
+  const [state, setState] = useState<"busy" | "ready" | "failed">();
+  async function run() {
+    setState("busy");
+    try { setState(await check() ? "ready" : "failed"); } catch { setState("failed"); }
+  }
+  return <>
+    <button type="button" className="fl-text-button" disabled={state === "busy"} onClick={() => void run()}>
+      {t(state === "busy" ? "flows.connections.testing" : accessOnly ? "flows.hub.checkAccess" : read ? "flows.hub.testRead" : "flows.hub.test")}
+    </button>
+    {state === "ready" && <span className="fl-field-hint" role="status">{t(accessOnly ? "flows.hub.allowed" : read ? "flows.hub.readOK" : "flows.hub.success")}</span>}
+    {state === "failed" && <span className="fl-field-problem" role="alert">{t(accessOnly ? "flows.hub.denied" : read ? "flows.hub.readFailed" : "flows.hub.failed")}</span>}
+  </>;
+}
+
 /**
  * The connection and the operation of a step that calls an outside service (X6): chosen from the connections the
  * person may use, by name, since a step names a connection and never an address. One it no longer lists, removed or
- * turned off or not theirs to use, stays shown by its id, with what the checks say of it.
+ * turned off or not theirs to use, stays marked unavailable, with what the checks say of it.
  */
 function ConnectionChoice({ input, onChange, problem }: { input: Record<string, unknown>; onChange(next: Record<string, unknown>): void; problem?: FlowFinding }) {
   const t = useT();
   const id = useId();
   const usable = useLoaded(() => api.usableConnections(), []);
+  const { canManageConnections } = useAutomationAdminPrivileges();
+  const [adding, setAdding] = useState(false);
+  const [notGranted, setNotGranted] = useState(false);
   const chosen = typeof input.connection === "string" ? input.connection : "";
   const operation = typeof input.operation === "string" ? input.operation : "";
   const connection = usable.value?.find((entry) => entry.id === chosen);
@@ -245,11 +216,26 @@ function ConnectionChoice({ input, onChange, problem }: { input: Record<string, 
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
       <label htmlFor={`${id}-connection`}>{t("flows.panel.connection")} *</label>
       <p className="fl-field-hint">{t("flows.panel.connectionHint")}</p>
-      <SelectControl id={`${id}-connection`} value={chosen} onChange={(event) => { const { operation: _operation, ...rest } = input; onChange({ ...rest, connection: event.target.value }); }}>
+      <SelectControl id={`${id}-connection`} value={chosen} onChange={event => {
+        setNotGranted(false);
+        onChange(withFields(input, { connection: event.target.value }, ["operation", "query", "body", "headers"]));
+      }}>
         <option value="">{t("flows.panel.choose")}</option>
-        {chosen && !connection && <option value={chosen}>{chosen}</option>}
+        {chosen && !connection && <option value={chosen}>{t("flows.connectors.unavailable")}</option>}
         {(usable.value ?? []).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
       </SelectControl>
+      <div className="fl-drive-actions">
+        {canManageConnections && <button type="button" className="fl-text-button" onClick={() => setAdding(true)}>{t("flows.connections.add")}</button>}
+        {connection && <ConnectionTest key={chosen} accessOnly={!canManageConnections} check={async () => canManageConnections
+          ? (await api.testConnection(chosen)).ok : (await api.usableConnections()).some(entry => entry.id === chosen)}/>}
+      </div>
+      {adding && <NewFlowConnection onClose={() => setAdding(false)} onCreated={async next => {
+        const entries = await usable.reload();
+        const available = entries?.some(entry => entry.id === next);
+        setNotGranted(!available);
+        if (available) onChange(withFields(input, { connection: next }, ["operation", "query", "body", "headers"]));
+      }}/>}
+      {notGranted && <p role="status" className="fl-field-hint">{t("flows.hub.notGranted")}</p>}
       {usable.value && !usable.value.length && <p className="fl-field-hint">{t("flows.panel.noConnections")}</p>}
       {connection?.needsApproval && <p className="fl-field-hint">{t("flows.panel.connectionApproval")}</p>}
       {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
@@ -272,6 +258,7 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
   const t = useT();
   const id = useId();
   const catalog = useLoaded(api.connectorChoices, []);
+  const [managing, setManaging] = useState(false);
   const [manual, setManual] = useState(false);
   const operations = catalog.value?.operations.filter(item => item.reads === reads) ?? [];
   const accounts = new Map(operations.map(item => [item.connection, item]));
@@ -328,8 +315,20 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
         <option value="" disabled>{input.connector ? t("flows.connectors.unavailable") : t("flows.panel.choose")}</option>
         {[...labels].map(([key, name]) => <option key={key} value={key}>{repeated.has(name) ? name + " · " + key : name}</option>)}
       </SelectControl>
+      <div className="fl-drive-actions">
+        <button type="button" className="fl-text-button" onClick={() => setManaging(true)}>{t("flows.hub.manage")}</button>
+        {selected && <ConnectionTest key={selected.connection} accessOnly={catalog.value?.connectors.find(entry => entry.id === selected.connector)?.kind !== "mcp"} check={async () => {
+          await callCapability("automation.connector.check", { connector: selected.connector, connection: selected.connection });
+          return true;
+        }}/>}
+      </div>
+      {managing && <FlowAccounts onClose={() => setManaging(false)} onChanged={async () => {
+        const updated = await catalog.reload();
+        const added = updated?.operations.find(op => op.reads === reads && !accounts.has(op.connection));
+        if (added) onChange({ connector: added.connector, ...(added.kind === "organization" ? { connection: added.connection } : {}) });
+      }}/>}
       {catalog.error ? <p role="alert">{errorText(catalog.error)}</p> : !catalog.value ? <p role="status">{t("flows.loading")}</p>
-        : !accounts.size && <p className="fl-field-hint">{t("flows.connectors.noMatching")} <a href="#/connections">{t("flows.connectors.title")}</a></p>}
+        : !accounts.size && <p className="fl-field-hint">{t("flows.connectors.noMatching")}</p>}
       {problem && <p className="fl-field-problem">{problem.message} {problem.fix}</p>}
     </div>
     <div className="fl-field">
@@ -493,21 +492,9 @@ function FilterFields({ filter, variables, onChange, editable }: { filter: ListF
 
 type TableValue = { file?: string; sheet?: string; table?: string; name?: string };
 
-/** A spreadsheet's id from what a person pastes: the id itself, or a link whose last part it is. */
-const fileIdOf = (given: string) => given.trim().split(/[/#?&=]/).filter(Boolean).pop() ?? "";
-
 function SpreadsheetChoice({ value, onOpen }: { value?: string; onOpen(file: string): void }) {
-  const t = useT(), id = useId();
-  const [file, setFile] = useState(value ?? "");
-  const open = () => onOpen(fileIdOf(file));
-  return <div className="fl-field">
-    <label htmlFor={id}>{t("flows.table.file")} *</label>
-    <p className="fl-field-hint">{t("flows.table.fileHint")}</p>
-    <div className="fl-pair">
-      <input id={id} value={file} onChange={(e) => setFile(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}/>
-      <button type="button" className="fl-text-button" onClick={open}>{t("flows.table.open")}</button>
-    </div>
-  </div>;
+  const t = useT();
+  return <DriveField target="workbook" label={t("flows.table.file")} value={value} required onChange={next => onOpen(typeof next === "string" ? next : "")}/>;
 }
 
 function SheetRangeFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
@@ -569,6 +556,37 @@ function TableChoice({ value, onChange, problem }: { value: TableValue; onChange
  * Displays ONLY the node's name, description, sensitivity label badge, version, and user form fields —
  * NEVER connection addresses, credentials, or SQL queries.
  */
+function PersonalQuery({ connection, input, write, variables, onChange }: {
+  connection: DataConnectionView; input: StepInput; write: boolean; variables: Variable[]; onChange(next: StepInput): void;
+}) {
+  const t = useT();
+  const http = (input.http ?? {}) as StepInput;
+  const changeHttp = (changes: StepInput) => onChange({ ...input, http: withFields(http, changes) });
+  return <>
+    {connection.kind === "http" ? <>
+      {write && <label className="fl-field">{t("flows.datasync.httpMethod")}
+        <SelectControl value={String(http.method ?? "POST")} onChange={event => changeHttp({ method: event.target.value })}>
+          {["POST", "PUT", "PATCH", "DELETE"].map(method => <option key={method}>{method}</option>)}
+        </SelectControl>
+      </label>}
+      <label className="fl-field">{t("flows.datasync.httpPath")}
+        <input value={String(http.path ?? "/")} onChange={event => changeHttp({ path: event.target.value })}/>
+      </label>
+      <label className="fl-field">{t("flows.hub.rowsPath")}
+        <input value={String(http.rowsPath ?? "")} onChange={event => changeHttp({ rowsPath: event.target.value || undefined })}/>
+      </label>
+      <JsonField name={t("flows.hub.queryParams")} value={http.queryParams} onChange={value => changeHttp({ queryParams: value })}/>
+      {write && <JsonField name={t("flows.hub.body")} value={http.bodyTemplate} onChange={value => changeHttp({ bodyTemplate: value })}/>}
+    </> : <label className="fl-field">{t("flows.hub.sql")} *
+      <span className="fl-field-hint">{t("flows.hub.sqlParams")}</span>
+      <textarea rows={4} value={String(input.queryTemplate ?? "")} placeholder={t("flows.hub.sqlExample")}
+        onChange={event => onChange({ ...input, queryTemplate: event.target.value })}/>
+    </label>}
+    <Field name={t("flows.hub.parameters")} schema={{ type: "object", additionalProperties: true }}
+      value={input.parameters} variables={variables} onChange={parameters => onChange(withFields(input, { parameters }))}/>
+  </>;
+}
+
 function DataNodeStepForm({
   capabilityId,
   input,
@@ -586,11 +604,19 @@ function DataNodeStepForm({
   const id = useId();
   const isSync = capabilityId === DATA_SYNC_STEP;
   const isWrite = capabilityId === DATA_NODE_WRITE_STEP;
-  const nodes = useLoaded(() => api.dataNodes().then((r) => r.nodes, () => [] as UsableDataNode[]), []);
-  const files = useLoaded(
-    () => isSync ? api.folders().then((list) => list.filter((f) => f.kind === "sheet" || f.kind === "base"), () => [] as { id: string; name: string; kind: string }[]) : Promise.resolve([] as { id: string; name: string; kind: string }[]),
-    [isSync],
-  );
+  const nodes = useLoaded(() => api.dataNodes().then(r => r.nodes), []);
+  const personal = useLoaded(() => api.dataConnections("personal").then(r => r.connections), []);
+  const policy = useLoaded(() => api.personalDataPolicy(), []);
+  const [adding, setAdding] = useState(false);
+  const mayAdd = policy.value?.allowed && (!isWrite || policy.value.outboundWritePolicy === "ask_first");
+  const sources = (personal.value ?? []).filter(conn => policy.value?.allowed && conn.enabled && (!isWrite || (policy.value?.outboundWritePolicy === "ask_first"
+    && (conn.kind === "http" || conn.accessMode === "read_write"))));
+  const source = sources.find(conn => conn.id === input.connectionId);
+  const clearSource = ["connectionId", "nodeId", "nodeVersion", "queryTemplate", "parameters", "http", "approvalRequestId"];
+  const pickSource = (conn: DataConnectionView) => {
+    const target = conn.kind === "http" ? { http: { method: isWrite ? "POST" : "GET", path: "/" } } : {};
+    onChange(withFields(input, { connectionId: conn.id, ...target }, clearSource));
+  };
   const eligible = (nodes.value ?? []).filter((n) => (isWrite ? n.accessMode === "write" : n.accessMode === "read"));
   const selectedId = typeof input.nodeId === "string" ? input.nodeId : "";
   const chosen = eligible.find((n) => n.id === selectedId);
@@ -600,16 +626,7 @@ function DataNodeStepForm({
 
   const pickNode = (nodeId: string) => {
     const found = eligible.find((n) => n.id === nodeId);
-    const next: Record<string, unknown> = { ...input };
-    if (!nodeId) {
-      delete next.nodeId;
-      delete next.nodeVersion;
-    } else {
-      next.nodeId = nodeId;
-      if (found) next.nodeVersion = found.currentVersion;
-      delete next.connectionId;
-    }
-    onChange(next);
+    onChange(withFields(input, found ? { nodeId, nodeVersion: found.currentVersion } : {}, clearSource));
   };
 
   const setParam = (key: string, value: unknown) => {
@@ -621,15 +638,47 @@ function DataNodeStepForm({
 
   return <div className="fl-ds-step-form">
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
+      {(!isWrite || mayAdd || sources.length > 0 || input.connectionId !== undefined) && <>
+        <label htmlFor={id + "-personal"}>{t("flows.hub.personal")}</label>
+        <SelectControl id={id + "-personal"} value={source?.id ?? ""} onChange={event => {
+          const picked = sources.find(conn => conn.id === event.target.value);
+          if (picked) pickSource(picked);
+          else pickNode("");
+        }}>
+          <option value="">{t(input.connectionId ? "flows.connectors.unavailable" : "flows.hub.useNode")}</option>
+          {sources.map(conn => <option key={conn.id} value={conn.id}>{conn.name} · {t(`flows.datasync.kind.${conn.kind}`)}</option>)}
+        </SelectControl>
+        <div className="fl-drive-actions">
+          {mayAdd && <button type="button" className="fl-text-button" onClick={() => setAdding(true)}>{t("flows.datasync.personal.add")}</button>}
+          {source && <ConnectionTest key={source.id} check={async () => (await api.testDataConnection(source.id)).ok}/>}
+        </div>
+        {adding && <AddPersonalDataConnectionDialog write={isWrite} onClose={() => setAdding(false)} onDone={conn => {
+          personal.setValue(previous => [...(previous ?? []), conn]);
+          pickSource(conn);
+          setAdding(false);
+        }}/>}
+      </>}
+      {Boolean(nodes.error || personal.error) && <p role="alert" className="fl-field-problem">{t("flows.hub.loadFailed")}</p>}
+      {source ? <PersonalQuery key={source.id} connection={source} input={input} write={isWrite} onChange={onChange} variables={variables}/> : <>
       <label htmlFor={`${id}-node`}>{t("flows.datasync.step.node")} *</label>
       <SelectControl id={`${id}-node`} value={selectedId} onChange={(e) => pickNode(e.target.value)}>
         <option value="">{t("flows.panel.choose")}</option>
-        {selectedId && !chosen && <option value={selectedId}>{selectedId}</option>}
+        {selectedId && !chosen && <option value={selectedId}>{t("flows.connectors.unavailable")}</option>}
         {eligible.map((node) => <option key={node.id} value={node.id}>
           {node.name} (v{node.currentVersion})
         </option>)}
       </SelectControl>
       {eligible.length === 0 && nodes.value && <p className="fl-field-hint">{t("flows.datasync.step.noNodes")}</p>}
+      {chosen && <div className="fl-drive-actions">
+        {isWrite || Object.values(params).some(isExpression) ?
+          <ConnectionTest key={chosen.id} accessOnly check={async () => (await api.dataNodes()).nodes.some(node => node.id === chosen.id)}/>
+          : <ConnectionTest key={JSON.stringify([chosen.id, input.nodeVersion, params])} read check={async () => {
+            await callCapability(DATA_NODE_READ_STEP, { nodeId: chosen.id, nodeVersion: input.nodeVersion, parameters: params });
+            return true;
+          }}/>}
+
+      </div>}
+      </>}
       {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
     </div>
 
@@ -657,14 +706,8 @@ function DataNodeStepForm({
         required={field.required} variables={variables} onChange={(value) => setParam(field.name, value)}/>;
     })}
 
-    {isSync && <div className="fl-field">
-      <label htmlFor={`${id}-target`}>{t("flows.datasync.step.targetFile")} *</label>
-      <SelectControl id={`${id}-target`} value={typeof input.targetFileId === "string" ? input.targetFileId : ""}
-        onChange={(e) => onChange({ ...input, targetFileId: e.target.value || undefined })}>
-        <option value="">{t("flows.panel.choose")}</option>
-        {(files.value ?? []).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.kind})</option>)}
-      </SelectControl>
-    </div>}
+    {isSync && <DriveField target="data" label={t("flows.datasync.step.targetFile")} required variables={variables}
+      value={input.targetFileId} onChange={value => onChange(withFields(input, { targetFileId: value }))}/>}
   </div>;
 }
 
@@ -743,6 +786,102 @@ function MoveTo({ definition, pointer, onPlace }: { definition: FlowDocument; po
   </SelectControl>;
 }
 
+function TemplateField({ value, variables, change }: { value: unknown; variables: Variable[]; change(value?: string): void }) {
+  const t = useT();
+  const id = useId();
+  const templates = useLoaded(api.templates, []);
+  const options = templates.value?.filter(entry => entry.status === "published") ?? [];
+  return <div className="fl-field">
+    <label htmlFor={id}>{t("flows.drive.template")} *</label>
+    <SelectControl id={id} value={typeof value === "string" ? value : ""} onChange={event => change(event.target.value || undefined)}>
+      <option value="">{t("flows.panel.choose")}</option>
+      {typeof value === "string" && !options.some(entry => entry.id === value) && <option value={value}>{t("flows.drive.templateMissing")}</option>}
+      {options.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
+    </SelectControl>
+    {(Boolean(templates.error) || templates.value && !options.length) && <p className="fl-field-hint">{t("flows.drive.templateMissing")}</p>}
+    <VariablePicker variables={variables} schema={{ type: "string" }} onPick={ref => change(valueOf([ref]))}/>
+  </div>;
+}
+
+/** Queued Office tools take the same input as their direct action. Keep arbitrary existing expressions editable. */
+function QueuedOfficeFields({ functions, ...props }: ActionFieldsProps & { functions: Map<string, FlowFunction> }) {
+  const t = useT();
+  const id = useId();
+  const { input, change } = props;
+  const tools = [...functions.values()].filter(fn => isQueuedOfficeTool(fn.id));
+  const selected = tools.find(fn => fn.id === input.capability);
+  if (input.capability && !selected || input.input && (typeof input.input !== "object" || Array.isArray(input.input))) return <ActionFields {...props}/>;
+  return <>
+    <div className="fl-field">
+      <label htmlFor={id}>{t("flows.drive.tool")} *</label>
+      <SelectControl id={id} value={selected?.id ?? ""} onChange={event => change({ capability: event.target.value, input: {} })}>
+        <option value="">{t("flows.panel.choose")}</option>
+        {tools.map(tool => <option key={tool.id} value={tool.id}>{stepName(tool.name, t)}</option>)}
+      </SelectControl>
+      {!selected && <VariablePicker variables={props.variables} schema={{ type: "string" }} onPick={ref => change({ ...input, capability: valueOf([ref]) })}/>}
+    </div>
+    {selected && <ActionFields key={selected.id} action={selected.id} properties={selected.input.properties as Record<string, Schema>}
+      required={(selected.input.required ?? []) as string[]} input={(input.input ?? {}) as StepInput} variables={props.variables}
+      change={next => change({ ...input, input: next })} problem={key => props.problem("input/" + key)}/>}
+  </>;
+}
+
+interface ActionFieldsProps {
+  action: string;
+  properties: Record<string, Schema>;
+  required: string[];
+  input: StepInput;
+  variables: Variable[];
+  problem(key: string): FlowFinding | undefined;
+  change(next: StepInput): void;
+}
+
+function ActionFields({ action, properties, required, input, variables, problem, change }: ActionFieldsProps) {
+  const t = useT();
+  const sheet = sheetFields(action);
+  const linked = Object.keys(properties).filter(key => sheet?.keys.includes(key));
+  function field(key: string) {
+    const schema = properties[key];
+    const path = action + "." + key;
+    const target = driveTarget(action, key);
+    const issue = problem(key);
+    const attachments = key === "attachments" && driveAttachments(action, input[key]);
+    if (attachments) {
+      const label = t("flows.drive.attachments");
+      return <div key={key} className="fl-field">
+        <DriveField target="file" label={label} value={attachments.ids} multiple
+          variables={variables.filter(variable => !typesOf(variable.schema).includes("array"))}
+          limit={typeof schema.maxItems === "number" ? schema.maxItems : undefined}
+          onChange={ids => change(withFields(input, { [key]: attachments.update(Array.isArray(ids) ? ids : []) }))}/>
+        <details className="fl-field-hint">
+          <summary>{t("flows.panel.technicalDetails")}</summary>
+          <JsonField key={JSON.stringify(input[key])} name={label} value={input[key]} onChange={value => change(withFields(input, { [key]: value }))}/>
+        </details>
+      </div>;
+    }
+    if (action === "office.template.org.use" && key === "id" && !isExpression(input.id)) {
+      return <TemplateField key={key} value={input.id} variables={variables} change={id => change(withFields(input, { id }))}/>;
+    }
+    if (target) {
+      const label = driveLabel(target, key, t);
+      const hint = typeof schema.description === "string" && (key === "sources" || key === "sample" || key === "attachments")
+        ? inputText(path, "hint", schema.description) : undefined;
+      return <DriveField key={key} target={target} label={label} hint={hint} required={required.includes(key)}
+        value={input[key]} multiple={schema.type === "array"} limit={typeof schema.maxItems === "number" ? schema.maxItems : undefined}
+        variables={variables} problem={issue && [issue.message, issue.fix].join(" ")}
+        onChange={value => change(withDriveValue(action, input, key, value))}/>;
+    }
+    return <Field key={key} name={key} parent={action} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+      problem={issue} onChange={value => change(withFields(input, { [key]: value }))}/>;
+  }
+  return <>{Object.keys(properties).map(key => {
+    if (!sheet || !linked.includes(key)) return field(key);
+    if (key !== linked[0]) return null;
+    return <SheetFields key={JSON.stringify([action, input[sheet.file]])} action={action} input={input} keys={linked}
+      variables={variables} render={field} change={change}/>;
+  })}</>;
+}
+
 export function StepPanel(props: PanelProps) {
   const t = useT();
   const { definition, node, functions, starters, editable, onChange } = props;
@@ -772,7 +911,6 @@ export function StepPanel(props: PanelProps) {
     const outside = connectionStepIds.includes(capId);
     const connector = capId === connectorCalls.read.id || capId === connectorCalls.write.id;
     const dataNodeStep = capId === DATA_NODE_READ_STEP || capId === DATA_NODE_WRITE_STEP || capId === DATA_SYNC_STEP;
-    const finds = capId === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
     const chatSend = capId === chatFlowSend;
     const asks = capId === AGENT_STEP;
@@ -803,12 +941,8 @@ export function StepPanel(props: PanelProps) {
           memberControl={onPick => <VariablePicker variables={variables} schema={{ type: "string" }} onPick={onPick}/>}/>}
         {connector && <ConnectorChoice key={node.pointer} input={input} reads={capId === connectorCalls.read.id} variables={variables} onChange={change}
           problem={problemAt(`${node.pointer}/with/connector`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
-        {outside && <ConnectionChoice input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
-        {dataNodeStep && <DataNodeStepForm capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/nodeId`) ?? problemAt(node.pointer)}/>}
-        {finds && <TableChoice value={input as TableValue} problem={problemAt(`${node.pointer}/with/file`)} onChange={(next) => {
-          const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
-          change({ ...rest, ...next });
-        }}/>}
+        {outside && <ConnectionChoice key={"service:" + node.pointer} input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
+        {dataNodeStep && <DataNodeStepForm key={node.pointer} capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/nodeId`) ?? problemAt(node.pointer)}/>}
         {until && <div className="fl-field">
           <label htmlFor="fl-until">{t("flows.panel.waitUntil")}</label>
           {isExpression(input.at) ? <PiecesInput label={t("flows.panel.waitUntil")} value={input.at} variables={variables} onChange={(at) => change({ at })}/>
@@ -818,9 +952,13 @@ export function StepPanel(props: PanelProps) {
             }}/><VariablePicker variables={variables} schema={properties.at} onPick={(reference) => change({ at: `\${ ${writePath(reference)} }` })}/></>}
           {problemAt(`${node.pointer}/with/at`) && <p className="fl-field-problem">{problemAt(`${node.pointer}/with/at`)?.message}</p>}
         </div>}
-        {!chatSend && !until && !dataNodeStep && !connector && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} parent={capId} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
-          problem={problemAt(`${node.pointer}/with/${key}`)}
-          onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
+        {capId === officeJobCapabilities.submit.id && <QueuedOfficeFields key={node.pointer} action={capId} properties={properties} functions={functions}
+          required={required} input={input} variables={variables} problem={key => problemAt(`${node.pointer}/with/${key}`)} change={change}/>}
+        {!chatSend && !until && !dataNodeStep && !connector && capId !== officeJobCapabilities.submit.id && <ActionFields key={node.pointer} action={capId}
+          properties={Object.fromEntries(Object.entries(properties)
+            .filter(([key]) => !outside || !["connection", "operation", "schema"].includes(key))
+            .filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills"))}
+          required={required} input={input} variables={variables} problem={key => problemAt(`${node.pointer}/with/${key}`)} change={change}/>}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.output; else next.output = value; change(next); }}/>}
         {skilled && <SkillChoice value={input.skills} problem={problemAt(`${node.pointer}/with/skills`)}
@@ -1079,14 +1217,11 @@ function ReactionStarterFields({ definition, onChange }: Pick<PanelProps, "defin
 
 function FolderStarterField({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
   const t = useT();
-  const folders = useLoaded(api.folders, []);
   const filter = definition.schedule!.on!.one!.with;
   const value = filter.subject ?? (filter.data as { folder?: string } | undefined)?.folder;
-  return <label className="fl-field">{t("flows.folder.container")}<SelectControl value={typeof value === "string" ? value : ""}
-    onChange={event => onChange({ ...definition, schedule: { on: { one: { with: { type: filter.type, subject: event.target.value } } } } })}>
-    <option value="">{t("flows.panel.choose")}</option>
-    {folders.value?.filter(file => isContainer(file.kind)).map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-  </SelectControl></label>;
+  const select = (subject: string) => onChange({ ...definition, schedule: { on: { one: { with: { type: filter.type, subject } } } } });
+  return <DriveField target="folder" label={t("flows.folder.container")} required value={value}
+    onChange={next => select(typeof next === "string" ? next : "")}/>;
 }
 
 function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
@@ -1408,7 +1543,7 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
       {judged && <AgentStarter definition={definition} starters={starters} onChange={onChange}/>}
       {type === TABLE_RECORD_ADDED && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.table.starterLead")}</p>
-        <TableChoice value={(filter?.data ?? {}) as TableValue} onChange={(next) => {
+        <TableChoice key={(filter?.data as TableValue | undefined)?.file} value={(filter?.data ?? {}) as TableValue} onChange={(next) => {
           const data = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
           onChange({ ...definition, schedule: { on: { one: { with: { type: TABLE_RECORD_ADDED, ...(Object.keys(data).length ? { data } : {}) } } } } });
         }}/>
@@ -1417,21 +1552,23 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
       {type === ownMentionReceived && <MentionStarterFields definition={definition} onChange={onChange}/>}
       {isReactionEvent(type) && <ReactionStarterFields definition={definition} onChange={onChange}/>}
       {isFolderItemEvent(type) && <FolderStarterField definition={definition} onChange={onChange}/>}
-      {isSheetRangeEvent(type) && <SheetRangeFields definition={definition} onChange={onChange}/>}
+      {isSheetRangeEvent(type) && <SheetRangeFields key={String(filter?.subject ?? "")} definition={definition} onChange={onChange}/>}
       {type === calendarOccurrenceDue.type && <CalendarOffsetFields definition={definition} onChange={onChange}/>}
       {starter && type !== TABLE_RECORD_ADDED && !isReactionEvent(type) && !isFolderItemEvent(type) && !isSheetRangeEvent(type) && type !== calendarOccurrenceDue.type && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;
+          const update = (value: unknown) => {
+            const next = withFields(data, { [field]: value || undefined });
+            onChange({ ...definition, schedule: { on: { one: { with: { type: starter.type, ...(Object.keys(next).length ? { data: next } : {}) } } } } });
+          };
+          if (starter.type.startsWith("files.file.") && (field === "id" || field === "parentId")) {
+            const target = field === "parentId" ? "folder" : "entry";
+            return <DriveField key={field} target={target} label={driveLabel(target, field, t)} value={data[field]} onChange={update}/>;
+          }
           return <div key={field} className="fl-field">
-            <label htmlFor={`fl-filter-${field}`}>{field}</label>
-            <input id={`fl-filter-${field}`} value={data[field] === undefined ? "" : String(data[field])} placeholder={t("flows.panel.any")} onChange={(event) => {
-              const nextData = { ...data };
-              if (event.target.value === "") delete nextData[field]; else nextData[field] = event.target.value;
-              const withFilter: Record<string, unknown> = { type };
-              if (Object.keys(nextData).length) withFilter.data = nextData;
-              onChange({ ...definition, schedule: { on: { one: { with: withFilter as { type: string } } } } });
-            }}/>
+            <label htmlFor={`fl-filter-${field}`}>{inputText(starter.type + "." + field, "label", field)}</label>
+            <input id={`fl-filter-${field}`} value={data[field] === undefined ? "" : String(data[field])} placeholder={t("flows.panel.any")} onChange={event => update(event.target.value)}/>
           </div>;
         })}
       </div>}

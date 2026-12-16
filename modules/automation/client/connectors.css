@@ -172,3 +172,12 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
 .cn-preset-card p { margin: 0; }
 .cn-preset-card > .ad-button { margin-top: auto; align-self: flex-start; }
 .cn-preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.cn-studio { padding: 0 0 2rem; }
+.cn-studio h1, .cn-studio .cn-lead { text-align: start; margin-inline: 0; max-width: none; }
+.cn-studio .cn-card { min-width: 0; overflow-wrap: anywhere; background: var(--ow-color-surface); }
+.cn-resources > h2 { margin-block: 1.5rem .75rem; font: var(--ow-font-weight-medium) 1.125rem/1.5rem var(--ow-font-family-display); }
+.cn-resources header h3 { margin: 0; font: var(--ow-font-weight-medium) 1rem/1.5rem var(--ow-font-family-body); }
+.cn-studio .fl-library-tabs { flex-wrap: wrap; }
+.cn-studio .fl-library-tabs a { padding-inline: .75rem; }
+.cn-studio .cn-actions { flex-wrap: wrap; }

@@ -7,7 +7,7 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 /*
  * BP52 — Data Sync in Flows browser acceptance (Issue #1195, 2026-12-06 supplement section 4):
- * - Admin › Apps › Data connections & nodes: create Org SQLite connection, test connectivity,
+ * - Admin › Connections › Data connections & nodes: create Org SQLite connection, test connectivity,
  *   publish a node with form parameter & BP30 sensitivity label, grant access, inspect versions.
  * - Member Settings › Connections: personal data connections card (policy notice + add personal connection).
  * - Flows Editor: published node step shows ONLY name, description, sensitivity label badge & form fields
@@ -83,7 +83,7 @@ test.describe("BP52 Data Sync in Flows", () => {
       expect(confLabel).toBeTruthy();
       createdLabels.push(confLabel!.id);
 
-      // 2. Admin › Apps › Data connections & nodes: create Org SQLite connection and test it visually.
+      // 2. Admin › Connections › Data connections & nodes: create Org SQLite connection and test it visually.
       await page.goto("/#/admin/p/automation.datasync");
       await expect(page.getByRole("heading", { name: "Data connections & published nodes" })).toBeVisible();
       await assertNoHorizontalOverflow(page, "Admin Data Sync desktop");
@@ -131,6 +131,12 @@ test.describe("BP52 Data Sync in Flows", () => {
         subjectId: "local-user",
       });
 
+      await page.goto("/#/flows/connections/shared");
+      const shared = page.locator(".cn-resources").filter({ hasText: "Quarterly Regional Deals" });
+      await expect(shared).toBeVisible();
+      await expect(shared).not.toContainText(secretSql);
+      await expect(shared).not.toContainText(dbPath);
+
       // 3. Member Settings › Connections: verify Personal data connections section (no SQLite option!) & add a personal HTTP connection.
       await page.goto("/#/connections");
       await expect(page.getByRole("heading", { name: "Personal data connections" })).toBeVisible();
@@ -177,6 +183,8 @@ test.describe("BP52 Data Sync in Flows", () => {
       await expect(sidePanel.getByText("Label: BP52 Confidential")).toBeVisible();
       await expect(sidePanel.getByLabel("Sales region", { exact: false })).toBeVisible();
       // CRITICAL BP52 INVARIANT: Flow author NEVER sees SQL, table path, or credentials!
+      await sidePanel.getByRole("button", { name: "Run a test read" }).click();
+      await expect(sidePanel.getByRole("status")).toContainText("Read succeeded");
       const sideText = await sidePanel.innerText();
       expect(sideText).not.toContain("SELECT id, region");
       expect(sideText).not.toContain(dbPath);

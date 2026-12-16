@@ -169,6 +169,20 @@
 .fl-panel-note { margin: 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); font-size: var(--ow-font-size-12); }
 .fl-field { display: flex; flex-direction: column; min-width: 0; gap: var(--ow-control-gap-label); }
 .fl-field label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fl-drive-label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fl-drive-actions, .fl-drive-link, .fl-drive-picked { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fl-drive-actions { flex-wrap: wrap; }
+.fl-drive-actions:empty { display: none; }
+.fl-drive-field .fl-drive-link input { flex: 1; min-width: 0; height: var(--ow-control-height-40); }
+.fl-drive-actions .fl-text-button, .fl-drive-link .fl-text-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ow-control-height-32); padding-inline: 10px; border-radius: var(--ow-radius-12); }
+.fl-drive-actions .fl-text-button { background: var(--ow-color-surface-container); }
+.fl-drive-actions .fl-text-button:hover, .fl-drive-link .fl-text-button:enabled:hover { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.fl-drive-link .fl-text-button:disabled { color: var(--ow-color-on-surface-variant); opacity: .6; }
+.fl-drive-picked { padding-inline: 12px 4px; min-height: var(--ow-control-height-40); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); }
+.fl-drive-picked bdi { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.fl-drive-field svg, .fl-drive-picked > button { flex: none; }
+.fl-address { display: grid; min-width: 0; gap: var(--ow-control-gap-label); }
+.fl-address > * { min-width: 0; max-width: 100%; }
 .fl-field input:where(:not([type="checkbox"], [type="radio"])), .fl-field select, .fl-field textarea, .fl-pair input:where(:not([type="checkbox"], [type="radio"])), .fl-pair select, .fl-condition input:where(:not([type="checkbox"], [type="radio"])), .fl-condition select, .fl-test-input input:where(:not([type="checkbox"], [type="radio"])) {
   height: var(--ow-control-height-default); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-field select, .fl-pair select, .fl-condition select { padding-inline-end: 36px; }
@@ -396,8 +410,12 @@
 .fl-ds-sample-table { font-size: var(--ow-font-size-12); }
 .fl-ds-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .fl-ds-tabs button { flex: 1 1 max-content; height: auto; min-height: var(--ow-control-height-48); }
-.fl-ds-personal-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
-.fl-ds-personal-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.fl-ds-step-form > .fl-field { gap: 10px; }
+.fl-ds-personal-list { display: flex; flex-direction: column; }
+.fl-ds-personal-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 1rem 1.5rem; border-top: 1px solid var(--ow-color-outline-variant); }
+.fl-ds-personal-item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.fl-ds-personal-item .cn-actions { padding: 0; border: 0; }
+.fl-ds-personal-item .fl-conn-sub { margin-top: 4px; }
 .fl-ds-grant-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .fl-ds-grant-list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; margin-bottom: 12px; }
 .fl-ds-grant-row, .fl-ds-version-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ApprovalView, ConnectionOperation, ConnectionView, ConnectionWithSecret } from "@open-workspace/automation-contracts/connections";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -11,7 +11,7 @@ import { ConnectionHealthPanel } from "./ConnectionHealthPanel";
 import "./flows.css";
 
 /*
- * Admin › Apps › Connections for flows (X6; AGF-013, AGF-015): the outside services the organization's flows may
+ * Admin › Connections › Connections for flows (X6; AGF-013, AGF-015): the outside services the organization's flows may
  * call, and the approvals flows wait for. An administrator adds a service with its address, its proof, the operations
  * allowed, who may use it, the kinds of data it may receive and whether a flow's first use waits for approval; tests
  * it; turns it off; rotates its signing secret. A secret is typed once and only ever said to be set; the signing
@@ -166,14 +166,7 @@ export default function AdminConnections() {
       <p>{t("flows.connections.rotateLead")}</p>
     </FormDialog>}
     {declining && <Decline approval={declining} onClose={() => setDeclining(undefined)} onDone={reload}/>}
-    {secret && <Modal className="file-dialog fl-conn-dialog" labelledBy="fl-conn-secret-title" onClose={() => setSecret(undefined)}>
-      <div>
-        <h2 id="fl-conn-secret-title">{t("flows.connections.secretTitle", { name: secret.name })}</h2>
-        <p>{t("flows.connections.secretLead")}</p>
-        <label className="fl-conn-field">{t("flows.connections.signingSecret")}<input readOnly value={secret.signingSecret} onFocus={(event) => event.target.select()}/></label>
-        <div className="dialog-actions"><button type="button" className="text-button" onClick={() => setSecret(undefined)}>{t("flows.connections.secretDone")}</button></div>
-      </div>
-    </Modal>}
+    {secret && <SigningSecret secret={secret} onClose={() => setSecret(undefined)}/>}
   </section>;
 }
 
@@ -185,6 +178,33 @@ function Decline({ approval, onClose, onDone }: { approval: ApprovalView; onClos
     <p>{t("flows.connections.declineLead", { owner: approval.owner.name })}</p>
     <label className="fl-conn-field">{t("flows.admin.reason")}<input value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}/></label>
   </FormDialog>;
+}
+
+function SigningSecret({ secret, onClose }: { secret: ConnectionWithSecret; onClose(): void }) {
+  const t = useT();
+  return <Modal className="file-dialog fl-conn-dialog" labelledBy="fl-new-secret-title" onClose={onClose}>
+    <div>
+      <h2 id="fl-new-secret-title">{t("flows.connections.secretTitle", { name: secret.name })}</h2>
+      <p>{t("flows.connections.secretLead")}</p>
+      <label className="fl-conn-field">{t("flows.connections.signingSecret")}<input readOnly value={secret.signingSecret} onFocus={event => event.target.select()}/></label>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("flows.connections.secretDone")}</button></div>
+    </div>
+  </Modal>;
+}
+
+/** The editor opens the same privileged form and retains the one-time signing key display. */
+export function NewFlowConnection({ onClose, onCreated }: { onClose(): void; onCreated(id: string): void }) {
+  const [secret, setSecret] = useState<ConnectionWithSecret>();
+  const hasSecret = useRef(false);
+  if (secret) return <SigningSecret secret={secret} onClose={onClose}/>;
+  return <ConnectionForm onClose={() => { if (!hasSecret.current) onClose(); }} onDone={made => {
+    if (!made) return;
+    if ("signingSecret" in made && made.signingSecret) {
+      hasSecret.current = true;
+      setSecret(made as ConnectionWithSecret);
+    }
+    onCreated(made.id);
+  }}/>;
 }
 
 /** Adding a connection, or changing one: the same fields, a secret typed only to set or replace it. */

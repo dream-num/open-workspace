@@ -6,8 +6,9 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { BookOpen, CircleCheckBig, Compass, ConversionPath, Menu, Plus } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, CircleCheckBig, Compass, ConversionPath, Link, Menu, Plus } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { StudioConnections } from "./Connections";
 import { FlowEditor } from "./Editor";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 import { Activity, Discover, MyFlows, useCreateFlow } from "./Home";
@@ -16,7 +17,7 @@ import { ReportDeliveryPage } from "./ShareReport";
 import { TraceTimelinePanel } from "./TraceTimelinePanel";
 import "./flows.css";
 
-/** Studio keeps one navigation rail across the flow library, skills and approvals (FLW-001). */
+/** Studio keeps one navigation rail across the flow library, skills, approvals and connections (FLW-001). */
 export default function Flows({ app, route }: AppPageProps) {
   const t = useT();
   const headerAction = useSidebarHeaderAction();
@@ -43,13 +44,14 @@ export default function Flows({ app, route }: AppPageProps) {
   if (place === "r" && id) return <PageSurface mode="workspace" app={app} className="ph fl-shell"><RunOf key={id} id={id} me={me}/></PageSurface>;
   const editor = place === "f" && Boolean(id);
   const library = place === "mine" || place === "activity" || place === "traces";
-  const contributed = place === "skills" || place === "approvals";
+  const contributed = place === "connections" || place === "skills" || place === "approvals";
   const Content = place === "skills" ? Skills : Approvals;
   const links = [
     { href: "#/flows", label: "flows.nav.discover", Icon: Compass, current: !editor && !library && !contributed },
     { href: "#/flows/mine", label: "flows.nav.label", Icon: ConversionPath, current: editor || library },
     ...(Skills ? [{ href: "#/flows/skills", label: "flows.nav.skills", Icon: BookOpen, current: place === "skills" }] : []),
     ...(Approvals ? [{ href: "#/flows/approvals", label: "flows.nav.approvals", Icon: CircleCheckBig, current: place === "approvals" }] : []),
+    { href: "#/flows/connections", label: "flows.connectors.title", Icon: Link, current: place === "connections" },
   ];
   const traceParams = new URLSearchParams(rawQuery);
   const initialTraceId = place === "traces" ? (id || traceParams.get("trace") || undefined) : undefined;
@@ -85,7 +87,7 @@ export default function Flows({ app, route }: AppPageProps) {
       <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
     <div key={library ? "library" : place} className={`fl-main ${library || contributed ? "fl-library" : ""} ${place === "skills" ? "fl-skills" : ""}`}>
       {problem && <p role="alert" className="fl-error">{problem}</p>}
-      {contributed ? <Suspense fallback={<p role="status">{t("flows.loading")}</p>}>
+      {place === "connections" ? <StudioConnections tab={id}/> : contributed ? <Suspense fallback={<p role="status">{t("flows.loading")}</p>}>
         {Content ? <Content base={`/flows/${place}`} route={route}/> : <p role="status">{t("flows.nav.unavailable")}</p>}
       </Suspense> : library ? <main>
         <h1>{t("flows.nav.label")}</h1>

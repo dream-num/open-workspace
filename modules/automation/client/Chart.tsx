@@ -1,9 +1,12 @@
 import { chatFlowSend } from "@open-workspace/core/recipient";
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
+import { connectionSteps } from "@open-workspace/automation-contracts/connections";
+import { connectorCalls } from "@open-workspace/automation-contracts/connectors";
+import { DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
-import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
-import { listFilterOf, readFlow, slotOf, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
+import { isExpression, piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
+import { listFilterOf, readFlow, slotOf, walk, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
 import { capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { appName } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -16,6 +19,10 @@ import { INCOMING_WEBHOOK_STARTER_KEY, startsOnIncomingWebhook } from "@open-wor
 import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
 import { displayProperties, eventName, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
 import { callMark, MarkIcon, moduleLabel, starterMark } from "./FlowMarks";
+import { api, useLoaded } from "./api";
+import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
+import { sheetFields } from "@open-workspace/automation-contracts/action-inputs";
+import { driveAttachments, driveLabel, driveTarget } from "./drive-fields";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -158,9 +165,66 @@ function findingsByCard(nodes: FlowNode[], findings: FlowFinding[]) {
   return found;
 }
 
+/** Keep workbook-local ids in the definition. The card can show the address without opening every workbook. */
+function cardInputs(node: Extract<FlowNode, { kind: "call" }>) {
+  const id = node.function.split(":")[0];
+  const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
+  const sheet = sheetFields(id);
+  return Object.entries(input).filter(([key, value]) => {
+    if (id === officeJobCapabilities.submit.id) return key === "capability";
+    if (!sheet || isExpression(value)) return true;
+    if (sheet.record || sheet.removal) return !sheet.keys.includes(key);
+    return key !== "sheetId";
+  }).slice(0, 2).map(([key, value]) => {
+    const attachments = key === "attachments" && driveAttachments(id, value);
+    if (attachments) return { key, value: attachments.ids, target: "file" as const };
+    return { key, value, target: driveTarget(id, key) };
+  });
+}
+
+function connectionSource(id: string, key: string) {
+  if (id === DATA_NODE_READ_STEP || id === DATA_NODE_WRITE_STEP || id === DATA_SYNC_STEP) {
+    if (key === "connectionId") return "personal";
+    if (key === "nodeId") return "node";
+  }
+  if (key === "connection" && (id === connectionSteps.call.id || id === connectionSteps.wait.id)) return "service";
+  if ((key === "connector" || key === "connection") && (id === connectorCalls.read.id || id === connectorCalls.write.id)) return "account";
+}
+
+/** Resolve names from the viewer's catalogs only. A flow can outlive its grant. */
+function useConnectionNames(nodes: FlowNode[]) {
+  const references = [...walk(nodes)].flatMap(node => node.kind !== "call" ? [] : cardInputs(node).flatMap(({ key, value }) => {
+    const source = connectionSource(node.function.split(":")[0], key);
+    return source && typeof value === "string" && !isExpression(value) ? [{ source, value }] : [];
+  }));
+  return useLoaded(async signal => {
+    const names = new Map<string, string>();
+    for (const source of new Set(references.map(ref => ref.source))) {
+      if (source === "account") {
+        for (const connector of (await api.connectorChoices(signal)).connectors) {
+          names.set(source + connector.id, connector.name);
+          for (const link of connector.organization) names.set(source + link.id, link.name);
+          if (connector.connection) names.set(source + connector.connection.id, connector.connection.account || connector.name);
+        }
+      } else {
+        const entries = source === "personal" ? (await api.dataConnections("personal")).connections
+          : source === "node" ? (await api.dataNodes()).nodes : await api.usableConnections();
+        for (const entry of entries) names.set(source + entry.id, entry.name);
+      }
+    }
+    return names;
+  }, [JSON.stringify(references)]);
+}
+
 export function Chart(props: ChartProps) {
   const t = useT();
   const nodes = readFlow(props.definition);
+  const connections = useConnectionNames(nodes);
+  // Resolve the visible file references in one request, including when a flow is reopened.
+  const fileIds = [...walk(nodes)].flatMap(node => node.kind === "call" ? cardInputs(node)
+    .flatMap(({ target, value }) => target ? (Array.isArray(value) ? value : [value]) : []) : [])
+    .filter(id => typeof id === "string" && !isExpression(id));
+  const names = useLoaded(async () => fileIds.length ? new Map((await api.folders()).map(file => [file.id, file.name])) : undefined, [JSON.stringify(fileIds)]);
   const findings = findingsByCard(nodes, props.findings ?? []);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [over, setOver] = useState<string>();
@@ -250,10 +314,17 @@ export function Chart(props: ChartProps) {
     const mark = callMark(id, input, t);
     const icon = <MarkIcon mark={mark} size={"app" in mark ? 24 : 20}/>;
     const properties = fn?.input.properties as Record<string, InputSchema> | undefined;
-    const line = Object.entries(input).slice(0, 2).map(([key, value]) => {
+    const line = cardInputs(node).map(({ key, value, target }) => {
+      if (id === officeJobCapabilities.submit.id && typeof value === "string" && !isExpression(value)) return stepName(value, t);
       const path = properties?.[key] && `${id}.${key}`;
-      const label = inputText(path, "label", key);
-      const shown = valueLine(value, t, properties?.[key], path);
+      const label = target ? driveLabel(target, key, t) : inputText(path, "label", key);
+      const source = connectionSource(id, key);
+      if (source && typeof value === "string" && !isExpression(value)) {
+        return connections.value?.get(source + value) ?? t("flows.connectors.unavailable");
+      }
+      const display = (item: unknown) => target && typeof item === "string" && !isExpression(item)
+        ? names.value?.get(item) ?? t("flows.drive.reference") : valueLine(item, t, properties?.[key], path);
+      const shown = target && Array.isArray(value) ? value.map(display).join(", ") : display(value);
       return t("flows.panel.inputSummary", { label, value: shown });
     }).join(" · ");
     return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : "app" in mark ? appName(mark.app) : moduleLabel(module), line.slice(0, 120));

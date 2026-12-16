@@ -87,6 +87,9 @@ test.describe("Connections for people and agents", () => {
       const account = page.getByLabel("App and account");
       await expect(account).toHaveValue(first.id);
       await account.selectOption({ label: "Accounts · Organization · Finance" });
+      await page.getByRole("button", { name: "Check access", exact: true }).click();
+      await expect(page.locator(".fl-panel-form").getByRole("status")).toContainText("You have access");
+      expect(service.calls).toHaveLength(0);
       const operation = page.getByRole("combobox", { name: "Operation" });
       await expect(operation).toHaveValue("read");
       await expect(page.getByLabel("query", { exact: true })).toHaveValue("April");
@@ -236,6 +239,48 @@ test.describe("Connections for people and agents", () => {
       await card.getByRole("button", { name: "Remove GitHub" }).click();
       await expect(card).toHaveCount(0);
     } finally {
+      await restore();
+      await service.close();
+    }
+  });
+
+  test("AGF-024: add an MCP account in a flow, authorize in a popup and test the selected account", async ({ page, request }) => {
+    page.setDefaultTimeout(15_000);
+    const service = await startMcpService();
+    const restore = await enablePersonalServers(request);
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "connect-in-flow", version: "1.0.0", title: "Sales" },
+      do: [{ read: { call: "automation.connection.read:1@default", with: {} } }],
+    } });
+    try {
+      await fetch(`${service.url}/stub/private-catalog`, { method: "POST", body: JSON.stringify({ required: true }) });
+      const url = "/#/flows/f/" + flow.id;
+      await page.goto(url);
+      await page.locator('[data-pointer="/do/0/read"]').click();
+      const panel = page.locator(".fl-panel-form");
+      await panel.getByRole("button", { name: "Add or manage accounts" }).click();
+      await page.getByRole("button", { name: "Add an MCP server" }).click();
+      const adding = page.getByRole("dialog", { name: "Add an MCP server" });
+      await adding.getByLabel("Name", { exact: true }).fill("Workspace sales");
+      await adding.getByLabel("MCP server address").fill(service.mcp);
+      await adding.getByLabel("Client ID").fill(CLIENT_ID);
+      await adding.getByLabel("Client secret (if required)").fill(CLIENT_SECRET);
+      const popup = page.waitForEvent("popup");
+      await adding.getByRole("button", { name: "Add", exact: true }).click();
+      await (await popup).getByRole("link", { name: "Sign in as ada" }).click();
+      await expect(page.getByRole("region", { name: "Workspace sales" })).toContainText("Connected · ada@sales.example", { timeout: 15_000 });
+      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+      await expect(panel.getByLabel("App and account").locator("option:checked")).toContainText("Workspace sales");
+      await panel.getByRole("button", { name: "Test connection" }).click();
+      await expect(panel.getByRole("status")).toContainText("Connected successfully");
+      await expect(page).toHaveURL(url);
+      await page.goto("/#/flows/connections/mine");
+      const card = page.getByRole("region", { name: "Workspace sales" });
+      await expect(card).toContainText("ada@sales.example");
+      await card.getByRole("button", { name: "Remove Workspace sales" }).click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      await capability(request, "automation.flow.delete", { id: flow.id });
       await restore();
       await service.close();
     }

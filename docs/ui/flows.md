@@ -124,7 +124,7 @@ The app is compared on the light theme at 1440px, and that is all Workspace Stud
 
 ## Studio navigation measured on 2026-12-15
 
-In the signed-in Google Workspace Studio at 1920 × 889 CSS pixels, the product name stayed Studio across Discover, Flows, Skills and Approvals. The links began at x = 20, at y = 164, 212, 260 and 308. Each measured 218 × 44 expanded and 44 × 44 collapsed. Collapsing on Approvals and going Back to Skills kept the rail collapsed. Create offered Skill first and Flow second.
+In the signed-in Google Workspace Studio at 1920 × 889 CSS pixels, the product name stayed Studio across Discover, Flows, Skills, Approvals and Connections. The links began at x = 20, at y = 164, 212, 260 and 308. Each measured 218 × 44 expanded and 44 × 44 collapsed. Collapsing on Approvals and going Back to Skills kept the rail collapsed. Create offered Skill first and Flow second.
 
 The Flows column measured 800 px across at (688, 88). The heading used 32 px type with a 40 px line height and stayed Flows on Activity. The two tabs started at y = 144. Skills had its own Create button and templates. Approvals opened with Pending and All selected. Their headings started at (680.5, 92) and (680.5, 88) respectively.
 
@@ -208,7 +208,7 @@ What differs from Studio and why:
 
 In Admin, the data connections, published nodes and personal oversight tabs can occupy separate rows when their labels would exceed the available space.
 
-Built with X6 on 2026-11-24: Admin › Apps › Connections for flows, the connection and operation of a step, and what a run that waits says. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's connectors (Asana, Jira, HubSpot, Salesforce, Slack) are fixed ones an administrator allows, and their settings were "Not read" above; its Approvals page is a person's own list, read above only while empty. No capture was made for this package: the agent that built it had no browser access to Google's products. What is built takes measures already recorded here and in [admin.md](admin.md), and the comparison is left to whoever reviews it with access.
+Built with X6 on 2026-11-24: Admin › Connections › Connections for flows, the connection and operation of a step, and what a run that waits says. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's connectors (Asana, Jira, HubSpot, Salesforce, Slack) are fixed ones an administrator allows, and their settings were "Not read" above; its Approvals page is a person's own list, read above only while empty. No capture was made for this package: the agent that built it had no browser access to Google's products. What is built takes measures already recorded here and in [admin.md](admin.md), and the comparison is left to whoever reviews it with access.
 
 | Part | Built as | From |
 | --- | --- | --- |
@@ -273,7 +273,13 @@ Built with F4 on 2026-11-25: the starter "A record was added to a table" with it
 | Add a record, Send to an agent | Cards as every step's, named by these words; Send to an agent chooses its connection and operation as any step through a connection does | The step cards and the connections' step panel above |
 | Offered to agents | Under a manual flow's values, a checkbox "Other agents may start this flow over A2A", a line that says it runs as its owner and only they start it, and once checked a 3-line text area for what it does | The step panel's fields above |
 
-What differs from Studio and why: Studio's Sheets starter watches a whole sheet; here a table or a named range is chosen, because only those keep their place when rows are inserted (S2). The spreadsheet is given by its link or id, not chosen in a Drive picker, which the client core does not offer to apps yet. Studio has no counterpart for offering a flow to other agents.
+The record starter watches a table or a named range because those keep their place when rows are inserted (S2). Studio has no counterpart for offering a flow to other agents.
+
+### Choosing files in the editor
+
+FLW-012 and GLB-021. In both interface packs, **Choose from Drive** opens the [shared Drive picker](drive.md). Paste a workspace file link and press Enter or choose **Open** to use it directly. The field shows the chosen name. A replacement that cannot be opened leaves the existing selection intact. A step can also take a variable from the starter, an earlier step or a loop. For example, a file-save starter supplies the file in its `id` field. A folder event supplies the child in `item`.
+
+With a fixed workbook, choose a worksheet and use a table or named range, or enter an address. A cell field takes the first cell of the chosen block. For a workbook supplied at run time, use variables or manual entries for its worksheet and range. The panel follows the step and variable controls above. The combined Drive and link controls have no new Google measurement.
 
 ## The Workspace Agent
 
@@ -305,3 +311,11 @@ Under Better meetings, Google Workspace Studio offers “Send me summaries & act
 At 1440 × 900 in production desktop Chrome, both cards measured 254 px wide, the template buttons 36 px high and the editor switches 36 px high on both SQLite and PostgreSQL. The reference above records Studio's 40 px “Turn on” control. `tests/meeting-artifact-flows.spec.ts` captures the template chooser, notification and measurements with the same scenario on either database.
 
 The additional meeting templates use the existing Discover cards and approval controls. A Calendar goal opens an agenda review, and dated next steps or decisions in private minutes can open a Calendar or Mail review. The bell links to **Activity**. The private decision names the proposed slot or draft destination. The desktop meeting scenario above opens the notification, reads the date and action, and approves a private event.
+
+## Studio connection management (BP52, AGF-013, AGF-024, AGF-028, GLB-021)
+
+Connections is a fifth Studio destination for the carry out stage. It extends the four destinations in the supplied Studio reference. The connection manager uses the existing Studio navigation and account cards on both Google and Slack. It reuses the library tab treatment with wrapping and 0.75rem inline padding. The standalone account settings link continues to work.
+
+My connections supports personal account sign-in, testing, credential replacement and removal. Shared with me shows organization accounts, approved service definitions and granted nodes. Available connectors lists offered services. Data nodes shows the public names, versions and parameter labels. Administrators publish and grant nodes from Admin › Connections › Data connections & nodes. A grant exposes the named operation without its SQL, host or credentials.
+
+In a step, adding an available connection selects it in the same editor. OAuth sign-in opens a separate provider window. Test connection checks the selected endpoint or MCP catalog. Check access verifies permissions without sending a business operation. Run a test read executes a published read with concrete input. Writes retain their confirmation and approval requirements.

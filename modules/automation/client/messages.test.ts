@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { dataConnectionKinds, sqlServiceKinds } from "@open-workspace/automation-contracts/data-sync";
 import { argumentsOf, compareCatalogs } from "@open-workspace/intl/messages";
 import english from "./messages.ts";
 import catalog from "./messages.zh-CN.ts";
@@ -14,5 +15,17 @@ test("The Flows app's Chinese catalog has every message, with its English source
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
     assert.match(id, /^flows\.(app|kind|admin|template|actionDescription|actionInput)\./);
     assert.equal((await argumentsOf(text)).size, 0, id);
+  }
+});
+
+test("BP52 connection providers, service hints, authentication modes and Studio tabs have bilingual labels", () => {
+  const keys = [
+    ...dataConnectionKinds.map(kind => "flows.datasync.kind." + kind),
+    ...sqlServiceKinds.map(kind => "flows.hub.hint." + kind),
+    ...["none", "basic", "header", "bearer"].map(kind => "flows.hub.auth." + kind),
+    ...["mine", "shared", "catalog", "nodes"].map(tab => "flows.hub.tabs." + tab),
+  ];
+  for (const locale of [english, chinese] as Record<string, string>[]) {
+    for (const key of keys) assert.ok(locale[key]?.trim() && locale[key] !== key, key);
   }
 });

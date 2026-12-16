@@ -3,7 +3,8 @@ import { connectorSignIns, mcpProviders, type ConnectorSignInKind, type Connecto
 import type {
   DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
 } from "@open-workspace/automation-contracts/data-sync";
-import { api } from "./api";
+import { useDataTarget } from "./DataTarget";
+import { api, useLoaded } from "./api";
 import { ProviderMark, RedirectUri, useMcpRegistration } from "./McpProvider";
 import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -62,7 +63,46 @@ export function ConnectionManager(props: ConnectionManagerProps) {
   return <ConnectionList manager={props}/>;
 }
 
-function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
+const tabs = ["mine", "shared", "catalog", "nodes"] as const;
+type Tab = (typeof tabs)[number];
+
+export function StudioConnections({ tab }: { tab: string }) {
+  const current = tabs.find(value => value === tab) ?? "mine";
+  return <ConnectionList tab={current}/>;
+}
+
+function SharedResources({ nodes }: { nodes: boolean }) {
+  const t = useT();
+  const list = useLoaded(async () => nodes
+    ? (await api.dataNodes()).nodes.map(node => ({
+      id: node.id, name: node.name, description: node.description, detail: t(`flows.datasync.accessMode.${node.accessMode}`),
+      fields: node.parameterSchema.map(field => field.label || field.name), version: node.currentVersion,
+    }))
+    : (await api.usableConnections()).map(connection => ({
+      id: connection.id, name: connection.name, description: connection.description,
+      detail: t(connection.needsApproval ? "flows.panel.connectionApproval" : "flows.hub.http"),
+      fields: connection.operations.map(operation => operation.name), version: undefined,
+    })), [nodes, t]);
+  return <section className="cn-resources">
+    <h2>{t(nodes ? "flows.hub.nodes" : "flows.hub.http")}</h2>
+    {list.error ? <p className="cn-error" role="alert">{t("flows.hub.loadFailed")}</p>
+      : !list.value ? <p role="status">{t("flows.loading")}</p>
+      : !list.value.length && <p className="cn-note">{t(nodes ? "flows.datasync.step.noNodes" : "flows.panel.noConnections")}</p>}
+    {list.value?.map(entry => <article className="cn-card" key={entry.id}>
+      <header><Link size={24}/><div><h3>{entry.name}</h3>
+        <p>{entry.detail}{entry.version && ` · v${entry.version}`}</p>
+        {entry.description && <p>{entry.description}</p>}
+      </div></header>
+      {entry.fields.length > 0 && <p className="cn-row">{entry.fields.join(" · ")}</p>}
+    </article>)}
+  </section>;
+}
+
+export function FlowAccounts({ onClose, onChanged }: { onClose(): void; onChanged(): void }) {
+  return <ConnectionList inline manager={{ onClose, onChanged, returnTo: "/#/flows/connections", beforeAuthorize() {} }}/>;
+}
+
+function ConnectionList({ manager, tab, inline }: { manager?: ConnectionManagerProps; tab?: Tab; inline?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [listed, setListed] = useState<Listed>();
@@ -82,10 +122,37 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
     try { await work(); manager?.onChanged(); } catch (error) { setProblem(errorText(error)); }
     load();
   };
+  const [signingIn, setSigningIn] = useState<Window>();
+  useEffect(() => {
+    if (!signingIn) return;
+    const timer = window.setInterval(() => {
+      let outcome: string | null = null;
+      try {
+        if (signingIn.location.origin === window.location.origin) {
+          outcome = new URLSearchParams(signingIn.location.hash.split("?")[1]).get("signIn");
+        }
+      } catch { /* The provider owns the sign-in page until it redirects back. */ }
+      if (outcome || signingIn.closed) {
+        if (outcome) signingIn.close();
+        if (outcome !== "connected") setProblem(t("flows.hub.oauthFailed"));
+        setSigningIn(undefined);
+        load();
+        manager?.onChanged();
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [signingIn, manager, load, t]);
   const authorize = async (id: string) => {
     const { pathname, search, hash } = window.location;
     const started = await callCapability<{ authorizationUrl?: string }>("automation.connector.connect", { connector: id, returnTo: manager?.returnTo ?? pathname + search + hash });
     if (started.authorizationUrl) {
+      if (inline || tab) {
+        const popup = window.open(started.authorizationUrl, "_blank", "popup,width=600,height=740");
+        if (!popup) { setProblem(t("flows.hub.popup")); return; }
+        popup.opener = null;
+        setSigningIn(popup);
+        return;
+      }
       manager?.beforeAuthorize();
       window.location.assign(started.authorizationUrl);
     }
@@ -104,15 +171,26 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
     if (connector.organization.length) return t("flows.connectors.orgReady");
     return t(connector.signIn === "none" ? "flows.connectors.signInKind.none" : "flows.connectors.notConnected");
   };
-  const shown = listed?.connectors.filter(connector => !manager || connector.kind === "mcp");
+  const shown = listed?.connectors.filter(connector => {
+    if (tab === "mine") return connector.own || connector.connection;
+    if (tab === "shared") return connector.organization.length > 0;
+    if (tab === "catalog") return !connector.own;
+    return !manager || connector.kind === "mcp";
+  }).map(connector => tab === "shared" ? { ...connector, own: false, connection: undefined }
+    : tab === "mine" ? { ...connector, organization: [] } : connector);
   const Heading = manager ? "h2" : "h1";
 
   const cards = <>
       <Heading id="cn-manager-title">{t("flows.connectors.title")}</Heading>
       <p className="cn-lead">{t("flows.connectors.lead")}</p>
+      {tab && <nav className="fl-library-tabs" aria-label={t("flows.connectors.title")}>
+        {tabs.map(key => <a key={key} href={`#/flows/connections/${key}`} aria-current={tab === key ? "page" : undefined}>{t(`flows.hub.tabs.${key}`)}</a>)}
+      </nav>}
+      {signingIn && <p role="status">{t("flows.hub.signIn")}</p>}
       {landed && <p className={landed === "connected" ? "cn-note" : "cn-error"} role="status">{t(landed === "connected" ? "flows.connectors.landedConnected" : "flows.connectors.landedNot")}</p>}
       {problem && <p className="cn-error" role="alert">{problem}</p>}
-      {!shown ? !problem && <p role="status">{t("flows.loading")}</p>
+      {tab === "nodes" ? <SharedResources nodes/> : !shown ? !problem && <p role="status">{t("flows.loading")}</p>
+        : !shown.length && tab ? <p className="cn-note">{t(tab === "mine" ? "flows.hub.emptyMine" : tab === "shared" ? "flows.hub.emptyShared" : "flows.connectors.noneOffered")}</p>
         : !shown.length && !listed?.mayAdd ? <p className="cn-note">{t("flows.connectors.noneOffered")}</p>
         : shown.map((connector) => <section key={connector.id} className="cn-card" aria-labelledby={`cn-${connector.id}`}>
           <header>
@@ -144,11 +222,11 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
           {connector.organization.length > 0 && <p className="cn-row">{t("flows.connectors.organizationToo", { names: connector.organization.map((entry) => entry.name).join(", ") })}</p>}
           {checked[connector.id] && <p className="cn-row" role="status">{checked[connector.id]}</p>}
           <div className="cn-actions">
-            {connector.enabled && connector.kind === "mcp" && (connector.connection?.state === "connected" || connector.signIn === "none" && !connector.connection) && <button type="button" className="text-button"
+            {tab !== "shared" && connector.enabled && connector.kind === "mcp" && (connector.connection?.state === "connected" || connector.signIn === "none" && !connector.connection) && <button type="button" className="text-button"
               onClick={() => void check(connector.id, connector.connection?.id ?? connector.id)}>{t("flows.connectors.checkConnection")}</button>}
             {connector.enabled && connector.kind === "mcp" && connector.organization.map(link => <button type="button" className="text-button" key={link.id}
               onClick={() => void check(connector.id, link.id)}>{t("flows.connectors.checkNamed", { name: link.name })}</button>)}
-            {connector.enabled && connector.signIn !== "none" && connector.connection?.state !== "off" && <button type="button" className="text-button"
+            {tab !== "shared" && connector.enabled && connector.signIn !== "none" && connector.connection?.state !== "off" && <button type="button" className="text-button"
               aria-label={t(connector.connection?.state === "connected" || connector.connection?.state === "lapsed" ? "flows.connectors.signInAgainTo" : "flows.connectors.connectTo", { name: connector.name })}
               onClick={() => void connect(connector)}>
               {t(connector.connection?.state === "connected" || connector.connection?.state === "lapsed" ? "flows.connectors.signInAgain" : "flows.connectors.connect")}
@@ -160,7 +238,8 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
           </div>
         </section>)}
 
-      {listed?.mayAdd && <section className="cn-card" aria-labelledby="cn-own">
+      {tab === "shared" && <><SharedResources nodes={false}/><SharedResources nodes/></>}
+      {listed?.mayAdd && (!tab || tab === "mine" || tab === "catalog") && <section className="cn-card" aria-labelledby="cn-own">
         <header><Plus size={24}/><div><h2 id="cn-own">{t("flows.connectors.ownTitle")}</h2><p>{t("flows.connectors.ownLead")}</p></div></header>
         <div className="cn-providers">
           {mcpProviders.map(provider => <button type="button" key={provider.id} onClick={() => setAdding(provider)}>
@@ -172,12 +251,12 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
         <div className="cn-actions"><button type="button" className="text-button" onClick={() => setAdding("custom")}>{t("flows.connectors.addServer")}</button></div>
       </section>}
 
-      {!manager && <PersonalDataConnectionsSection/>}
+      {!manager && (!tab || tab === "mine") && <PersonalDataConnectionsSection/>}
     </>;
   return <>
     {manager ? !adding && !keyFor && <Modal className="file-dialog cn-manager" labelledBy="cn-manager-title" onClose={manager.onClose}>
       {cards}<div className="dialog-actions"><button type="button" className="text-button" onClick={manager.onClose}>{t("flows.connectors.close")}</button></div>
-    </Modal> : <main className="cn-page">{cards}</main>}
+    </Modal> : <main className={tab ? "cn-page cn-studio" : "cn-page"}>{cards}</main>}
     {keyFor && <KeyDialog connector={keyFor} onClose={() => setKeyFor(undefined)} onDone={updated}/>}
     {adding && <AddServer provider={adding === "custom" ? undefined : adding} onClose={() => setAdding(undefined)} onDone={async made => {
       setAdding(undefined);
@@ -293,47 +372,35 @@ function PersonalDataConnectionsSection() {
   const t = useT();
   const locale = useLocale();
   const [policy, setPolicy] = useState<{ allowed: boolean; policy: PersonalConnectionPolicy; outboundWritePolicy: PersonalOutboundWritePolicy; reason?: string }>();
-  const [connections, setConnections] = useState<DataConnectionView[]>([]);
+  const [connections, setConnections] = useState<DataConnectionView[]>();
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<DataConnectionView>();
+  const [removing, setRemoving] = useState<DataConnectionView>();
   const [busyId, setBusyId] = useState<string>();
   const [statusById, setStatusById] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState("");
 
   const load = useCallback(() => {
     void Promise.all([
-      api.personalDataPolicy().catch(() => undefined),
-      api.dataConnections("personal").then((r) => r.connections, () => [] as DataConnectionView[]),
+      api.personalDataPolicy(),
+      api.dataConnections("personal").then(r => r.connections),
     ]).then(([pol, list]) => {
-      if (pol) setPolicy(pol);
+      setPolicy(pol);
       setConnections(list);
-    });
-  }, []);
+    }, () => setProblem(t("flows.hub.loadFailed")));
+  }, [t]);
   useEffect(load, [load]);
 
   const test = async (conn: DataConnectionView) => {
     setBusyId(conn.id);
     setProblem("");
+    setStatusById(previous => ({ ...previous, [conn.id]: "" }));
     try {
       const res = await api.testDataConnection(conn.id);
       setStatusById((prev) => ({
         ...prev,
-        [conn.id]: res.ok
-          ? res.message
-          : t("flows.datasync.testFailed", { message: res.message ?? "" }),
+        [conn.id]: t(res.ok ? "flows.hub.success" : "flows.hub.failed"),
       }));
-      load();
-    } catch (error) {
-      setProblem(errorText(error));
-    } finally {
-      setBusyId(undefined);
-    }
-  };
-
-  const remove = async (conn: DataConnectionView) => {
-    setBusyId(conn.id);
-    setProblem("");
-    try {
-      await api.deleteDataConnection(conn.id);
       load();
     } catch (error) {
       setProblem(errorText(error));
@@ -356,7 +423,7 @@ function PersonalDataConnectionsSection() {
       </div>
     </header>
     {problem && <p className="cn-error" role="alert">{problem}</p>}
-    {connections.length === 0
+    {!connections ? !problem && <p className="cn-row" role="status">{t("flows.loading")}</p> : connections.length === 0
       ? <p className="cn-row">{t("flows.datasync.personal.empty")}</p>
       : <div className="fl-ds-personal-list">
         {connections.map((conn) => <div key={conn.id} className="fl-ds-personal-item">
@@ -372,77 +439,63 @@ function PersonalDataConnectionsSection() {
           </div>
           <div className="cn-actions">
             {conn.enabled && <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => void test(conn)}>{t("flows.datasync.test")}</button>}
-            <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => void remove(conn)}>{t("flows.datasync.remove")}</button>
+            {policy?.allowed && conn.enabled && <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => setEditing(conn)}>{t("flows.connections.edit")}</button>}
+            <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => setRemoving(conn)}>{t("flows.datasync.remove")}</button>
           </div>
         </div>)}
       </div>}
     {policy?.allowed && <div className="cn-actions">
       <button type="button" className="text-button" onClick={() => setAdding(true)}>{t("flows.datasync.personal.add")}</button>
     </div>}
+    {editing && <EditPersonalConnection connection={editing} onClose={() => setEditing(undefined)}
+      onDone={() => { setStatusById({}); load(); }}/>}
+    {removing && <Dialog title={t("flows.datasync.remove")} action={t("flows.datasync.remove")} onClose={() => setRemoving(undefined)}
+      onSubmit={async () => { await api.deleteDataConnection(removing.id); load(); }}>
+      <p>{t("flows.hub.remove", { name: removing.name })}</p>
+    </Dialog>}
     {adding && <AddPersonalDataConnectionDialog onClose={() => setAdding(false)} onDone={() => { setAdding(false); load(); }}/>}
   </section>;
 }
 
-function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void; onDone(): void }) {
+function EditPersonalConnection({ connection, onClose, onDone }: {
+  connection: DataConnectionView; onClose(): void; onDone(): void;
+}) {
   const t = useT();
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<"http" | "postgres">("http");
-  const [address, setAddress] = useState("");
-  const [pgHost, setPgHost] = useState("");
-  const [pgPort, setPgPort] = useState("5432");
-  const [pgDatabase, setPgDatabase] = useState("");
-  const [pgUser, setPgUser] = useState("");
-  const [authHeader, setAuthHeader] = useState("Authorization");
-  const [authScheme, setAuthScheme] = useState("Bearer");
+  const [name, setName] = useState(connection.name);
   const [secret, setSecret] = useState("");
-
-  const valid = Boolean(name.trim()) && (
-    kind === "http" ? Boolean(address.trim())
-      : Boolean(pgHost.trim() && pgDatabase.trim())
-  );
-
-  return <Dialog title={t("flows.datasync.personal.add")} action={t("flows.connectors.add")} disabled={!valid} onClose={onClose}
+  return <Dialog title={t("flows.hub.edit")} action={t("flows.connections.save")} disabled={!name.trim()} onClose={onClose}
     onSubmit={async () => {
-      const config = kind === "postgres"
-        ? { host: pgHost.trim(), port: Number(pgPort) || 5432, database: pgDatabase.trim(), ...(pgUser.trim() ? { user: pgUser.trim() } : {}) }
-        : { authKind: secret.trim() ? (authScheme.trim().toLowerCase() === "bearer" ? "bearer" : "header") : "none", ...(authHeader.trim() ? { headerName: authHeader.trim() } : {}) };
-      await api.createDataConnection({
-        layer: "personal",
-        kind,
-        name: name.trim(),
-        accessMode: "read_only",
-        address: kind === "postgres" ? `${pgHost.trim()}:${Number(pgPort) || 5432}/${pgDatabase.trim()}` : address.trim(),
-        config,
-        ...(secret.trim() ? { secret: secret.trim() } : {}),
+      await api.updateDataConnection({
+        id: connection.id, expectedVersion: connection.version, name: name.trim(), ...(secret.trim() ? { secret } : {}),
       });
       onDone();
     }}>
-    <p>{t("flows.datasync.personal.addLead")}</p>
+    <p>{connection.address}</p>
+    <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={event => setName(event.target.value)}/></label>
+    {(connection.kind !== "http" || connection.config.authKind && connection.config.authKind !== "none") &&
+      <label className="fl-conn-field">{t("flows.hub.replace")}
+        <input type="password" value={secret} autoComplete="new-password" onChange={event => setSecret(event.target.value)}/>
+      </label>}
+  </Dialog>;
+}
+
+export function AddPersonalDataConnectionDialog({ onClose, onDone, write = false }: {
+  write?: boolean;
+  onClose(): void;
+  onDone(connection: DataConnectionView): void;
+}) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const { fields, picker, target, valid } = useDataTarget(true, write);
+  return <Dialog title={t("flows.datasync.personal.add")} action={t("flows.connectors.add")} disabled={!valid || !name.trim()} onClose={onClose}
+    onSubmit={async () => {
+      const made = await api.createDataConnection({ layer: "personal", name: name.trim(), accessMode: write ? "read_write" : "read_only", ...target });
+      onDone(made);
+    }}>
+    <p>{t(write ? "flows.hub.personalWrite" : "flows.datasync.personal.addLead")}</p>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
-    <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
-      <SelectControl value={kind} onChange={(e) => setKind(e.target.value as "http" | "postgres")}>
-        <option value="http">{t("flows.datasync.kind.http")}</option>
-        <option value="postgres">{t("flows.datasync.kind.postgres")}</option>
-      </SelectControl>
-    </label>
-    {kind === "http" && <>
-      <label className="fl-conn-field">{t("flows.datasync.baseUrl")}<input type="url" value={address} placeholder={t("flows.datasync.placeholder.baseUrl")} onChange={(e) => setAddress(e.target.value)}/></label>
-      <div className="fl-conn-fields">
-        <label className="fl-conn-field">{t("flows.datasync.authHeader")}<input value={authHeader} onChange={(e) => setAuthHeader(e.target.value)}/></label>
-        <label className="fl-conn-field">{t("flows.datasync.authScheme")}<input value={authScheme} onChange={(e) => setAuthScheme(e.target.value)}/></label>
-      </div>
-    </>}
-    {kind === "postgres" && <>
-      <div className="fl-conn-fields">
-        <label className="fl-conn-field">{t("flows.datasync.pgHost")}<input value={pgHost} onChange={(e) => setPgHost(e.target.value)}/></label>
-        <label className="fl-conn-field">{t("flows.datasync.pgPort")}<input type="number" value={pgPort} onChange={(e) => setPgPort(e.target.value)}/></label>
-      </div>
-      <div className="fl-conn-fields">
-        <label className="fl-conn-field">{t("flows.datasync.pgDatabase")}<input value={pgDatabase} onChange={(e) => setPgDatabase(e.target.value)}/></label>
-        <label className="fl-conn-field">{t("flows.datasync.pgUser")}<input value={pgUser} onChange={(e) => setPgUser(e.target.value)}/></label>
-      </div>
-    </>}
-    <label className="fl-conn-field">{t("flows.datasync.secret")}<input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)}/></label>
+    {picker}
+    {fields}
     <p className="fl-conn-hint">{t("flows.datasync.secretHint")}</p>
   </Dialog>;
 }

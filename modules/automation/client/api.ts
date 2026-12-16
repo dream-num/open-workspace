@@ -101,6 +101,7 @@ export const api = {
   starters: () => callCapability<FlowStarter[]>("automation.starter.list", {}),
   // A spreadsheet's tables and named ranges, through the office module's capability, as the person choosing one (F4).
   tables: (file: string) => callCapability<SheetRanges>("office.range.list", { id: file }),
+  templates: () => callCapability<{ id: string; title: string; status: string }[]>("office.template.org.list", {}),
   async recentEvents(type: string, signal: AbortSignal) {
     const recent: EventPage["events"] = [];
     let after: string | undefined;

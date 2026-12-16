@@ -7,13 +7,14 @@ import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
 import {
   DEFAULT_MAX_CONCURRENT_QUERIES, DEFAULT_ROW_LIMIT, DEFAULT_RUN_DETAILS_RETENTION_DAYS,
-  type CallerBindingTarget, type DataConnectionAccessMode, type DataConnectionKind, type DataConnectionView,
+  type CallerBindingTarget, type DataConnectionAccessMode, type DataConnectionView,
   type DataNodeAccessMode, type DataNodeAdminView, type DataNodeGrantSubjectKind, type DataNodeGrantView, type DataNodeHttpSpec,
   type DataNodeParameterField, type DataNodeVersionView,
 } from "@open-workspace/automation-contracts/data-sync";
 import { Check, History, Pencil, Plus, RotateCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useAutomationAdminPrivileges } from "./api";
+import { useDataTarget } from "./DataTarget";
 import "./flows.css";
 
 /*
@@ -177,7 +178,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
     setNotice("");
     try {
       const res = await api.testDataConnection(conn.id);
-      setNotice(res.ok ? res.message : t("flows.datasync.testFailed", { message: res.message ?? "" }));
+      setNotice(t(res.ok ? "flows.hub.success" : "flows.hub.failed"));
       await load();
     } catch (error) {
       setProblem(errorText(error));
@@ -438,16 +439,9 @@ function CreateConnectionModal({
   const t = useT();
   const [layer, setLayer] = useState<"organization" | "department">(isOrgAdmin ? "organization" : "department");
   const [departmentId, setDepartmentId] = useState(departments[0]?.id ?? "");
-  const [kind, setKind] = useState<DataConnectionKind>("sqlite");
+  const { target, fields, picker, kind, valid: complete, readOnly } = useDataTarget(false);
   const [mode, setMode] = useState<DataConnectionAccessMode>("read_only");
   const [name, setName] = useState("");
-  const [sqlitePath, setSqlitePath] = useState("");
-  const [pgHost, setPgHost] = useState("");
-  const [pgPort, setPgPort] = useState("5432");
-  const [pgDatabase, setPgDatabase] = useState("");
-  const [pgUser, setPgUser] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [secret, setSecret] = useState("");
   const [maxConcurrentQueries, setMaxConcurrentQueries] = useState(String(DEFAULT_MAX_CONCURRENT_QUERIES));
   const [useWindow, setUseWindow] = useState(false);
   const [startHour, setStartHour] = useState("22");
@@ -455,31 +449,16 @@ function CreateConnectionModal({
   const [timezone, setTimezone] = useState("UTC");
   const [allowAdhocSql, setAllowAdhocSql] = useState(false);
 
-  const valid = Boolean(name.trim()) && (layer === "organization" || Boolean(departmentId)) && (
-    kind === "sqlite" ? Boolean(sqlitePath.trim())
-      : kind === "postgres" ? Boolean(pgHost.trim() && pgDatabase.trim())
-        : Boolean(baseUrl.trim())
-  );
+  const valid = Boolean(name.trim()) && (layer === "organization" || Boolean(departmentId)) && complete;
 
   return <Dialog title={t("flows.datasync.addConnection")} action={t("flows.connectors.add")} disabled={!valid} onClose={onClose}
     onSubmit={async () => {
-      const config = kind === "sqlite"
-        ? { sqlitePath: sqlitePath.trim() }
-        : kind === "postgres"
-          ? { host: pgHost.trim(), port: Number(pgPort) || 5432, database: pgDatabase.trim(), ...(pgUser.trim() ? { user: pgUser.trim() } : {}) }
-          : { authKind: secret.trim() ? "bearer" : "none" };
-      const address = kind === "sqlite" ? sqlitePath.trim()
-        : kind === "postgres" ? `${pgHost.trim()}:${Number(pgPort) || 5432}/${pgDatabase.trim()}`
-          : baseUrl.trim();
       await api.createAdminDataConnection({
         layer,
         ...(layer === "department" ? { departmentId } : {}),
-        kind,
-        accessMode: mode,
+        ...target,
+        accessMode: readOnly ? "read_only" : mode,
         name: name.trim(),
-        address,
-        config,
-        ...(secret.trim() ? { secret: secret.trim() } : {}),
         maxConcurrentQueries: Math.max(1, Number(maxConcurrentQueries) || DEFAULT_MAX_CONCURRENT_QUERIES),
         ...(useWindow ? { allowedRunWindow: { startHour: startHour === "" ? 0 : Number(startHour), endHour: endHour === "" ? 23 : Number(endHour), timezone: timezone.trim() || "UTC" } } : {}),
         allowAdhocSql,
@@ -493,13 +472,7 @@ function CreateConnectionModal({
           <option value="department">{t("flows.datasync.layer.department")}</option>
         </SelectControl>
       </label>
-      <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
-        <SelectControl value={kind} onChange={(e) => setKind(e.target.value as DataConnectionKind)}>
-          <option value="sqlite">{t("flows.datasync.kind.sqlite")}</option>
-          <option value="postgres">{t("flows.datasync.kind.postgres")}</option>
-          <option value="http">{t("flows.datasync.kind.http")}</option>
-        </SelectControl>
-      </label>
+      {picker}
     </div>
     {layer === "department" && <label className="fl-conn-field">{t("flows.datasync.department")}
       <SelectControl value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
@@ -508,22 +481,10 @@ function CreateConnectionModal({
       </SelectControl>
     </label>}
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
-    {kind === "sqlite" && <label className="fl-conn-field">{t("flows.datasync.sqlitePath")}<input value={sqlitePath} placeholder={t("flows.datasync.placeholder.sqlitePath")} onChange={(e) => setSqlitePath(e.target.value)}/></label>}
-    {kind === "postgres" && <>
-      <div className="fl-conn-fields">
-        <label className="fl-conn-field">{t("flows.datasync.pgHost")}<input value={pgHost} onChange={(e) => setPgHost(e.target.value)}/></label>
-        <label className="fl-conn-field">{t("flows.datasync.pgPort")}<input type="number" value={pgPort} onChange={(e) => setPgPort(e.target.value)}/></label>
-      </div>
-      <div className="fl-conn-fields">
-        <label className="fl-conn-field">{t("flows.datasync.pgDatabase")}<input value={pgDatabase} onChange={(e) => setPgDatabase(e.target.value)}/></label>
-        <label className="fl-conn-field">{t("flows.datasync.pgUser")}<input value={pgUser} onChange={(e) => setPgUser(e.target.value)}/></label>
-      </div>
-    </>}
-    {kind === "http" && <label className="fl-conn-field">{t("flows.datasync.baseUrl")}<input type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}/></label>}
-    <label className="fl-conn-field">{t("flows.datasync.secret")}<input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)}/></label>
+    {fields}
     <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.datasync.modeLabel")}
-        <SelectControl value={mode} onChange={(e) => setMode(e.target.value as DataConnectionAccessMode)}>
+        <SelectControl disabled={readOnly} value={readOnly ? "read_only" : mode} onChange={(e) => setMode(e.target.value as DataConnectionAccessMode)}>
           <option value="read_only">{t("flows.datasync.mode.read_only")}</option>
           <option value="read_write">{t("flows.datasync.mode.read_write")}</option>
         </SelectControl>

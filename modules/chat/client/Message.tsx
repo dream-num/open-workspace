@@ -19,7 +19,7 @@ import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-w
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiGlyph, isSingleEmoji } from "./AnimatedEmoji";
 import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
@@ -628,6 +628,42 @@ export function TranslationToggle({ from, original, onToggle }: { from?: string;
   return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
 }
 
+// Like the emoji picker, the menu stays in the message's focus order but paints above the scrolling timeline.
+function positionMoreMenu(menu: HTMLDivElement, trigger: HTMLButtonElement, close: () => void) {
+  menu.showPopover?.();
+  const viewport = window.visualViewport;
+  function position() {
+    const anchor = trigger.getBoundingClientRect();
+    const left = (viewport?.offsetLeft ?? 0) + 8;
+    const top = (viewport?.offsetTop ?? 0) + 8;
+    const right = left + (viewport?.width ?? window.innerWidth) - 16;
+    const bottom = top + (viewport?.height ?? window.innerHeight) - 16;
+    const above = anchor.top - 4 - top;
+    const below = bottom - anchor.bottom - 4;
+    const flip = below < menu.scrollHeight + 2 && above > below;
+    menu.style.maxHeight = `${flip ? above : below}px`;
+    const style = getComputedStyle(menu);
+    const alignEnd = style.getPropertyValue("--ch-more-align").trim() === "end";
+    const x = alignEnd === (style.direction === "rtl") ? anchor.left : anchor.right - menu.offsetWidth;
+    menu.style.left = `${Math.max(left, Math.min(x, right - menu.offsetWidth))}px`;
+    menu.style.top = `${flip ? anchor.top - 4 - menu.offsetHeight : anchor.bottom + 4}px`;
+  }
+  position();
+  const visibility = new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) close(); });
+  visibility.observe(trigger);
+  window.addEventListener("scroll", position, true);
+  window.addEventListener("resize", position);
+  viewport?.addEventListener("resize", position);
+  viewport?.addEventListener("scroll", position);
+  return () => {
+    visibility.disconnect();
+    window.removeEventListener("scroll", position, true);
+    window.removeEventListener("resize", position);
+    viewport?.removeEventListener("resize", position);
+    viewport?.removeEventListener("scroll", position);
+  };
+}
+
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, stanceTarget, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
@@ -701,11 +737,15 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     return () => window.clearTimeout(timer);
   }, [nextDeadline, mine, message.removed, nonMessageCard]);
   useEffect(() => () => { if (longPressTimer.current !== undefined) window.clearTimeout(longPressTimer.current); }, []);
+  useLayoutEffect(() => {
+    if (!moreOpen || !moreMenuRef.current || !moreTriggerRef.current) return;
+    return positionMoreMenu(moreMenuRef.current, moreTriggerRef.current, () => setMoreOpen(false));
+  }, [moreOpen]);
   useEffect(() => {
     if (!moreOpen) return;
     const focusFirst = window.requestAnimationFrame(() => {
       const items = moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
-      items?.[0]?.focus();
+      items?.[0]?.focus({ preventScroll: true });
     });
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -716,7 +756,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       if (event.key === "Escape") {
         event.preventDefault();
         setMoreOpen(false);
-        moreTriggerRef.current?.focus();
+        moreTriggerRef.current?.focus({ preventScroll: true });
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -1039,7 +1079,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
             onClick={() => { setReacting(false); refreshClock(); setMoreOpen((open) => !open); }}>
             <EllipsisVertical size={18}/>
           </button>
-          {moreOpen && <div ref={moreMenuRef} className="ch-more-menu" role="menu" data-testid="chat-more-menu" aria-label={t("chat.moreOptions")} onKeyDown={handleMoreMenuKeyDown}>
+          {moreOpen && <div ref={moreMenuRef} popover="manual" className="ch-more-menu" role="menu" data-testid="chat-more-menu" aria-label={t("chat.moreOptions")} onKeyDown={handleMoreMenuKeyDown}>
             {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-more-group" role="group">
               {groupIndex > 0 && <hr className="ch-more-divider" role="separator"/>}
               {group.map((item) => <button key={item.key} type="button" role="menuitem" className={item.danger ? "danger" : undefined}

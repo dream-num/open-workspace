@@ -95,7 +95,8 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const moreTrigger = reloadedMsg.getByRole("button", { name: "More options" });
       await moreTrigger.click();
       const moreMenu = reloadedMsg.getByTestId("chat-more-menu");
-      await expect(moreMenu).toBeVisible();
+      await expect(moreMenu).toBeInViewport({ ratio: 1 });
+      await expect(moreMenu.getByRole("menuitem").last()).toBeInViewport({ ratio: 1 });
 
       const menuLabels = await moreMenu.getByRole("menuitem").allTextContents();
       // BP93: "Propose for decision…" is gated by `decisions.governance` (default OFF).
@@ -127,6 +128,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await moreTrigger.click();
       await reloadedMsg.getByRole("menuitem", { name: "Copy message link" }).click();
       await expect(ada.getByTestId("chat-toast")).toHaveText("Link copied");
+      await expect(ada.locator(".ch-conversation").getByTestId("chat-toast")).toHaveCount(0);
 
       // Now open as Grace (other member, non-manager): verify other's message toolbar & More menu (no Edit/Delete).
       await openConversation(grace, space.id);
@@ -161,6 +163,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       // Mark as unread on Alpha message from Ada -> Unread divider appears & conversation shows unread in drawer.
       await graceToolbar.getByRole("button", { name: "More options" }).click();
       const graceMenu = otherMsg.getByTestId("chat-more-menu");
+      await expect(graceMenu).toBeInViewport({ ratio: 1 });
       await expect(graceMenu.getByRole("menuitem", { name: "Reply in thread" })).toBeVisible();
       await expect(graceMenu.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
       await graceMenu.getByRole("menuitem", { name: "Mark as unread" }).click();
@@ -193,6 +196,42 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
     } finally {
       await call(ada, "chat.preference.update", { quickReactions: previous.quickReactions });
       await call(ada, "chat.conversation.delete", { conversation: space.id }).catch(() => {});
+    }
+  });
+
+  test("More on the last incoming message stays above the composer and scrolls independently in a short window", async () => {
+    const [, ada, grace] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: `More menu ${Date.now()}`, people: [ids.grace],
+    });
+    const viewport = grace.viewportSize()!;
+    try {
+      await call(ada, "chat.message.send", { conversation: room.id, text: "Earlier line\n".repeat(50) });
+      await call(ada, "chat.message.send", { conversation: room.id, text: "Last line" });
+      await openConversation(grace, room.id);
+      const log = timeline(grace);
+      const row = message(log, "Last line");
+      await row.locator("[data-message-content]").hover();
+      const trigger = row.getByRole("button", { name: "More options" });
+      const height = await log.evaluate(element => element.scrollHeight);
+      await trigger.click();
+      const menu = row.getByTestId("chat-more-menu");
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      const bounds = (await menu.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual((await trigger.boundingBox())!.y);
+      expect(await log.evaluate(element => element.scrollHeight)).toBe(height);
+
+      await grace.setViewportSize({ width: 1024, height: 420 });
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      await grace.keyboard.press("End");
+      const last = menu.getByRole("menuitem").last();
+      await expect(last).toBeFocused();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await grace.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    } finally {
+      await grace.setViewportSize(viewport);
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
     }
   });
 

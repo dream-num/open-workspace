@@ -328,6 +328,8 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
     finally { setCalling(false); }
   }
   const [openThread, setOpenThread] = useState<string>();
+  // A tool or thread covers the timeline in Home even though its rows still have layout boxes.
+  const mainCovered = inHome && Boolean(side || openThread);
   const [replyTarget, setReplyTarget] = useState<string>();
   const [root, setRoot] = useState<ChatMessage>();
   const [replies, setReplies] = useState<ChatMessage[]>([]);
@@ -383,6 +385,8 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
   const displayInFlight = useRef(false);
   const activeThread = useRef(openThread);
   activeThread.current = openThread;
+  const covered = useRef(mainCovered);
+  covered.current = mainCovered;
 
   async function mainPage(input: Parameters<typeof chatApi.messages>[0], signal?: AbortSignal, previous?: Page) {
     // A reply can arrive after the server read a page but before React has displayed its root.
@@ -415,7 +419,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
         if (stay) requestAnimationFrame(() => { if (element.isConnected) element.scrollTop = element.scrollHeight; });
       },
       mark: (last) => chatApi.read(id, which, last),
-      canRead: () => document.visibilityState === "visible" && document.hasFocus() && activeThread.current === which,
+      canRead: () => document.visibilityState === "visible" && document.hasFocus() && activeThread.current === which && (which !== undefined || !covered.current),
       retry: retryable,
       failed: refuse,
     });
@@ -917,7 +921,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
   });
 
   useEffect(() => {
-    if (loading || unavailable) return;
+    if (loading || unavailable || (mainCovered && !openThread)) return;
     const element = openThread ? threadScroller.current : scroller.current;
     if (!element) return;
     const markVisible = () => {
@@ -940,7 +944,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
       window.removeEventListener("focus", markVisible);
       document.removeEventListener("visibilitychange", markVisible);
     };
-  }, [id, loading, unavailable, openThread, messages, replies]);
+  }, [id, loading, unavailable, openThread, mainCovered, messages, replies]);
 
   // Batched first-display confirmation for visible incoming ephemeral messages in a focused timeline (CHAT-159).
   useEffect(() => {
@@ -1353,7 +1357,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
     </header>
     <div className="ch-attention" ref={attentionCardHost}/>
     <div className="ch-conversation-body">
-      <div className="ch-main">
+      <div className="ch-main" inert={mainCovered}>
         {view.kind === "ephemeral" && view.ephemeral && (
           <div className="ch-banner ch-ephemeral-banner" data-testid="chat-ephemeral-banner" role="status">
             <Clock3 size={18}/>
@@ -1407,7 +1411,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+          : <Composer appPicker={appPicker} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
               onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)} onNotice={showToast}
@@ -1594,7 +1598,7 @@ function SidePanel({ kind, conversation, me, onClose, onBrowse, inHome }: { inHo
         <small>{people.get(entry.sender.id)?.name ?? entry.sender.name} · {displayDate(entry.sentAt, locale, { month: "short", day: "numeric" })}</small>
       </li>)}
       {kind === "pins" && pins?.map((pin) => <li key={pin.message} className="ch-pin-row">
-        <a href={conversationHref({ conversation: conversation.id, thread: pin.thread ?? undefined, message: pin.message }, inHome)}>
+        <a href={conversationHref({ conversation: conversation.id, thread: pin.thread ?? undefined, message: pin.message }, inHome)} onClick={inHome ? onClose : undefined}>
           <Avatar person={pin.sender} size={24}/>
           <span>
             <strong><AuthorName author={pin.sender}/></strong>

@@ -312,6 +312,44 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
   }
 });
 
+test("CHAT-031: Home keeps covered messages unread until the timeline is visible", async () => {
+  const [, ada, grace] = accounts;
+  const name = "Reading position " + Date.now();
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  const unread = async () => (await call<{ unread: number }>(ada, "chat.conversation.get", { conversation: space.id })).unread;
+  try {
+    await visit(ada, "#/chat");
+    await ada.bringToFront();
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    await home.getByRole("link", { name }).click();
+    const panel = ada.locator(".ch-conversation");
+    await panel.getByRole("button", { name: "Shared files", exact: true }).click();
+    const files = panel.getByRole("complementary", { name: "Shared files" });
+    await expect(files).toBeVisible();
+    await expect(panel.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+    const text = "A message behind Shared files";
+    await call(grace, "chat.message.send", { conversation: space.id, text });
+    await expect(panel.locator(".ch-main")).toContainText(text);
+    await expect(home.getByRole("link", { name }).locator(".ch-badge")).toHaveText("1");
+    expect(await unread()).toBe(1);
+    await files.getByRole("button", { name: "Close", exact: true }).click();
+    const entry = panel.getByRole("article").filter({ hasText: text });
+    await expect(entry).toBeVisible();
+    await expect.poll(unread).toBe(0);
+
+    await entry.focus();
+    await entry.getByRole("button", { name: "More options" }).press("Enter");
+    await entry.getByRole("menuitem", { name: "Pin to board" }).press("Enter");
+    const pins = panel.getByRole("complementary", { name: "Pinned messages" });
+    await pins.getByRole("link", { name: new RegExp(text) }).click();
+    await expect(pins).toHaveCount(0);
+    await expect(entry).toBeInViewport();
+    await expect(home).toBeVisible();
+  } finally {
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
 test("Chat Home and Mentions explain the empty views in Simplified Chinese", async () => {
   const [, ada] = accounts;
   const mentions = api("capabilities/chat.mention.list");

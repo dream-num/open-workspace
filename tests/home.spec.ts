@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { navigation, side, cell, row, actions, menu, startEmpty } from "./support/workspace";
 
 // The home page of a product: templates, recent files and search.
@@ -175,4 +176,54 @@ test("opening and closing an untouched spreadsheet template does not save duplic
 
   await row.getByRole("button", { name: "Actions for Q4 Budget" }).click();
   await expect(page.getByRole("menuitemcheckbox", { name: "Available offline" })).toHaveAttribute("aria-checked", "false");
+});
+
+test("the launcher groups Communication, Files & creation, Workflows, and full-width Admin row in English and Chinese without a Tasks side panel", async ({ page, request }) => {
+  await page.goto("/?pack=google#/files");
+  await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const card = page.locator(".apps-card");
+  await expect(card).toBeVisible();
+  await expect(page.locator(".apps-panels")).toHaveCount(0);
+
+  await expect(card.locator(".apps-group-title")).toHaveText(["Communication", "Files & creation", "Workflows"]);
+  await expect(card.getByRole("region", { name: "Communication" }).locator("a > span:nth-child(2)")).toHaveText([
+    "Mail", "Meet", "Chat", "Contacts", "Groups", "Calendar", "Tasks",
+  ]);
+  await expect(card.getByRole("region", { name: "Files & creation" }).locator("a > span:nth-child(2)")).toHaveText([
+    "Drive", "Docs", "Smart Docs", "Sheets", "Slides", "Smart Tables", "Whiteboard", "PDF",
+  ]);
+  await expect(card.getByRole("region", { name: "Workflows" }).locator("a > span:nth-child(2)")).toHaveText([
+    "Studio", "Approval Center", "Decisions", "Forms", "Sites",
+  ]);
+  const adminRow = card.locator('.apps-group[data-variant="row"]').getByRole("link", { name: "Admin", exact: true });
+  await expect(adminRow).toBeVisible();
+  const [cardBox, adminBox] = await Promise.all([card.boundingBox(), adminRow.boundingBox()]);
+  expect(cardBox && adminBox && adminBox.width).toBeGreaterThan((cardBox?.width ?? 0) * 0.85);
+  await page.keyboard.press("Escape");
+
+  // Opening Tasks directly via `#/tasks` renders the full-screen Tasks view.
+  await page.goto("/?pack=google#/tasks");
+  await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
+
+  // Chinese localization: Workflows -> 工作流, Studio -> 自动化, Tasks -> 任务, Admin -> 管理控制台.
+  await setLanguage(request, "zh-CN");
+  try {
+    await page.goto("/?pack=google#/files");
+    await page.reload();
+    await page.getByRole("button", { name: "应用", exact: true }).click();
+    await expect(card.locator(".apps-group-title")).toHaveText(["沟通与日程", "云盘与文档", "工作流"]);
+    await expect(card.getByRole("region", { name: "沟通与日程" }).locator("a > span:nth-child(2)")).toHaveText([
+      "邮件", "会议", "聊天", "通讯录", "群组", "日历", "任务",
+    ]);
+    await expect(card.getByRole("region", { name: "云盘与文档" }).locator("a > span:nth-child(2)")).toHaveText([
+      "云端硬盘", "文档", "智能文档", "表格", "幻灯片", "智能表格", "白板", "PDF",
+    ]);
+    await expect(card.getByRole("region", { name: "工作流" }).locator("a > span:nth-child(2)")).toHaveText([
+      "自动化", "审批中心", "决策", "表单", "网站",
+    ]);
+    await expect(card.locator('.apps-group[data-variant="row"]').getByRole("link", { name: "管理控制台", exact: true })).toBeVisible();
+  } finally {
+    await resetPreferences({ request });
+  }
 });

@@ -239,11 +239,12 @@ export function AppsLauncher({ current, help, beforeLauncher }: { current: strin
   return <><DecisionGoalIndicator/><PanelButtons/><HeaderStatusWidgets/><HelpTrigger help={help}/>{beforeLauncher}<AppsLauncherButton current={current}/></>;
 }
 
-const LAUNCHER_COMMUNICATION = new Set(["mail", "meet", "chat", "calendar", "contacts", "groups"]);
-const LAUNCHER_FILES = new Set(["drive", "doc", "smartdoc", "sheet", "slide", "base", "board", "pdf", "forms"]);
-const LAUNCHER_WORKSPACE = new Set(["copilot", "decisions", "flows", "approvals", "sites", "company", "admin"]);
+const LAUNCHER_COMMUNICATION = new Set(["mail", "meet", "chat", "contacts", "groups", "calendar", "tasks"]);
+const LAUNCHER_FILES = new Set(["drive", "doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"]);
+const LAUNCHER_WORKSPACE = new Set(["copilot", "flows", "approvals", "decisions", "forms", "sites", "company"]);
 
 function launcherGroupOf(app: AppManifest): string {
+  if (app.id === "admin") return "admin";
   if (LAUNCHER_COMMUNICATION.has(app.id)) return "communication";
   if (LAUNCHER_FILES.has(app.id) || app.home || Boolean(app.kinds?.length && app.service === "office")) return "files";
   if (LAUNCHER_WORKSPACE.has(app.id)) return "workspace";
@@ -490,6 +491,16 @@ function LauncherApps({ current }: { current: string }) {
       <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
     </a>;
 
+  const rowTile = (entry: LauncherEntry) => entry.app
+    ? <a key={entry.id} href={appPath(entry.app)} {...launch} aria-current={entry.app.id === current ? "page" : undefined}
+      className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
+      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 28} menu/>
+      <span><AppDisplayName app={entry.app}/></span>
+      {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
+      <ChevronRight size={18} className="ow-mirror" aria-hidden/>
+    </a>
+    : tile(entry);
+
   // For packs with a pinnable persistent navigation rail (e.g. Slack), show all currently unpinned overflow apps
   // with one-click Pin toggles, plus a compact Pinned-to-sidebar section for one-click Unpin / Reset.
   if (pinnableRail) {
@@ -619,7 +630,7 @@ function LauncherApps({ current }: { current: string }) {
   const groups = navigationGroups(arrangeNavigation("launcher", entries));
   const appGroups = groups.filter((group) => group.length > 0 && group.some((entry) => entry.app));
   const linkGroups = groups.filter((group) => group.length > 0 && group.every((entry) => entry.link));
-  const showTitles = appGroups.length > 1;
+  const showTitles = appGroups.filter((group) => group[0]?.group !== "admin").length > 1;
   const groupTitleOf = (group: LauncherEntry[]) => {
     const key = group[0]?.group;
     if (!key) return "";
@@ -630,10 +641,12 @@ function LauncherApps({ current }: { current: string }) {
   return <>
     <div className="apps-card">
       {appGroups.length === 0 ? <div className="apps-group"><div className="apps-group-grid"/></div> : appGroups.map((group, index) => {
-        const title = showTitles ? groupTitleOf(group) : "";
-        return <section key={group[0]?.group ?? index} className="apps-group" aria-label={title || undefined}>
+        const key = group[0]?.group;
+        const row = key === "admin";
+        const title = showTitles && !row ? groupTitleOf(group) : "";
+        return <section key={key ?? index} className="apps-group" data-variant={row ? "row" : undefined} aria-label={title || undefined}>
           {title && <h3 className="apps-group-title">{title}</h3>}
-          <div className="apps-group-grid">{group.map(tile)}</div>
+          <div className="apps-group-grid">{group.map((entry) => row ? rowTile(entry) : tile(entry))}</div>
         </section>;
       })}
     </div>

@@ -37,7 +37,7 @@ export const startEmpty = async ({ request }: { request: APIRequestContext }) =>
 const PRODUCT_ROUTES: Record<string, string> = {
   Drive: "#/", Docs: "#/doc", "Smart Docs": "#/smartdoc", Sheets: "#/sheet", Slides: "#/slide",
   "Smart Tables": "#/base", Whiteboard: "#/board", PDF: "#/pdf", Forms: "#/forms",
-  Chat: "#/chat", Mail: "#/mail", Calendar: "#/calendar", Meet: "#/meet", Contacts: "#/contacts",
+  Chat: "#/chat", Mail: "#/mail", Calendar: "#/calendar", Tasks: "#/tasks", Meet: "#/meet", Contacts: "#/contacts",
   Groups: "#/groups", Studio: "#/flows", Decisions: "#/decisions", Sites: "#/sites", Admin: "#/admin",
 };
 

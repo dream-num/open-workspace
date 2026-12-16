@@ -79,6 +79,9 @@ const texts = {
 export const todoResourceLinks: ResourceLinkDeclaration = {
   module: "todos",
   patterns: [
+    "#/tasks/item/:task",
+    "#/tasks?task=:task",
+    "#/tasks/:task",
     "#/calendar/tasks/item/:task",
     "#/calendar/tasks?task=:task",
     "#/calendar/tasks/:task",

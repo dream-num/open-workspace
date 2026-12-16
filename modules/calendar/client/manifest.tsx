@@ -23,11 +23,11 @@ registerPersonAction({
   },
 });
 
+const CalendarPage = lazy(() => import("./Calendar"));
+
 /**
  * Calendar: calendars, events, free and busy and sharing on the workspace's own store (L1), laid out as Google
  * Calendar (docs/ui/calendar.md). Its page loads when it is opened: `#/calendar/<day|week|month>/<date>`.
- * Tasks lives in Calendar's full-screen Tasks view (`#/calendar/tasks`) and as a persistent side panel across Drive,
- * Office editors, Chat, and Mail (Part T — no separate Tasks app in the launcher).
  */
 export const calendar: AppManifest = {
   id: "calendar",
@@ -36,9 +36,8 @@ export const calendar: AppManifest = {
   icon: CalendarDays,
   description: "Calendars, events, availability and invitations.",
   startPage: true,
-  Page: lazy(() => import("./Calendar")),
+  Page: CalendarPage,
   publicPage: { path: "bookings", Page: lazy(() => import("./GuestBooking")) },
-  sidePanel: { label: "Tasks", icon: ListChecks, defaultPinned: false, route: "#/calendar/tasks", Panel: lazy(() => import("./TasksSidePanel")) },
   resourceLinks: [
     {
       module: "calendar",
@@ -51,9 +50,30 @@ export const calendar: AppManifest = {
       types: [["calendar", "event"].join(".")],
       idParam: "event",
     },
+  ],
+};
+
+/**
+ * Tasks: personal and shared to-dos, lists and filters at `#/tasks` (and `#/calendar/tasks` via the Calendar/Tasks
+ * switch), served by the `todos` module.
+ */
+export const tasks: AppManifest = {
+  id: "tasks",
+  name: "Tasks",
+  messages: "calendar",
+  service: "todos",
+  color: "#3267da",
+  icon: ListChecks,
+  description: "Personal and shared to-dos, due dates and task lists.",
+  startPage: true,
+  Page: CalendarPage,
+  resourceLinks: [
     {
       module: "todos",
       patterns: [
+        "#/tasks/item/:task",
+        "#/tasks?task=:task",
+        "#/tasks/:task",
         "#/calendar/tasks/item/:task",
         "#/calendar/tasks?task=:task",
         "#/calendar/tasks/:task",

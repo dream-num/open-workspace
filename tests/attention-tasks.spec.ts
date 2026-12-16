@@ -80,7 +80,7 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
 
     // A persistent card must not intercept the launcher controls above it.
     await hedy.getByRole("button", { name: "Apps", exact: true }).click();
-    await hedy.locator('button[data-panel-pin="calendar"]').click({ trial: true });
+    await hedy.locator(".apps-card a").last().click({ trial: true });
     await hedy.keyboard.press("Escape");
 
     // A notification must not cover the composer even while the person is editing.
@@ -250,7 +250,7 @@ for (const pack of ["google", "slack"]) {
   });
 }
 
-test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive creates a document-linked task visible in Calendar Tasks and Attention inbox", async ({ browser }) => {
+test("Tasks opens from the Communication launcher group without a right-side panel and surfaces due tasks in Attention inbox", async ({ browser }) => {
   test.setTimeout(120_000);
   const [hedy] = await prepareAccounts(browser);
   try {
@@ -266,33 +266,26 @@ test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive cre
       text: "Release checklist items",
     });
 
-    // Tasks is NOT shown in the top-right header bar by default and has no duplicate app tile;
-    // it lives inside the Apps menu where users can open it directly or pin it to the top bar.
+    // Tasks sits in the Communication launcher group with no right-side panel or top-bar pin.
     await visit(hedy, "#/files");
     await expect(hedy.locator('button[data-panel="calendar"]')).toHaveCount(0);
     await hedy.getByLabel("Apps").click();
+    await expect(hedy.locator(".apps-panels")).toHaveCount(0);
     await expect(hedy.locator(".apps-card").getByRole("link", { name: "Calendar", exact: true })).toBeVisible();
-    await expect(hedy.locator(".apps-card").getByRole("link", { name: "Tasks", exact: true })).toHaveCount(0);
-    await expect(hedy.locator(".apps-panels").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
-    await hedy.locator('button[data-panel-pin="calendar"]').click();
-    await expect(hedy.locator('button[data-panel="calendar"]')).toBeVisible();
+    const tasksLink = hedy.locator(".apps-card").getByRole("link", { name: "Tasks", exact: true });
+    await expect(tasksLink).toBeVisible();
+    await expect(tasksLink).toHaveAttribute("href", "#/tasks");
     await hedy.keyboard.press("Escape");
 
-    // Open the document in the Office editor and toggle the pinned Tasks side panel!
-    await visit(hedy, `#/file/${created.id}`);
-    await hedy.locator('button[data-panel="calendar"]').click();
-    const panel = hedy.getByTestId("tasks-side-panel");
-    await expect(panel).toBeVisible({ timeout: 10_000 });
-    await expect(panel.getByTestId("tasks-panel-link-context")).toBeChecked();
+    await call(hedy, "todos.item.create", {
+      title: taskTitle,
+      due: today,
+      source: { type: "drive.file", id: created.id },
+    });
 
-    await panel.getByTestId("tasks-panel-title").fill(taskTitle);
-    await panel.getByTestId("tasks-panel-due").fill(today);
-    await panel.getByTestId("tasks-panel-submit").click();
-
-    await expect(panel).toContainText(taskTitle, { timeout: 10_000 });
-    await expect(panel.locator(`a[href="#/file/${created.id}"]`)).toBeVisible();
-
-    // Task appears in Calendar's full-screen Tasks view (#/calendar/tasks)!
+    // Task appears in both `#/tasks` and `#/calendar/tasks` full-screen Tasks views.
+    await visit(hedy, "#/tasks");
+    await expect(hedy.getByRole("button", { name: taskTitle, exact: true })).toBeVisible({ timeout: 15_000 });
     await visit(hedy, "#/calendar/tasks");
     await expect(hedy.getByRole("button", { name: taskTitle, exact: true })).toBeVisible({ timeout: 15_000 });
 

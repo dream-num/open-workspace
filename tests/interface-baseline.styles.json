@@ -188,7 +188,7 @@
   "launcher-open": {
     "popup": {
       "width": 356,
-      "height": 822,
+      "height": 832,
       "top": 60,
       "left": 1028,
       "padding": "10px",
@@ -201,7 +201,7 @@
     },
     "card": {
       "width": 334,
-      "height": 738,
+      "height": 888,
       "top": 71,
       "left": 1039,
       "padding": "0px",
@@ -214,7 +214,7 @@
     },
     "firstGroup": {
       "width": 334,
-      "height": 212,
+      "height": 298,
       "top": 71,
       "left": 1039,
       "padding": "10px 4px 8px",

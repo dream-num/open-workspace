@@ -20,6 +20,10 @@
       {
         "export": "calendar",
         "order": 15
+      },
+      {
+        "export": "tasks",
+        "order": 16
       }
     ],
     "admin": [

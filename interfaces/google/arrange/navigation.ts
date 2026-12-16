@@ -40,7 +40,7 @@ const DRIVE_NEW_ACTIONS = new Set(["action:folder", "action:upload", "action:upl
  *
  * Written so that an app, file kind, view or action added later finds its group without the pack naming it.
  */
-const LAUNCHER_GROUP_ORDER = ["communication", "files", "workspace", "more"];
+const LAUNCHER_GROUP_ORDER = ["communication", "files", "workspace", "more", "admin"];
 
 export function navigation(place: NavigationPlace, entries: readonly NavigationEntry[]): NavigationArrangement {
   const ids = (keep: (entry: NavigationEntry) => boolean) => entries.filter(keep).map((entry) => entry.id);

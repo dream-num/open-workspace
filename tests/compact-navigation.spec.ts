@@ -31,11 +31,11 @@ test("phone notification filters and the last launcher row have separate hit are
   await expect(page.getByRole("heading", { name: "欢迎使用云端硬盘" })).toBeVisible();
   await page.getByRole("button", { name: "应用", exact: true }).click();
   await expect(page.getByRole("link", { name: "群组", exact: true })).toBeVisible();
-  // The floating New button used to cover the caption below the icon.
+  // The floating New button used to cover the last launcher row at the bottom-right of Drive on phones.
   const source = page.url();
   const [admin] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("link", { name: "管理控制台", exact: true }).click({ position: { x: 42, y: 68 } }),
+    page.getByRole("link", { name: "管理控制台", exact: true }).click({ position: { x: 260, y: 24 } }),
   ]);
   await expect(admin).toHaveURL(/#\/admin/);
   await expect(page).toHaveURL(source);
@@ -89,7 +89,7 @@ test("phone navigation keeps flow links and one request action on each approval 
   const create = page.getByRole("button", { name: "新建流程", exact: true });
   await expect(create).toBeVisible();
   expect(await create.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
-  await page.getByRole("navigation", { name: "Studio" }).getByRole("link", { name: "流程", exact: true }).click();
+  await page.getByRole("navigation", { name: "自动化" }).getByRole("link", { name: "流程", exact: true }).click();
   await page.getByRole("navigation", { name: "流程", exact: true }).getByRole("link", { name: "链路追踪" }).click();
   await expect(page).toHaveURL(/#\/flows\/traces/);
 

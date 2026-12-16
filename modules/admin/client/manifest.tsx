@@ -1,3 +1,4 @@
+import { API } from "@open-workspace/core/api";
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import type { Brand } from "@open-workspace/client-core/brand";
@@ -19,5 +20,12 @@ export const admin: AppManifest = {
   scope: "admin",
   Page: lazy(() => import("./Admin")),
   // The organization's brand is kept as its settings (U4): everyone's page reads it, and again when it changes.
-  brand: { read: () => callCapability<Brand>("admin.brand.get"), events: ["admin.brand.*"] },
+  brand: {
+    read: () => callCapability<Brand>("admin.brand.get"),
+    async signIn() {
+      const response = await fetch(`${API}/brand/sign-in`, { cache: "no-store", credentials: "omit" });
+      return response.ok ? response.json() : undefined;
+    },
+    events: ["admin.brand.*"],
+  },
 };

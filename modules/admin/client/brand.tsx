@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { ConfigLayer } from "@open-workspace/core/configuration";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
-import { applyBrand, type Brand, type BrandLink } from "@open-workspace/client-core/brand";
+import { applyBrand, useBrand, type Brand, type BrandLink } from "@open-workspace/client-core/brand";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -15,14 +16,16 @@ import "./brand.css";
  * without code. Its name, logo and mark, one color, a font, the shape of corners and the links it adds to the apps
  * launcher are settings of the organization (platform/server-core/src/config/brand.ts), changed here together, from
  * the versions they were read at. The page wears the changes while they are edited, so the preview is the interface
- * itself, and nothing is kept until Save. A color is measured by the server as it is typed: one that text cannot be
+ * itself, and images are saved as soon as they are selected. A color is measured by the server as it is typed: one that text cannot be
  * read in is shown with its contrast and the nearest shade that can be read, and cannot be saved.
  *
  * Google's console has this under Account › Account settings › Personalization, with a logo alone
  * (docs/ui/admin.md, "Brand").
  */
 
-type Part = "name" | "logo" | "mark" | "color" | "font" | "shape" | "navigation";
+const overrides = ["favicon", "signInLogo", "signInLogoDark", "logo", "logoDark", "mark", "markDark"] as const;
+type PictureSlot = "sharedLogo" | "sharedLogoDark" | (typeof overrides)[number];
+type Part = "name" | "productName" | PictureSlot | "color" | "font" | "shape" | "navigation";
 interface PartState { value: unknown; source: ConfigLayer; own: unknown; version: number }
 interface ServerBrand extends Brand { color: string | null }
 interface Settings {
@@ -31,18 +34,18 @@ interface Settings {
   limits: { imageKilobytes: number; imageWidth: number; imageHeight: number; links: number; linkLabel: number; name: number };
 }
 interface ColorCheck { color: string; readable: boolean; onTint: number; underWhite: number; needed: number; nearest?: string; ramp: Record<string, string> }
-interface Draft { name: string; color: string; font: string; shape: string; navigation: BrandLink[] }
+interface Draft { name: string; productName: string; color: string; font: string; shape: string; navigation: BrandLink[] }
 
 const fonts = ["default", "system", "serif"] as const;
 const shapes = ["default", "soft", "square"] as const;
 const HEX = /^#[0-9a-f]{6}$/i;
-/** The types a logo may be. SVG is not one: the server refuses it, since it can carry scripts. */
-const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
+const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp,image/svg+xml,.svg";
 /** What an empty field shows: the default pack's own color, and how an address begins. Neither is a text to translate. */
 const SAMPLE_COLOR = "#0b57d0";
 const SAMPLE_ADDRESS = "https://";
 
 const draftOf = (settings: Settings): Draft => ({
+  productName: settings.brand.productName ?? "",
   name: typeof settings.parts.name.value === "string" ? settings.parts.name.value : "",
   color: typeof settings.parts.color.value === "string" ? settings.parts.color.value : "",
   font: String(settings.parts.font.value ?? "default"), shape: String(settings.parts.shape.value ?? "default"),
@@ -63,11 +66,12 @@ async function base64(file: File): Promise<string> {
 
 export default function BrandPage(_props: AdminPageProps) {
   const t = useT();
+  const preview = useBrand();
   const workspace = useSession()?.principal?.workspace?.id;
   const [settings, setSettings] = useState<Settings>();
   const [draft, setDraft] = useState<Draft>();
   const [failure, setFailure] = useState<string>();
-  const [error, setError] = useState<{ code: string; message: string }>();
+  const [error, setError] = useState<{ code: string; message: string; slot?: PictureSlot }>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [check, setCheck] = useState<ColorCheck>();
@@ -105,7 +109,7 @@ export default function BrandPage(_props: AdminPageProps) {
 
   // The page wears the draft: what is typed is what is seen, in the preview and in the header above it.
   const wearing = useMemo((): Brand | undefined => settings && draft && {
-    ...settings.brand, name: draft.name.trim() || null, font: draft.font, shape: draft.shape, navigation: draft.navigation.filter((link) => link.label.trim() && link.href.trim()),
+    ...settings.brand, productName: draft.productName.trim() || null, name: draft.name.trim() || null, font: draft.font, shape: draft.shape, navigation: draft.navigation.filter((link) => link.label.trim() && link.href.trim()),
     ramp: color === "" ? null : measured?.readable ? measured.ramp : color === settings.brand.color ? settings.brand.ramp : null,
   }, [settings, draft, color, measured]);
   useEffect(() => { if (wearing) applyBrand(wearing); }, [wearing]);
@@ -116,8 +120,8 @@ export default function BrandPage(_props: AdminPageProps) {
 
   // What Save would change: a text left empty goes back to what the organization inherits.
   const changes: Partial<Record<Part, { value?: unknown; expectedVersion: number }>> = {};
-  const wanted = { name: draft.name.trim() || null, color: color || null };
-  for (const part of ["name", "color"] as const) {
+  const wanted = { productName: draft.productName.trim() || null, name: draft.name.trim() || null, color: color || null };
+  for (const part of ["name", "productName", "color"] as const) {
     if (wanted[part] === (parts[part].value ?? null)) continue;
     if (wanted[part] === null && parts[part].own === null) continue;
     changes[part] = { value: wanted[part], expectedVersion: parts[part].version };
@@ -141,7 +145,7 @@ export default function BrandPage(_props: AdminPageProps) {
     if (!blocked) void run(() => callCapability<Settings>("admin.brand.update", { changes, expectedWorkspace: workspace }));
   };
   // A picture is its own change, made as soon as it is chosen: the rest of the draft stays as it is typed.
-  async function picture(slot: "logo" | "mark", file: File | undefined) {
+  async function picture(slot: PictureSlot, file: File | undefined) {
     if (!file) return;
     const typed = draft;
     setBusy(true); setError(undefined); setSaved(false);
@@ -150,9 +154,12 @@ export default function BrandPage(_props: AdminPageProps) {
       kept.current = answer.brand;
       setSettings(answer);
       setDraft(typed);
-    } catch (refusal) { refuse(refusal); } finally { setBusy(false); }
+    } catch (refusal) {
+      if (refusal instanceof CapabilityRefusal && refusal.code === "invalid_input") setError({ code: "image", message: "", slot });
+      else refuse(refusal);
+    } finally { setBusy(false); }
   }
-  async function removePicture(slot: "logo" | "mark") {
+  async function removePicture(slot: PictureSlot) {
     const typed = draft;
     setBusy(true); setError(undefined); setSaved(false);
     try {
@@ -166,23 +173,28 @@ export default function BrandPage(_props: AdminPageProps) {
   const editLink = (index: number, change: Partial<BrandLink>) => edit({ navigation: draft.navigation.map((link, at) => at === index ? { ...link, ...change } : link) });
   const source = (part: Part) => <p className="ad-hint">{t(sources[parts[part].source] ?? "admin.source.default")}</p>;
   const shownName = draft.name.trim();
-  const logo = settings.brand.logo?.url;
-  const mark = settings.brand.mark?.url;
+  const logo = preview?.logo?.url;
 
-  const pictureRow = (slot: "logo" | "mark", url?: string) => <section className="ad-setting" aria-labelledby={`brand-${slot}`}>
+  const overrideCount = overrides.filter(slot => settings.brand[slot]).length;
+  const sharedFallback = settings.brand.sharedLogo || settings.brand.sharedLogoDark ? "admin.brand.otherTheme" : "admin.brand.builtIn";
+  const pictureRow = (slot: PictureSlot, fallback: string, url = settings.brand[slot]?.url) => <section key={slot} className="ad-setting" aria-labelledby={`brand-${slot}`}>
     <div className="ad-setting-head">
       <h3 id={`brand-${slot}`}>{t(`admin.brand.${slot}`)}</h3>
-      <p>{t(`admin.brand.${slot}Hint`)} {t("admin.brand.imageLimits", { kilobytes: limits.imageKilobytes, width: limits.imageWidth, height: limits.imageHeight })}</p>
+      <p>{t(`admin.brand.${slot}Hint`)}</p>
     </div>
     <div className="ad-setting-body">
-      {url ? <img className={`ad-brand-picture ${slot}`} src={url} alt={t(`admin.brand.${slot}Current`)}/> : <div className="ad-value">{t("admin.none")}</div>}
-      <div className="ad-actions">
-        <label className="ad-button ad-brand-file">{t(url ? "admin.brand.replace" : "admin.brand.upload")}
-          <input type="file" accept={IMAGE_TYPES} disabled={busy} aria-label={t(`admin.brand.${slot}File`)}
-            onChange={(event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; event.target.value = ""; void picture(slot, file); }}/>
-        </label>
-        {parts[slot].own !== null && <button type="button" className="ad-button" disabled={busy} onClick={() => void removePicture(slot)}>{t(`admin.brand.${slot}Remove`)}</button>}
+      <div className="ad-brand-upload">
+        {url ? <img className={`ad-brand-picture ${slot}`} src={url} alt={t(`admin.brand.${slot}Current`)}/> : <div className="ad-value">{t(fallback)}</div>}
+        <div className="ad-actions">
+          <label className="ad-button ad-brand-file">{t(url ? "admin.brand.replace" : "admin.brand.upload")}
+            <input type="file" accept={IMAGE_TYPES} disabled={busy} aria-label={t(`admin.brand.${slot}File`)}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; event.target.value = ""; void picture(slot, file); }}/>
+          </label>
+          {parts[slot].own !== null && <button type="button" className="ad-button" disabled={busy} aria-label={t(`admin.brand.${slot}Remove`)}
+            onClick={() => void removePicture(slot)}>{t("admin.brand.remove")}</button>}
+        </div>
       </div>
+      {error?.slot === slot && <p className="ad-error" role="alert">{t("admin.brand.invalidImage")}</p>}
     </div>
   </section>;
 
@@ -192,7 +204,7 @@ export default function BrandPage(_props: AdminPageProps) {
 
     <section className="ad-brand-preview" aria-label={t("admin.brand.preview")}>
       <div className="ad-brand-preview-bar">
-        <span className="ad-brand-preview-product">{t("admin.brand.sampleProduct")}</span>
+        <span className="ad-brand-preview-product"><UserText>{draft.productName.trim() || t("admin.brand.sampleProduct")}</UserText></span>
         <span className="ad-brand-preview-mark">
           {logo ? <img src={logo} alt=""/> : shownName ? <UserText>{shownName}</UserText> : null}
           <span className="ad-brand-preview-account" aria-hidden/>
@@ -207,6 +219,31 @@ export default function BrandPage(_props: AdminPageProps) {
       <p className="ad-hint">{t("admin.brand.previewHint")}</p>
     </section>
 
+    <h2>{t("admin.brand.entry")}</h2>
+    <p className="ad-hint">{t(workspace === DEFAULT_WORKSPACE ? "admin.brand.public" : "admin.brand.private")}</p>
+    <p className="ad-hint">{t("admin.brand.imageLimits", { kilobytes: limits.imageKilobytes, width: limits.imageWidth, height: limits.imageHeight })}</p>
+    <div className="ad-settings-group">
+    <section className="ad-setting" aria-labelledby="brand-product">
+      <div className="ad-setting-head"><h3 id="brand-product">{t("admin.brand.productName")}</h3><p>{t("admin.brand.productHint")}</p></div>
+      <div className="ad-setting-body">
+        <input className="ad-input" aria-labelledby="brand-product" value={draft.productName} placeholder={t("workspace.brand.name")}
+          maxLength={limits.name} dir="auto" autoComplete="off" disabled={busy} onChange={event => edit({ productName: event.target.value })}/>
+        {source("productName")}
+      </div>
+    </section>
+    {pictureRow("sharedLogo", sharedFallback)}
+    {pictureRow("sharedLogoDark", sharedFallback)}
+    </div>
+
+    <details className="ad-brand-advanced">
+      <summary>{t("admin.brand.advanced")}{overrideCount > 0 && <span>{t("admin.brand.overrides", { count: overrideCount })}</span>}</summary>
+      <p className="ad-hint">{t("admin.brand.advancedHint")}</p>
+      <div className="ad-settings-group">
+        {overrides.map(slot => pictureRow(slot, "admin.brand.noOverride"))}
+      </div>
+    </details>
+
+    <h2>{t("admin.brand.organization")}</h2>
     <div className="ad-settings-group">
     <section className="ad-setting" aria-labelledby="brand-name">
       <div className="ad-setting-head"><h3 id="brand-name">{t("admin.brand.name")}</h3><p>{t("admin.brand.nameHint")}</p></div>
@@ -216,8 +253,6 @@ export default function BrandPage(_props: AdminPageProps) {
         {source("name")}
       </div>
     </section>
-    {pictureRow("logo", logo)}
-    {pictureRow("mark", mark)}
     <section className="ad-setting" aria-labelledby="brand-color">
       <div className="ad-setting-head"><h3 id="brand-color">{t("admin.brand.color")}</h3><p>{t("admin.brand.colorHint")}</p></div>
       <div className="ad-setting-body">
@@ -278,7 +313,7 @@ export default function BrandPage(_props: AdminPageProps) {
     </section>
     </div>
 
-    {error && <div className="ad-error ad-brand-result" role="alert">
+    {error && !error.slot && <div className="ad-error ad-brand-result" role="alert">
       {error.code === "conflict" ? t("admin.conflict") : error.message}
       {error.code === "conflict" && <button type="button" className="ad-button" onClick={load}>{t("admin.reload")}</button>}
     </div>}

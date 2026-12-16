@@ -7,7 +7,7 @@ import { api, call, closeAccounts, prepareAccounts, visit } from "./support/acco
  * The brand example of EXT-10 (U4): a company makes the workspace its own by configuration, with no code. An
  * administrator sets its name, logo, mark, color, font, corner shape and navigation links in Admin › Account › Brand,
  * with the page wearing the changes as a preview; a color text cannot be read in is refused with its contrast; an SVG
- * is refused; and everyone in the organization then sees the brand in every app's header and in the apps launcher.
+ * with active content is refused; and everyone in the organization then sees the brand in every app's header and in the apps launcher.
  * The same over HTTP and MCP, on both databases, is apps/api/src/brand.test.ts.
  */
 
@@ -35,7 +35,7 @@ interface Settings { parts: Record<string, { own: unknown; version: number }> }
 async function unbrand(administrator: Page) {
   const { parts } = await call<Settings>(administrator, "admin.brand.settings.get");
   const changes = Object.fromEntries(Object.entries(parts).filter(([, part]) => part.own !== null)
-    .map(([name, part]) => [name, name === "logo" || name === "mark" ? { expectedVersion: part.version } : { value: null, expectedVersion: part.version }]));
+    .map(([name, part]) => [name, { expectedVersion: part.version }]));
   if (Object.keys(changes).length) await call(administrator, "admin.brand.update", { changes });
 }
 /** A token of the interface as the page has it now. */
@@ -45,6 +45,7 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
   test.slow();
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy, grace] = pages;
+  const visitor = await browser.newPage();
   try {
     await unbrand(hedy);
     // Before: the interface's own color, and no mark of the organization's in the header.
@@ -63,6 +64,8 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     await expect(save).toBeDisabled();
     await hedy.getByRole("textbox", { name: "Brand name", exact: true }).fill("Northstar Freight");
     await expect(preview.getByText("Northstar Freight")).toBeVisible();
+
+    await hedy.getByRole("textbox", { name: "Product name", exact: true }).fill("Northstar Portal");
 
     // Step 2. A color text cannot be read in is measured and cannot be saved; the page offers the nearest shade that can.
     const color = hedy.getByRole("textbox", { name: "Brand color", exact: true });
@@ -96,16 +99,86 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     await expect(hedy.getByText("Brand saved.")).toBeVisible();
     await expect(save).toBeDisabled();
 
-    // Step 5. The logo and the mark: pictures, kept by the workspace. An SVG, which could carry a script, is refused.
-    await hedy.getByLabel("Logo picture", { exact: true }).setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: png(160, 48) });
-    await expect(hedy.getByRole("img", { name: "Current logo" })).toBeVisible();
-    await hedy.getByLabel("Mark picture", { exact: true }).setInputFiles({
+    // Step 5. Both themes share one set of images across the header, compact mark, sign-in and tab.
+    const upload = async (label: string, color: string) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1081" height="1081"><circle cx="540" cy="540" r="500" fill="${color}"/></svg>`;
+      await hedy.getByLabel(`${label} picture`, { exact: true }).setInputFiles({ name: "icon.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) });
+      const current = hedy.getByRole("img", { name: `Current ${label.toLowerCase()}`, exact: true });
+      await expect(current).toBeVisible();
+      return (await current.getAttribute("src"))!;
+    };
+    const advanced = hedy.locator("summary").filter({ hasText: "Advanced settings" });
+    await expect(hedy.getByLabel("Browser tab icon picture")).toBeHidden();
+    const light = await upload("Light theme logo", "navy");
+    const dark = await upload("Dark theme logo", "yellow");
+    const header = grace.getByRole("img", { name: "Northstar Freight" });
+    await grace.emulateMedia({ colorScheme: "light" });
+    await visit(grace, "#/files");
+    await expect(header).toHaveAttribute("src", light);
+    await expect(grace.locator('link[rel="icon"]')).toHaveAttribute("href", light);
+    await grace.setViewportSize({ width: 390, height: 844 });
+    await grace.emulateMedia({ colorScheme: "dark" });
+    await expect(header).toHaveAttribute("src", dark);
+    await expect(grace.locator('link[rel="icon"]')).toHaveAttribute("href", dark);
+    await grace.setViewportSize({ width: 1440, height: 900 });
+    await grace.emulateMedia({ colorScheme: "light" });
+
+    const icon = visitor.locator('link[rel="icon"]');
+    const signIn = visitor.locator(".sign-in-brand img");
+    await visitor.emulateMedia({ colorScheme: "light" });
+    await visit(visitor, "#/files");
+    await expect(signIn).toHaveAttribute("src", /brand\/sign-in\/sharedLogo\//);
+    await expect(icon).toHaveAttribute("href", (await signIn.getAttribute("src"))!);
+    await visitor.emulateMedia({ colorScheme: "dark" });
+    await expect(signIn).toHaveAttribute("src", /brand\/sign-in\/sharedLogoDark\//);
+    await expect(icon).toHaveAttribute("href", (await signIn.getAttribute("src"))!);
+
+    // A tab override leaves the sign-in logo alone. Removing it immediately restores the shared image.
+    await advanced.click();
+    const tab = await upload("Browser tab icon", "red");
+    await expect(advanced).toContainText("1 override");
+    const adminIcon = hedy.locator('link[rel="icon"]');
+    await expect(adminIcon).toHaveAttribute("href", tab);
+    await visitor.reload();
+    await expect(icon).toHaveAttribute("href", /brand\/sign-in\/favicon\//);
+    await expect(signIn).toHaveAttribute("src", /brand\/sign-in\/sharedLogoDark\//);
+    await hedy.getByRole("button", { name: "Remove browser tab icon" }).click();
+    await expect(adminIcon).toHaveAttribute("href", light);
+    await expect(advanced).not.toContainText("override");
+
+    // Each location can also have its own image. A script in an SVG is refused.
+    await hedy.getByLabel("Header logo picture", { exact: true }).setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: png(160, 48) });
+    await expect(hedy.getByRole("img", { name: "Current header logo" })).toBeVisible();
+    await hedy.getByLabel("Compact mark picture", { exact: true }).setInputFiles({
       name: "mark.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>'),
     });
-    await expect(hedy.getByRole("alert")).toContainText("A brand image is a PNG, JPEG, GIF or WebP picture. SVG is not taken: it can carry scripts.");
-    await expect(hedy.getByRole("img", { name: "Current mark" })).toHaveCount(0);
-    await hedy.getByLabel("Mark picture", { exact: true }).setInputFiles({ name: "mark.png", mimeType: "image/png", buffer: png(48, 48, [122, 31, 162]) });
-    await expect(hedy.getByRole("img", { name: "Current mark" })).toBeVisible();
+    await expect(hedy.getByRole("alert")).toContainText("static SVG without scripts");
+    await expect(hedy.getByRole("img", { name: "Current compact mark" })).toHaveCount(0);
+    await hedy.getByLabel("Compact mark picture", { exact: true }).setInputFiles({ name: "mark.png", mimeType: "image/png", buffer: png(48, 48, [122, 31, 162]) });
+    await expect(hedy.getByRole("img", { name: "Current compact mark" })).toBeVisible();
+
+    await upload("Browser tab icon", "green");
+    await upload("Sign-in logo", "black");
+    await upload("Dark theme sign-in logo", "white");
+    await upload("Dark theme header logo", "orange");
+    await upload("Dark theme compact mark", "purple");
+    await expect(advanced).toContainText("7 overrides");
+    await visitor.emulateMedia({ colorScheme: "light" });
+    await visit(visitor, "#/files");
+    await expect(visitor).toHaveTitle("Sign in - Northstar Portal");
+    await expect(visitor.getByText("Northstar Portal", { exact: true })).toBeVisible();
+    await expect(icon).toHaveAttribute("href", /brand\/sign-in\/favicon\/.*\.png$/);
+    await expect(signIn).toHaveAttribute("src", /brand\/sign-in\/signInLogo\//);
+    await expect.poll(() => signIn.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(132);
+    await visitor.emulateMedia({ colorScheme: "dark" });
+    await expect(signIn).toHaveAttribute("src", /brand\/sign-in\/signInLogoDark\//);
+    await expect(icon).toHaveAttribute("href", /brand\/sign-in\/favicon\//);
+
+    await visitor.locator('.sign-in-foot button[lang="zh-CN"]').click();
+    await expect(visitor).toHaveTitle("登录 - Northstar Portal");
+    await expect(visitor.getByText("以继续使用 Northstar Portal")).toBeVisible();
+    await visitor.locator('.sign-in-foot button[lang="en-US"]').click();
+    await expect(visitor).toHaveTitle("Sign in - Northstar Portal");
 
     // Step 6. Someone else in the organization opens Drive: the company's logo is in the header, from the workspace's
     // own address, and the interface is in its color, font and shape.
@@ -113,6 +186,12 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     const logo = grace.getByRole("img", { name: "Northstar Freight" });
     await expect(logo).toBeVisible();
     expect(await logo.getAttribute("src")).toMatch(/^\/workspace-api\/brand\/images\/[0-9a-f]{64}\.png$/);
+    await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(160);
+    await expect(grace).toHaveTitle(/Northstar Portal$/);
+    await expect(grace.locator('link[rel="icon"]')).toHaveAttribute("href", /brand\/images\/.*\.png$/);
+    await grace.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(132);
+    await grace.emulateMedia({ colorScheme: "light" });
     await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(160);
     expect(await token(grace, "--ow-palette-primary-600")).toBe("#0b5c4a");
     await expect(grace.locator("html")).toHaveAttribute("data-shape", "square");
@@ -138,10 +217,16 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     const mark = hedy.getByRole("img", { name: "Northstar Freight" });
     await expect(mark).toBeVisible();
     await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(48);
+    await hedy.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(132);
     await hedy.setViewportSize({ width: 1440, height: 900 });
 
     // Step 9. The brand taken off again: the interface is its own.
     await unbrand(hedy);
+    await visitor.reload();
+    await expect(visitor).toHaveTitle("Sign in - Open Workspace");
+    await expect(visitor.locator(".sign-in-brand use")).toBeVisible();
+    await expect(icon).toHaveAttribute("href", /favicon\.svg/);
     await visit(grace, "#/files");
     await expect(grace.getByRole("button", { name: /^Account: Grace Hopper/ })).toBeVisible();
     await expect(grace.getByRole("img", { name: "Northstar Freight" })).toHaveCount(0);
@@ -149,6 +234,6 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     await expect(grace.locator("html")).not.toHaveAttribute("data-shape", "square");
   } finally {
     await unbrand(hedy).catch(() => undefined);
-    await closeAccounts(pages);
+    await closeAccounts([...pages, visitor]);
   }
 });

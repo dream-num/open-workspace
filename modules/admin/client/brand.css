@@ -5,7 +5,7 @@
  */
 .ad-brand-preview { display: flex; flex-direction: column; gap: 16px; margin-bottom: 24px; padding: 0 0 16px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-page); }
 .ad-brand-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding-block: 0; padding-inline: 24px 16px; background: var(--ow-color-surface); border-bottom: 1px solid var(--ow-color-outline-variant); }
-.ad-brand-preview-product { font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.ad-brand-preview-product { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 .ad-brand-preview-mark { display: inline-flex; align-items: center; gap: 12px; min-width: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 .ad-brand-preview-mark img { display: block; max-width: 160px; max-height: var(--ow-control-height-40); object-fit: contain; }
 .ad-brand-preview-mark bdi { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -18,12 +18,20 @@
 .ad-brand-sample.outlined { border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-body); font-weight: var(--ow-font-weight-regular); }
 .ad-brand-sample.link { padding: 0; color: var(--ow-color-primary); text-decoration: underline; font-family: var(--ow-font-family-body); }
 /* The rows of the form. */
+.ad-brand > h2 { margin: 24px 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-brand > .ad-hint + .ad-hint { margin-top: 4px; }
+.ad-brand .ad-hint + .ad-settings-group { margin-top: 12px; }
+.ad-brand-advanced summary { padding-block: 8px; cursor: pointer; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ad-brand-advanced summary span { margin-inline-start: 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ad-brand-color { display: flex; align-items: center; gap: 12px; }
 .ad-brand-color input[type="color"] { flex: none; width: var(--ow-control-height-default); height: var(--ow-control-height-default); padding: 2px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); cursor: pointer; }
 .ad-brand-color .ad-input { width: 128px; }
 .ad-brand-measure { min-height: 20px; flex-wrap: wrap; }
-.ad-brand-picture { display: block; align-self: flex-start; max-width: 320px; max-height: 132px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); object-fit: contain; }
-.ad-brand-picture.mark { max-width: 64px; max-height: 64px; }
+.ad-brand-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.ad-brand-upload .ad-actions { margin: 0; }
+.ad-brand-picture { display: block; max-width: min(100%, 160px); max-height: 80px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-palette-neutral-0); object-fit: contain; }
+.ad-brand-picture.sharedLogoDark, .ad-brand-picture.logoDark, .ad-brand-picture.markDark, .ad-brand-picture.signInLogoDark { background: var(--ow-palette-neutral-900); }
+.ad-brand-picture.favicon, .ad-brand-picture.markDark, .ad-brand-picture.mark { max-width: 64px; max-height: 64px; }
 /* The button is the label of the file field behind it, which keeps the keyboard and the name. */
 .ad-brand-file { position: relative; display: inline-flex; align-items: center; }
 .ad-brand-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }

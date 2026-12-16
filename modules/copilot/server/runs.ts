@@ -204,9 +204,18 @@ const taskSession = (request: AgentRunRequest) => request.connector !== undefine
 
 const flowMessages = moduleMessages(english, { "zh-CN": chinese });
 
+function linkedFlows(choice?: Awaited<ReturnType<Skills["forRun"]>>) {
+  const linked = choice?.applied.filter(skill => skill.flows?.length) ?? [];
+  return {
+    skillFlows: linked.flatMap(skill => skill.flows ?? []),
+    namedFlow: linked.some(skill => choice?.used.some(used => used.how === "named" && used.id === skill.id)),
+  };
+}
+
 interface Live {
   record: StoredRun;
   skillFlows?: SkillFlow[];
+  namedFlow?: boolean;
   queuedFlows?: Set<string>;
   base: ExecutionContext;
   mention?: AgentRunRequest;
@@ -789,7 +798,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const types = sources ? workspaceTypes(sources) : [];
     const wantsCopy = requestsOfficeCopy(live.record.prompt);
     const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
+    // A named Studio skill is already in the prompt. The server's runbook lookup cannot resolve it.
     const offered = offerable(catalog, live, entry => keep(entry)
+      && (!live.namedFlow || entry.id !== "workspace.skills.get")
       && (!sources || (types.length > 0 && entry.id === sourceSearch))
       && (entry.id !== "office.document.export" || !live.conversation || wantsCopy));
     // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
@@ -819,9 +830,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     ]);
     let outside = [...connections, ...nodes];
     const links = live.skillFlows;
-    const namedFlow = links?.length && live.record.skills?.some(skill => skill.how === "named");
     // A named skill supplies the operations for its linked flow. Keep room for other requested inputs.
-    const budget = Math.max(0, (namedFlow ? 12 : MAX_TOOLS) - reserve);
+    const budget = Math.max(0, (live.namedFlow ? 12 : MAX_TOOLS) - reserve);
     if (sources && outside.length > budget - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
       const counts = new Map<OutsideTool["selected"], number>();
@@ -1947,7 +1957,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await options.documents.sent(callerOf(context), storedAttachments.map((attachment) => attachment.id), { app: "copilot", place: sessionId, resource: "copilot.session" }).catch(() => undefined);
       }
       const live: Live = {
-        skillFlows: chosen?.applied.flatMap(skill => skill.flows ?? []),
+        ...linkedFlows(chosen),
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), humanApprovedCalls: new Set(), texts: new Map(), stopping: false, ended: false,
         ...(mention ? { mention } : {}), ...(bounded ? { bounded } : {}), ...(privateChat && !sources && { flowProposal: flowProposal(prompt) }), ...(timing.calendar ? { calendar: timing.calendar } : {}),
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
@@ -1997,7 +2007,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           storedAttachments?.length ? attachmentsBlock(storedAttachments, loadedImages?.inlineIds, loadedImages?.omittedReasons) : "",
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           skillsBlock(chosen?.applied ?? [], context.actor.name),
-          sources || bounded || identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, prompt)),
+          sources || bounded || identity || live.namedFlow ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, prompt)),
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
         if (exists && connectorMention) await requireMentionAccess(mention.task, context, true);
@@ -2338,7 +2348,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await events?.publish(context, copilotRunStarted, { run: record.id, session: sessionId }, { subject: sessionId });
       });
       const live: Live = {
-        skillFlows: selected?.applied.flatMap(skill => skill.flows ?? []),
+        ...linkedFlows(selected),
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), humanApprovedCalls: new Set(), texts: new Map(),
         stopping: false, ended: false, background: { source, ...(input.roleSkill ? { roleSkill: input.roleSkill } : {}) }, ...(input.answer ? { answer: { given: false } } : {}),
         ...(shared ? { shared: { run: shared, offered: new Set<string>(), checked: new Map<string, ResourceRef>(), passages: new Map<string, KnowledgePassage>(), withheld: false } } : {}),

@@ -601,6 +601,43 @@ async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], b
   return offered;
 }
 
+test("a named linked Studio skill is already loaded and cannot be mistaken for a server runbook", async () => {
+  const skill = { id: "brief", scope: "personal" as const, name: "Prepare brief" };
+  const flow = { id: "weekly", name: "Team digest", revision: 37 };
+  const runbooks = serverSkills("1.0.0");
+  runbooks.add("mcp", new URL("../../../protocols/mcp/skills/", import.meta.url));
+  const offered: { system: string; tools: string[] }[] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), contexts, profiles, settings, serverSkills: runbooks,
+    registry: registry([
+      catalogTool("workspace.skills.get", "workspace"),
+      catalogTool("automation.flow.get", "automation"), catalogTool("automation.flow.run", "automation", "command"),
+    ]),
+    skills: { forRun: async (_context, prompt) => prompt.includes("@Prepare brief") ? {
+      used: [{ ...skill, how: "named" }],
+      applied: [{ ...skill, description: "For reports", instructions: "Request review", flows: [flow] }],
+    } : { used: [], applied: [] } },
+    provider: {
+      ...scripted(async () => ({ state: "done", answer: "" })),
+      start(task, tools, hooks) {
+        offered.push({ system: task.system, tools: tools.map(tool => tool.capability) });
+        return scripted(async () => ({ state: "done", answer: "Done." })).start(task, tools, hooks);
+      },
+    },
+  });
+  for (const prompt of ["@Prepare brief run the linked flow", "How do I use the workspace?"]) {
+    const started = await runs.start({ prompt }, ada);
+    for await (const _event of runs.follow(started.id, 0, ada, AbortSignal.timeout(10_000))) { /* until it ends */ }
+  }
+  assert.match(offered[0].system, /Team digest/);
+  assert.doesNotMatch(offered[0].system, /<server-skills>/);
+  assert.ok(!offered[0].tools.includes("workspace.skills.get"));
+  assert.ok(offered[0].tools.includes("automation.flow.run"));
+  assert.match(offered[1].system, /<server-skills>/);
+  assert.ok(offered[1].tools.includes("workspace.skills.get"));
+  runs.close();
+});
+
 test("only a private task can match Studio skills and a linked flow needs its exact version before proposal (WSA-006, WSA-026)", async () => {
   const repository = memoryCopilot();
   const systems: string[] = [];

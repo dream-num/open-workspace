@@ -424,6 +424,8 @@ export interface StartRun {
   skills?: string[];
   /** Drive file ids attached to this turn (max 10): read on demand by tools, and raster images sent to vision models. */
   attachments?: string[];
+  /** Read exactly one attached file before answering, without an app context or other tools. */
+  summarizeAttachment?: boolean;
   /**
    * What the task names about time and language for itself (G8, GLB-052): the zone and week rule its expressions are
    * read in, the business calendar working days are counted by, and the language it answers in. Each holds for this

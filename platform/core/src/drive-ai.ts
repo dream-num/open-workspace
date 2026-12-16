@@ -1,5 +1,6 @@
 import type { JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
+import { EXPORT_IMPORT_MAX_ARCHIVE_BYTES } from "./export-import.ts";
 import type { FileView } from "./files.ts";
 import type { StorageAlertLevel } from "./storage-quota.ts";
 
@@ -348,4 +349,65 @@ export function isPdfFile(file: { kind?: string; mediaType?: string; name?: stri
   const type = file.mediaType?.split(";")[0]?.trim().toLowerCase();
   if (type === "application/pdf") return true;
   return (!type || type === "application/octet-stream") && Boolean(file.name && /\.pdf$/i.test(file.name));
+}
+
+const TEXT_MEDIA_TYPES = new Set([
+  "application/markdown",
+  "application/x-markdown",
+  "application/json",
+  "application/ld+json",
+  "application/xml",
+  "application/javascript",
+  "application/typescript",
+  "application/x-javascript",
+  "application/x-typescript",
+  "application/yaml",
+  "application/x-yaml",
+  "application/toml",
+  "application/sql",
+  "application/x-sh",
+  "image/svg+xml",
+]);
+
+const TEXT_EXTENSIONS = new Set([
+  "txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "xml", "yaml", "yml",
+  "svg", "html", "htm", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx",
+  "py", "rb", "rs", "go", "java", "kt", "c", "h", "cc", "cpp", "hpp", "cs",
+  "sh", "bash", "zsh", "sql", "log", "ini", "toml", "conf", "env",
+]);
+
+/** Drive and the assistant must agree on which uploaded bytes a text read can return. */
+export const TEXT_READ_LIMIT = 1024 * 1024;
+
+export function readableTextUpload(name: string, type?: string): boolean {
+  const mediaType = type?.split(";")[0].trim().toLowerCase();
+  if (mediaType && mediaType !== "application/octet-stream") {
+    return mediaType.startsWith("text/") || TEXT_MEDIA_TYPES.has(mediaType);
+  }
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && TEXT_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+export function ocrImageType(mediaType?: string) {
+  const type = mediaType?.split(";")[0].trim().toLowerCase();
+  if (type && ["image/png", "image/jpeg", "image/tiff", "image/bmp", "image/heif"].includes(type)) return type;
+}
+
+/** Maps a Drive attachment to the read capability Copilot should call on demand. */
+export function attachmentReadCapability(att: { kind: string; name: string; mediaType?: string; size?: number }): string | undefined {
+  if (att.kind === "doc" || att.kind === "smartdoc") return "office.doc.read";
+  if (att.kind === "sheet") return "office.sheet.read";
+  if (att.kind === "slide") return "office.slide.read";
+  if (att.kind === "board") return "office.board.read";
+  if (att.kind === "base") return "office.base.read";
+  if (isPdfFile(att)) return "drive.pdf.read";
+  if (att.kind !== "upload") return undefined;
+  if (ocrImageType(att.mediaType)) return "drive.image.read";
+  const type = att.mediaType?.split(";")[0].trim().toLowerCase();
+  if (type === "application/zip" || type === "application/x-zip-compressed" ||
+    ((!type || type === "application/octet-stream") && /\.zip$/i.test(att.name))) {
+    return (att.size ?? 0) <= EXPORT_IMPORT_MAX_ARCHIVE_BYTES ? "drive.archive.read" : undefined;
+  }
+  if (readableTextUpload(att.name, att.mediaType) && (att.size === undefined || att.size <= TEXT_READ_LIMIT)) return "drive.file.read";
+  return undefined;
 }

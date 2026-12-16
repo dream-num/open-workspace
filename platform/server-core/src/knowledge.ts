@@ -110,7 +110,10 @@ export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the w
 /** Drive supplies bytes only after rechecking the committed revision and its protection. */
 export interface UploadPassages {
   version(workspace: string): Promise<string>;
+  ocrPolicy?(workspace: string): Promise<(mediaType: string, size: number) => boolean>;
   read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string; revision: string;
+    /** A Drive read can reuse the trusted PDF engine's result for these same bytes. */
+    parsedPdf?: { passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean };
     bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;
 }
 export const UPLOAD_PASSAGES = token<UploadPassages>("knowledge.upload-passages", "text of eligible unprotected uploads", "on-use");

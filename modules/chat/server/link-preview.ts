@@ -14,6 +14,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { token, type ServerContext } from "@open-workspace/server-core/module";
+import { scanOutsideContent } from "@open-workspace/server-core/prompt-injection";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { addressKind, guardedLookup } from "@open-workspace/server-core/subscriptions/webhooks";
@@ -238,10 +239,11 @@ export async function parseHtmlInWorker(
   html: string,
   baseUrl: string,
   timeoutMs = LINK_PREVIEW_WORKER_TIMEOUT_MS,
+  body = false,
 ): Promise<ParsedLinkHead | undefined> {
   if (!html || Buffer.byteLength(html, "utf8") > LINK_PREVIEW_MAX_HTML_BYTES) return undefined;
   const worker = new Worker(new URL("./link-preview-worker.ts", import.meta.url), {
-    workerData: { html, baseUrl },
+    workerData: { html, baseUrl, body },
     resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
     stdout: true,
     stderr: true,
@@ -569,6 +571,8 @@ export interface LinkPreviewServiceDeps {
 }
 
 export interface LinkPreviewService {
+  read(context: ExecutionContext, url: string): Promise<{ url: string; text: string; truncated: boolean; title?: string }>;
+
   preview(context: ExecutionContext, input: { url: string; conversation?: string }): Promise<{ preview: OutsideLinkPreview | null }>;
   validateForMessage(
     context: ExecutionContext,
@@ -729,6 +733,37 @@ export function createLinkPreviewService(deps: LinkPreviewServiceDeps): LinkPrev
       return { finalUrl: current, response };
     }
     return undefined;
+  }
+
+  /** A deliberate page read uses the preview policy and transport without caching or retrieving any subresources. */
+  async function read(context: ExecutionContext, url: string) {
+    const policy = await settings.linkPreviews(context.workspace, context.actor.id);
+    const parsed = parseOutsideHttpsUrl(url, publicUrl);
+    if (!policy.outside || !policy.personal || context.role === "guest" || !parsed) {
+      throw new WorkspaceError("forbidden", "This outside page cannot be read.");
+    }
+    parsed.hash = "";
+    const fetched = await guardedFetch(context, parsed, {
+      accept: "text/html, text/plain, text/markdown", maxBytes: LINK_PREVIEW_MAX_HTML_BYTES,
+      blockedDomains: policy.blockedDomains, allowedDomains: policy.allowedDomains,
+    });
+    const unavailable = () => new WorkspaceError("unavailable", "No readable public page was returned.");
+    if (!fetched || fetched.response.body.length > LINK_PREVIEW_MAX_HTML_BYTES) throw unavailable();
+    const mime = fetched.response.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+    const raw = fetched.response.body.toString("utf8");
+    let title: string | undefined, body: string | undefined;
+    if (mime === "text/html") {
+      const page = await parseHtmlInWorker(raw, fetched.finalUrl.href, LINK_PREVIEW_WORKER_TIMEOUT_MS, true);
+      title = page?.title;
+      body = page?.body;
+    } else if (mime === "text/plain" || mime === "text/markdown") body = raw.trim();
+    if (!body || body.includes("\0")) throw unavailable();
+    const text = body.slice(0, 12_000);
+    if (scanOutsideContent([title, text].join("\n")).flagged) {
+      throw new WorkspaceError("forbidden", "This page contains suspicious instructions.");
+    }
+    // Never return a redirect destination that might contain a signed token.
+    return { url: parsed.href, ...(title && { title }), text, truncated: body.length > text.length };
   }
 
   async function fetchAndStoreImage(
@@ -915,7 +950,7 @@ export function createLinkPreviewService(deps: LinkPreviewServiceDeps): LinkPrev
     }
   }
 
-  return { preview, validateForMessage, cleanupUnreferenced, readImage };
+  return { read, preview, validateForMessage, cleanupUnreferenced, readImage };
 }
 
 /** Registers the authenticated workspace route serving sanitized outside link preview images (CHAT-131). */

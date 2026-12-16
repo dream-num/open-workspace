@@ -115,7 +115,8 @@ async function runSuite(
           <meta property="og:description" content="Everything new in the winter platform release.">
           <meta property="og:site_name" content="Public Example Docs">
           <meta property="og:image" content="https://cdn.public-example.org/hero-1.png">
-        </head><body>Body</body></html>`),
+        </head><body><nav>Menu</nav><main>Snow &amp; ice<script>untrusted()</script>
+          <p hidden>Invisible</p><p>New features</p></main><footer>Legal</footer></body></html>`),
       };
     }
     if (url === "https://docs.public-example.org/second-guide") {
@@ -260,6 +261,14 @@ async function runSuite(
   assert.deepEqual(mcpPreview.payload.preview, preview);
   assert.equal(fetchCounts.get("https://docs.public-example.org/release-notes"), hitsBeforeMcp, "per-org cache avoids refetch");
 
+  const url = "https://docs.public-example.org/release-notes";
+  const article = await srv.capability("chat.link.read", { url }, ada);
+  assert.equal(article.status, 200, JSON.stringify(article.body));
+  assert.equal(article.body.text, "Snow & ice New features");
+  assert.equal(article.body.title, "Aurora Borealis Release");
+  assert.deepEqual((await mcpCall(adaApp.headers, "chat.link.read", { url })).payload, article.body);
+  assert.equal((await srv.capability("chat.link.read", { url }, guest)).status, 403);
+
   // Send message M1 with the accepted preview; reader Bob sees stored preview cleanly.
   const m1Res = await srv.capability("chat.message.send", {
     conversation: spaceId,
@@ -295,6 +304,7 @@ async function runSuite(
     "https://docs.public-example.org/private-401",
     "https://docs.public-example.org/slow-timeout",
   ]) {
+    assert.notEqual((await srv.capability("chat.link.read", { url: badUrl }, ada)).status, 200);
     const res = await srv.capability("chat.link.preview", { url: badUrl, conversation: spaceId }, ada);
     assert.equal(res.status, 200, `refusal for ${badUrl} returns 200 with preview: null`);
     assert.deepEqual(res.body, { preview: null }, `expected null preview for ${badUrl}`);
@@ -445,6 +455,7 @@ async function runSuite(
   assert.equal(adaPrefOff.status, 200);
   assert.equal(adaPrefOff.body.outsideLinkPreviews, false);
 
+  assert.equal((await srv.capability("chat.link.read", { url }, ada)).status, 403);
   const adaPersonalRefused = await srv.capability("chat.link.preview", {
     url: "https://docs.public-example.org/release-notes",
     conversation: spaceId,

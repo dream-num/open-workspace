@@ -7,6 +7,7 @@ import { parentPort, workerData } from "node:worker_threads";
  */
 
 export interface ParsedLinkHead {
+  body?: string;
   title?: string;
   description?: string;
   siteName?: string;
@@ -273,14 +274,52 @@ export function parseLinkPreviewHtml(html: string, baseUrl: string): ParsedLinkH
   };
 }
 
+/** Read visible article text only. This worker never executes scripts or requests linked resources. */
+export function pageBody(html: string): string {
+  const hidden = new Set(["head", "title", "style", "script", "template", "noscript", "svg", "iframe", "form", "nav", "footer", "aside"]);
+  const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+  const all: string[] = [], main: string[] = [];
+  const stack: { tag: string; skip: boolean; main: boolean }[] = [];
+  const tokens = /<!--[\s\S]*?-->|<("[^"]*"|'[^']*'|[^>"'])*>|[^<]+/g;
+  for (const match of html.matchAll(tokens)) {
+    const token = match[0];
+    const parent = stack.at(-1);
+    if (!token.startsWith("<")) {
+      if (!parent?.skip) {
+        all.push(token);
+        if (parent?.main) main.push(token);
+      }
+      continue;
+    }
+    const start = /^<(\/?)([\w:-]+)/.exec(token);
+    if (!start) continue;
+    const tag = start[2].toLowerCase();
+    if (start[1]) {
+      const index = stack.findLastIndex(item => item.tag === tag);
+      if (index >= 0) stack.length = index;
+      continue;
+    }
+    if (voidTags.has(tag)) continue;
+    if (stack.length >= 256) break;
+    const attrs = parseAttributes(token.slice(start[0].length, -1));
+    const skip = Boolean(parent?.skip || hidden.has(tag) || "hidden" in attrs || attrs["aria-hidden"] === "true" ||
+      /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:;|$)/i.test(attrs.style ?? ""));
+    stack.push({ tag, skip, main: Boolean(parent?.main || tag === "article" || tag === "main" || attrs.role === "main") });
+  }
+  const article = main.join(" ").trim();
+  return decodeEntities(article || all.join(" ")).replace(/\s+/g, " ").trim();
+}
+
 if (parentPort && workerData && typeof (workerData as { html?: unknown }).html === "string" && typeof (workerData as { baseUrl?: unknown }).baseUrl === "string") {
   const port = parentPort;
-  const data = workerData as { html: string; baseUrl: string };
+  const data = workerData as { html: string; baseUrl: string; body?: boolean };
   try {
     if (data.html.length > MAX_HTML_CHARS) {
       port.postMessage({ ok: false, reason: "HTML payload exceeded maximum length." } satisfies WorkerAnswer);
     } else {
-      port.postMessage({ ok: true, head: parseLinkPreviewHtml(data.html, data.baseUrl) } satisfies WorkerAnswer);
+      const head = parseLinkPreviewHtml(data.html, data.baseUrl);
+      if (data.body) head.body = pageBody(data.html);
+      port.postMessage({ ok: true, head } satisfies WorkerAnswer);
     }
   } catch (error) {
     port.postMessage({ ok: false, reason: error instanceof Error ? error.message : String(error) } satisfies WorkerAnswer);

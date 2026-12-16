@@ -225,6 +225,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           baseFileId: { type: "string", description: "Optional existing Drive smart table (base) file id to attach this form to." },
           tableId: { type: "string", description: "Optional table id or name inside baseFileId." },
           templateId: { type: "string", description: "Optional starter template id from forms.templates.list." },
+          fromAiDraft: { type: "boolean", description: "Record AI disclosure when creating a form from an accepted forms.ai.draft preview." },
           theme: { type: "object", description: "Optional theme accentColor, backgroundColor, headerImageUrl, and fontStyle." },
           sections: { type: "array", items: sectionSchema, description: "Optional initial sections and branching rules." },
           questions: { type: "array", items: questionSchema, description: "Optional initial questions across any of the 19 supported types." },
@@ -474,13 +475,14 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
       ...query,
       id: "forms.ai.suggest",
       acts: [{ act: "read", resource: FORM_RESOURCE_TYPE, target: "formId" }],
-      description: "Uses the workspace's configured forms.suggest AI model use to suggest relevant follow-up questions and improvements for an existing form the caller can edit, without modifying the form automatically.",
+      description: "Uses the workspace's configured forms.suggest AI model use to suggest new questions, or answer options for a single choice question when questionId is supplied. Requires edit access and never modifies the form.",
       input: {
         type: "object",
         required: ["formId"],
         additionalProperties: false,
         properties: {
-          formId: { type: "string", minLength: 1, description: "Form id to suggest additional questions for." },
+          formId: { type: "string", minLength: 1, description: "Form id to suggest questions or options for." },
+          questionId: { type: "string", minLength: 1, description: "Optional multiple choice, checkboxes or dropdown question id. Returns new option labels and an empty questions list." },
           goal: { type: "string", maxLength: 1000, description: "Optional goal or audience focus for the suggested questions." },
         },
       },
@@ -489,6 +491,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
         required: ["formId", "questions"],
         properties: {
           formId: { type: "string" },
+          options: { type: "array", items: { type: "string" }, description: "Suggested option labels when questionId is provided." },
           questions: { type: "array", items: questionSchema },
         },
       },

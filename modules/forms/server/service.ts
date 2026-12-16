@@ -57,7 +57,7 @@ import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { localizeStarter, starterDefaults } from "./starters.ts";
-import { draftFormWithModel, suggestQuestionsWithModel, summarizeResponsesWithModel } from "./ai.ts";
+import { draftFormWithModel, suggestOptionsWithModel, suggestQuestionsWithModel, summarizeResponsesWithModel } from "./ai.ts";
 import { FormsPublicRateLimiter, generateLocalChallenge, hashClientIp, verifyChallengeToken } from "./challenge.ts";
 import type { FormsRepository, StoredForm, StoredFormResponse } from "./repository.ts";
 
@@ -706,6 +706,7 @@ export function createFormsService(options: FormsServiceOptions) {
         baseFileId?: string;
         tableId?: string;
         templateId?: string;
+        fromAiDraft?: boolean;
         theme?: Partial<FormTheme>;
         sections?: FormSection[];
         questions?: FormQuestion[];
@@ -827,18 +828,18 @@ export function createFormsService(options: FormsServiceOptions) {
         }, { subject: stored.id });
       });
 
-      if (agentCall(context) || context.actor.kind === "service") {
-        await options.aiDisclosure?.()?.recordDisclosure({
-          workspace: context.workspace,
-          resourceType: "forms.form",
-          resourceId: stored.id,
-          contentKind: "published",
-          modelUse: "forms.agent.create",
-          standards: ["c2pa", "gb45438"],
-          humanEdited: false,
-          sourceOrigin: "generated",
-        }).catch(() => undefined);
-      }
+      const recordDisclosure = (modelUse: string) => options.aiDisclosure?.()?.recordDisclosure({
+        workspace: context.workspace,
+        resourceType: "forms.form",
+        resourceId: stored.id,
+        contentKind: "published",
+        modelUse,
+        standards: ["c2pa", "gb45438"],
+        humanEdited: false,
+        sourceOrigin: "generated",
+      }).catch(() => undefined);
+      if (agentCall(context) || context.actor.kind === "service") await recordDisclosure("forms.agent.create");
+      if (input.fromAiDraft) await recordDisclosure("forms.draft");
 
       return stored;
     },
@@ -2257,6 +2258,7 @@ export function createFormsService(options: FormsServiceOptions) {
       if (input.create) {
         const created = await this.createForm(context, {
           title: drafted.title,
+          fromAiDraft: true,
           description: drafted.description,
           folder: input.folder,
           sections: drafted.sections,
@@ -2264,26 +2266,20 @@ export function createFormsService(options: FormsServiceOptions) {
           postSubmit: { confirmationMessage: starterDefaults(input.language ?? context.localization?.uiLocale).confirmation },
           ...(drafted.isQuiz ? { quizConfig: { enabled: true, releaseMode: "after_review" } } : {}),
         });
-        await options.aiDisclosure?.()?.recordDisclosure({
-          workspace: context.workspace,
-          resourceType: "forms.form",
-          resourceId: created.id,
-          contentKind: "published",
-          modelUse: "forms.draft",
-          standards: ["c2pa", "gb45438"],
-          humanEdited: false,
-          sourceOrigin: "generated",
-        }).catch(() => undefined);
         return { draft: drafted, form: created };
       }
       return { draft: drafted };
     },
 
-    async aiSuggest(context: ExecutionContext, input: { formId: string; goal?: string }) {
+    async aiSuggest(context: ExecutionContext, input: { formId: string; questionId?: string; goal?: string }) {
       requireMemberOrAdminService(context, "use AI question suggestions");
       const form = await repository.getForm(context.workspace, input.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, form);
+      if (input.questionId) {
+        const options = await suggestOptionsWithModel(models, context, form, input.questionId, input.goal);
+        return { formId: form.id, questions: [], options };
+      }
       const questions = await suggestQuestionsWithModel(models, context, form, input.goal);
       return { formId: form.id, questions };
     },

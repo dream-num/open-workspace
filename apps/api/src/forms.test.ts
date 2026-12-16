@@ -881,24 +881,30 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
   await ok("models.default.set", { kind: "chat", model: { connection: conn.id, model: "gpt-4.1" } }, ada);
   await turnOnWithDefaults((id, input) => capability(id, input, ada));
 
+  const questionDefaults = {
+    sectionTitle: null, gridRows: null, gridColumns: null,
+    scaleMin: null, scaleMax: null, scaleMinLabel: null, scaleMaxLabel: null,
+    ratingMax: null, ratingIcon: null, currencyCode: null,
+  };
+  const draftAnswer = JSON.stringify({
+    title: "Team Offsite RSVP",
+    description: "Let us know your travel and dietary needs.",
+    questions: [
+      { ...questionDefaults, sectionTitle: "Registration", title: "Full name", type: "short_answer", description: null, required: true, options: null, points: null, correctAnswers: null },
+      { ...questionDefaults, sectionTitle: "Meals", title: "Dietary preference", type: "multiple_choice", description: null, required: true, options: ["None", "Vegetarian", "Vegan"], points: null, correctAnswers: null },
+    ],
+  });
   await scriptModel([
-    {
-      text: JSON.stringify({
-        title: "Team Offsite RSVP",
-        description: "Let us know your travel and dietary needs.",
-        questions: [
-          { title: "Full name", type: "short_answer", description: null, required: true, options: null, points: null, correctAnswers: null },
-          { title: "Dietary preference", type: "multiple_choice", description: null, required: true, options: ["None", "Vegetarian", "Vegan"], points: null, correctAnswers: null },
-        ],
-      }),
-    },
+    { text: draftAnswer },
+    { text: draftAnswer },
     {
       text: JSON.stringify({
         questions: [
-          { title: "T-shirt size", type: "dropdown", description: null, required: false, options: ["S", "M", "L", "XL"], points: null, correctAnswers: null },
+          { ...questionDefaults, title: "T-shirt size", type: "dropdown", description: null, required: false, options: ["S", "M", "L", "XL"], points: null, correctAnswers: null },
         ],
       }),
     },
+    { text: JSON.stringify({ options: ["vegan", "Gluten-free", " Gluten-free "] }) },
     {
       text: JSON.stringify({
         overview: "Respondents requested faster forms.",
@@ -907,12 +913,25 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
     },
   ]);
 
-  const drafted = await ok<{ draft: { title: string; questions: unknown[] }; form?: FormDefinition }>("forms.ai.draft", {
+  const fileIds = async () => (await ok<{ id: string }[]>("drive.file.list", {}, ada)).map((f) => f.id).sort();
+  const beforePreview = await fileIds();
+  const preview = await ok<{ draft: { title: string }; form?: FormDefinition }>("forms.ai.draft", {
+    prompt: "Preview a team offsite RSVP form",
+    create: false,
+  }, ada);
+  assert.equal(preview.draft.title, "Team Offsite RSVP");
+  assert.equal(preview.form, undefined);
+  assert.deepEqual(await fileIds(), beforePreview, "preview creates neither the form nor its smart table");
+
+  const drafted = await ok<{ draft: { title: string; sections: { title: string; nextAction: { kind: string } }[]; questions: unknown[] }; form?: FormDefinition }>("forms.ai.draft", {
     prompt: "Create a team offsite RSVP form with dietary preferences",
     create: true,
   }, ada);
   assert.equal(drafted.draft.title, "Team Offsite RSVP");
   assert.equal(drafted.draft.questions.length, 2);
+  assert.deepEqual(drafted.draft.sections.map((s) => [s.title, s.nextAction.kind]), [
+    ["Registration", "continue"], ["Meals", "submit"],
+  ]);
   assert.ok(drafted.form?.baseFileId, "AI-drafted form creates bound smart table");
 
   const suggested = await ok<{ questions: { title: string }[] }>("forms.ai.suggest", {
@@ -920,6 +939,14 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
     goal: "swag sizing",
   }, ada);
   assert.equal(suggested.questions[0]?.title, "T-shirt size");
+
+  const optionRequest = { formId: drafted.form!.id, questionId: drafted.form!.questions[1].id, goal: "Additional dietary options" };
+  const options = await ok<{ options: string[]; questions: unknown[] }>("forms.ai.suggest", optionRequest, ada);
+  assert.deepEqual(options.options, ["Gluten-free"]);
+  assert.deepEqual(options.questions, []);
+  const unchanged = await ok<{ form: FormDefinition }>("forms.form.get", { id: drafted.form!.id }, ada);
+  assert.equal(unchanged.form.version, drafted.form!.version);
+  assert.deepEqual(unchanged.form.questions[1].options, drafted.form!.questions[1].options);
 
   const summarized = await ok<{ overview: string; themes: { theme: string; count: number }[] }>("forms.ai.summarize", {
     formId: created.value.id,

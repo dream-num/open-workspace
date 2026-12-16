@@ -1,4 +1,6 @@
 export default {
+  "approvals.summary.flow": "流程：{name}",
+  "approvals.summary.flowApproval": "流程审批",
   "approvals.summary.total": "服务器核算的总金额为 {amount}。",
   "approvals.summary.high": "大额申请，{amount} 超过了 {limit} 的限额。",
   "approvals.summary.returned": "此前已退回并重新提交 {count, number} 次。",

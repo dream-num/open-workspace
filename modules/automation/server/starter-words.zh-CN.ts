@@ -1,5 +1,20 @@
 import type { englishStarterWords } from "./starter-words.ts";
 
+export const draftActionNames = {
+  ask: "提问", classify: "分类", decide: "判断", document: "撰写文档",
+  extract: "提取", research: "研究", summarize: "总结", write: "撰写",
+};
+
+/** Vocabulary for matching a description against the English capability and event catalog. */
+export const draftKeywords: Record<string, string> = {
+  审批: "decision ask", 审核: "decision ask", 批准: "decision ask", 提问: "ai ask", 润色: "ai write", 总结: "ai summarize", 摘要: "ai summarize",
+  提取: "ai extract", 分类: "ai classify", 判断: "ai decide", 翻译: "translate", 技能: "skills", 邮件: "mail message", 邮箱: "mail",
+  发送: "send", 收到: "received", 回复: "reply", 附件: "attachment", 通知: "notify", 消息: "message", 群聊: "chat", 聊天: "chat",
+  表格: "sheet", 单元格: "sheet range", 新增行: "row add", 编辑: "edited", 更新: "update", 更改: "changed", 添加: "add", 移动: "move",
+  文件: "file", 文件夹: "folder", 文档: "doc", 表单: "form", 提交: "submitted", 日历: "calendar", 日程: "calendar event",
+  会议: "meeting", 纪要: "minutes", 任务: "task", 创建: "create", 联系人: "contact", 提醒: "reminder", 搜索: "search",
+};
+
 export const chineseStarterWords: typeof englishStarterWords = {
   text: "要总结的文字。",
   title: "新文档的名称。",

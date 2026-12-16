@@ -1,4 +1,6 @@
 export default {
+  "approvals.summary.flow": "Flow: {name}",
+  "approvals.summary.flowApproval": "Flow approval",
   "approvals.summary.total": "Server-verified total amount: {amount}",
   "approvals.summary.high": "High-value request ({amount} exceeds the {limit} threshold).",
   "approvals.summary.returned": "Previously returned and resubmitted {count, plural, one {once} other {# times}}.",

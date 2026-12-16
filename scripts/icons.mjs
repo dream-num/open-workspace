@@ -54,7 +54,7 @@ const map = {
   WholeWord: ["match_word", "text_fields"], WrapText: "wrap_text", X: "close", ZoomIn: "zoom_in",
   RefreshCw: "refresh",
   // Chat (M1): its composer, messages and notifications.
-  AtSign: "alternate_email", BellOff: "notifications_off", Code: "code", Paperclip: "attach_file", Reply: "reply", SmilePlus: "add_reaction",
+  AtSign: "alternate_email", BellOff: "notifications_off", FormatQuote: "format_quote", Code: "code", Paperclip: "attach_file", Reply: "reply", SmilePlus: "add_reaction",
   Smile: "mood", Upload: "upload", MessageCircleReply: "forum",
   Workflow: ["flowchart", "account_tree"], ConversionPath: "conversion_path", GitBranch: "call_split", Repeat: "repeat", ZoomOut: "zoom_out", Fit: "fit_screen", GripVertical: "drag_indicator",
   ChevronLeft: "chevron_left", VideoCall: "video_call", Phone: "call", PhoneOff: "call_end", SwitchCamera: "cameraswitch",

@@ -213,6 +213,7 @@ export { ZoomIn } from "./ZoomIn";
 export { RefreshCw } from "./RefreshCw";
 export { AtSign } from "./AtSign";
 export { BellOff } from "./BellOff";
+export { FormatQuote } from "./FormatQuote";
 export { Code } from "./Code";
 export { Paperclip } from "./Paperclip";
 export { Reply } from "./Reply";

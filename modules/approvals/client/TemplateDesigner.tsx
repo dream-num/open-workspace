@@ -998,7 +998,9 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
               ) : (
                 <div key={node.id} className="ap-step">
                   <div className="ap-row" style={{ justifyContent: "space-between" }}>
-                    <strong>{node.label ?? t("approvals.designer.branchTitle")}</strong>
+                    <strong>
+                      {node.label ? starterText(draft.slug, `node.${node.id}`, node.label, locale) : t("approvals.designer.branchTitle")}
+                    </strong>
                     <button
                       type="button"
                       aria-label={t("approvals.action.remove")}

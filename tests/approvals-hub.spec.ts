@@ -174,6 +174,10 @@ test("Approvals Hub E2E: publish Discover starter template, live pre-submit rout
     await expect(page.getByText("Handoff to Pat", { exact: true })).toBeVisible();
     await page.goto(`${server.origin}/#/approvals/templates`);
     await expect(page.getByRole("heading", { name: "审批模板", exact: true })).toBeVisible();
+    const savedLeave = page.locator(".ap-card").filter({ has: page.getByText("请假申请", { exact: true }) });
+    await savedLeave.getByRole("button", { name: "编辑", exact: true }).click();
+    await expect(page.getByText("长期请假升级审批", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "取消", exact: true }).click();
     await page.goto(`${server.origin}/#/flows/approvals/templates?starter=expense-claim`);
     await expect(page).toHaveURL(/#\/approvals\/templates\?starter=expense-claim$/);
     await expect(page.locator('input[value="报销标题"]')).toBeVisible();

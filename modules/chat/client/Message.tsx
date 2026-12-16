@@ -831,13 +831,15 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     danger?: boolean;
     testId?: string;
   };
-  const group1: MoreItem[] = [];
+  const replyActions: MoreItem[] = [];
   if (actions.reply) {
-    group1.push({ key: "replyInThread", label: t("chat.replyInThread"), icon: <MessageCircleReply size={18}/>, onSelect: () => actions.reply!(message) });
+    replyActions.push({ key: "replyInThread", label: t("chat.replyInThread"), icon: <MessageCircleReply size={18}/>, onSelect: () => actions.reply!(message) });
   }
   if (actions.quote && !message.unavailable) {
-    group1.push({ key: "quote", label: t("chat.quote.action"), icon: <Reply size={18}/>, onSelect: () => actions.quote!(message) });
+    replyActions.push({ key: "quote", label: t("chat.quote.action"), icon: <Reply size={18}/>, onSelect: () => actions.quote!(message) });
   }
+
+  const group1: MoreItem[] = [];
   if (actions.forward && !message.unavailable) {
     group1.push({ key: "forward", label: t("chat.forward.action"), icon: <Reply size={18} className="ch-forward-icon"/>, onSelect: () => actions.forward!(message) });
   }
@@ -908,7 +910,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
     }
   }
-  const moreGroups = [group1, group2, group3].filter((group) => group.length > 0);
+  const actionGroups = (first: MoreItem[]) => [first, group2, group3].filter((group) => group.length > 0);
+  const moreGroups = actionGroups(group1);
 
   function handleMoreMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const items = Array.from(moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
@@ -1087,6 +1090,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       </div>
       <div className="ch-actions-pill ch-actions-tools" role="group" aria-label={t("chat.moreMessageActions")}>
         <button ref={emojiTrigger} type="button" aria-expanded={reacting} aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
+        {replyActions.map((item) => <button key={item.key} type="button" aria-label={item.label} title={item.label} onClick={item.onSelect}>{item.icon}</button>)}
         {canEdit && (editDisabledReason
           ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
           : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
@@ -1138,7 +1142,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
               ? <button type="button" disabled title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={20}/><span className="ch-more-label"><span>{t("chat.edit")}</span><small className="ch-more-reason">{editDisabledReason}</small></span></button>
               : <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>}
           </div>}
-          {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-sheet-group">
+          {actionGroups([...replyActions, ...group1]).map((group, groupIndex) => <div key={groupIndex} className="ch-sheet-group">
             {(groupIndex > 0 || canEdit) && <hr className="ch-more-divider" role="separator"/>}
             {group.map((item) => <button key={item.key} type="button" className={item.danger ? "danger" : undefined}
               data-action={item.key} disabled={item.disabled} title={item.reason} aria-description={item.reason}

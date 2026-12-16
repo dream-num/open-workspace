@@ -25,7 +25,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, ChevronRight, Clock3, EllipsisVertical, FolderOpen, LayoutGrid, Maximize, MessageSquare, Phone, Pin, Search, Settings, Star, Users, X,
+  ArrowLeft, Bell, BellOff, ChevronRight, Clock3, EllipsisVertical, FolderOpen, LayoutGrid, Maximize, MessageCircleReply, Phone, Pin, Search, Settings, Star, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -1305,7 +1305,7 @@ export function Conversation({ inHome, storage, initialView, summaryAvail, id, t
           aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
         {view.kind !== "ephemeral" && <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
         {view.kind !== "ephemeral" && <>
-          <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20}/></button>
+          <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.thread.viewAll")} title={t("chat.thread.viewAll")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20} filled={side === "threads"}/></button>
           <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.sharedFiles")} title={t("chat.sharedFiles")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><FolderOpen size={20} filled={side === "files"}/></button>
           {!view.encrypted && summaryAvail?.state === "ready" && <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={t("chat.summary.action")}
             aria-pressed={side === "summary"} onClick={() => setSide(side === "summary" ? undefined : "summary")}><AgentEntryMark size={20}/></button>}

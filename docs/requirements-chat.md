@@ -366,8 +366,8 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 | CHAT-136 | P0 | Access management on cards (extension): senders with share rights can grant conversation/member access on send; owners/managers see an inline access chip to change or remove conversation access; every grant is an audited Drive grant |
 | CHAT-137 | P0 | Card "Copy link" copies the file link (with range/slide) with "Link copied"; More's "Copy message link" copies the message link; "Forward message" checks access per recipient conversation and offers granting access |
 | CHAT-138 | P1 | Conversation list and notifications show `"[Docs] <title>"` (localized app kind label) to authorized readers and `"shared a file"` to others |
-| CHAT-139 | P0 | Every message (plain or with a card) displays Google Chat's hover/focus toolbar: 3 per-person recent quick reactions (synced via settings, measured defaults until used), plus add reaction, edit (own) / reply (other), thread-reply shortcut, and More |
-| CHAT-140 | P0 | More menu follows Google Chat's three-group order (Quote in reply, Forward message; Mark as unread, Star, Pin to board, Forward to inbox, Add to Tasks, Copy message link, plus extensions Translate and Mark as a decision; Delete or Recall) |
+| CHAT-139 | P0 | Hovering or focusing a message (plain or with a card) shows three recent quick reactions (synced per person, measured defaults until used), then Add reaction, Reply in thread, Quote in reply, Edit (own) and More, when available |
+| CHAT-140 | P0 | The first More menu group contains Forward message. The second offers Mark as unread, Star, Pin to board, Forward to inbox, Add to Tasks, Copy message link and extensions such as Translate and Mark as a decision. Delete or Recall comes last. |
 | CHAT-141 | P0 | Mark as unread from a message (`chat.unread.mark`) moves the caller's read position just before that message across devices |
 | CHAT-142 | P1 | Private message starring (`chat.message.star`, `chat.message.unstar`, `chat.starred.list`), visible only to the caller in Starred and disappearing if access is lost |
 | CHAT-143 | P1 | Existing message pin is labelled "Pin to board" |

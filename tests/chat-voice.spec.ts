@@ -148,8 +148,7 @@ test("VAT-04 and VAT-09: dictation drafts a thread reply and turning it off leav
   // Even an existing auto-send preference cannot post a dictated reply.
   await call(grace, "models.voice.set", { use: "chat.voice", ending: "send" });
   await message(timeline(grace), "When do we ship?").locator("[data-message-content]").hover();
-  await message(timeline(grace), "When do we ship?").getByRole("button", { name: "More options" }).click();
-  await message(timeline(grace), "When do we ship?").getByRole("menuitem", { name: "Reply in thread" }).click();
+  await message(timeline(grace), "When do we ship?").getByRole("button", { name: "Reply in thread" }).click();
   await expect(thread(grace)).toBeVisible();
   await speak(thread(grace), "We ship on Friday.");
   await expect(thread(grace).getByRole("button", { name: "Send transcript" })).toHaveCount(0);
@@ -424,8 +423,7 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     // It is a message like any other: replied to in a thread, which its sender sees under it.
     const spoken = timeline(ada).getByRole("article", { name: /^Message from / }).filter({ has: ada.getByRole("group", { name: "Voice message" }) });
     await spoken.locator("[data-message-content]").hover();
-    await spoken.getByRole("button", { name: "More options" }).click();
-    await spoken.getByRole("menuitem", { name: "Reply in thread" }).click();
+    await spoken.getByRole("button", { name: "Reply in thread" }).click();
     await expect(thread(ada).getByRole("group", { name: "Voice message" })).toBeVisible();
     const reply = ada.getByRole("textbox", { name: "Reply in thread", exact: true });
     await reply.fill("Noted, I moved my calendar");

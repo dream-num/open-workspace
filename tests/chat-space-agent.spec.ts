@@ -350,7 +350,7 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       await expect(page.locator(".ch-thread-toggle")).toHaveCount(2);
       await expect(page.locator(".ch-thread-tree")).toHaveCount(0);
       await test.info().attach(pack + "-collapsed", { body: await page.screenshot(), contentType: "image/png" });
-      const sideToggle = page.locator(".ch-conversation-head").getByRole("button", { name: "Threads", exact: true });
+      const sideToggle = page.locator(".ch-conversation-head").getByRole("button", { name: "View all threads", exact: true });
       await sideToggle.click();
       await page.locator(".ch-side").getByRole("button", { name: "Search threads and replies" }).click();
       const emptyDialog = page.getByRole("dialog", { name: "Threads in Studio" });

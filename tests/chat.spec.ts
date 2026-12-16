@@ -595,8 +595,7 @@ test("CHAT-014: quote in reply stays in the selected timeline and follows edits 
   const source = timeline(grace).locator(`[id="message-${original.id}"]`);
   async function quote(row: Locator) {
     await row.locator("[data-message-content]").hover();
-    await row.getByRole("button", { name: "More options" }).click();
-    await row.getByRole("menuitem", { name: "Quote in reply" }).click();
+    await row.getByRole("button", { name: "Quote in reply" }).click();
   }
   await quote(source);
   await grace.reload();
@@ -609,8 +608,7 @@ test("CHAT-014: quote in reply stays in the selected timeline and follows edits 
   await call(ada, "chat.message.edit", { conversation: room.id, message: original.id, text: "Updated agenda" });
   await expect(reply.getByRole("link", { name: /Updated agenda/ })).toBeVisible();
   await source.locator("[data-message-content]").hover();
-  await source.getByRole("button", { name: "More options" }).click();
-  await source.getByRole("menuitem", { name: "Reply in thread" }).click();
+  await source.getByRole("button", { name: "Reply in thread" }).click();
   const pane = thread(grace);
   await send(grace, "Inside this thread", "Reply in thread");
   await quote(message(pane, "Inside this thread"));
@@ -700,12 +698,13 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await like.press("Space");
   await expect(otherRoot.getByRole("button", { name: "👍 1" })).toHaveCount(0);
   await expect(root.getByRole("link", { name: "Reply", exact: true })).toHaveCount(0);
-  await root.getByRole("button", { name: "More options" }).press("Enter");
-  await root.getByRole("menuitem", { name: "Reply in thread" }).press("Enter");
+  await root.getByRole("button", { name: "Reply in thread" }).press("Enter");
   await expect(thread(grace)).toBeVisible();
   await send(grace, "Yes, after the review", "Reply in thread");
-  await expect(message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ })).toBeVisible();
-  await message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ }).click();
+  const replyLink = otherRoot.getByRole("link", { name: /1 reply/ });
+  await expect(replyLink).toBeVisible();
+  // The new reply notification can cover the link while Ada is reading the timeline.
+  await replyLink.press("Enter");
   await expect(message(thread(ada), "Yes, after the review")).toBeVisible();
   await send(ada, "Review is Thursday", "Reply in thread");
   await expect(message(thread(grace), "Review is Thursday")).toBeVisible();
@@ -913,7 +912,17 @@ test("group header offers threads and files, groups its menu and saves notificat
   await expect(filesPanel).toBeVisible();
   await filesPanel.getByRole("button", { name: "Close" }).click();
   await expect(ada.locator(".ch-bar").getByRole("button", { name: /Do not disturb/ })).toHaveCount(0);
-  await expect(header.getByRole("button", { name: "Threads", exact: true })).toBeVisible();
+  const threads = header.getByRole("button", { name: "View all threads", exact: true });
+  await expect(threads).toHaveAttribute("title", "View all threads");
+  await expect(threads).toHaveAttribute("aria-pressed", "false");
+  const icon = threads.locator("svg path");
+  const outline = await icon.getAttribute("d");
+  await threads.click();
+  await expect(threads).toHaveAttribute("aria-pressed", "true");
+  await expect(icon).not.toHaveAttribute("d", outline!);
+  await ada.getByRole("complementary", { name: "Threads", exact: true }).getByRole("button", { name: "Close" }).click();
+  await expect(threads).toHaveAttribute("aria-pressed", "false");
+  await expect(icon).toHaveAttribute("d", outline!);
   await more.click();
   const menu = header.locator(".ch-conversation-menu");
   const star = menu.getByRole("button", { name: "Star", exact: true });
@@ -993,7 +1002,7 @@ test("an employee filters Chat threads still awaiting their reply", async () => 
   const title = "Confirm this version " + Date.now();
   await call(ada, "chat.message.send", { conversation: dm.id, text: title });
   await openConversation(grace, dm.id);
-  await grace.getByRole("button", { name: "Threads", exact: true }).click();
+  await grace.locator(".ch-conversation-head").getByRole("button", { name: "View all threads", exact: true }).click();
   const panel = grace.getByRole("complementary", { name: "Threads", exact: true });
   await panel.getByRole("tab", { name: "Awaiting my reply" }).click();
   await expect(panel.getByText(title, { exact: true })).toBeVisible();
@@ -1076,8 +1085,7 @@ test("CHAT-010, CHAT-174: outgoing bubbles keep their place through sending, ret
   await checkSend(timeline(ada), topic, 20);
   const root = message(timeline(ada), topic);
   await root.focus();
-  await root.getByRole("button", { name: "More options" }).press("Enter");
-  await root.getByRole("menuitem", { name: "Reply in thread" }).press("Enter");
+  await root.getByRole("button", { name: "Reply in thread" }).press("Enter");
   await checkSend(thread(ada), "Thread update", 20, "Reply in thread");
 });
 
@@ -1130,8 +1138,7 @@ test("CAT-04: confirmed timeline and thread messages clear ambiguous send failur
     await responded;
     await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
     await root.locator("[data-message-content]").hover();
-    await root.getByRole("button", { name: "More options" }).click();
-    await root.getByRole("menuitem", { name: "Reply in thread" }).click();
+    await root.getByRole("button", { name: "Reply in thread" }).click();
     await expect(message(thread(ada), rootText)).toBeVisible();
     await ada.route(listUrl, async route => {
       if (route.request().postDataJSON().thread) await listGate;
@@ -1695,8 +1702,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   const edited = message(timeline(grace), "Review today");
   await expect(edited.locator("strong")).toHaveText("today");
   await edited.locator("[data-message-content]").hover();
-  await edited.getByRole("button", { name: "More options" }).click();
-  await edited.getByRole("menuitem", { name: "Reply in thread" }).click();
+  await edited.getByRole("button", { name: "Reply in thread" }).click();
   const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
   await reply.fill("Needs review");
   await reply.press("ControlOrMeta+a");

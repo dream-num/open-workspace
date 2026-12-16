@@ -73,13 +73,14 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(quickButtons.nth(1)).toHaveText("😂");
       await expect(quickButtons.nth(2)).toHaveText("❤️");
 
-      // Replies share the More menu with the other message actions.
-      await expect(toolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();
-      await expect(toolbar.getByRole("button", { name: "Edit" })).toBeVisible();
-      await expect(toolbar.getByRole("button", { name: "Reply in thread" })).toHaveCount(0);
-      await expect(toolbar.getByRole("button", { name: "More options" })).toBeVisible();
-      await expect(toolbar.getByRole("button", { name: "Copy link" })).toHaveCount(0);
-      await expect(toolbar.getByRole("button", { name: "Remove" })).toHaveCount(0);
+      const tools = toolbar.getByRole("group", { name: "More actions" }).getByRole("button");
+      expect(await tools.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label")))).toEqual([
+        "Add reaction",
+        "Reply in thread",
+        "Quote in reply",
+        "Edit",
+        "More options",
+      ]);
 
       // Adding a reaction via picker prepends it to Ada's quick reactions and persists across reload.
       await toolbar.getByRole("button", { name: "Add reaction" }).click();
@@ -101,8 +102,6 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const menuLabels = await moreMenu.getByRole("menuitem").allTextContents();
       // BP93: "Propose for decision…" is gated by `decisions.governance` (default OFF).
       expect(menuLabels).toEqual([
-        "Reply in thread",
-        "Quote in reply",
         "Forward message",
         "Mark as unread",
         "Star",
@@ -156,15 +155,16 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await otherMsg.locator("[data-message-content]").hover();
       const graceToolbar = otherMsg.getByRole("toolbar", { name: "Message actions" });
       await expect(graceToolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();
-      await expect(graceToolbar.getByRole("button", { name: "Reply in thread" })).toHaveCount(0);
-      await expect(graceToolbar.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
+      await expect(graceToolbar.getByRole("button", { name: "Reply in thread" })).toBeVisible();
+      await expect(graceToolbar.getByRole("button", { name: "Quote in reply" })).toBeVisible();
       await expect(graceToolbar.getByRole("button", { name: "Edit" })).toHaveCount(0);
 
       // Mark as unread on Alpha message from Ada -> Unread divider appears & conversation shows unread in drawer.
       await graceToolbar.getByRole("button", { name: "More options" }).click();
       const graceMenu = otherMsg.getByTestId("chat-more-menu");
       await expect(graceMenu).toBeInViewport({ ratio: 1 });
-      await expect(graceMenu.getByRole("menuitem", { name: "Reply in thread" })).toBeVisible();
+      await expect(graceMenu.getByRole("menuitem", { name: "Reply in thread" })).toHaveCount(0);
+      await expect(graceMenu.getByRole("menuitem", { name: "Quote in reply" })).toHaveCount(0);
       await expect(graceMenu.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
       await graceMenu.getByRole("menuitem", { name: "Mark as unread" }).click();
       await expect(grace.getByTestId("chat-toast")).toHaveText("Marked as unread");

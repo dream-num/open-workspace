@@ -349,7 +349,10 @@ export function extractPdfTextFallback(bytes: Uint8Array, maxPages = MAX_PDF_PAG
 export async function extractPdfPagesFromBytes(
   bytes: Uint8Array,
   pdfPassages: PdfPassagesReader | undefined,
-  options: { maxPages?: number } = {},
+  options: {
+    maxPages?: number;
+    recognize?: (native: Awaited<ReturnType<PdfPassagesReader["read"]>>) => Promise<SourcePassage[]>;
+  } = {},
 ): Promise<ExtractedPdf> {
   if (bytes.byteLength === 0) {
     throw new WorkspaceError("invalid_input", "This PDF file is empty.");
@@ -363,58 +366,52 @@ export async function extractPdfPagesFromBytes(
 
   const maxPages = Math.max(1, Math.min(MAX_PDF_PAGES, options.maxPages ?? MAX_PDF_PAGES));
 
-  if (pdfPassages) {
-    try {
-      const result = await pdfPassages.read(bytes);
-      const byPage = new Map<number, string[]>();
-      for (const passage of result.passages) {
-        if (passage.anchor.kind !== "page") continue;
-        const page = passage.anchor.page;
-        if (page < 1) continue;
-        const text = passage.text.trim();
-        if (!text) continue;
-        const list = byPage.get(page);
-        if (list) list.push(text);
-        else byPage.set(page, [text]);
-      }
-      const sortedPages = [...byPage.keys()].sort((a, b) => a - b);
-      const pages: PdfPageText[] = [];
-      let totalChars = 0;
-      let truncated = result.pageCount > maxPages;
-      for (const page of sortedPages) {
-        if (page > maxPages) {
-          truncated = true;
-          continue;
-        }
-        const text = byPage.get(page)!.join("\n").trim();
-        if (!text) continue;
-        if (totalChars + text.length > MAX_PDF_CHARS) {
-          const remaining = Math.max(0, MAX_PDF_CHARS - totalChars);
-          if (remaining > 0) {
-            pages.push({ page, text: text.slice(0, remaining).trim() });
-            totalChars += remaining;
-          }
-          truncated = true;
-          break;
-        }
-        pages.push({ page, text });
-        totalChars += text.length;
-      }
-      // If Univer returned text or explicitly flagged redactions, trust its output directly.
-      if (pages.length > 0 || result.redacted) {
-        return {
-          pageCount: Math.max(result.pageCount, pages.at(-1)?.page ?? 0),
-          pages,
-          truncated,
-          ...(result.redacted ? { redacted: true } : {}),
-        };
-      }
-    } catch {
-      // Fall through to safe bounded text-stream extractor if the native binding rejects a minimal PDF.
-    }
+  if (!pdfPassages) return extractPdfTextFallback(bytes, maxPages);
+  // Never retry a parsed page through the stream parser. It cannot see the engine's layer and redaction decisions.
+  const result = await pdfPassages.read(bytes).catch(() => undefined);
+  if (!result) return extractPdfTextFallback(bytes, maxPages);
+  const recognized = options.recognize && !result.redacted && result.ocrPages.length
+    ? await options.recognize(result) : undefined;
+  const byPage = new Map<number, string[]>();
+  for (const passage of recognized?.length ? recognized : result.passages) {
+    if (passage.anchor.kind !== "page") continue;
+    const page = passage.anchor.page;
+    if (page < 1) continue;
+    const text = passage.text.trim();
+    if (!text) continue;
+    const list = byPage.get(page);
+    if (list) list.push(text);
+    else byPage.set(page, [text]);
   }
-
-  return extractPdfTextFallback(bytes, maxPages);
+  const sortedPages = [...byPage.keys()].sort((a, b) => a - b);
+  const pages: PdfPageText[] = [];
+  let totalChars = 0;
+  let truncated = result.pageCount > maxPages;
+  for (const page of sortedPages) {
+    if (page > maxPages) {
+      truncated = true;
+      continue;
+    }
+    const text = byPage.get(page)!.join("\n").trim();
+    if (!text) continue;
+    if (totalChars + text.length > MAX_PDF_CHARS) {
+      const remaining = Math.max(0, MAX_PDF_CHARS - totalChars);
+      if (remaining > 0) {
+        pages.push({ page, text: text.slice(0, remaining).trim() });
+        totalChars += remaining;
+      }
+      truncated = true;
+      break;
+    }
+    pages.push({ page, text });
+    totalChars += text.length;
+  }
+  return {
+    pageCount: Math.max(result.pageCount, pages.at(-1)?.page ?? 0),
+    pages,
+    truncated,
+    ...(result.redacted ? { redacted: true } : {}),
+  };
 }
 
 interface SnapshotPdfRun { text?: string; visualOnly?: boolean }

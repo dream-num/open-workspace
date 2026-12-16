@@ -322,3 +322,38 @@ test("Drive cards keep partial activity on read errors but fail closed on previe
   t.mock.method(repository, "fileLabelRules").mock.mockImplementationOnce(fail, 1);
   assert.deepEqual(await links.resolve(ctx("ada"), refs), refs.map((ref) => ({ ref, state: "restricted" })));
 });
+
+test("image cards share one current OCR policy and archive cards honor the import limit", async () => {
+  const repository = memoryFiles();
+  const links = createResourceLinks(ORIGIN);
+  let enabled = false, checks = 0;
+  links.register(driveResourceLinkResolver({
+    repository,
+    access: filesAccess(repository, undefined),
+    models: { configured: async () => true } as unknown as ModelService,
+    uploadReader: {
+      version: async () => "version",
+      async ocrPolicy() {
+        checks++;
+        return (type, size) => enabled && type === "image/png" && size < 1024;
+      },
+      async read() { assert.fail("resolving cards must not perform recognition"); },
+    },
+  }));
+  const files = [
+    { id: "small", mediaType: "image/png", size: 100 },
+    { id: "large", mediaType: "image/png", size: 2048 },
+    { id: "bundle", mediaType: "application/zip", size: 2048 },
+    { id: "oversize", mediaType: "application/zip", size: 33 * 1024 * 1024 },
+  ];
+  for (const file of files) await repository.put("org-1", "ada", {
+    ...file, name: file.id, kind: "upload", parentId: null, createdAt: 1000, modifiedAt: 2000,
+  });
+  const resolve = async () => (await links.resolve(ctx("ada"), files.map(({ id }) => ({
+    workspace: "org-1", type: "drive.file", id,
+  })))).map(card => card.state === "ok" && card.summarize);
+  assert.deepEqual(await resolve(), [false, false, true, false]);
+  enabled = true;
+  assert.deepEqual(await resolve(), [true, false, true, false]);
+  assert.equal(checks, 2);
+});

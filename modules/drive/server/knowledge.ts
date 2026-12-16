@@ -13,7 +13,7 @@ import type { FilesRepository } from "./repository.ts";
 // Older projections may contain content the current editor hides. Withdraw them until this generation is rebuilt.
 const projectionVersion = "drive-passages-v2";
 const current = (ref: ResourceRef, workspace: string) => ref.workspace === workspace && ref.type === FILE_RESOURCE_TYPE && ref.source === undefined;
-const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
+export const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
   .update(projectionVersion).update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
 
 function previousRevision(checkpoint: string, scope: string) {

@@ -1,7 +1,7 @@
 import { coverTargetFor } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { DRIVE_AI_USE } from "@open-workspace/core/drive-ai";
-import { contentRevision, isContainer, isTrashed } from "@open-workspace/core/files";
+import { attachmentReadCapability, DRIVE_AI_USE, ocrImageType } from "@open-workspace/core/drive-ai";
+import { contentRevision, isTrashed } from "@open-workspace/core/files";
 import type {
   ResolvedCard,
   ResolvedCardCover,
@@ -9,6 +9,7 @@ import type {
   ResourceLinkDeclaration,
 } from "@open-workspace/core/resource-links";
 import { callerOf } from "@open-workspace/server-core/documents";
+import type { UploadPassages } from "@open-workspace/server-core/knowledge";
 import type { Memberships, Person } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { ResourceLinkModuleResolver, ResourceLinkResolveItem } from "@open-workspace/server-core/resource-links";
@@ -62,6 +63,7 @@ export interface DriveResourceLinkResolverOptions {
   access: FilesAccess;
   memberships?: Memberships;
   models?: ModelService;
+  uploadReader?: UploadPassages;
   /** True when Drive's access request workflow (`REQUESTS` + `AUTHORIZATION`) is installed. */
   allowAccessRequests?: boolean;
 }
@@ -151,6 +153,8 @@ export function driveResourceLinkResolver(options: DriveResourceLinkResolverOpti
         ])
         : [{} as Record<string, { openedAt?: number }>, new Set<string>(), [], new Map<string, string>(), false] as const;
 
+      const recognizes = modelReady && accessibleFiles.some(file => ocrImageType(file.mediaType))
+        ? await options.uploadReader?.ocrPolicy?.(context.workspace).catch(() => undefined) : undefined;
       const labelInfo = new Set<string>();
       for (const { fileId, rules } of labels) {
         if (rules?.noDownload || (rules as { noPreview?: boolean } | undefined)?.noPreview) labelInfo.add(fileId);
@@ -219,7 +223,11 @@ export function driveResourceLinkResolver(options: DriveResourceLinkResolverOpti
         const isProtected = shielded.has(file.id) || Boolean(file.protected);
         const previewForbidden = labelInfo.has(file.id);
         const cover = !isProtected && !previewForbidden ? coverFor(file) : undefined;
-        const summarize = Boolean(modelReady && !isContainer(file.kind) && !isProtected);
+        const reader = attachmentReadCapability(file);
+        const imageType = ocrImageType(file.mediaType);
+        const summarize = Boolean(modelReady && !isProtected && !previewForbidden && reader &&
+          (file.kind !== "upload" || granted.capabilities.canDownload) &&
+          (reader !== "drive.image.read" || imageType && recognizes?.(imageType, file.size ?? 0)));
 
         return {
           ...base,

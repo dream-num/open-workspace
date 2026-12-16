@@ -1,3 +1,4 @@
+import { ocrImageType } from "@open-workspace/core/drive-ai";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { UploadPassages } from "@open-workspace/server-core/knowledge";
@@ -8,7 +9,7 @@ export interface UploadReader { port: UploadPassages; blobs: BlobStorage }
 export function uploadType(file: WorkspaceFile) {
   if (file.kind !== "upload") return;
   const type = file.mediaType?.split(";")[0].trim().toLowerCase();
-  if (type && ["application/pdf", "image/png", "image/jpeg", "image/tiff", "image/bmp", "image/heif"].includes(type)) return type;
+  if (type === "application/pdf" || ocrImageType(type)) return type;
   if ((!type || type === "application/octet-stream") && /\.pdf$/i.test(file.name)) return "application/pdf";
 }
 export async function uploadPassages(reader: UploadReader, content: StoredContent | undefined, input: Omit<Parameters<UploadPassages["read"]>[0], "size" | "bytes">) {

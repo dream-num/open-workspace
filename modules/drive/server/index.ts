@@ -25,7 +25,7 @@ import {
 } from "@open-workspace/core/document-management";
 import {
   MAX_BATCH_MOVE_ITEMS, SHARED_DRIVE_DEFAULT_MAX_DEPTH, SHARED_DRIVE_DEFAULT_MAX_ITEMS, SHARED_DRIVE_DEFAULT_MAX_MEMBERS,
-  driveAiEvents, type DriveBatchMoveInput, type DriveBatchMoveResult,
+  driveAiEvents, readableTextUpload, TEXT_READ_LIMIT, type DriveBatchMoveInput, type DriveBatchMoveResult,
 } from "@open-workspace/core/drive-ai";
 import { driveApprovalEvents } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -115,9 +115,6 @@ const statusOf: Record<ErrorCode, number> = {
   invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412, unsupported: 501,
   not_enabled: 503, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
 };
-/** Text an uploaded file may be read as by a tool, and up to what size. */
-const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
-const READABLE_SIZE = 1024 * 1024;
 
 /** The largest part of a file, in megabytes, and the most parts of one file, unless a setting says otherwise (see `settings`). */
 const DEFAULT_MAX_PART_MEGABYTES = 50;
@@ -401,16 +398,17 @@ export const files: ServerModule = {
     }));
     // Audience safety (AX2): whether one person present in a shared place may read a file, by the rule search uses.
     services.find(AUDIENCES)?.registerReader(fileReader(repository, access));
+    const uploadReader = services.find(UPLOAD_PASSAGES);
     // Workspace resource links and per-reader cards (LK1; CHAT-129, CHAT-135).
     services.find(RESOURCE_LINKS)?.register(driveResourceLinkResolver({
       repository,
       access,
       memberships,
       models,
+      uploadReader,
       allowAccessRequests: Boolean(authorization && services.find(REQUESTS)),
     }));
     const passages = services.find(PASSAGE_SOURCES);
-    const uploadReader = passages && services.find(UPLOAD_PASSAGES);
     if (passages) passages.register("drive.file", drivePassages(repository, access, passages, uploadReader ? { port: uploadReader, blobs } : undefined, services.find(CAPABILITIES)));
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
     /**
@@ -1326,8 +1324,8 @@ export const files: ServerModule = {
           const caller = callerOf(context);
           const entry = await sources.stat(caller, file);
           const type = entry.mediaType ?? file.mediaType ?? "";
-          if (READABLE.test(type) && (entry.size ?? Infinity) <= READABLE_SIZE) {
-            const text = await textOf((await sources.open(caller, file, READABLE_SIZE)).bytes);
+          if (readableTextUpload(file.name, type) && (entry.size ?? Infinity) <= TEXT_READ_LIMIT) {
+            const text = await textOf((await sources.open(caller, file, TEXT_READ_LIMIT)).bytes);
             await taken(caller, file.id);
             return text;
           }
@@ -1337,13 +1335,13 @@ export const files: ServerModule = {
         await access.guard(callerOf(context), file.id, "open");
         const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
-        if (file.driveId) await access.check(callerOf(context), file.id, "download");
+        if (file.driveId || file.kind === "upload") await access.check(callerOf(context), file.id, "download");
         // What a program reads is a copy that left, as a download is.
         if (stored.kind === "snapshot") {
           await taken(callerOf(context), file.id);
           return stored.body ?? "";
         }
-        if (READABLE.test(stored.mediaType ?? "") && (stored.size ?? file.size ?? Infinity) <= READABLE_SIZE) {
+        if (readableTextUpload(file.name, stored.mediaType ?? file.mediaType) && (stored.size ?? file.size ?? Infinity) <= TEXT_READ_LIMIT) {
           const text = await textOf(await blobs.read(blobOf(file.id, stored)!));
           await taken(callerOf(context), file.id);
           return text;
@@ -1560,6 +1558,7 @@ export const files: ServerModule = {
       blobs,
       announce,
       models,
+      uploadReader,
       pdfPassages: () => services.find(PDF_PASSAGES),
       saveAudioFile: async (caller, sourceId, name, parentId, mediaType, bytes) => {
         const made = await docsPort.upload(caller, sourceId, { name, parentId, mediaType }, bytes, {

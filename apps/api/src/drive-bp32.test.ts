@@ -13,6 +13,7 @@ import type {
 } from "@open-workspace/core/drive-ai";
 import { STORAGE_QUOTA_EXCEEDED } from "@open-workspace/core/storage-quota";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { createZipArchive } from "@open-workspace/server-core/data-export";
 import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
 import { nameFirstAdministrator } from "./first-administrator.ts";
 import { installed } from "./modules.ts";
@@ -243,6 +244,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const uploadedPdf = await uploadBytes(ada, "LaunchPlan.pdf", null, pdfBytes, "application/pdf");
     assert.equal(uploadedPdf.status, 200, JSON.stringify(uploadedPdf.body));
     const pdfId = uploadedPdf.id!;
+
+    const archive = await uploadBytes(ada, "Launch.zip", null, createZipArchive([
+      { path: "plan/brief.md", data: Buffer.from("Store 482") },
+      { path: "timeline.pdf", data: pdfBytes },
+      { path: "photo.png", data: Buffer.from("binary image") },
+    ]), "application/zip");
+    const zip = { id: archive.id! };
+    const inventory = await capability("drive.archive.read", zip, ada);
+    assert.equal(inventory.status, 200, JSON.stringify(inventory.body));
+    assert.match(JSON.stringify(inventory.body), /Store 482/);
+    assert.match(JSON.stringify(inventory.body), /October 15/);
+    assert.doesNotMatch(JSON.stringify(inventory.body), /binary image/);
+    const member = await mcpCall("drive_archive_read", { ...zip, path: "plan/brief.md" });
+    assert.match(JSON.stringify(member.content), /Store 482/);
+    assert.doesNotMatch(JSON.stringify(member.content), /October 15/);
+    assert.equal((await capability("drive.archive.read", { ...zip, path: "../secret" }, ada)).status, 400);
+    for (const reader of [grace.headers, bob]) assert.ok([403, 404].includes((await capability("drive.archive.read", zip, reader)).status));
+    assert.equal((await capability("authorization.protection.set", { resource: { type: "drive.file", id: zip.id } }, ada)).status, 200);
+    assert.equal((await capability("drive.archive.read", zip, ada)).status, 403);
 
     // Direct bounded read over HTTP
     const pdfReadRes = await capability("drive.pdf.read", { id: pdfId }, ada);

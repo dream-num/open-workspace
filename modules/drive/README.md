@@ -24,6 +24,8 @@ Organization Shared Drive governance, N-approver access, and controlled publishi
 
 ## Offers to others
 
+For document review (DRV-BP-001, COP-03), `drive.pdf.read` includes eligible scanned upload pages and `drive.image.read` reads uploaded images through Knowledge's OCR policy and revision checks. `drive.archive.read` reads a ZIP in memory under the import limits (32 MiB archive, 128 MiB expanded, 2,000 entries). It returns a bounded inventory with UTF-8 text excerpts (members up to 1 MiB) and selectable text from up to four PDFs. Supply an exact member path to focus on a single member. Other binary formats, nested archives and images remain inventory entries. Archive contents never go to OCR.
+
 Drive separates browsing metadata, reading content and sharing access. A file update adds the move act when it names a destination folder. Creating a folder with the project flag also requires creating a shared drive. An administrator transferring a member's holdings acts on that member (AGP-024, AGP-025).
 
 - `drive.file.*`, `drive.access.*`, `drive.drive.*` (including `drive.drive.governance.{get,update}`), `drive.publish.{request,list,get}` and `drive.source.*` capabilities; file lifecycle, Team Drive membership, governance (`drive.drive.governance.changed`) and controlled publishing (`drive.publish.{requested,completed,declined}`) events

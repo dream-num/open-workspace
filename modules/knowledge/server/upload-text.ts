@@ -136,32 +136,39 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       return { state: model.modelId === "prebuilt-read" ? "ready" : "unavailable" };
     } catch { return { state: "unavailable" }; }
   }
+  function canRecognize(binding: Binding, mediaType: string, size: number) {
+    if (!binding.address || binding.mode === "off" || binding.refusal || size <= 0 || size > binding.maxBytes) return false;
+    return binding.mode !== "local" || ["application/pdf", "image/png", "image/jpeg", "image/bmp"].includes(mediaType);
+  }
   const port: UploadPassages = {
     version: async workspace => (await settings(workspace)).version,
+    async ocrPolicy(workspace) {
+      const binding = await settings(workspace);
+      return (mediaType, size) => canRecognize(binding, mediaType, size);
+    },
     async read(input) {
       const { resource, places, mediaType } = input;
       const binding = await settings(resource.workspace);
       const current = async () => await indexing(resource.workspace, places) && await input.current();
       if (input.version !== binding.version || input.size <= 0 || input.size > binding.maxBytes || !await current()) return [];
       const readPdf = mediaType === "application/pdf" ? pdf() : undefined;
-      const recognize = binding.mode !== "off" && binding.address && !binding.refusal;
+      const recognize = canRecognize(binding, mediaType, input.size);
       if (!readPdf && (!recognize || mediaType === "application/pdf")) return [];
       const bytes = await input.bytes();
       if (bytes.byteLength !== input.size || !await current()) return [];
       if (!readPdf && !isImage(bytes, mediaType)) return [];
       let native: Awaited<ReturnType<Pdf>> | undefined;
       if (readPdf) {
-        try { native = await readPdf(bytes); }
+        try { native = input.parsedPdf ?? await readPdf(bytes); }
         catch { return []; } // An unreadable PDF keeps its filename; only parsed pages are eligible for recognition.
       }
-      const passages = native?.passages ?? [];
+      const passages = native ? [...native.passages] : [];
       if (!recognize || native && (native.redacted || !native.ocrPages.length)) return passages;
       try {
         const context: ExecutionContext = { workspace: resource.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"],
           requestId: "knowledge.ocr:" + resource.id };
         const pages = native ? new Set(native.ocrPages) : undefined;
         if (binding.mode === "local") {
-          if (!native && !["image/png", "image/jpeg", "image/bmp"].includes(mediaType)) return passages;
           const requested = pages ? [...pages] : [1];
           const response = await request(binding, context, "/ocr/" + binding.tier, current, {
             method: "POST", body: Buffer.from(bytes), headers: { "Content-Type": mediaType,

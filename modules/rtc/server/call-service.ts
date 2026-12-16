@@ -315,8 +315,15 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
           role: membership.role, requestId: ctx.requestId, channel: "page", scopes: [] };
         if ((await decide(store, invitee, candidate, "invited")).outcome === "deny") throw hidden();
       }
+      // The starter can close Chat before joining. An instant room must still expire if nobody enters.
+      if (input.openImmediately && input.mode === "meeting" && !ids.length) {
+        candidate.state = "active";
+        candidate.startedAt = candidate.createdAt;
+        candidate.emptySince = at;
+      }
       await store.putCall(candidate);
       await emit(ctx, "rtc.call.created", id, { origin: input.origin.type, originId: input.origin.id, mode: input.mode });
+      if (candidate.state === "active") await emit(ctx, "rtc.call.active", id, { startedAt: candidate.startedAt });
       if (input.mode !== "meeting") {
         await store.putParticipant({ id: randomUUID(), workspace: ctx.workspace, call: id, user: ctx.actor.id, name: ctx.actor.name,
           role: "host", admission: "invited", source: decision.source, reason: decision.reason, stopped: stopped(), revision: 1 });

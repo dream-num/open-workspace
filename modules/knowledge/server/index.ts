@@ -7,7 +7,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeEvidenceExtractionFeature, knowledgeEvidenceExtractUse, knowledgeOcrSettings as ocrKeys, knowledgeOcrTest, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, ontologySuggestionSetting, searchBackendSettings as backendKeys,
-  type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
+  type EntityReference, type EntityRelatedInput, type EntitySearchInput, type GraphContextInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
@@ -46,6 +46,7 @@ import { knowledgeAnswers, sharedRead } from "./answer.ts";
 import { audienceAnswers, passageReader } from "./audience.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
+import { businessContext } from "./business-context.ts";
 import { knowledgeGraph } from "./graph.ts";
 import { ontologyOf } from "./ontology.ts";
 import { organizationOntology } from "./organization-ontology.ts";
@@ -807,6 +808,14 @@ export const knowledge: ServerModule = {
       },
     };
     const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => searchSources.get(id, context) };
+    const registry = services.find(CAPABILITIES);
+    const explore: Capability<GraphContextInput & Record<string, unknown>> = {
+      definition: knowledgeGraphCapabilities.context,
+      async run(input, context) {
+        if (!registry) throw new WorkspaceError("not_configured", "No capability registry is available.");
+        return businessContext(registry, input, context, (decisions, watched) => organization.connected(context, decisions, watched));
+      },
+    };
     const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => organization.describe(context) };
     const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: organization.get };
     const entities: Capability<EntitySearchInput & Record<string, unknown>> = {
@@ -909,6 +918,6 @@ export const knowledge: ServerModule = {
       const { state, docs, lag, diskBytes } = local.summary();
       return { ...timings, ...index.measures(), search_active: Number(state === "active"), search_catching_up: Number(state === "catching_up"),
         search_fallback_database: Number(state === "fallback_database"), search_documents: docs, search_lag: lag, search_disk_bytes: diskBytes };
-    }, capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks, ...bitemporal.capabilities, ...evidenceExtraction.capabilities] as Capability[] };
+    }, capabilities: [sourceList, search, get, ...searchAdministration, explore, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks, ...bitemporal.capabilities, ...evidenceExtraction.capabilities] as Capability[] };
   },
 };

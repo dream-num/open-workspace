@@ -9,6 +9,33 @@ import {
   type OntologyMappingState,
 } from "@open-workspace/core/knowledge";
 
+function Vocabulary({ item, update }: { item: OntologyMapping; update(patch: Partial<OntologyMapping>): void }) {
+  const t = useT();
+  const fields = ["aliases", "states", "watchStates"] as const;
+  return <details className="ad-onto-vocabulary">
+    <summary>{t("admin.mappings.business")}</summary>
+    <p>{t("admin.mappings.vocabularyHint")}</p>
+    <div>{fields.map(field => <label key={field}>{t(`admin.mappings.${field}`)}
+      <input className="ad-input" defaultValue={item[field]?.join(", ") ?? ""} onChange={event => {
+        const words = event.target.value.split(/[,\uFF0C]/u).map(word => word.trim()).filter(Boolean);
+        update({ [field]: words.length ? words : undefined });
+      }}/>
+    </label>)}</div>
+    {!item.topic && <>
+      <label><input type="checkbox" checked={Boolean(item.outside)}
+        onChange={event => update({ outside: event.target.checked ? { connectionId: "", recordType: "" } : undefined })}/>
+        {t("admin.mappings.outside")}</label>
+      {item.outside && <>
+        <p>{t("admin.mappings.connectionHint")}</p>
+        <div><label>{t("admin.mappings.connection")}<input className="ad-input" maxLength={200} value={item.outside.connectionId}
+          onChange={event => update({ outside: { recordType: item.outside!.recordType, connectionId: event.target.value.trim() } })}/></label>
+        <label>{t("admin.mappings.recordType")}<input className="ad-input" maxLength={120} value={item.outside.recordType}
+          onChange={event => update({ outside: { connectionId: item.outside!.connectionId, recordType: event.target.value } })}/></label></div>
+      </>}
+    </>}
+  </details>;
+}
+
 type Review = { changes: MappingPreview; version?: number };
 
 export interface OntologyFocusRequest {
@@ -114,10 +141,11 @@ export default function OntologyMappings({
         <label>{t("admin.mappings.source")} <SelectControl className="ad-input" value={item.source} onChange={e => update(i, { source: e.target.value, topic: undefined })}>
           {sources(item.kind).map(s => <option key={s.id}>{s.id}</option>)}
         </SelectControl></label>
-        {item.kind === "type" && item.source === "Topic" && <label>{t("admin.mappings.topicMatch")} <input className="ad-input" maxLength={120} value={item.topic ?? ""} onChange={e => update(i, { topic: e.target.value || undefined })}/></label>}
+        {item.kind === "type" && !item.outside && item.source === "Topic" && <label>{t("admin.mappings.topicMatch")} <input className="ad-input" maxLength={120} value={item.topic ?? ""} onChange={e => update(i, { topic: e.target.value || undefined })}/></label>}
         <label>{t("admin.mappings.description")} <input className="ad-input" value={item.description} onChange={e => update(i, { description: e.target.value })}/></label>
         {item.kind === "type" && <label>{t("admin.mappings.ownerId")} <input className="ad-input" maxLength={128} value={item.ownerId ?? ""} onChange={e => update(i, { ownerId: e.target.value.trim() || undefined })}/></label>}
         {item.kind === "type" && <>
+          <Vocabulary key={JSON.stringify([state.revision, item.id])} item={item} update={patch => update(i, patch)}/>
           {(item.fields ?? []).map((field, j) => <div key={j}>
             <label>{t("admin.mappings.field")} <input className="ad-input" value={field.name} onChange={e => update(i, { fields: item.fields?.map((v, n) => j === n ? { ...v, name: e.target.value } : v) })}/></label>
             <label>{t("admin.mappings.from")} <SelectControl className="ad-input" value={field.source} onChange={e => update(i, { fields: item.fields?.map((v, n) => j === n ? { ...v, source: e.target.value as typeof field.source } : v) })}>

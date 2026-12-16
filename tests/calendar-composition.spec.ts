@@ -34,6 +34,7 @@ test("GAT-24: input-method confirmation keeps a Calendar guest in the field unti
     } }), { times: 1 });
     await guest.fill("Team");
     await expect(event.getByRole("option", { name: /Team/ })).toBeVisible();
+    await expect(event.getByRole("listbox")).toBeInViewport({ ratio: 1 });
     await guest.press("Tab");
     await expect(event.getByRole("listbox")).toHaveCount(0);
     await expect(event.getByRole("list", { name: "Guests" })).toHaveCount(0);

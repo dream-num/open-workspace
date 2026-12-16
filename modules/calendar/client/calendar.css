@@ -234,8 +234,10 @@
 .cal-fields select { width: auto; max-width: 100%; }
 .cal-fields select, .cal-row > select { padding-inline-end: 36px; }
 .cal-guests { flex-direction: column; align-items: stretch; }
-.cal-guests ul { margin: 0; padding: 0; list-style: none; }
-.cal-guests li { display: flex; align-items: center; justify-content: space-between; min-height: var(--ow-control-height-32); }
+.cal-guests .pp-field { min-width: 0; }
+.cal-guests .pp-popup { width: 100%; }
+.cal-guests > ul { margin: 0; padding: 0; list-style: none; }
+.cal-guests > ul > li { display: flex; align-items: center; justify-content: space-between; min-height: var(--ow-control-height-32); }
 .cal-fields input[type="number"] { width: 6em; }
 .cal-check { min-height: var(--ow-control-height-32); display: inline-flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface); cursor: pointer; }
 .cal-dst { margin-block: 4px 8px; margin-inline: 44px 0; padding: 12px 16px; border-radius: var(--ow-radius-12); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }

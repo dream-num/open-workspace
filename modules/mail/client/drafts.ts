@@ -1,4 +1,5 @@
 import { cardLinksOf, mailCardLink } from "@open-workspace/mail-contracts";
+import { appendCardLinksHtml, hasRichFormatting, sanitizeComposerHtml, stripTrailingCardLinksHtml } from "./rich-text.ts";
 
 /*
  * A message being written, kept in the page per person and per mailbox (MAIL-023): a draft keeps the address it was
@@ -32,6 +33,8 @@ export interface Draft {
   bcc: string;
   subject: string;
   text: string;
+  /** Optional sanitized HTML body when the composer uses rich-text formatting. */
+  html?: string;
   attachments: DraftFile[];
   /** E4: messages of the mailbox attached whole, as Forward as attachment does. */
   messages?: { id: string; subject: string }[];
@@ -46,11 +49,28 @@ export function draftText(draft: Pick<Draft, "text" | "cards">, origin: string):
   return [draft.text, ...links].join("\n\n") + "\n";
 }
 
-export function reopenDraftBody(text: string, origin: string, cached?: Draft): Pick<Draft, "text" | "cards" | "synced"> {
+/** Sanitized outgoing HTML with Drive card links appended when the draft uses rich formatting. */
+export function draftHtml(draft: Pick<Draft, "html" | "cards">, origin: string): string | undefined {
+  if (!draft.html || !hasRichFormatting(draft.html)) return undefined;
+  const clean = sanitizeComposerHtml(draft.html);
+  if (!hasRichFormatting(clean)) return undefined;
+  return appendCardLinksHtml(clean, draft.cards, origin);
+}
+
+export function reopenDraftBody(
+  text: string,
+  origin: string,
+  cached?: Draft,
+  html?: string,
+): Pick<Draft, "text" | "html" | "cards" | "synced"> {
+  const cleanHtml = html ? sanitizeComposerHtml(html) : undefined;
+  const strippedHtml = cleanHtml && hasRichFormatting(cleanHtml) ? stripTrailingCardLinksHtml(cleanHtml, origin) : undefined;
+  const cachedHtml = cached?.html && hasRichFormatting(cached.html) ? sanitizeComposerHtml(cached.html) : undefined;
+  const restoredHtml = strippedHtml?.html && hasRichFormatting(strippedHtml.html) ? strippedHtml.html : cachedHtml;
   if (cached?.cards?.length) {
-    if (draftText(cached, origin) === text) return { text: cached.text, cards: cached.cards, synced: true };
+    if (draftText(cached, origin) === text) return { text: cached.text, ...(restoredHtml ? { html: restoredHtml } : {}), cards: cached.cards, synced: true };
     // Older clients saved the body alone. A matching provider draft ID can still recover its local cards.
-    if (cached.text === text) return { text, cards: cached.cards, synced: false };
+    if (cached.text === text) return { text, ...(restoredHtml ? { html: restoredHtml } : {}), cards: cached.cards, synced: false };
   }
   let body = text.replace(/\r\n/g, "\n").replace(/\n$/, "");
   const cards: NonNullable<Draft["cards"]> = [];
@@ -64,7 +84,13 @@ export function reopenDraftBody(text: string, origin: string, cached?: Draft): P
     cards.push({ name, file: card.file });
     body = body.slice(0, start);
   }
-  return cards.length ? { text: body, cards: cards.reverse(), synced: true } : { text, synced: true };
+  const foundCards = cards.length ? cards.reverse() : strippedHtml?.cards.length ? strippedHtml.cards : undefined;
+  return {
+    text: foundCards && cards.length ? body : text,
+    ...(restoredHtml ? { html: restoredHtml } : {}),
+    ...(foundCards ? { cards: foundCards } : {}),
+    synced: true,
+  };
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;

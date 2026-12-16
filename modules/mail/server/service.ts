@@ -36,7 +36,7 @@ import {
   normalizeIp, normalizeSelector, verifyDeliverability, type DnsResolver, type ExpectedDkimKey,
 } from "./deliverability.ts";
 import { cleanHtml, fillPictures } from "./html.ts";
-import { addressesOf, parseMessage, writeMessage } from "./mime.ts";
+import { addressesOf, formatAddress, parseMessage, writeMessage } from "./mime.ts";
 import { readMsg } from "./msg.ts";
 import { privateAddress, remoteFetcher, type RemoteFetch } from "./remote.ts";
 import { reconnectError, type MailAccounts } from "./accounts.ts";
@@ -81,6 +81,34 @@ function isLoopbackIp(address: string): boolean {
   if (lower.startsWith("::ffff:")) return isLoopbackIp(lower.slice(7));
   if (isIP(lower) === 4) return lower.startsWith("127.");
   return lower === "::1";
+}
+
+const NON_ROUTABLE_DOMAIN = /\.(?:test|invalid|localhost|example)$/i;
+
+/** Resolves envelope sender, From header, Message-ID domain and Reply-To when relaying via an outgoing SMTP gateway. */
+function gatewayEnvelope(
+  gateway: { from?: string; fromName?: string },
+  mailboxFrom: string,
+  messageId: string,
+  headers?: Record<string, string>,
+): { envelopeFrom: string; headerFrom: string; messageId: string; headers?: Record<string, string> } {
+  const override = gateway.from?.trim().toLowerCase();
+  if (!override) return { envelopeFrom: mailboxFrom, headerFrom: mailboxFrom, messageId, ...(headers ? { headers } : {}) };
+  const cleanId = messageId.replace(/^<|>$/g, "");
+  const at = cleanId.lastIndexOf("@");
+  const localPart = at >= 0 ? cleanId.slice(0, at) : cleanId;
+  const gwDomain = domainOf(override);
+  const gwMessageId = gwDomain ? `${localPart}@${gwDomain}` : cleanId;
+  const hasReplyTo = Boolean(headers && Object.keys(headers).some((k) => k.toLowerCase() === "reply-to"));
+  const nextHeaders = !hasReplyTo && mailboxFrom.toLowerCase() !== override && !NON_ROUTABLE_DOMAIN.test(domainOf(mailboxFrom))
+    ? { ...(headers ?? {}), "Reply-To": mailboxFrom }
+    : headers;
+  return {
+    envelopeFrom: override,
+    headerFrom: formatAddress(override, gateway.fromName),
+    messageId: gwMessageId,
+    ...(nextHeaders ? { headers: nextHeaders } : {}),
+  };
 }
 
 /** Validates an SMTP gateway host, enforces SSRF/private-IP restrictions, and returns a pinned DNS lookup callback. */
@@ -143,6 +171,8 @@ export interface SendInput {
   bcc?: string[];
   subject?: string;
   text?: string;
+  /** Optional sanitized HTML body when the sender writes formatted mail. */
+  html?: string;
   attachments?: { name: string; type?: string; content: string }[];
   /** E4: messages of the same mailbox to attach whole, each as an .eml file (MAIL-040). */
   messages?: string[];
@@ -160,6 +190,8 @@ export interface DraftInput {
   bcc?: string[];
   subject?: string;
   text?: string;
+  /** Optional sanitized HTML body for formatted drafts. */
+  html?: string;
   attachments?: SendInput["attachments"];
   messages?: string[];
   keep?: string[];
@@ -174,6 +206,24 @@ function replyRecipients(message: MailMessage, mailbox: string): string[] {
 }
 const prefixed = (prefix: string, subject: string) => new RegExp(`^${prefix}:`, "i").test(subject.trim()) ? subject.trim() : `${prefix}: ${subject.trim()}`;
 const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).join("\n");
+const escapeHtmlText = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const plainAsHtml = (text: string) => escapeHtmlText(text.replace(/\r\n?/g, "\n")).replace(/\n/g, "<br>");
+const sanitizedOutgoingHtml = (raw: string | undefined): string | undefined => {
+  if (!raw?.trim()) return undefined;
+  if (raw.length > HTML_LIMIT) throw new WorkspaceError("invalid_input", "Formatted message HTML exceeds the 2 MB limit.");
+  const cleaned = cleanHtml(raw).html.trim();
+  return cleaned || undefined;
+};
+const quotedReplyHtml = (writtenHtml: string, message: MailMessage): string => {
+  const attribution = escapeHtmlText(`On ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:`);
+  const body = message.html && message.html.length <= HTML_LIMIT ? cleanHtml(message.html).html : plainAsHtml(message.text);
+  return `${writtenHtml}<br><br><div><div>${attribution}</div><blockquote style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">${body}</blockquote></div>`;
+};
+const forwardedHtml = (writtenHtml: string, header: string[], message: MailMessage): string => {
+  const meta = header.map(escapeHtmlText).join("<br>");
+  const body = message.html && message.html.length <= HTML_LIMIT ? cleanHtml(message.html).html : plainAsHtml(message.text);
+  return `${writtenHtml}<br><br><div><div>${meta}</div><br>${body}</div>`;
+};
 const DAY = 24 * 60 * 60 * 1000;
 /** HTML larger than this is not cleaned and shown: the message's text is, as a mail program shows a message too large. */
 const HTML_LIMIT = 2 * 1024 * 1024;
@@ -310,10 +360,12 @@ export function createMail(deps: {
     const selfHosted = await settings.selfHosted(context.workspace);
     const mode = await settings.mode(context.workspace);
     const security = await settings.securityPolicy(context.workspace);
+    const gateway = await settings.gateway(context.workspace);
     const extra = {
       adFree: true,
       limits: { outboundAttachmentBytes: security.maxOutboundAttachmentBytes, inboundAttachmentBytes: security.maxInboundAttachmentBytes },
       ...(security.legalSignature.trim() ? { legalSignature: security.legalSignature.trim() } : {}),
+      gatewayEnabled: Boolean(gateway.enabled && gateway.host),
     };
     const connect = deps.accounts ? {
       connect: await deps.accounts.options(context.workspace),
@@ -869,15 +921,37 @@ export function createMail(deps: {
         }
         if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length === 0) {
           const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
-          const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
+          const env = gatewayEnvelope(gateway, from, record.messageId, effectiveMessage.headers);
+          const loaded = await loadAttachments();
+          const raw = writeMessage({ ...effectiveMessage, ...(env.headers ? { headers: env.headers } : {}), messageId: env.messageId, from: env.headerFrom }, loaded);
           const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
-          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw, beforeSmtpData);
+          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, env.envelopeFrom, routedExternal, raw, beforeSmtpData);
           const accepted = gwOutcomes.filter((r) => r.state === "accepted").length;
           outcome = {
             send: id, messageId: record.messageId,
             state: accepted === gwOutcomes.length ? "submitted" : accepted ? "partial" : "refused",
             recipients: gwOutcomes,
           };
+          if (accepted > 0) {
+            // Keep a Sent copy in the sender's mailbox with record.messageId so it appears in Sent with its Delivery trace.
+            const sentRaw = env.messageId === record.messageId
+              ? raw
+              : writeMessage({ ...effectiveMessage, ...(env.headers ? { headers: env.headers } : {}), messageId: record.messageId, from: env.headerFrom }, loaded);
+            await (await provider.client(context.workspace)).importMessage(from, {
+              folder: "Sent",
+              from: [{ email: env.envelopeFrom, ...(gateway.fromName ? { name: gateway.fromName } : {}) }],
+              to: effectiveMessage.to.map((email) => ({ email })),
+              ...(effectiveMessage.cc?.length ? { cc: effectiveMessage.cc.map((email) => ({ email })) } : {}),
+              subject: effectiveMessage.subject,
+              messageId: record.messageId,
+              ...(effectiveMessage.inReplyTo ? { inReplyTo: [effectiveMessage.inReplyTo] } : {}),
+              ...(effectiveMessage.references?.length ? { references: effectiveMessage.references } : {}),
+              text: effectiveMessage.text,
+              ...(effectiveMessage.html ? { html: effectiveMessage.html } : {}),
+              raw: sentRaw,
+              keywords: { $seen: true },
+            }).catch(() => undefined);
+          }
         } else if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length > 0) {
           // Mixed send: deliver only local recipients via the native mail server and external recipients once via the pinned SMTP gateway.
           const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
@@ -891,9 +965,10 @@ export function createMail(deps: {
             { ...effectiveMessage, to: localTo, cc: localCc, bcc: localBcc, send: id, messageId: record.messageId, from },
             { retry: Boolean(kept), authorize },
           );
-          const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
+          const env = gatewayEnvelope(gateway, from, record.messageId, effectiveMessage.headers);
+          const raw = writeMessage({ ...effectiveMessage, ...(env.headers ? { headers: env.headers } : {}), messageId: env.messageId, from: env.headerFrom }, await loadAttachments());
           const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
-          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw, beforeSmtpData);
+          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, env.envelopeFrom, routedExternal, raw, beforeSmtpData);
           const merged = [...localOutcome.recipients, ...gwOutcomes];
           const accepted = merged.filter((r) => r.state === "accepted").length;
           outcome = { ...localOutcome, recipients: merged, state: accepted === merged.length ? "submitted" : accepted ? "partial" : "refused" };
@@ -1023,8 +1098,9 @@ export function createMail(deps: {
   async function draftOf(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string): Promise<MailDraft> {
     const message = await original(context, mailbox, access, id);
     if (!message.draft) throw new WorkspaceError("not_found", `The message ${id} is not a draft. mail.message.search with folder drafts lists the drafts.`);
+    const html = message.html && message.html.length <= HTML_LIMIT ? cleanHtml(message.html).html.trim() || undefined : undefined;
     return {
-      id: message.id, from: message.from || mailbox.address, to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject, text: message.text, attachments: message.attachments,
+      id: message.id, from: message.from || mailbox.address, to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject, text: message.text, ...(html ? { html } : {}), attachments: message.attachments,
       ...(message.inReplyTo[0] ? { inReplyTo: message.inReplyTo[0] } : {}), ...(message.references.length ? { references: message.references } : {}), savedAt: message.receivedAt,
     };
   }
@@ -1062,8 +1138,10 @@ export function createMail(deps: {
     return [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)];
   }
   async function composedNew(context: ExecutionContext, target: Target, input: SendInput): Promise<Composed> {
+    const html = sanitizedOutgoingHtml(input.html);
     return {
       to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
+      ...(html ? { html } : {}),
       attachments: await composedFiles(context, target, input),
     };
   }
@@ -1075,9 +1153,11 @@ export function createMail(deps: {
     const to = input.to ? addresses(input.to, "to") : replyRecipients(message, self);
     const cc = input.cc ? addresses(input.cc, "cc") : input.all ? normalized([...(mine ? [] : message.to), ...message.cc]).filter((entry) => entry !== self && !to.includes(entry)) : [];
     const written = input.text ?? "";
+    const writtenHtml = sanitizedOutgoingHtml(input.html);
     return {
       to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
       text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
+      ...(writtenHtml ? { html: quotedReplyHtml(writtenHtml, message) } : {}),
       ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
       attachments: await composedFiles(context, target, input),
     };
@@ -1086,16 +1166,18 @@ export function createMail(deps: {
     const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
     const message = await original(context, target.mailbox, reading, input.message);
     const header = ["---------- Forwarded message ---------", `From: ${message.from}`, `Date: ${new Date(message.receivedAt).toUTCString()}`, `Subject: ${message.subject}`, `To: ${message.to.join(", ")}`, ...(message.cc.length ? [`Cc: ${message.cc.join(", ")}`] : [])];
+    const writtenHtml = sanitizedOutgoingHtml(input.html);
     return {
       to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
       text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
+      ...(writtenHtml ? { html: forwardedHtml(writtenHtml, header, message) } : {}),
       attachments: [...message.attachments as MailAttachment[], ...await composedFiles(context, target, input)],
     };
   }
   async function composedDraft(context: ExecutionContext, target: Target, id: string): Promise<{ draft: MailDraft; message: Composed }> {
     const draft = await draftOf(context, target.mailbox, target.access, id);
     return { draft, message: {
-      to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, attachments: draft.attachments,
+      to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, ...(draft.html ? { html: draft.html } : {}), attachments: draft.attachments,
       ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}), ...(draft.references?.length ? { references: draft.references } : {}),
     } };
   }
@@ -1576,6 +1658,19 @@ export function createMail(deps: {
           }
         }
       }
+      // Drafts queued in the Undo Send window leave Drafts immediately until cancelled or refused.
+      if (effectiveFolder === "drafts" && page.messages.length) {
+        const visible = [];
+        let hidden = 0;
+        for (const msg of page.messages) {
+          if (await repository.heldDraft(context.workspace, mailbox.address, msg.id)) hidden += 1;
+          else visible.push(msg);
+        }
+        if (hidden) {
+          page.messages = visible;
+          page.total = Math.max(0, page.total - hidden);
+        }
+      }
       const messages = await Promise.all(page.messages.map(async message => {
         const cards = (await cardsOf(context, [fileLinkHeaders?.get(message.id), message.preview].join("\n"))).filter(card => card.access === "open");
         return cards.length ? { ...message, cards } : message;
@@ -1859,7 +1954,8 @@ export function createMail(deps: {
       const added = [...files(input.attachments), ...await attachedMessages(context, mailbox.address, input.messages)];
       await checkSize(context.workspace, [...kept, ...added], "outbound");
       const draftPolicy = await settings.securityPolicy(context.workspace);
-      const draftScan = scanForMalware({ text: input.text ?? "", attachments: [...kept.map((file) => ({ name: file.name })), ...added] }, draftPolicy);
+      const html = sanitizedOutgoingHtml(input.html);
+      const draftScan = scanForMalware({ text: input.text ?? "", ...(html ? { html } : {}), attachments: [...kept.map((file) => ({ name: file.name })), ...added] }, draftPolicy);
       if (!draftScan.clean) {
         await deps.events?.publish(context, "mail.security.blocked", { mailbox: mailbox.address, direction: "outbound", reason: draftScan.code ?? "MALWARE_DETECTED" }, { subject: mailbox.address });
         await auditSecurityEvent(context, "mail.draft.save", mailbox.address, "forbidden");
@@ -1868,7 +1964,7 @@ export function createMail(deps: {
         });
       }
       const from = mailbox.address;
-      const fields = { from, to, cc: valid(input.cc), bcc: valid(input.bcc), subject, text: input.text ?? "" };
+      const fields = { from, to, cc: valid(input.cc), bcc: valid(input.bcc), subject, text: input.text ?? "", ...(html ? { html } : {}) };
       const messageId = `${randomUUID()}@${domainOf(from)}`;
       const saved = await save(context.workspace, access, { ...fields, messageId, headers: fileLinkHeader(fields.text, deps.origin?.()), ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), attachments: [...kept, ...added] }, before?.id);
       await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft: saved.id, state: "saved", ...(before ? { replaces: before.id } : {}) }, { subject: from });
@@ -2647,6 +2743,8 @@ export function createMail(deps: {
         port: gw.port,
         security: gw.security,
         ...(gw.user ? { user: gw.user } : {}),
+        ...(gw.from ? { from: gw.from } : {}),
+        ...(gw.fromName ? { fromName: gw.fromName } : {}),
         hasSecret: Boolean(gw.secret),
         ready,
         ...(reason ? { reason } : {}),
@@ -2655,13 +2753,17 @@ export function createMail(deps: {
 
     /** Updates the organization-wide outgoing SMTP mail gateway configuration. For administrators. */
     async gatewaySet(context: ExecutionContext, input: {
-      enabled?: boolean; host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; secret?: string;
+      enabled?: boolean; host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; secret?: string; from?: string; fromName?: string;
     }): Promise<MailGatewayConfig> {
       administrator(context, "configure the outgoing mail gateway");
       const current = await settings.gateway(context.workspace);
       const nextEnabled = input.enabled ?? current.enabled;
       const nextHost = input.host !== undefined ? input.host.trim() : current.host;
       const nextSecurity = input.security ?? current.security;
+      const nextFrom = input.from !== undefined ? input.from.trim().toLowerCase() : undefined;
+      if (nextFrom && !ADDRESS.test(nextFrom)) {
+        throw new WorkspaceError("invalid_input", "Enter a valid sender email address for the outgoing gateway.");
+      }
       const allowLoopback = await settings.mode(context.workspace) === "test";
       if (nextHost) {
         await resolveGatewayHost(nextHost, { allowLoopback, allowUnresolved: !nextEnabled });
@@ -2675,6 +2777,8 @@ export function createMail(deps: {
       if (input.security !== undefined) await setOrgSetting(context, "mail.gateway.security", input.security);
       if (input.user !== undefined) await setOrgSetting(context, "mail.gateway.user", input.user.trim());
       if (input.secret !== undefined) await setOrgSetting(context, "mail.gateway.secret", input.secret);
+      if (nextFrom !== undefined) await setOrgSetting(context, "mail.gateway.from", nextFrom);
+      if (input.fromName !== undefined) await setOrgSetting(context, "mail.gateway.fromName", input.fromName.replace(/[\r\n\u0000]/g, " ").trim());
       const next = await this.gatewayGet(context);
       await deps.events?.publish(context, "mail.gateway.changed", { enabled: next.enabled, ...(next.host ? { host: next.host } : {}), port: next.port });
       return next;
@@ -3138,16 +3242,17 @@ export function createMail(deps: {
         }
         const pinned = await resolveGatewayHost(gw.host, { allowLoopback });
         const creds = gw.user && gw.secret ? { user: gw.user, secret: gw.secret } : undefined;
-        const mime = writeMessage({ messageId, from, to: [to], subject, text }, []);
+        const env = gatewayEnvelope(gw, from, messageId);
+        const mime = writeMessage({ messageId: env.messageId, from: env.headerFrom, to: [to], subject, text, ...(env.headers ? { headers: env.headers } : {}) }, []);
         try {
-          const outcomes = await smtpGatewaySend({ host: pinned.host, port: gw.port, security: gw.security, lookup: pinned.lookup }, creds, from, [to], mime);
+          const outcomes = await smtpGatewaySend({ host: pinned.host, port: gw.port, security: gw.security, lookup: pinned.lookup }, creds, env.envelopeFrom, [to], mime);
           const first = outcomes[0];
           const ok = first?.state === "accepted";
           const detail = ok
             ? `Accepted by outgoing SMTP gateway ${gw.host}:${gw.port}${first?.reply ? ` (${first.reply})` : ""}.`
             : `Refused by outgoing SMTP gateway ${gw.host}:${gw.port}: ${first?.reply ?? "recipient refused"}.`;
-          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok });
-          return { ok, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from: env.envelopeFrom, to, route: "gateway", ok });
+          return { ok, from: env.envelopeFrom, to, domain, route: "gateway", messageId: `<${env.messageId}>`, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
         } catch (error) {
           const detail = error instanceof SignInRefused
             ? `Outgoing SMTP gateway ${gw.host}:${gw.port} refused the configured credentials.`

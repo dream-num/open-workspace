@@ -3,6 +3,7 @@ import { importImapProviders, mailImportOAuthStart, mailImportPrivateSourceRoute
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { MailProviderMark } from "./ProviderMark";
 
 /** Entered directly by the person. Mailbox credentials never travel through an action request, the agent or a saved draft. */
 export function PrivateImportLogin({ item, personal, onReady }: { personal?: boolean; item: MailImportView; onReady(item: MailImportView): void }) {
@@ -43,7 +44,10 @@ export function PrivateImportLogin({ item, personal, onReady }: { personal?: boo
     {provider ? <>
       <p className="ad-hint">{t("mail.import.providerToken", { host: provider.host, scope: provider.scope })}{" "}
         <a href={provider.guide} target="_blank" rel="noreferrer">{t("mail.import.imapGuide")}</a></p>
-      <button type="button" className="ad-button" disabled={busy} onClick={() => void authorize()}>{t("mail.import.authorize", { service: t(item.imapProvider === "gmail" ? "mail.add.gmail" : "mail.add.microsoft") })}</button>
+      <button type="button" className="ad-button" disabled={busy} onClick={() => void authorize()}>
+        <MailProviderMark brand={item.imapProvider === "gmail" ? "gmail" : "microsoft"} size={16}/>{" "}
+        {t("mail.import.authorize", { service: t(item.imapProvider === "gmail" ? "mail.add.gmail" : "mail.add.microsoft") })}
+      </button>
       <details className="mail-import-cutover"><summary>{t("mail.import.manualToken")}</summary>{manual}</details>
     </> : manual}
     {error && <p role="alert" className="ad-error">{error}</p>}

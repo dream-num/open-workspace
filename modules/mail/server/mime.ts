@@ -17,6 +17,16 @@ export function encodeWord(value: string): string {
   return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
 }
 
+/** Formats a mailbox address with an optional RFC 5322 display name for From/Reply-To headers. */
+export function formatAddress(address: string, name?: string): string {
+  const cleanName = name?.replace(/[\r\n\u0000]/g, " ").trim();
+  if (!cleanName) return address;
+  // eslint-disable-next-line no-control-regex
+  if (!/^[\x20-\x7e]*$/.test(cleanName)) return `${encodeWord(cleanName)} <${address}>`;
+  if (/^[A-Za-z0-9 !#$%&'*+\-/=?^_`{|}~]+$/.test(cleanName)) return `${cleanName} <${address}>`;
+  return `"${cleanName.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}" <${address}>`;
+}
+
 /** Base64 in lines of 76 characters, as RFC 2045 asks. */
 const base64Lines = (bytes: Uint8Array) => (Buffer.from(bytes).toString("base64").match(/.{1,76}/g) ?? [""]).join(CRLF);
 
@@ -64,10 +74,24 @@ export function writeMessage(message: OutgoingDraft, files: { name: string; type
     "MIME-Version: 1.0",
   ];
   const text = [`Content-Type: text/plain; charset=UTF-8`, "Content-Transfer-Encoding: base64", "", base64Lines(Buffer.from(message.text, "utf8"))].join(CRLF);
-  // A message with no files is its text part itself: its two content headers join the message's.
-  if (!files.length) return Buffer.from([...headers, text].join(CRLF) + CRLF);
+  const html = message.html?.trim()
+    ? [`Content-Type: text/html; charset=UTF-8`, "Content-Transfer-Encoding: base64", "", base64Lines(Buffer.from(message.html, "utf8"))].join(CRLF)
+    : undefined;
+  const bodyPart = html
+    ? (() => {
+        const alt = `ow-alt-${randomBytes(12).toString("hex")}`;
+        return [
+          `Content-Type: multipart/alternative; boundary="${alt}"`, "",
+          `--${alt}${CRLF}${text}`,
+          `--${alt}${CRLF}${html}`,
+          `--${alt}--`,
+        ].join(CRLF);
+      })()
+    : text;
+  // A message with no files carries its text (or multipart/alternative) directly under its message headers.
+  if (!files.length) return Buffer.from([...headers, bodyPart].join(CRLF) + CRLF);
   const boundary = `ow-${randomBytes(12).toString("hex")}`;
-  const parts = [text, ...files.map((file) => [
+  const parts = [bodyPart, ...files.map((file) => [
     `Content-Type: ${file.type.replace(/[\r\n;]/g, "") || "application/octet-stream"}`, "Content-Transfer-Encoding: base64",
     `Content-Disposition: attachment; ${fileParameter(file.name)}`, "", base64Lines(file.bytes),
   ].join(CRLF))];

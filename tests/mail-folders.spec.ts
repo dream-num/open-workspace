@@ -176,26 +176,73 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
     holdMail = false;
 
-    // A draft is saved while it is written, is in Drafts after Save & close, opens again and is sent.
+    // A draft is saved while it is written, supports rich formatting, separate Cc/Bcc, floating/full-screen layout,
+    // is in Drafts after Save & close, opens again and leaves Drafts immediately on Send.
     await ada.getByRole("button", { name: "Compose" }).click();
     const composer = ada.getByRole("dialog", { name: "New Message" });
-    await composer.getByRole("textbox", { name: "To" }).fill(BOB);
+    const defaultBox = (await composer.boundingBox())!;
+    expect(defaultBox.height).toBeGreaterThanOrEqual(520);
+    expect(defaultBox.y + defaultBox.height).toBeLessThan(900);
+    await composer.getByRole("button", { name: "Full screen" }).click();
+    const expandedBox = (await composer.boundingBox())!;
+    expect(expandedBox.width).toBeGreaterThan(defaultBox.width + 200);
+    await composer.getByRole("button", { name: "Exit full screen" }).click();
+    await expect.poll(async () => (await composer.boundingBox())!.width).toBeLessThanOrEqual(610);
+
+    // Cc and Bcc open independently.
+    await composer.getByRole("button", { name: "Cc", exact: true }).click();
+    await expect(composer.getByRole("textbox", { name: "Cc", exact: true })).toBeVisible();
+    await expect(composer.getByRole("textbox", { name: "Bcc", exact: true })).toHaveCount(0);
+    await composer.getByRole("button", { name: "Bcc", exact: true }).click();
+    await expect(composer.getByRole("textbox", { name: "Bcc", exact: true })).toBeVisible();
+
+    // External recipients on the local test domain surface a non-blocking explanation before sending.
+    await composer.getByRole("textbox", { name: "To", exact: true }).fill("outside@example.com");
+    await expect(composer.getByRole("note")).toContainText("openworkspace.test");
+    await composer.getByRole("textbox", { name: "To", exact: true }).fill(BOB);
+    await expect(composer.getByRole("note")).toHaveCount(0);
+
     await composer.getByPlaceholder("Subject").fill("Budget plan");
     const written = ada.getByRole("dialog", { name: "Budget plan" });
-    await written.getByRole("textbox", { name: "Message" }).fill("A first outline.");
+
+    // Formatting toolbar toggles via Aa and applies real rich-text HTML and links.
+    const formatBar = written.getByRole("toolbar", { name: "Formatting options" });
+    await expect(formatBar).toBeVisible();
+    await written.getByRole("button", { name: "Formatting options" }).click();
+    await expect(formatBar).toHaveCount(0);
+    await written.getByRole("button", { name: "Formatting options" }).click();
+    await expect(formatBar).toBeVisible();
+
+    const bodyInput = written.getByRole("textbox", { name: "Message", exact: true });
+    await bodyInput.fill("A first outline.");
+    await bodyInput.press("ControlOrMeta+a");
+    await formatBar.getByRole("button", { name: "Bold" }).click();
+    await written.getByRole("button", { name: "Insert link" }).click();
+    const linkDialog = written.getByRole("dialog", { name: "Insert link" });
+    await linkDialog.getByLabel("Text to display").fill("Spec");
+    await linkDialog.getByLabel("Web or email address").fill("https://example.com");
+    await linkDialog.getByRole("button", { name: "Apply" }).click();
     await expect(written.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible({ timeout: 15_000 });
     await written.getByRole("button", { name: "Save & close" }).click();
     await expect(folders.getByRole("link", { name: /Drafts/ })).toContainText("1");
     await folders.getByRole("link", { name: /Drafts/ }).click();
     await list.getByRole("link", { name: /Budget plan/ }).click();
     const reopened = ada.getByRole("dialog", { name: "Budget plan" });
-    await expect(reopened.getByRole("textbox", { name: "Message" })).toHaveValue("A first outline.");
-    await expect(reopened.getByRole("textbox", { name: "To" })).toHaveValue(BOB);
+    await expect(reopened.getByRole("textbox", { name: "Message", exact: true })).toContainText("Spec");
+    await expect(reopened.getByRole("textbox", { name: "To", exact: true })).toHaveValue(BOB);
     await reopened.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
-    await expect(ada.getByText("You don't have any saved drafts.")).toBeVisible({ timeout: 35_000 });
-    const arrived = await call<{ messages: { subject: string }[] }>(grace, "mail.message.search", { mailbox: BOB });
-    expect(arrived.messages.map((message) => message.subject)).toContain("Budget plan");
+    // Draft disappears immediately from Drafts and its sidebar badge during the Undo Send window.
+    await expect(ada.getByText("You don't have any saved drafts.")).toBeVisible({ timeout: 5_000 });
+    await expect(folders.getByRole("link", { name: /Drafts/ })).not.toContainText("1");
+    await expect.poll(async () => {
+      const arrived = await call<{ messages: { id: string; subject: string }[] }>(grace, "mail.message.search", { mailbox: BOB });
+      return arrived.messages.find((message) => message.subject === "Budget plan")?.id;
+    }, { timeout: 35_000 }).toBeTruthy();
+    const arrived = await call<{ messages: { id: string; subject: string }[] }>(grace, "mail.message.search", { mailbox: BOB });
+    const receivedId = arrived.messages.find((message) => message.subject === "Budget plan")!.id;
+    const receivedThread = await call<{ messages: { id: string; html?: string }[] }>(grace, "mail.thread.get", { mailbox: BOB, message: receivedId });
+    expect(receivedThread.messages[0].html ?? "").toContain("https://example.com");
 
     // A label removed from the navigation leaves its conversation in the mailbox.
     await ada.clock.install();

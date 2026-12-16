@@ -18,7 +18,7 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
-import { extractMailMessageParagraphs, isSelfHostedProvider, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
+import { extractMailMessageParagraphs, isSelfHostedProvider, isTestAddress, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { download, errorText, Modal, Popover } from "@open-workspace/client-core/shell";
 import { Select } from "@open-workspace/client-core/ui/Select";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -30,6 +30,8 @@ import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { Availability } from "@open-workspace/core/capability";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPartAnchor, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
+import { detectMailBrand } from "./provider-brands";
+import { MailProviderMark } from "./ProviderMark";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer, type ComposerHandle } from "./Composer";
 import { parseMailPartAnchorQuery, resolveMailPartTarget } from "./knowledge-navigation";
@@ -193,10 +195,14 @@ function MailboxMenu({ mailboxes, current, unified, onChoose, onChooseUnified, o
   const readableCount = mailboxes.filter((mailbox) => mailbox.rights.read).length;
   const totalUnread = Object.values(unread).reduce((sum, count) => sum + count, 0);
   const labelAddress = unified ? t("mail.web.allInboxes") : current!.address;
+  const currentBrand = !unified && current && !isSelfHostedProvider(current.provider)
+    ? detectMailBrand({ provider: current.provider, address: current.address })
+    : undefined;
   return <div className="ml-mailboxes" ref={holder}>
     <button type="button" className="ml-mailbox-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
       aria-label={t("mail.web.mailboxMenu", { address: labelAddress })} title={t("mail.web.mailboxMenu", { address: labelAddress })}>
-      <span className={`ml-avatar ${unified ? "shared" : current!.kind}`} aria-hidden="true">{unified ? "★" : initial(current!.name || current!.address)}</span>
+      {currentBrand ? <span className="ml-avatar brand" aria-hidden="true"><MailProviderMark brand={currentBrand} size={18}/></span>
+        : <span className={`ml-avatar ${unified ? "shared" : current!.kind}`} aria-hidden="true">{unified ? "★" : initial(current!.name || current!.address)}</span>}
       <span className="ml-mailbox-address">{labelAddress}</span>
       <ChevronDown size={18} aria-hidden="true"/>
     </button>
@@ -208,17 +214,21 @@ function MailboxMenu({ mailboxes, current, unified, onChoose, onChooseUnified, o
         {totalUnread > 0 ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: totalUnread })}>{totalUnread}</span> : null}
         {unified && <Check size={18} aria-hidden="true"/>}
       </button>}
-      {mailboxes.map((mailbox) => <button key={mailbox.address} type="button" role="menuitemradio" aria-checked={!unified && mailbox.address === current?.address}
-        onClick={() => { setOpen(false); onChoose(mailbox); }}>
-        <span className={`ml-avatar ${mailbox.kind}`} aria-hidden="true">{initial(mailbox.name || mailbox.address)}</span>
-        <span className="ml-mailbox-names"><strong>{mailbox.name}</strong><span>{mailbox.address}</span>
-          {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
-            : mailbox.kind === "delegated" && isSelfHostedProvider(mailbox.provider) ? <em>{t("mail.web.retained")}</em>
-              : mailbox.kind === "shared" && isSelfHostedProvider(mailbox.provider) ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
-              : !isSelfHostedProvider(mailbox.provider) ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
-        {unread[mailbox.address] ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: unread[mailbox.address] })}>{unread[mailbox.address]}</span> : null}
-        {!unified && mailbox.address === current?.address && <Check size={18} aria-hidden="true"/>}
-      </button>)}
+      {mailboxes.map((mailbox) => {
+        const brand = !isSelfHostedProvider(mailbox.provider) ? detectMailBrand({ provider: mailbox.provider, address: mailbox.address }) : undefined;
+        return <button key={mailbox.address} type="button" role="menuitemradio" aria-checked={!unified && mailbox.address === current?.address}
+          onClick={() => { setOpen(false); onChoose(mailbox); }}>
+          {brand ? <span className="ml-avatar brand" aria-hidden="true"><MailProviderMark brand={brand} size={18}/></span>
+            : <span className={`ml-avatar ${mailbox.kind}`} aria-hidden="true">{initial(mailbox.name || mailbox.address)}</span>}
+          <span className="ml-mailbox-names"><strong>{mailbox.name}</strong><span>{mailbox.address}</span>
+            {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
+              : mailbox.kind === "delegated" && isSelfHostedProvider(mailbox.provider) ? <em>{t("mail.web.retained")}</em>
+                : mailbox.kind === "shared" && isSelfHostedProvider(mailbox.provider) ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
+                : !isSelfHostedProvider(mailbox.provider) ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
+          {unread[mailbox.address] ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: unread[mailbox.address] })}>{unread[mailbox.address]}</span> : null}
+          {!unified && mailbox.address === current?.address && <Check size={18} aria-hidden="true"/>}
+        </button>;
+      })}
       {onAdd && <button type="button" role="menuitem" className="ml-menu-add" onClick={() => { setOpen(false); onAdd(); }}>
         <span className="ml-avatar add" aria-hidden="true">+</span><span className="ml-mailbox-names"><strong>{t("mail.web.addMailbox")}</strong></span>
       </button>}
@@ -710,6 +720,16 @@ export default function WebMail({ app, route }: AppPageProps) {
   }, [returnedImport, current?.address]);
   const draftMailbox = draft && mailboxes?.find((entry) => entry.address === draft.from);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query, readerZone) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label, readerZone]);
+  // Drafts queued in the Undo Send window leave Drafts immediately until cancelled or refused.
+  const heldDraftIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of pending) {
+      if (entry.mailbox !== address) continue;
+      const id = entry.draftId ?? entry.draft?.id;
+      if (id) ids.add(id);
+    }
+    return ids;
+  }, [pending, address]);
 
   useEffect(() => {
     // The native modal makes the settings button inert until React removes the dialog.
@@ -967,7 +987,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         // Another tab may have sent or discarded this provider draft since we closed it.
         const saved = kept.id ? (await mailApi.draft(kept.from, kept.id)).draft : undefined;
         // Older session caches dropped all files on a quota error. Restore confirmed files from the mailbox.
-        if (request === openingDraft.current) setDraft(saved && kept.synced !== false ? { ...kept, attachments: saved.attachments } : kept);
+        if (request === openingDraft.current) setDraft(saved && kept.synced !== false ? { ...kept, ...(saved.html ? { html: saved.html } : {}), attachments: saved.attachments } : kept);
         return;
       } catch (failure) {
         if (request !== openingDraft.current) return;
@@ -1102,7 +1122,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       const cached = local?.id === kept.id ? local : undefined;
       setDraft({
         send: cached?.send ?? newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject,
-        ...reopenDraftBody(kept.text, window.location.origin, cached), inReplyTo: kept.inReplyTo,
+        ...reopenDraftBody(kept.text, window.location.origin, cached, kept.html), inReplyTo: kept.inReplyTo,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
     }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });
@@ -1199,7 +1219,10 @@ export default function WebMail({ app, route }: AppPageProps) {
     </section></PageSurface>;
   }
 
-  const listed = list?.messages ?? [];
+  const rawListed = list?.messages ?? [];
+  const listed = place.view === "drafts" && heldDraftIds.size
+    ? rawListed.filter((message) => !heldDraftIds.has(message.id))
+    : rawListed;
   const ownerOf = (message: ListedMessage) => mailboxes?.find(box => box.address === (message.mailbox ?? address));
   const keyOf = (message: ListedMessage) => JSON.stringify([message.mailbox ?? address, message.id]);
   const actionable = listed.filter(message => rowActions(ownerOf(message), place.view, message.unread).length);
@@ -1234,7 +1257,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     }
   }
 
-  const total = list?.total ?? 0;
+  const total = Math.max(0, (list?.total ?? 0) - (rawListed.length - listed.length));
   const back = routeOf({ ...place, mailbox: address, message: undefined });
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
   return <PageSurface
@@ -1262,7 +1285,9 @@ export default function WebMail({ app, route }: AppPageProps) {
           const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : folder === "spam" ? TriangleAlert : folder === "trash" ? Trash2 : Mail;
           // As Gmail: the inbox shows its unread mail, the drafts how many there are, spam its count when non-empty.
           const numbers = count(folder);
-          const shown = folder === "inbox" ? numbers?.unread : folder === "drafts" ? numbers?.total : folder === "spam" ? numbers?.total : undefined;
+          const shown = folder === "inbox" ? numbers?.unread
+            : folder === "drafts" ? Math.max(0, (numbers?.total ?? 0) - heldDraftIds.size)
+              : folder === "spam" ? numbers?.total : undefined;
           return <a key={folder} onClick={closePhoneDrawer} href={routeOf({ mailbox: address, view: folder, query: "" })} className={`${chosen ? "chosen" : ""} ${folder === "inbox" && shown ? "has-unread" : ""}`} aria-current={chosen ? "page" : undefined}>
             <Icon size={20} filled={chosen} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
             {shown ? <span className="ml-count" aria-label={t(folder === "inbox" ? "mail.web.unreadCount" : folder === "spam" ? "mail.web.spamCount" : "mail.web.draftCount", { count: shown })}>{shown}</span> : null}
@@ -1335,14 +1360,25 @@ export default function WebMail({ app, route }: AppPageProps) {
             remove(); dismiss();
             if (failure) restore(failure);
             if (mailbox !== address) return;
-            const refused = outcome?.recipients.filter(recipient => recipient.state === "refused").map(recipient => recipient.address);
-            if (refused?.length) setNotice(t("mail.web.sentExcept", { addresses: refused.join(", ") }));
+            const refused = outcome?.recipients.filter(recipient => recipient.state === "refused") ?? [];
+            if (refused.length) {
+              const addresses = refused.map(recipient => recipient.address).join(", ");
+              if (outcome?.state === "refused") {
+                const reasons = [...new Set(refused.map(recipient => recipient.reply?.trim()).filter((value): value is string => Boolean(value)))];
+                setNotice(reasons.length
+                  ? t("mail.web.sendRefusedReason", { addresses, reason: reasons.join("; ") })
+                  : t("mail.web.sendRefused", { addresses }));
+              } else {
+                setNotice(t("mail.web.sentExcept", { addresses }));
+              }
+            }
             setThreadVersion(value => value + 1);
             setFolderVersion(value => value + 1);
           }}/>;
       })}
       {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
         outboundLimit={status?.limits?.outboundAttachmentBytes} legalSignature={status?.legalSignature}
+        localOnlyTest={Boolean(status?.mode === "test" && !status?.gatewayEnabled && isSelfHostedProvider(draftMailbox.provider) && isTestAddress(draftMailbox.address))}
         onChange={next => setDraft(current => current?.send === next.send ? next : current)}
         onClose={(keep, finished) => {
           if (keep) drafts.put(finished);
@@ -1353,10 +1389,11 @@ export default function WebMail({ app, route }: AppPageProps) {
         onSent={(receipt, submitted) => {
           if (drafts.get(submitted.from)?.send === submitted.send) drafts.remove(submitted.from);
           setDraft(current => current?.send === submitted.send ? undefined : current);
-          savedReceipts.put(submitted.from, receipt);
-          setPending(list => [...list.filter(entry => entry.receipt.send !== receipt.send), { receipt, mailbox: submitted.from, draft: submitted }]);
+          savedReceipts.put(submitted.from, receipt, submitted.id);
+          setPending(list => [...list.filter(entry => entry.receipt.send !== receipt.send), { receipt, mailbox: submitted.from, draft: submitted, ...(submitted.id ? { draftId: submitted.id } : {}) }]);
           setUndoId(receipt.send);
           setNotice("");
+          setFolderVersion(value => value + 1);
         }}
         onBulkSent={async (outcome, draftId) => {
           if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);

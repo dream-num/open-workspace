@@ -108,7 +108,7 @@ async function resetMailSettings(admin: Page) {
     "mail.security.spamFilterEnabled", "mail.security.spamThreshold", "mail.security.spamAction",
     "mail.security.virusScanEnabled", "mail.security.blockExecutableAttachments",
     "mail.attachments.maxOutboundBytes", "mail.attachments.maxInboundBytes",
-    "mail.gateway.enabled", "mail.gateway.host", "mail.gateway.port", "mail.gateway.security", "mail.gateway.user", "mail.gateway.secret",
+    "mail.gateway.enabled", "mail.gateway.host", "mail.gateway.port", "mail.gateway.security", "mail.gateway.user", "mail.gateway.secret", "mail.gateway.from", "mail.gateway.fromName",
   ]) {
     await setSetting(admin, key, undefined).catch(() => undefined);
   }
@@ -406,7 +406,7 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await hedy.setViewportSize({ width: 320, height: 844 });
     const toggle = (await mergeToggle.boundingBox())!;
     const icon = (await mergeToggle.locator("svg").boundingBox())!;
-    const copies = (await composer.getByRole("button", { name: "Cc Bcc" }).boundingBox())!;
+    const copies = (await composer.getByRole("button", { name: "Bcc", exact: true }).boundingBox())!;
     expect(Math.abs((icon.y + icon.height / 2) - (toggle.y + toggle.height / 2))).toBeLessThan(1);
     expect(Math.abs((toggle.x + toggle.width) - (copies.x + copies.width))).toBeLessThan(1);
     await mergeToggle.click();

@@ -117,6 +117,8 @@ export interface MailGatewayConfig {
   port: number;
   security: "starttls" | "tls" | "none";
   user?: string;
+  from?: string;
+  fromName?: string;
   hasSecret: boolean;
   ready: boolean;
   reason?: string;

@@ -60,6 +60,7 @@ const statusProperties: Record<string, JsonSchema> = {
     properties: { outboundAttachmentBytes: { type: "integer" }, inboundAttachmentBytes: { type: "integer" } },
   },
   legalSignature: { type: "string", description: "Active mandatory organization legal signature appended to outgoing mail." },
+  gatewayEnabled: { type: "boolean", description: "Whether an organization-wide outgoing SMTP gateway is configured and enabled." },
 };
 const externalSyncSchema: JsonSchema = {
   type: "object", required: ["status", "inboxTotal", "inboxUnread", "folderCount", "updatedAt"],
@@ -234,6 +235,7 @@ const writing: Record<string, JsonSchema> = {
   send: { type: "string", pattern: "^[A-Za-z0-9._:-]{1,128}$", description: "The send's id, chosen by the caller. Tried again with the same id after a timeout, the message is looked for first and never sent twice (MAIL-021). Left out, the workspace makes one." },
   cc: addresses("Copies."), bcc: addresses("Hidden copies."),
   text: { type: "string", maxLength: 1_000_000, description: "The message's text." },
+  html: { type: "string", maxLength: 2_000_000, description: "Optional sanitized HTML body for formatted messages." },
   attachments: {
     type: "array", maxItems: 50, description: "Files to attach, at most 25 MB together. An .eml or Outlook .msg file is sent as it is.",
     items: { type: "object", additionalProperties: false, required: ["name", "content"], properties: { name: { type: "string", minLength: 1, maxLength: 255 }, type: { type: "string", description: "Its media type." }, content: { type: "string", description: "The file's bytes in base64." } } },
@@ -260,6 +262,7 @@ const draftSchema: JsonSchema = {
     id: { type: "string", description: "The draft's id in the mailbox. It changes each time the draft is saved: name the latest one." },
     from: { type: "string", description: "The address it goes from: the mailbox." }, to: { type: "array", items: { type: "string" } },
     cc: { type: "array", items: { type: "string" } }, bcc: { type: "array", items: { type: "string" } }, subject: { type: "string" }, text: { type: "string" },
+    html: { type: "string", description: "Optional sanitized HTML body when the draft uses rich formatting." },
     attachments: { type: "array", items: attachmentSchema, description: "Its files; a later save or send keeps them by blobId." },
     inReplyTo: { type: "string", description: "The Message-ID it answers, for a reply." }, references: { type: "array", items: { type: "string" } },
     savedAt: { type: "integer", description: "When it was saved, in milliseconds since 1970." },
@@ -807,7 +810,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         description: "Saves a draft into the Drafts of one of the caller's mailboxes they may send as, as Gmail does while a person writes (MAIL-023): a new one, or with draft one written again in its place, which goes. Recipients not yet whole addresses are left out; files given in base64 are added, and of the draft's own files those keep names stay (all when it names none). For a new draft, reply names the message it answers. Omitted to and subject default independently to the ordinary reply recipients and subject. Supplying an empty array or string leaves that field empty. Answers the draft with its new id, to name next time, and publishes mail.draft.changed. Refused with unsupported where the mailbox's provider keeps no drafts for the workspace.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
           mailbox: mailboxField, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
-          to: addresses("The recipients so far."), cc: writing.cc, bcc: writing.bcc, subject: { type: "string", maxLength: 998, description: "The subject so far." }, text: writing.text,
+          to: addresses("The recipients so far."), cc: writing.cc, bcc: writing.bcc, subject: { type: "string", maxLength: 998, description: "The subject so far." }, text: writing.text, html: writing.html,
           attachments: writing.attachments, messages: writing.messages, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
           reply: { ...messageField, description: "For a new draft: the message it answers." },
         } },
@@ -1323,17 +1326,17 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.gateway.get", kind: "query", effect: "none", idempotent: true,
       acts: [{ act: "read", resource: "mail.server" }],
-      description: "For organization administrators: reads the organization-wide outgoing SMTP mail gateway configuration (host, port, security, user, whether a secret is set, and readiness). Never returns the password.",
+      description: "For organization administrators: reads the organization-wide outgoing SMTP mail gateway configuration (host, port, security, user, optional sender address/name, whether a secret is set, and readiness). Never returns the password.",
       input: empty,
       output: {
         type: "object", required: ["enabled", "port", "security", "hasSecret", "ready"],
-        properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string", enum: [...mailSecurities] }, user: { type: "string" }, hasSecret: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } },
+        properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string", enum: [...mailSecurities] }, user: { type: "string" }, from: { type: "string" }, fromName: { type: "string" }, hasSecret: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } },
       },
     }, (_input, context) => mail.gatewayGet(context)),
     administrative({
       id: "mail.gateway.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "set_policy", resource: "mail.server" }],
-      description: "For organization administrators: configures the organization-wide outgoing SMTP mail gateway (enabled, host, port, security, user, optional secret) and publishes mail.gateway.changed.",
+      description: "For organization administrators: configures the organization-wide outgoing SMTP mail gateway (enabled, host, port, security, user, optional sender address/name, optional secret) and publishes mail.gateway.changed.",
       input: {
         type: "object", additionalProperties: false,
         properties: {
@@ -1343,11 +1346,13 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           security: { type: "string", enum: [...mailSecurities], description: "Transport security: starttls, tls, or none for loopback only." },
           user: { type: "string", maxLength: 320, description: "Optional SMTP username." },
           secret: { type: "string", maxLength: 500, description: "Optional SMTP password, kept sealed on the server." },
+          from: { type: "string", maxLength: 320, description: "Optional verified sender email address (MAIL FROM / From) when relaying external mail." },
+          fromName: { type: "string", maxLength: 160, description: "Optional display name paired with the gateway sender address." },
         },
       },
       output: {
         type: "object", required: ["enabled", "port", "security", "hasSecret", "ready"],
-        properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, user: { type: "string" }, hasSecret: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } },
+        properties: { enabled: { type: "boolean" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, user: { type: "string" }, from: { type: "string" }, fromName: { type: "string" }, hasSecret: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } },
       },
     }, (input, context) => mail.gatewaySet(context, input as never)),
     administrative({

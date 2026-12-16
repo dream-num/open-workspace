@@ -172,6 +172,14 @@ export default {
     label: "外发网关密码",
     description: "用于登录外发 SMTP 网关的密码，可留空。密码在服务器上加密保存。",
   },
+  "mail.gateway.from": {
+    label: "外发网关发件人地址",
+    description: "可选的已验证发件邮箱（如 no-reply@example.com），用于通过网关外发时的 MAIL FROM 与 From；留空则沿用原邮箱地址。",
+  },
+  "mail.gateway.fromName": {
+    label: "外发网关发件人名称",
+    description: "可选，与外发网关发件人地址搭配显示的发件人名称。",
+  },
   "mail.google.authorizeEndpoint": {
     label: "Google 登录地址",
     description: "Google OAuth 授权端点。仅在使用特定国家或地区的云服务或自有中继时修改。",

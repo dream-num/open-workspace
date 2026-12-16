@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { X } from "@open-workspace/client-core/ui/icons";
+import { Mail, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Mailbox, MailConnectOption, MailSecurity, MailSharedCandidate } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
+import {
+  detectMailBrand,
+  IMAP_PREVIEW_BRANDS,
+  IMAP_PROVIDER_PRESETS,
+  mailBrandLabelKey,
+  presetForAddress,
+  type MailImapPreset,
+} from "./provider-brands";
+import { MailProviderMark } from "./ProviderMark";
 
 /*
  * Adding a mailbox one already has (E3; MAIL-007, MAIL-025): Gmail and Microsoft 365 by signing in there through the
@@ -106,6 +115,19 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
       </SelectControl></label>
   </fieldset>;
 
+  const detectedBrand = detectMailBrand({ address: form.address, host: imap.host.trim() || smtp.host.trim() });
+  const applyPreset = (preset: MailImapPreset) => {
+    setImap({ ...preset.imap });
+    setSmtp({ ...preset.smtp });
+  };
+  const onAddressChange = (nextAddress: string) => {
+    setForm({ ...form, address: nextAddress });
+    if (!imap.host.trim() && !smtp.host.trim()) {
+      const matched = presetForAddress(nextAddress);
+      if (matched) applyPreset(matched);
+    }
+  };
+
   return <dialog ref={dialog} className="ml-dialog ml-add-mailbox" onCancel={onClose}
     aria-label={t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}>
     <header><h2>{t(reconnect ? "mail.add.reconnectTitle" : "mail.add.title")}</h2>
@@ -115,24 +137,51 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
       {(["gmail", "microsoft"] as const).filter((provider) => !reconnect || reconnect.provider === provider).map((provider) => {
         const state = option(provider);
         return <div key={provider}>
-          <button type="button" className="ml-outlined" disabled={busy || !state?.available} aria-describedby={state?.available ? undefined : `ml-why-${provider}`} onClick={() => void signIn(provider)}>
-            {t(`mail.add.${provider}`)}</button>
+          <button type="button" className="ml-outlined ml-provider-btn" disabled={busy || !state?.available} aria-describedby={state?.available ? undefined : `ml-why-${provider}`} onClick={() => void signIn(provider)}>
+            <MailProviderMark brand={provider} size={20}/>
+            <span>{t(`mail.add.${provider}`)}</span></button>
           {!state?.available && <p className="ml-why" id={`ml-why-${provider}`}>{state?.reason ?? t("mail.add.notOffered")}</p>}
         </div>;
       })}
       {!reconnect && <div>
-        <button type="button" className="ml-outlined" disabled={!option("imap")?.available} aria-describedby={option("imap")?.available ? undefined : "ml-why-imap"} onClick={() => setKind("imap")}>{t("mail.add.imap")}</button>
-        {!option("imap")?.available && <p className="ml-why" id="ml-why-imap">{option("imap")?.reason ?? t("mail.add.notOffered")}</p>}
+        <button type="button" className="ml-outlined ml-provider-btn" disabled={!option("imap")?.available} aria-describedby={option("imap")?.available ? undefined : "ml-why-imap"} onClick={() => setKind("imap")}>
+          <Mail size={20} aria-hidden="true"/>
+          <span>{t("mail.add.imap")}</span></button>
+        {option("imap")?.available ? <div className="ml-provider-preview-strip" aria-hidden="true">
+          {IMAP_PREVIEW_BRANDS.map((brand) => <MailProviderMark key={brand} brand={brand} size={16}/>)}
+        </div>
+          : <p className="ml-why" id="ml-why-imap">{option("imap")?.reason ?? t("mail.add.notOffered")}</p>}
       </div>}
       {!reconnect && microsoft.length > 0 && <div>
-        <button type="button" className="ml-outlined" onClick={() => choose("shared")}>{t("mail.add.shared")}</button>
+        <button type="button" className="ml-outlined ml-provider-btn" onClick={() => choose("shared")}>
+          <MailProviderMark brand="microsoft" size={18}/>
+          <span>{t("mail.add.shared")}</span></button>
       </div>}
       {!reconnect && gmail.length > 0 && <div>
-        <button type="button" className="ml-outlined" onClick={() => choose("delegated")}>{t("mail.add.delegated")}</button>
+        <button type="button" className="ml-outlined ml-provider-btn" onClick={() => choose("delegated")}>
+          <MailProviderMark brand="gmail" size={18}/>
+          <span>{t("mail.add.delegated")}</span></button>
       </div>}
     </div>}
     {kind === "imap" && <form className="ml-add-form" onSubmit={addImap} aria-label={t("mail.add.imap")}>
-      <label className="ml-option"><span>{t("mail.add.address")}</span><input type="email" required readOnly={Boolean(reconnect)} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })}/></label>
+      {!reconnect && <div className="ml-imap-presets" role="group" aria-label={t("mail.add.presets")}>
+        <span className="ml-imap-presets-label">{t("mail.add.presets")}</span>
+        <div className="ml-imap-presets-list">
+          {IMAP_PROVIDER_PRESETS.map((preset) => {
+            const active = imap.host.trim().toLowerCase() === preset.imap.host;
+            return <button key={preset.brand} type="button" className={`ml-imap-preset${active ? " active" : ""}`}
+              onClick={() => applyPreset(preset)}>
+              <MailProviderMark brand={preset.brand} size={16}/>
+              <span>{t(preset.labelKey)}</span>
+            </button>;
+          })}
+        </div>
+      </div>}
+      {detectedBrand && <div className="ml-detected-provider" role="status">
+        <MailProviderMark brand={detectedBrand} size={20}/>
+        <span>{t("mail.add.detectedProvider", { provider: t(mailBrandLabelKey(detectedBrand)) })}</span>
+      </div>}
+      <label className="ml-option"><span>{t("mail.add.address")}</span><input type="email" required readOnly={Boolean(reconnect)} value={form.address} onChange={(event) => onAddressChange(event.target.value)}/></label>
       {!reconnect && <label className="ml-option"><span>{t("mail.add.name")}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })}/></label>}
       <label className="ml-option"><span>{t("mail.add.user")}</span><input value={form.user} placeholder={form.address} autoComplete="username" onChange={(event) => setForm({ ...form, user: event.target.value })}/></label>
       {oauth && <fieldset className="ml-servers">

@@ -1,4 +1,3 @@
-import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { useSession } from "@open-workspace/client-core/account";
@@ -7,6 +6,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { Cover } from "@open-workspace/client-core/covers";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
@@ -28,6 +28,10 @@ import {
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
 import { kindIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
+import { stripTrailingCardLinksHtml } from "./rich-text";
+import { fullTime } from "./when";
+
+const useReaderZone = () => useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
 
 export function MailAttachmentName({ file }: { file: Pick<MailAttachment, "name" | "type"> }) {
   const upload = { name: file.name, mediaType: file.type };
@@ -396,7 +400,11 @@ export function MessageBody({ mailbox, message, anchorHighlight }: { mailbox: st
       return <PlainBody text={message.text} anchorHighlight={activeHighlight}/>;
     }
   }
-  return <HtmlBody html={message.html} remote={message.remote ?? 0} inline={inline} label={t("mail.read.body", { from: message.from })} onRemote={() => mailApi.remote(mailbox, message.id)} anchorHighlight={activeHighlight}/>;
+  // Hide trailing Drive card link paragraphs appended for external mail clients when Web Mail renders cards below.
+  const displayHtml = message.cards?.length
+    ? stripTrailingCardLinksHtml(message.html, window.location.origin).html
+    : message.html;
+  return <HtmlBody html={displayHtml} remote={message.remote ?? 0} inline={inline} label={t("mail.read.body", { from: message.from })} onRemote={() => mailApi.remote(mailbox, message.id)} anchorHighlight={activeHighlight}/>;
 }
 
 /**
@@ -455,6 +463,7 @@ export function FileCard({ card }: { card: MailCard }) {
 export function Delivery({ mailbox, message }: { mailbox: string; message: string }) {
   const t = useT();
   const locale = useLocale();
+  const zone = useReaderZone();
   const [answer, setAnswer] = useState<DeliveryAnswer>();
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -465,7 +474,7 @@ export function Delivery({ mailbox, message }: { mailbox: string; message: strin
   if (problem) return <p className="ml-delivery ml-why">{problem}</p>;
   if (!answer) return null;
   if (!answer.available) return <p className="ml-delivery">{t("mail.web.deliveryUnavailable")}<span className="ml-visually-hidden">: </span><span className="ml-why"> {answer.reason}</span></p>;
-  const when = (time: number) => displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" });
+  const when = (time: number) => fullTime(time, locale, zone);
   return <section className="ml-delivery" aria-label={t("mail.read.delivery")}>
     <h3>{t("mail.read.delivery")}</h3>
     <ul>{answer.recipients.map((record) => <li key={record.recipient} className={`ml-delivery-${record.status}`}>
@@ -496,6 +505,7 @@ function Dialog({ label, onClose, children, wide }: { label: string; onClose: ()
 export function MessagePreview({ mailbox, message, attachment, name, onClose }: { mailbox: string; message: string; attachment: string; name: string; onClose: () => void }) {
   const t = useT();
   const locale = useLocale();
+  const zone = useReaderZone();
   const [preview, setPreview] = useState<MailPreview>();
   const [problem, setProblem] = useState("");
   useEffect(() => { void mailApi.preview(mailbox, message, attachment).then(setPreview, (failure) => setProblem(errorText(failure))); }, [mailbox, message, attachment]);
@@ -507,7 +517,7 @@ export function MessagePreview({ mailbox, message, attachment, name, onClose }: 
       <dl className="ml-preview-head">
         <dt>{t("mail.web.from")}</dt><dd>{preview.from}</dd>
         <dt>{t("mail.web.to")}</dt><dd>{[...preview.to, ...preview.cc].join(", ")}</dd>
-        {preview.date !== undefined && <><dt>{t("mail.read.date")}</dt><dd>{displayDate(preview.date, locale, { dateStyle: "medium", timeStyle: "short" })}</dd></>}
+        {preview.date !== undefined && <><dt>{t("mail.read.date")}</dt><dd>{fullTime(preview.date, locale, zone)}</dd></>}
       </dl>
       {preview.html
         ? <HtmlBody html={preview.html} remote={preview.remote} label={t("mail.read.body", { from: preview.from })} onRemote={() => mailApi.remote(mailbox, message, attachment)}/>

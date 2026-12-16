@@ -566,6 +566,8 @@ export interface MailDraft {
   bcc: string[];
   subject: string;
   text: string;
+  /** Optional sanitized HTML body when the draft uses rich formatting. */
+  html?: string;
   /** Its files, which a later save or send keeps by naming their blobId. */
   attachments: MailAttachment[];
   /** The Message-ID it answers and the conversation's before it, for a reply. */
@@ -582,6 +584,8 @@ export interface OutgoingDraft {
   bcc?: string[];
   subject: string;
   text: string;
+  /** Optional sanitized HTML body for rich-text drafts. */
+  html?: string;
   inReplyTo?: string;
   references?: string[];
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
@@ -723,6 +727,8 @@ export interface MailStatus {
   limits?: { outboundAttachmentBytes: number; inboundAttachmentBytes: number };
   /** Active mandatory organization legal signature notice, if configured. */
   legalSignature?: string;
+  /** Whether an organization-wide outgoing SMTP gateway is configured and enabled. */
+  gatewayEnabled?: boolean;
 }
 
 /** What `mail.admin.overview.get` answers, for the organization's administrators (MAIL-010). */

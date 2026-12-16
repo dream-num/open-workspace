@@ -14,6 +14,8 @@ import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityP
 import { MailImports } from "./MailImports";
 import { MailImportWizard } from "./MailImportWizard";
 import { deliveryDetail } from "./delivery";
+import { detectMailBrand } from "./provider-brands";
+import { MailProviderMark } from "./ProviderMark";
 
 /*
  * Admin › Apps › Mail (MAIL-010, MAT-01): how the organization's mail stands, as rows of the console's settings.
@@ -261,29 +263,41 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
         <input type="checkbox" checked={allowed} disabled={busy} onChange={(event) => void updatePolicy({ allowed: event.target.checked })}/>
         <span>{t("mail.admin.external.allow")}</span>
       </label>
-      {mailConnectKinds.map((provider) => <label key={provider} className="ad-switch">
-        <input type="checkbox" checked={selectedProviders.includes(provider)} disabled={busy || !allowed}
-          onChange={(event) => toggleProvider(provider, event.target.checked)}/>
-        <span>{t(`mail.provider.${provider}`)}</span>
-      </label>)}
+      {mailConnectKinds.map((provider) => {
+        const brand = detectMailBrand({ provider });
+        return <label key={provider} className="ad-switch">
+          <input type="checkbox" checked={selectedProviders.includes(provider)} disabled={busy || !allowed}
+            onChange={(event) => toggleProvider(provider, event.target.checked)}/>
+          {brand && <MailProviderMark brand={brand} size={16}/>}
+          <span>{t(`mail.provider.${provider}`)}</span>
+        </label>;
+      })}
     </div>
     {notice && <p role="status">{notice}</p>}
     <div className="ad-value"><span>{t("mail.admin.redirectUri")}</span> <code className="ad-code">{connected.redirectUri}</code></div>
     <p className="ad-hint">{t("mail.admin.importScopes", { google: importImapProviders.gmail.scope, microsoft: importImapProviders.microsoft.scope })}</p>
     <ul className="ad-source" aria-label={t("mail.admin.providers")}>
-      {connected.providers.map((option) => <li key={option.provider}>
-        <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}
-        {t(`mail.provider.${option.provider}`)}{option.region ? ` · ${t("mail.admin.region", { region: option.region })}` : ""}{option.reason ? `: ${option.reason}` : ""}
-      </li>)}
+      {connected.providers.map((option) => {
+        const brand = detectMailBrand({ provider: option.provider });
+        return <li key={option.provider}>
+          <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}
+          {brand && <><MailProviderMark brand={brand} size={16}/>{" "}</>}
+          {t(`mail.provider.${option.provider}`)}{option.region ? ` · ${t("mail.admin.region", { region: option.region })}` : ""}{option.reason ? `: ${option.reason}` : ""}
+        </li>;
+      })}
     </ul>
     <p className="ad-hint">{connected.imapServers.length ? t("mail.admin.imapServers", { servers: connected.imapServers.join(", ") }) : t("mail.admin.noImapServers")}</p>
     {connected.accounts.length ? <table className="ad-table" aria-label={t("mail.admin.connectedMailboxes")}>
       <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th>{t("mail.admin.provider")}</th><th>{t("mail.admin.state")}</th><th>{t("mail.admin.external.lastSynced")}</th></tr></thead>
-      <tbody>{connected.accounts.map((account) => <tr key={`${account.user} ${account.address}`}>
-        <td>{account.name}</td><td>{account.address}</td><td>{t(`mail.provider.${account.provider}`)}</td>
-        <td>{t(account.state === "active" ? "mail.admin.working" : "mail.web.reconnectNeeded")}</td>
-        <td>{account.sync?.lastSyncedAt ? when(account.sync.lastSyncedAt) : t("mail.web.notSyncedYet")}</td>
-      </tr>)}</tbody>
+      <tbody>{connected.accounts.map((account) => {
+        const brand = detectMailBrand({ provider: account.provider, address: account.address });
+        return <tr key={`${account.user} ${account.address}`}>
+          <td>{account.name}</td><td>{account.address}</td>
+          <td>{brand && <><MailProviderMark brand={brand} size={16}/>{" "}</>}{t(`mail.provider.${account.provider}`)}</td>
+          <td>{t(account.state === "active" ? "mail.admin.working" : "mail.web.reconnectNeeded")}</td>
+          <td>{account.sync?.lastSyncedAt ? when(account.sync.lastSyncedAt) : t("mail.web.notSyncedYet")}</td>
+        </tr>;
+      })}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
     {people.length > 0 && <div className="ad-actions">{people.map(([user, name]) => <button key={user} type="button" className="ad-button" onClick={() => void end(user)}>{t("mail.admin.endAll", { name })}</button>)}</div>}
     {error && <p className="ad-error" role="alert">{error}</p>}

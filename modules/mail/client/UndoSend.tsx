@@ -6,7 +6,7 @@ import { X } from "@open-workspace/client-core/ui/icons";
 import { mailApi } from "./api";
 import type { Draft } from "./drafts";
 
-export interface PendingSend { receipt: HeldSend; mailbox: string; draft?: Draft }
+export interface PendingSend { receipt: HeldSend; mailbox: string; draft?: Draft; draftId?: string }
 
 /** Only receipts survive a closed tab. Mail content stays in the provider draft. */
 export function pendingSends(storage: Storage, owner: string) {
@@ -18,15 +18,15 @@ export function pendingSends(storage: Storage, owner: string) {
         const key = storage.key(index);
         if (!key?.startsWith(prefix)) continue;
         try {
-          const { mailbox, receipt } = JSON.parse(storage.getItem(key) ?? "null");
+          const { mailbox, receipt, draftId } = JSON.parse(storage.getItem(key) ?? "null");
           if (typeof mailbox === "string" && typeof receipt?.send === "string" && key === prefix + receipt.send)
-            found.push({ mailbox, receipt: { ...receipt, remainingMs: 0 } });
+            found.push({ mailbox, receipt: { ...receipt, remainingMs: 0 }, ...(typeof draftId === "string" ? { draftId } : {}) });
         } catch { /* Ignore an incomplete receipt from an older tab. */ }
       }
       return found;
     },
-    put(mailbox: string, receipt: HeldSend) {
-      try { storage.setItem(prefix + receipt.send, JSON.stringify({ mailbox, receipt })); } catch { /* This tab still tracks delivery. */ }
+    put(mailbox: string, receipt: HeldSend, draftId?: string) {
+      try { storage.setItem(prefix + receipt.send, JSON.stringify({ mailbox, receipt, ...(draftId ? { draftId } : {}) })); } catch { /* This tab still tracks delivery. */ }
     },
     remove(send: string) { storage.removeItem(prefix + send); },
   };

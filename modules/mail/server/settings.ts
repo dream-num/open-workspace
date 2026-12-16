@@ -110,6 +110,10 @@ export const mailSettings: ConfigDefinition[] = [
     description: "Optional user name for authenticating to the outgoing SMTP gateway." }),
   setting({ key: "mail.gateway.secret", type: "secret", label: "Outgoing gateway password",
     description: "Optional password for authenticating to the outgoing SMTP gateway. Kept sealed on the server." }),
+  setting({ key: "mail.gateway.from", type: "string", label: "Outgoing gateway sender address",
+    description: "Optional verified sender email address used as MAIL FROM and From when relaying external mail through the gateway, such as no-reply@example.com. Leave empty to keep each mailbox's own address." }),
+  setting({ key: "mail.gateway.fromName", type: "string", label: "Outgoing gateway sender name",
+    description: "Optional display name paired with the outgoing gateway sender address." }),
   // Where Google's and Microsoft's services are reached: pinned to official Google/Microsoft hosts in production (SSRF hardening);
   // loopback fake URLs are only permitted when WORKSPACE_TESTING=1.
   endpoint("mail.google.authorizeEndpoint", "Google sign-in address", "https://accounts.google.com/o/oauth2/v2/auth", "Google's OAuth authorization endpoint"),
@@ -390,7 +394,9 @@ export function mailSettingsOf(reader: SettingsReader, options: MailSettingsOpti
       const security: "starttls" | "tls" | "none" = secRaw === "tls" || secRaw === "none" ? secRaw : "starttls";
       const user = (await value<string>(workspace, "mail.gateway.user"))?.trim() || undefined;
       const secret = await reader.secret("mail.gateway.secret", { organization: workspace });
-      return { enabled, host, port, security, user, secret };
+      const from = (await value<string>(workspace, "mail.gateway.from"))?.trim().toLowerCase() || undefined;
+      const fromName = (await value<string>(workspace, "mail.gateway.fromName"))?.trim() || undefined;
+      return { enabled, host, port, security, user, secret, from, fromName };
     },
     /** The address the instance is reached at, which an administrator may see. */
     async address(workspace: string): Promise<string | undefined> {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressesOf, decodeWords, encodeWord, messageIdsOf, parseMessage, writeMessage } from "./mime.ts";
+import { addressesOf, decodeWords, encodeWord, formatAddress, messageIdsOf, parseMessage, writeMessage } from "./mime.ts";
 
 /* Messages as text (E3): what Mail writes for Gmail and SMTP reads back whole, and what other programs write is read. */
 
@@ -61,4 +61,30 @@ test("a message's HTML, a picture it shows by Content-ID and an attached message
     ["1.2", "attachment", "image/png", "logo@x", true], ["2", "message.eml", "message/rfc822", "", false],
   ]);
   assert.equal(parseMessage(parsed.attachments[1].bytes).header("subject"), "Inner");
+});
+
+test("writeMessage writes multipart/alternative for formatted HTML with and without attachments", () => {
+  const html = "<p>Hello <strong>team</strong></p>";
+  const plainOnly = writeMessage({ messageId: "alt-1@openworkspace.test", from: "alice@openworkspace.test", to: ["bob@openworkspace.test"], subject: "Formatted", text: "Hello team", html }, []);
+  const parsedAlt = parseMessage(plainOnly);
+  assert.equal(parsedAlt.text, "Hello team");
+  assert.equal(parsedAlt.html, html);
+  assert.equal(parsedAlt.attachments.length, 0);
+
+  const withFile = writeMessage(
+    { messageId: "alt-2@openworkspace.test", from: "alice@openworkspace.test", to: ["bob@openworkspace.test"], subject: "Formatted with file", text: "Hello team", html },
+    [{ name: "brief.txt", type: "text/plain", bytes: Buffer.from("note") }],
+  );
+  const parsedMixed = parseMessage(withFile);
+  assert.equal(parsedMixed.text, "Hello team");
+  assert.equal(parsedMixed.html, html);
+  assert.equal(parsedMixed.attachments.length, 1);
+  assert.equal(parsedMixed.attachments[0].name, "brief.txt");
+});
+
+test("formatAddress formats ASCII, special-character and UTF-8 sender display names", () => {
+  assert.equal(formatAddress("no-reply@univer.ai"), "no-reply@univer.ai");
+  assert.equal(formatAddress("no-reply@univer.ai", "Univer Workspace"), "Univer Workspace <no-reply@univer.ai>");
+  assert.equal(formatAddress("no-reply@univer.ai", "Univer, Inc."), '"Univer, Inc." <no-reply@univer.ai>');
+  assert.match(formatAddress("no-reply@univer.ai", "Univer \u5de5\u4f5c\u533a"), /^=\?UTF-8\?B\?.+\?= <no-reply@univer\.ai>$/);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressList, draftsOf, draftText, reopenDraftBody, type Draft } from "./drafts.ts";
+import { addressList, draftHtml, draftsOf, draftText, reopenDraftBody, type Draft } from "./drafts.ts";
 import { mailboxAnswers } from "./scope.ts";
 import { asksSomething, parseSearch, searchText } from "./search.ts";
 
@@ -87,6 +87,13 @@ test("provider drafts keep editable Drive cards and preserve ordinary message te
   }
   const legacy: Draft = { send: "draft", mode: "new", from: "a@example.test", to: "", cc: "", bcc: "", subject: "", text, attachments: [], cards };
   assert.deepEqual(reopenDraftBody(text, origin, legacy), { text, cards, synced: false });
+
+  const richStoredHtml = draftHtml({ html: "<div><strong>Notes</strong></div>", cards }, origin)!;
+  assert.ok(richStoredHtml.includes("<strong>Notes</strong>"));
+  assert.ok(richStoredHtml.includes("https://workspace.example/#/file/a%2Fb"));
+  const reopenedRich = reopenDraftBody(draftText({ text: "Notes", cards }, origin), origin, undefined, richStoredHtml);
+  assert.equal(reopenedRich.html, "<div><strong>Notes</strong></div>");
+  assert.deepEqual(reopenedRich.cards, cards);
 });
 
 test("out-of-range dates in a search URL stay searchable text", () => {

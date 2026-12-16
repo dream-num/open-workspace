@@ -754,7 +754,8 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     const to = fields.getByLabel("To", { exact: true });
     await to.fill(BOB);
     await to.press("Enter");
-    await fields.getByRole("button", { name: "Cc Bcc" }).click();
+    await fields.getByRole("button", { name: "Cc", exact: true }).click();
+    await fields.getByRole("button", { name: "Bcc", exact: true }).click();
     for (const name of ["Cc", "Bcc"]) {
       const copy = fields.getByRole("textbox", { name, exact: true });
       await copy.press("Enter");
@@ -815,7 +816,8 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
       const reopened = draftsTab.getByRole("dialog", { name: "The plan" });
       await expect(reopened.getByRole("list", { name: "Drive files in this message" })).toContainText(plan);
       await expect(reopened.getByText("agenda.txt", { exact: true })).toBeVisible();
-      await reopened.getByRole("button", { name: "Cc Bcc" }).click();
+      await reopened.getByRole("button", { name: "Cc", exact: true }).click();
+      await reopened.getByRole("button", { name: "Bcc", exact: true }).click();
       for (const field of ["To", "Cc", "Bcc"]) {
         const input = reopened.getByRole("textbox", { name: field, exact: true });
         await input.fill(field === "To" ? `${BOB}, incomplete@` : "incomplete@");

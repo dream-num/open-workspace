@@ -436,6 +436,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
       : rawData;
     assert.ok(decodedBody.includes("Routed through SMTP relay."), rawData);
     assert.ok(decodedBody.includes(legalFooter), rawData);
+    const aliceSent = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "alice@openworkspace.test", folder: "sent" });
+    assert.ok(aliceSent.messages.some((m) => m.subject === "Via gateway"), "gateway-routed external mail is kept in Sent");
+
+    // 10b. Verified gateway sender address + display name override MAIL FROM, From header, and Message-ID domain.
+    const gwOverride = await ok<{ from?: string; fromName?: string }>("mail.gateway.set", {
+      from: "no-reply@verified.example", fromName: "Acme Workspace",
+    });
+    assert.equal(gwOverride.from, "no-reply@verified.example");
+    assert.equal(gwOverride.fromName, "Acme Workspace");
+    const overrideSent = await ok<{ state: string }>("mail.message.send", {
+      mailbox: "alice@openworkspace.test", to: ["client@outside.example"], subject: "Via verified sender", text: "Hello external recipient.",
+    });
+    assert.equal(overrideSent.state, "submitted");
+    assert.equal(smtp.received.length, 2);
+    assert.equal(smtp.received[1].from, "no-reply@verified.example");
+    assert.match(smtp.received[1].data, /^From: Acme Workspace <no-reply@verified\.example>\r?$/m);
+    assert.match(smtp.received[1].data, /^Message-ID: <[^>@]+@verified\.example>\r?$/m);
+    assert.doesNotMatch(smtp.received[1].data, /^Reply-To:.*openworkspace\.test/mi, "non-routable .test addresses are not leaked in Reply-To");
+    await ok("mail.gateway.set", { from: "", fromName: "" });
 
     // 11. Inline calendar invitation parsing on incoming invite email.
     const ics = [

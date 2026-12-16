@@ -6,6 +6,8 @@ import type {
   MailAccessPolicy, MailAlias, MailGatewayConfig, MailOrgRule, MailOverview, MailRuleActionType, MailRuleDirection, MailSecurityPolicy, MailSpamAction,
 } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
+import { detectMailBrand, mailBrandLabelKey } from "./provider-brands";
+import { MailProviderMark } from "./ProviderMark";
 
 /** Admin › Apps › Mail: Mailbox aliases (BP22). */
 export function AliasesAdmin({ overview }: { overview: MailOverview }) {
@@ -354,6 +356,8 @@ export function GatewayAdmin() {
         port: config.port,
         security: config.security,
         user: config.user ?? "",
+        from: config.from ?? "",
+        fromName: config.fromName ?? "",
         ...(secret ? { secret } : {}),
       });
       setConfig(updated);
@@ -380,11 +384,14 @@ export function GatewayAdmin() {
   }
 
   if (!config) return error ? <p className="ad-error" role="alert">{error}</p> : <div className="ad-value">{t("mail.admin.loading")}</div>;
+  const gatewayBrand = detectMailBrand({ host: config.host, address: config.from });
   return <form className="ad-edit" onSubmit={event => { event.preventDefault(); void save(); }}>
     <div className="ad-value">
+      {gatewayBrand && <><MailProviderMark brand={gatewayBrand} size={18}/>{" "}</>}
       <span className={`ad-status${config.ready ? "" : config.enabled ? " refused" : " not_loaded"}`}>
         {t(config.ready ? "mail.admin.gateway.ready" : config.enabled ? "mail.admin.gateway.incomplete" : "mail.admin.gateway.off")}
       </span>
+      {gatewayBrand && <span className="ad-hint"> · {t(mailBrandLabelKey(gatewayBrand))}</span>}
       {config.reason && <span className="ad-hint"> · {config.reason}</span>}
     </div>
     <label className="ad-field">
@@ -411,6 +418,12 @@ export function GatewayAdmin() {
       <label className="ad-field">{t("mail.admin.gateway.secret")}
         <input className="ad-input" type="password" value={secret} placeholder={config.hasSecret ? t("mail.admin.gateway.secretSet") : ""} disabled={busy}
           onChange={event => setSecret(event.target.value)}/></label>
+      <label className="ad-field">{t("mail.admin.gateway.from")}
+        <input className="ad-input" type="email" value={config.from ?? ""} placeholder={t("mail.admin.gateway.fromPlaceholder")} disabled={busy}
+          onChange={event => setConfig({ ...config, from: event.target.value })}/></label>
+      <label className="ad-field">{t("mail.admin.gateway.fromName")}
+        <input className="ad-input" value={config.fromName ?? ""} placeholder={t("mail.admin.gateway.fromNamePlaceholder")} disabled={busy}
+          onChange={event => setConfig({ ...config, fromName: event.target.value })}/></label>
     </div>
     <div className="ad-actions">
       <button type="submit" className="ad-button" disabled={busy}>{t("mail.admin.gateway.save")}</button>

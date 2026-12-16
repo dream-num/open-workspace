@@ -19,7 +19,7 @@ import type { SearchQuery } from "./search";
 export interface MailPageAnswer { mailbox: string; messages: MailSummary[]; total: number; position: number }
 export interface ThreadAnswer { mailbox: string; id: string; subject: string; messages: MailMessage[] }
 export interface Outgoing {
-  mailbox: string; send: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; attachments: { name: string; type: string; content: string }[];
+  mailbox: string; send: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; html?: string; attachments: { name: string; type: string; content: string }[];
   /** E4: messages of the mailbox attached whole, as .eml files. */
   messages?: string[];
   /** E2: the draft kept at the provider it was written in, which goes once it is sent, and which of its files to send. */
@@ -28,7 +28,7 @@ export interface Outgoing {
 }
 /** E2: what a draft holds as it is saved; files without content are the draft's own, kept by blobId. */
 export interface DraftSave {
-  mailbox: string; draft?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string;
+  mailbox: string; draft?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; html?: string;
   attachments: { name: string; type: string; content: string }[]; keep: string[]; reply?: string; messages?: string[];
 }
 /** E4: what became of each recipient of a sent message, or why nothing is known. */
@@ -118,7 +118,7 @@ export const mailApi = {
     callCapability<{ rule: MailOrgRule }>("mail.org.rule.update", input),
   deleteOrgRule: (id: string) => callCapability<{ id: string; deleted: boolean }>("mail.org.rule.delete", { id }),
   gateway: () => callCapability<MailGatewayConfig>("mail.gateway.get"),
-  setGateway: (input: { enabled?: boolean; host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; secret?: string }) =>
+  setGateway: (input: { enabled?: boolean; host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; secret?: string; from?: string; fromName?: string }) =>
     callCapability<MailGatewayConfig>("mail.gateway.set", input),
   testGateway: () => callCapability<{ ok: boolean; host?: string; port: number; security: string; detail: string }>("mail.gateway.test"),
   blockedSenders: async () => (await callCapability<{ senders: MailBlockedSender[] }>("mail.sender.list")).senders,

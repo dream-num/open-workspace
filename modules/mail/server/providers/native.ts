@@ -1099,6 +1099,7 @@ export function nativeClient(connection: NativeMailConnection, options: NativeCl
           bcc: draft.bcc ?? [],
           subject: draft.subject,
           text: draft.text,
+          ...(draft.html ? { html: draft.html } : {}),
           ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}),
           references: draft.references ?? [],
           attachments,

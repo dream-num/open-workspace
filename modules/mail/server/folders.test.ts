@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { sealer } from "@open-workspace/server-core/config/sealer";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { memoryMail } from "./memory.ts";
 import { nativeProvider } from "./providers/native.ts";
 import { readMailEvents } from "./providers/jmap-events.ts";
@@ -294,4 +297,44 @@ test("new mail in a watched inbox is published as it arrives, and only new mail 
   assert.equal(published.filter((event) => event.type === "mail.message.arrived").length, 1);
 
   await assert.rejects(mail.watch(as("ada"), { mailbox: BOB }), code("forbidden"));
+});
+
+test("formatted HTML drafts round-trip and stay hidden from Drafts while queued in the Undo Send window", async (t) => {
+  const url = await launch(t);
+  const values: Record<string, ConfigValue> = { "mail.native.mode": "test", "mail.native.url": url };
+  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
+  const repository = memoryMail();
+  await repository.putBinding({ workspace: "default", user: "hedy", provider: "native", address: ALICE, name: "Alice", kind: "personal", state: "active", createdAt: Date.now() });
+  const tasks = createTasks({ repository: memoryTasks() });
+  const mail = createMail({
+    settings,
+    repository,
+    provider: nativeProvider((workspace) => settings.nativeConnection(workspace)),
+    undo: { tasks, cipher: sealer(Buffer.alloc(32, 1)) },
+    events: { publish: async () => {}, subscribe: () => {} } as never,
+    people: async (_workspace, ids) => ids.map((id) => ({ id, name: id })),
+    wait: async () => {},
+  });
+  t.after(() => mail.stopWatching());
+  const hedy = as("hedy", "owner");
+
+  const saved = await mail.draftSave(hedy, {
+    mailbox: ALICE,
+    to: [BOB],
+    subject: "Styled draft",
+    text: "Important update",
+    html: "<div><strong>Important</strong> update<script>alert(1)</script></div>",
+  });
+  assert.ok(saved.draft.html?.includes("<strong>Important</strong>"));
+  assert.ok(!saved.draft.html?.includes("<script"));
+  const reopened = await mail.draftGet(hedy, { mailbox: ALICE, draft: saved.draft.id });
+  assert.ok(reopened.draft.html?.includes("<strong>Important</strong>"));
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "drafts" })).total, 1);
+
+  const held = await mail.schedule(hedy, "mail.draft.send", { mailbox: ALICE, draft: saved.draft.id, send: "undo-draft-1" });
+  assert.ok(held.remainingMs > 0);
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "drafts" })).total, 0, "queued draft leaves Drafts immediately");
+
+  await mail.undoSend(hedy, ALICE, "undo-draft-1");
+  assert.equal((await mail.search(hedy, { mailbox: ALICE, folder: "drafts" })).total, 1, "cancelled send returns draft to Drafts");
 });

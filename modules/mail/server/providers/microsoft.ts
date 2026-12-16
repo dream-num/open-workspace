@@ -271,7 +271,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
         if (/^X-Open-Workspace-/i.test(key) || /^Auto-Submitted$/i.test(key)) agentHttpHeaders[key] = value;
       }
       const fields = {
-        subject: message.subject, body: { contentType: "Text", content: message.text }, toRecipients: recipients(message.to), ccRecipients: recipients(message.cc), bccRecipients: recipients(message.bcc),
+        subject: message.subject, body: message.html ? { contentType: "HTML", content: message.html } : { contentType: "Text", content: message.text }, toRecipients: recipients(message.to), ccRecipients: recipients(message.cc), bccRecipients: recipients(message.bcc),
         ...(access.via ? { from: { emailAddress: { address: access.address } } } : {}),
         ...(customMailHeaders.length ? { internetMessageHeaders: customMailHeaders } : {}),
         singleValueExtendedProperties: [{ id: SEND_PROPERTY, value: message.send }],
@@ -330,7 +330,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
       const large = files.find((file) => file.bytes.byteLength > ATTACHMENT_LIMIT);
       if (large) throw new WorkspaceError("unsupported", `${large.name} is larger than the 3 MB Microsoft Graph takes in one request. Share it from Drive instead.`);
       const fields = {
-        subject: draft.subject, body: { contentType: "Text", content: draft.text }, toRecipients: recipients(draft.to), ccRecipients: recipients(draft.cc), bccRecipients: recipients(draft.bcc),
+        subject: draft.subject, body: draft.html ? { contentType: "HTML", content: draft.html } : { contentType: "Text", content: draft.text }, toRecipients: recipients(draft.to), ccRecipients: recipients(draft.cc), bccRecipients: recipients(draft.bcc),
         ...(access.via ? { from: { emailAddress: { address: access.address } } } : {}),
       };
       let original: string | undefined;

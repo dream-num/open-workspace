@@ -170,6 +170,8 @@ export interface StoredWork {
   calls: number;
   /** Work its person did that may repeat, by a key of what and where, each with the times seen (WA4, WSA-029). */
   repeats?: RepeatedWork[];
+  /** Rate-limit the graph check and remember a proposal even after its person dismisses it. */
+  businessReview?: { checkedAt: number; request?: string };
   version: number;
 }
 

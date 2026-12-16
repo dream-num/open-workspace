@@ -53,13 +53,14 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-async function world() {
+async function world(review?: object) {
   let clock = TUESDAY_10;
   const now = () => clock;
   const repository = memoryCopilot();
   const configRepository = memoryConfig();
   const configuration = createConfiguration({ definitions: [...policySettings, ...workSettings, approvalSetting], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
   const definitions = Object.entries(tools).map(([id, effect]) => definitionOf(id, effect));
+  if (review) definitions.push(definitionOf("knowledge.graph.context", "none"), definitionOf("automation.template.list", "none"));
   const executed: { id: string; input: Record<string, unknown>; agent?: string; actor: string }[] = [];
   /** What a stand-in message reads, by its id. */
   const messages = new Map<string, string>();
@@ -79,6 +80,7 @@ async function world() {
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
+      if (id === "automation.template.list") return { templates: [review] };
       if (id === "chat.message.get") return { id: input.message, text: messages.get(input.message as string) ?? "" };
       if (id === "office.range.read") return { state: "found", headers: ["Week", "Signups"], rows: [["47", 120]] };
       return { id: `${id}:${executed.length}` };
@@ -157,6 +159,17 @@ const request = (change: Partial<FlowJudgmentRequest> = {}): FlowJudgmentRequest
   input: [{ id: "e1", type: "chat.message.created" }], until: TUESDAY_10 + 24 * 3_600_000, ...change,
 });
 const answer = (value: Record<string, unknown>) => [{ capability: ANSWER_TOOL, input: value }];
+
+test("a graph review is proposed once as the person’s agent, never run or enabled", async () => {
+  assert.equal(await (await world()).flows.graphReview.due(ada, TUESDAY_10), false);
+  const definition = { do: [] };
+  const { flows, asked, agent, executed } = await world({ id: "business-review", name: "Review", description: "Watched state", definition });
+  assert.equal(await flows.graphReview.due(ada, TUESDAY_10), true);
+  await flows.graphReview.run(ada, TUESDAY_10, AbortSignal.timeout(5000));
+  assert.equal(await flows.graphReview.due(ada, TUESDAY_10 + 2 * 86_400_000), false);
+  assert.deepEqual(executed.map(call => [call.id, call.agent]), [["automation.template.list", agent.id]]);
+  assert.deepEqual(asked.map(call => [call.capability, call.input, call.state]), [["automation.flow.create", { definition }, "waiting"]]);
+});
 
 test("WAT-14: the agent decides with tools that only read, and under For me a run that speaks for its person waits as a proposal, with reasons and sources", async () => {
   const at = await world();

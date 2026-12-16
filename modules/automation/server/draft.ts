@@ -4,6 +4,7 @@ import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { englishStarterWords } from "./starter-words.ts";
 import { chineseStarterWords, draftActionNames, draftKeywords } from "./starter-words.zh-CN.ts";
 import { secretaryTemplates } from "./secretary-templates.ts";
+import { knowledgeGraphCapabilities, type GraphContext } from "@open-workspace/core/knowledge";
 import { Ajv } from "ajv";
 import { isDeepStrictEqual } from "node:util";
 import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
@@ -181,7 +182,7 @@ function fieldsOf(schema: Record<string, unknown> | undefined): Record<string, s
 const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 240);
 
 // Rank before expanding schemas. Only the prompt is bounded, the full authorized catalog still validates the plan.
-function relevant(description: string) {
+function relevant(description: string, preferred: ReadonlySet<string>) {
   const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z0-9]+/g) ?? [];
   const terms = new Set(words(description).filter(term => term.length > 1 && !/^(the|and|this|that|when|then|from|with|into|in|on|for|of|to|an|it|is|me|my|if|flow)$/.test(term)));
   for (const [keyword, value] of Object.entries(draftKeywords)) {
@@ -189,7 +190,7 @@ function relevant(description: string) {
   }
   const matches = (value: string) => [...new Set(words(value))].filter(word => terms.has(word)).length;
   const rank = (id: string, detail: string) => (description.includes(id) ? 1000 : 0) + matches(id) * 10 + matches(firstSentence(detail))
-    + (id === aiSteps.ask.id ? 2 : 0);
+    + (id === aiSteps.ask.id ? 2 : 0) + (preferred.has(id) ? 8 : 0);
   return function select<T, U>(items: T[], score: (item: T, ranker: typeof rank) => number, show: (item: T) => U, limit: number, budget: number) {
     const ordered = items.map(item => ({ item, score: score(item, rank) }));
     if (items.length > limit) ordered.sort((a, b) => b.score - a.score);
@@ -254,6 +255,7 @@ const PLAN_RULES = [
 ].join("\n");
 
 export interface DraftOptions {
+  proactive?(context: ExecutionContext): Promise<boolean>;
   models?: ModelService;
   registry: CapabilityRegistry;
   events(): EventDefinition[];
@@ -277,6 +279,18 @@ export function startDrafts(options: DraftOptions) {
     return { entries, events, catalog };
   }
 
+  // Optional: keep drafting and discovery usable with no Knowledge, no agent or no grants.
+  async function explore(context: ExecutionContext, catalog: PlanCatalog, query?: string) {
+    const id = knowledgeGraphCapabilities.context.id;
+    if (!catalog.functions.has(id) || context.actor.kind !== "person" || context.delegation) return;
+    try {
+      if (!await options.proactive?.(context)) return;
+      return await registry.execute(id, query ? { query: query.slice(0, 4096) } : {}, { ...context, idempotencyKey: undefined }) as GraphContext;
+    } catch {
+      return undefined;
+    }
+  }
+
   const drafting = async (context: ExecutionContext): Promise<Availability> =>
     models ? models.available(aiUses.draft, context) : { state: "not_configured", reason: "Describing a flow in words needs the models module, which this server has not loaded." };
 
@@ -289,7 +303,13 @@ export function startDrafts(options: DraftOptions) {
     const explicit = Object.entries(draftActionNames).filter(([key, label]) =>
       compact.includes("ai" + label) || compact.includes("automation.ai." + key) || (key === "ask" && /\bask ai\b/i.test(description))
     ).map(([key]) => "automation.ai." + key).filter(id => catalog.functions.has(id));
-    const select = relevant(description + " " + explicit.join(" "));
+    const graph = await explore(context, catalog, description);
+    // Only existing catalog identifiers influence ordering. Never put entity names, observations, aliases
+    // or record payloads in a drafting prompt or automatically bind an ambiguous record.
+    const preferred = new Set([...(graph?.reads ?? []), ...(graph?.events ?? [])]);
+    if (graph?.entities.length || graph?.types.some(type => type.startsWith("org."))) preferred.add(knowledgeGraphCapabilities.context.id);
+    for (const id of graph?.actions ?? []) if (description.includes(id)) preferred.add(id);
+    const select = relevant(description + " " + explicit.join(" "), preferred);
     const listed = {
       events: manual ? [] : select(events, (event, rank) => rank(event.type, event.description), event => ({ type: event.type, when: firstSentence(event.description), data: fieldsOf(event.data as Record<string, unknown>) }), 6, 2600),
       functions: select(entries, (entry, rank) => rank(entry.id, entry.description), (entry: CatalogEntry) => ({
@@ -299,6 +319,7 @@ export function startDrafts(options: DraftOptions) {
     };
     const offered = new Set(listed.functions.map(entry => entry.id));
     const guidance = [
+      offered.has(knowledgeGraphCapabilities.context.id) && "- Use knowledge.graph.context with the user's short object name in query to inspect related work. Counts cover a sample only. Never infer a record ID, address, write permission or an approval from a match.",
       "- Use simple, unique ASCII lowerCamelCase identifiers for step names and references. Write the flow title and user-facing text in the language of the request. Use only declared manual values for a manual starter. Keep literal material from the request as a literal. An expression must occupy the entire field, with no surrounding text.",
       explicit.length && `The person explicitly selected these actions. Use their exact function IDs: ${explicit.join(", ")}.`,
       offered.has(aiSteps.ask.id) && '- When the person names Ask AI, use automation.ai.ask with prompt and material. Its answer is the text field.',
@@ -364,6 +385,21 @@ export function startDrafts(options: DraftOptions) {
       if (plan.starter.kind === "event" && !catalog.events.has(plan.starter.event)) missing.push(`The event ${plan.starter.event} is not published here.`);
       return { ...shown, missing: missing.length ? missing : built.problems };
     });
+    const review = await explore(context, catalog);
+    if (review?.risks.length && catalog.functions.has("todos.item.create")) {
+      const copy = context.localization?.uiLocale === "zh-CN" ? chineseStarterWords : englishStarterWords;
+      const built = buildPlan({
+        name: copy.reviewName, starter: { kind: "schedule", cron: "0 9 * * 1" },
+        steps: [
+          { kind: "step", name: "review", function: knowledgeGraphCapabilities.context.id, input: {} },
+          { kind: "checkIf", when: "$context.review.sample.risks > 0",
+            yes: { steps: [{ kind: "step", name: "followUp", function: "todos.item.create", input: { title: copy.reviewTask } }] },
+            otherwise: { steps: [] } },
+        ],
+      }, catalog, context.workspace);
+      if (built.definition) templates.unshift({ id: "business-review", category: "other", name: copy.reviewName, description: copy.reviewDescription,
+        steps: [copy.reviewSchedule, copy.reviewCheck, copy.reviewTask], definition: built.definition });
+    }
     return { templates, drafting: await drafting(context) };
   }
 

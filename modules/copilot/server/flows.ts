@@ -19,7 +19,7 @@ import { localParts, workingHours } from "./hours.ts";
 import type { Policy } from "./policy.ts";
 import type { CopilotRepository, RepeatedWork, StoredWork } from "./repository.ts";
 import type { Runs } from "./runs.ts";
-import type { Work } from "./work.ts";
+import type { Routine, Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 
 /*
@@ -412,6 +412,39 @@ export function createFlowAgents(options: FlowAgentsOptions) {
     throw new WorkspaceError("conflict", "The agent's work changed too often at once.");
   }
 
+  // Ask Studio for its checked, data-free review template as the person's agent. A proposal
+  // can only save an inactive draft. The person still decides whether to turn it on.
+  const graphReview: Routine = {
+    id: "businessReview",
+    async due(context, at) {
+      const installed = new Set(registry.definitions().map(entry => entry.id));
+      if (!installed.has("knowledge.graph.context") || !installed.has("automation.template.list") || !installed.has(CREATE_FLOW)) return false;
+      const last = (await repository.work(context.workspace, context.actor.id))?.businessReview;
+      return !last || !last.request && at - last.checkedAt >= DAY;
+    },
+    async run(context, at, signal) {
+      let claimed = false;
+      await changeWork(context.workspace, context.actor.id, current => {
+        const last = current.businessReview;
+        claimed = !last || !last.request && at - last.checkedAt >= DAY;
+        if (claimed) return { ...current, businessReview: { checkedAt: at } };
+      });
+      if (!claimed || signal.aborted) return;
+      const acting = await actingFor(context, "copilot.routine:businessReview");
+      if ((await policy.explain(acting, CREATE_FLOW)).decision === "forbidden") return;
+      await agents.prepare(acting);
+      type Templates = { templates: { id: string; name: string; description: string; definition?: object }[] };
+      const result = await registry.execute("automation.template.list", {}, acting) as Templates;
+      const review = result.templates.find(template => template.id === "business-review");
+      if (!review?.definition || signal.aborted) return;
+      const { request } = await work.propose(context, {
+        capability: CREATE_FLOW, input: { definition: review.definition }, effect: "write", title: review.name, why: review.description,
+        source: { kind: "routine", name: "businessReview" },
+      });
+      await changeWork(context.workspace, context.actor.id, current => ({ ...current, businessReview: { checkedAt: at, request } }));
+    },
+  };
+
   async function repeated(event: EventEnvelope) {
     const kind = repeatable[event.type];
     const data = (event.data ?? {}) as Values;
@@ -521,7 +554,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   };
   const stepAvailability = options.models ? (context: ExecutionContext) => options.models!.available(AUTONOMOUS_USE, context) : undefined;
   return {
-    provider, todoAgent, define, judge, step, repeated, approvals,
+    provider, todoAgent, define, judge, step, repeated, approvals, graphReview,
     capabilities: [{ definition: stepDefinition, ...(stepAvailability ? { availability: stepAvailability } : {}), run: (input, context) => step(input as Parameters<typeof step>[0], context) }, ...approvalCapabilities] as Capability[],
   };
 }

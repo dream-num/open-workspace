@@ -16,6 +16,11 @@ export const draftKeywords: Record<string, string> = {
 };
 
 export const chineseStarterWords: typeof englishStarterWords = {
+  reviewName: "每周检查需关注的工作",
+  reviewDescription: "知识图谱发现了逾期任务或需关注的业务状态。每周检查时仍有相关事项，才会创建个人待办。",
+  reviewTask: "检查逾期任务和需关注的业务记录",
+  reviewSchedule: "每周一上午 9 点",
+  reviewCheck: "检查有权查看的工作是否存在风险",
   text: "要总结的文字。",
   title: "新文档的名称。",
   topic: "简报的主题和要点。",

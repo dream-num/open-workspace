@@ -82,20 +82,42 @@ test("a manual plan asks for its values, a schedule keeps its zone, and two step
   assert.deepEqual([timed.schedule, timed.document.metadata], [{ cron: "0 9 * * 1" }, { schedule: { timeZone: "Europe/Berlin" } }]);
 });
 
-function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[]; entries?: CatalogEntry[] } = {}) {
+function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[]; entries?: CatalogEntry[]; graph?: () => unknown } = {}) {
   const asked: GenerateInput[] = [];
   const verified: FlowDocument[] = [];
   const models = {
     async generate(input: GenerateInput) { asked.push(input); return { text: "", output: answers.shift(), toolCalls: [], finish: "stop" as const, usage: {} }; },
     available: async () => ({ state: "ready" as const }),
   } as unknown as ModelService;
-  const registry = { catalog: async (context: ExecutionContext) => { assert.equal(context.channel, "automation"); return more.entries ?? entries; } } as unknown as CapabilityRegistry;
+  const registry = {
+    catalog: async (context: ExecutionContext) => { assert.equal(context.channel, "automation"); return more.entries ?? entries; },
+    execute: async (id: string) => { assert.equal(id, "knowledge.graph.context"); return more.graph?.(); },
+  } as unknown as CapabilityRegistry;
   const made = startDrafts({
-    models, registry, events: () => events, blocked: async () => more.blocked ?? ["secret"], allowed: async () => more.allowed ?? true, limits: async () => ({ steps: 500 }),
+    models, registry, proactive: async () => Boolean(more.graph), events: () => events, blocked: async () => more.blocked ?? ["secret"], allowed: async () => more.allowed ?? true, limits: async () => ({ steps: 500 }),
     verify: async (_context, definition) => { verified.push(definition); return { findings: [{ severity: "error", code: "input_missing", message: "Add row needs table.", fix: "Fill in table.", pointer: "/do/1/addRow/with/table" }] }; },
   });
   return { ...made, asked, verified };
 }
+
+test("business context promotes authorized catalog entries without adding private data to model inputs", async () => {
+  const catalog = [...entries, ...Array.from({ length: 16 }, (_, index) => entry("tools.action" + index)),
+    entry("knowledge.graph.context", { effect: "none" }), entry("orders.detail", { effect: "none" })];
+  const { draft, asked } = drafts([invoices], {
+    entries: catalog,
+    graph: () => ({
+      types: ["org.Deal"], entities: [{ name: "Confidential record" }], risks: [{ entity: "private-id" }],
+      reads: ["orders.detail", "secret.vault.read"], events: ["secret.vault.opened"], actions: [],
+    }),
+  });
+  await draft("Record invoices and tell me in Chat", ada);
+  const prompt = JSON.stringify(asked[0].messages);
+  assert.match(prompt, /orders\.detail/);
+  assert.doesNotMatch(prompt, /Confidential record|private-id|secret\.vault|org\.Deal/);
+  const denied = drafts([invoices], { entries: catalog, graph: () => { throw new Error("denied"); } });
+  await denied.draft("Record invoices and tell me in Chat", ada);
+  assert.doesNotMatch(JSON.stringify(denied.asked[0].messages), /orders\.detail/);
+});
 
 test("a draft is a proposal: built from what the person may use in flows, checked as any flow, and neither saved nor run", async () => {
   const { draft, asked, verified, capabilities } = drafts([invoices]);

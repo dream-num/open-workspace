@@ -1,8 +1,8 @@
 import type { Mention } from "@open-workspace/chat-contracts";
 import { expect, test, type Locator, type Page, type Request, type WebSocket } from "@playwright/test";
 import { LIVE_ROUTE, readLiveClientMessage } from "../platform/core/src/live.ts";
-import { api, call, closeAccounts, make, prepareAccounts, remove, signInAs, visit } from "./support/accounts";
-import { openProduct } from "./support/workspace";
+import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, signInAs, visit } from "./support/accounts";
+import { clearAttention, openProduct } from "./support/workspace";
 
 /*
  * Chat (M1; docs/requirements-chat.md), on the server with accounts, whose organization has a homeserver: Tuwunel
@@ -1002,16 +1002,29 @@ test("an employee filters Chat threads still awaiting their reply", async () => 
   const title = "Confirm this version " + Date.now();
   await call(ada, "chat.message.send", { conversation: dm.id, text: title });
   await openConversation(grace, dm.id);
-  await grace.locator(".ch-conversation-head").getByRole("button", { name: "View all threads", exact: true }).click();
+  const threads = grace.locator(".ch-conversation-head").getByRole("button", { name: "View all threads", exact: true });
+  await threads.click();
   const panel = grace.getByRole("complementary", { name: "Threads", exact: true });
   await panel.getByRole("tab", { name: "Awaiting my reply" }).click();
   await expect(panel.getByText(title, { exact: true })).toBeVisible();
   await send(grace, "This version is ready.");
   await expect(panel.getByText(title, { exact: true })).toHaveCount(0);
+
+  const root = message(timeline(grace), title);
+  await root.focus();
+  await root.getByRole("button", { name: "Reply in thread" }).press("Enter");
+  await expect(thread(grace)).toBeVisible();
+  await expect(threads).toHaveAttribute("aria-pressed", "false");
+  await threads.click();
+  await expect(thread(grace)).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await expect(threads).toHaveAttribute("aria-pressed", "true");
 });
 
 test("CHAT-010, CHAT-174: outgoing bubbles keep their place through sending, retry and receipt", async () => {
   const [, ada] = accounts;
+  // Earlier thread notifications can cover the retry button on the last message.
+  await clearAttention(ada.request, PAGE);
   const sendUrl = api("capabilities/chat.message.send");
   async function checkSend(scope: Locator, text: string, diameter: number, field = "Message") {
     const release = Promise.withResolvers<void>();

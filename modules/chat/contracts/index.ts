@@ -490,7 +490,7 @@ export interface CallNotice {
   by: string;
   /** The call, as rtc.call.get reads it. */
   call: string;
-  mode: "direct" | "group";
+  mode: "direct" | "group" | "huddle";
   startedAt?: number;
   endedAt?: number;
   reason?: CallEnd;
@@ -947,6 +947,8 @@ export interface ConversationView {
   threadUnread: number;
   /** At least one readable root has a current, visible reply. */
   hasThreads?: boolean;
+  /** The silent voice room members can join from this conversation. */
+  huddle?: string;
   /** Unread messages that mention the caller, in the timeline and in threads. */
   mentions: number;
   readPosition: number;

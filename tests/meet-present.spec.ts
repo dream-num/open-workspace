@@ -27,6 +27,11 @@ async function openFilePicker(page: Page) {
   await expect(page.getByRole("dialog", { name: "Present a workspace file" })).toBeVisible();
 }
 
+async function expectFileTheme(page: Page, dark: boolean) {
+  await expect(page.getByTestId("presentation-theme")).toHaveAttribute("aria-pressed", String(dark));
+  await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("univer-dark"))).toBe(dark);
+}
+
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
@@ -98,10 +103,16 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     await expect(adaStage).toHaveAttribute("data-active-slide-index", "0", { timeout: 30_000 });
     await expect(ada.getByTestId("presentation-deck-controls")).toHaveCount(0);
     await expect(ada.getByTestId("presentation-notes")).toHaveCount(0);
+    await expect(adaStage.locator('[data-u-comp="slide-speaker-notes-display"]')).toBeHidden();
+    const audience = await ada.request.post(api("files/" + deckId + "/unit"), { data: {} });
+    expect(audience.ok()).toBe(true);
+    const { presentedSlides } = await audience.json();
+    expect(presentedSlides.slideOrder).toHaveLength(3);
+    expect(JSON.stringify(presentedSlides)).not.toMatch(/speakerNotes|Intro notes only Hedy sees|Budget notes only Hedy sees/);
     // AGH-131: Ada STILL has no persistent Drive access to the file.
     expect((await ada.request.get(api(`files/${deckId}`))).status()).toBe(404);
 
-    // Hedy advances to slide 2 -> Ada automatically follows via Univer liveshare.operation!
+    // Hedy advances to slide 2 -> Ada automatically follows the new presentation view.
     await hedy.getByTestId("presentation-next").click();
     await expect(hedy.getByTestId("presentation-slide-counter")).toHaveText("2 / 3");
     await expect(hedy.getByTestId("presentation-notes")).toContainText("Budget notes only Hedy sees");
@@ -126,6 +137,30 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     await expect(adaStage).toHaveAttribute("data-following", "true", { timeout: 10_000 });
     await expect(adaStage).toHaveAttribute("data-active-slide-index", "2", { timeout: 15_000 });
 
+    // Playback is shared, while the console and the next-slide render belong to the presenter.
+    await hedy.getByTestId("presentation-prev").click();
+    await hedy.getByTestId("presentation-play").click();
+    const surface = '[data-u-comp="slide-presentation-view"]';
+    await expect(hedyStage.locator(surface)).toBeVisible();
+    await expect(adaStage.locator(surface)).toBeVisible({ timeout: 15_000 });
+    await hedy.getByTestId("presentation-console").click();
+    await expect(hedy.getByTestId("presentation-preview").locator("canvas").first()).toBeVisible();
+    await expect(hedy.getByTestId("presentation-notes")).toContainText("Budget notes only Hedy sees");
+    await expect(adaStage).toHaveAttribute("data-active-slide-index", "1");
+    await expect(ada.getByTestId("presentation-presenter-side")).toHaveCount(0);
+    await expect(ada.getByTestId("presentation-bar")).toBeHidden();
+    const slideBefore = await adaStage.locator(surface).screenshot();
+    await ada.getByTestId("presentation-theme").click();
+    await expect.poll(async () => (await adaStage.locator(surface).screenshot()).equals(slideBefore)).toBe(false);
+    await expectFileTheme(ada, true);
+    await expectFileTheme(hedy, false);
+    await expect(adaStage).toHaveAttribute("data-following", "true");
+    await ada.keyboard.press("ArrowRight");
+    await expect(adaStage).toHaveAttribute("data-active-slide-index", "1");
+    await hedy.getByTestId("presentation-next").click();
+    await expect(adaStage).toHaveAttribute("data-active-slide-index", "2", { timeout: 15_000 });
+    await expect(hedy.getByTestId("presentation-preview")).toHaveCount(0);
+
     // A late joiner's roster can come from a peer without a local presentation.
     // Keep the real presentation read and the Office collaboration session.
     await grace.route("**/workspace-api/capabilities/rtc.call.get", async route => {
@@ -142,16 +177,91 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     await expect(graceStage).toHaveAttribute("data-active-slide-index", "2", { timeout: 30_000 });
     expect((await grace.request.get(api(`files/${deckId}`))).status()).toBe(404);
 
+    await expect(graceStage.locator(surface)).toBeVisible();
+    await hedy.getByTestId("presentation-play").click();
+    await expect(adaStage.locator(surface)).toHaveCount(0, { timeout: 15_000 });
+    await expect(ada.getByTestId("presentation-following")).toBeVisible();
+    await expect(hedy.getByTestId("presentation-notes")).toHaveCount(0);
+
     // Hedy stops presenting -> stage closes immediately for everyone and temporary access is revoked (AGH-131).
     await hedy.getByRole("button", { name: "Presentation options" }).click();
     await hedy.getByRole("menuitem", { name: "Stop presenting file" }).click();
     await expect(hedyStage).toHaveCount(0, { timeout: 15_000 });
     await expect(adaStage).toHaveCount(0, { timeout: 15_000 });
+    await expect(ada.locator("html")).not.toHaveClass(/univer-dark/);
     await expect(graceStage).toHaveCount(0, { timeout: 15_000 });
 
     expect((await ada.request.get(api(`files/${deckId}`))).status()).toBe(404);
     expect((await ada.request.post(api(`files/${deckId}/unit`), { data: {} })).status()).toBe(404);
     expect((await grace.request.post(api(`files/${deckId}/unit`), { data: {} })).status()).toBe(404);
+  } finally {
+    await closeAccounts(pages);
+  }
+});
+
+test("Office layout keeps viewers following until they navigate the shared file (AGH-136)", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [host, viewer] = pages;
+  try {
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", { access: "trusted" });
+    for (const page of pages) {
+      await visit(page, `#/meet/${meeting.code}`);
+      await page.getByRole("button", { name: "Join now" }).click();
+      await expect(page.getByTestId("tile").first()).toBeVisible();
+    }
+    const editor = viewer.getByTestId("presentation-editor");
+    for (const kind of ["sheet", "doc", "smartdoc"]) {
+      const lines = Array.from({ length: 100 }, (_, index) => "Discussion point " + index);
+      const { id } = await call<{ id: string }>(host, "office.document.create", {
+        kind, name: "Agenda " + kind, ...(kind === "sheet" ? { rows: lines.map(line => [line]) } : { text: lines.join("\n\n") }),
+      });
+      await openFilePicker(host);
+      await host.locator(`[data-file-id="${id}"]`).click();
+      await expect(editor.locator("canvas").first()).toBeVisible({ timeout: 20_000 });
+      // The viewer keeps a private preference across files. A presenter can also switch independently.
+      if (kind === "sheet") await viewer.getByTestId("presentation-theme").click();
+      await expectFileTheme(viewer, true);
+      await expectFileTheme(host, false);
+      await expect(viewer.locator("html")).toHaveAttribute("data-theme", "light");
+      if (kind === "doc") {
+        await host.getByTestId("presentation-theme").click();
+        await expectFileTheme(host, true);
+        await host.getByTestId("presentation-theme").click();
+        await expectFileTheme(host, false);
+      }
+      const initial = await editor.screenshot();
+      await host.getByTestId("presentation-editor").hover();
+      await host.mouse.wheel(0, 500);
+      await expect.poll(async () => (await editor.screenshot()).equals(initial)).toBe(false);
+      await expect(viewer.getByTestId("presentation-following")).toBeVisible();
+      await editor.hover();
+      await viewer.mouse.wheel(0, 320);
+      await expect(viewer.getByTestId("presentation-follow")).toBeVisible();
+      await viewer.getByTestId("presentation-follow").click();
+      await expect(viewer.getByTestId("presentation-following")).toBeVisible();
+      await host.getByTestId("presentation-stop").click();
+      await expect(editor).toHaveCount(0);
+    }
+
+    // The read-only PDF viewer has no editor rail. Check the displayed page, not just the shared page id.
+    const pdf = await host.request.post(api("files"), { data: { kind: "pdf", name: "Handout", parentId: null } });
+    expect(pdf.ok()).toBe(true);
+    await openFilePicker(host);
+    await host.locator(`[data-file-id="${(await pdf.json()).id}"]`).click();
+    const rail = host.getByTestId("presentation-editor");
+    await rail.getByRole("button", { name: "New", exact: true }).click({ timeout: 20_000 });
+    const pagesInView = editor.locator('[data-pdf-readonly="true"] [data-pdf-page-id]');
+    await expect(pagesInView).toHaveCount(2, { timeout: 15_000 });
+    await expectFileTheme(viewer, true);
+    await viewer.getByTestId("presentation-theme").click();
+    await expectFileTheme(viewer, false);
+    for (const number of [1, 2, 1]) {
+      await rail.getByRole("button", { name: String(number), exact: true }).click();
+      await expect(pagesInView.nth(number - 1)).toBeInViewport();
+      await expect(viewer.getByTestId("presentation-following")).toBeVisible();
+    }
+    await host.getByTestId("presentation-stop").click();
   } finally {
     await closeAccounts(pages);
   }
@@ -329,6 +439,8 @@ test("presenting with an appointed hosting agent shows spoken narration controls
     await expect(stage).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("presentation-slide-counter")).toHaveText("1 / 2", { timeout: 30_000 });
     await expect(page.getByTestId("presentation-lecture")).toHaveText("Pause lecture", { timeout: 15_000 });
+    await expect(stage).toHaveAttribute("data-playback", "true");
+    await expect(page.getByTestId("presentation-preview")).toBeVisible();
     await expect.poll(() => voice.spoken().length).toBeGreaterThan(0);
     await page.getByTestId("presentation-narration-stop").click();
 

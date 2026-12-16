@@ -70,6 +70,9 @@ test("picture-in-picture opens from More options, acts on the call, and closing 
     let floating = await openFloating(own, host);
     const window = floating.getByTestId("floating-call");
     await expect(window).toContainText("Design review");
+    await window.getByRole("button", { name: /^Private agent tools/ }).click();
+    await expect(floating.getByRole("button", { name: /listen to my microphone/ })).toBeInViewport();
+    await floating.keyboard.press("Escape");
     await expect(window.locator('[data-participant="Hedy Lamarr"]')).toBeVisible();
     await expect(window.locator('[data-participant="Ada Lovelace"]')).toBeVisible();
     if (!media) {

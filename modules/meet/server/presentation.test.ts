@@ -189,6 +189,8 @@ test("a lecture survives client disconnect, pauses on a voice and resumes at the
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(snapshot()?.lecture, "paused");
   assert.equal(snapshot()?.ended, "barge_in");
+  const playback = () => h.service.port.get("ws-1", call)?.view?.operations["slide.operation.presentation.go-to-slide"];
+  assert.equal(playback()?.params.slideId, "s1");
   assert.equal(h.service.port.afterQuestion?.("ws-1", call, "del-1"), undefined);
   assert.doesNotMatch(JSON.stringify([snapshot(), h.emitted]), /sentence/);
   h.setHeld(true);
@@ -199,6 +201,7 @@ test("a lecture survives client disconnect, pauses on a voice and resumes at the
   assert.deepEqual(heard, ["First sentence.", "Second sentence.", "Second sentence.", "Final slide."]);
   assert.equal(snapshot()?.lecture, undefined);
   assert.equal(snapshot()?.pageId, "s2");
+  assert.equal(playback()?.params.slideId, "s2");
   assert.equal(snapshot()?.ended, "completed");
 });
 
@@ -228,6 +231,26 @@ test("only the interrupted lecture can continue once after an answer and manual 
   await h.service.narrate(host, { call, action: "resume" });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(heard.at(-1), "Final slide.");
+});
+
+test("returning to the editor on the same slide cancels an outstanding lecture continuation", async () => {
+  const h = harness(undefined, async () => ({ utterance: "first", interrupted: "voice" }));
+  const call = "call-1", host = h.ctx("ada");
+  await h.service.start(host, { call, file: "deck-1" });
+  await h.service.narrate(host, { call, action: "lecture", resumeAfterQuestions: true });
+  await new Promise(resolve => setImmediate(resolve));
+  const seed = await h.service.view(host, { call, file: "deck-1", initial: true,
+    operation: { id: "slide.operation.set-active-slide", params: { unitId: "deck-1", subUnitId: "s1" } },
+  });
+  assert.equal(seed.view.operations["slide.operation.presentation.go-to-slide"]?.params.slideId, "s1");
+  const resume = h.service.port.afterQuestion?.("ws-1", call, "del-1");
+  assert.ok(resume);
+  const operation = { id: "slide.operation.set-active-slide", params: { unitId: "deck-1", subUnitId: "s1" } };
+  await h.service.view(host, { call, file: "deck-1", operation });
+  resume();
+  const shared = h.service.port.get("ws-1", call);
+  assert.equal(shared?.narration?.lecture, undefined);
+  assert.deepEqual(shared?.view?.operations, { [operation.id]: operation });
 });
 
 test("stopping before synthesis produces audio is a clean interruption", { timeout: 3000 }, async () => {

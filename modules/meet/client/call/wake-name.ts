@@ -27,6 +27,7 @@ export function listenForWakeName(deps: WakeDependencies) {
   let open = true;
   let turn: Capture | undefined;
   let serial = 0;
+  let latestSubmission = 0;
   let followUntil = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   function clearFollow() {
@@ -74,9 +75,15 @@ export function listenForWakeName(deps: WakeDependencies) {
           deps.waiting(true);
           timer = setTimeout(clearFollow, 10_000);
         }
-        if (prompt) void deps.submit(utterance, prompt).catch(error => {
-          if (open) { stop(); deps.failed(error instanceof Error ? error.message : undefined); }
-        });
+        if (prompt) {
+          // A slow rejection must not interrupt a newer request or remove its reply.
+          const submission = ++latestSubmission;
+          void deps.submit(utterance, prompt).catch(error => {
+            if (!open || submission !== latestSubmission) return;
+            stop();
+            deps.failed(error instanceof Error ? error.message : undefined);
+          });
+        }
         capture();
       },
       failed(_problem, _text, detail) {

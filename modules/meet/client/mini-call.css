@@ -52,3 +52,36 @@ body:has(> .mc-float) { margin: 0; background: var(--ow-color-preview-stage); }
 @media (max-height: 360px) {
   .mc-float-stage:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* The floating window copies styles before the full room loads. */
+.mc-agent-slot { display: contents; }
+.mc-call-muted { align-self: center; margin-inline: auto; padding: 6px 12px; border: 0; border-radius: 18px; background: var(--ow-color-preview-group); color: var(--ow-palette-primary-200); cursor: pointer; font: 500 13px/18px var(--ow-font-family-body); }
+.mc-call-muted:hover { background: var(--ow-color-preview-control-hover); }
+.mc-private { position: relative; flex: none; }
+.mc-private .ow-ui-popover-trigger { display: flex; align-items: center; gap: 6px; height: 36px; color: inherit; border: 0; cursor: pointer; padding: 0 10px; border-radius: 22px; background: var(--ow-color-preview-group); font: 500 14px/20px var(--ow-font-family-body); }
+.mc-private .ow-ui-popover-trigger > span { max-width: 12vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-private .ow-ui-popover-trigger:hover { background: var(--ow-color-preview-control-hover); }
+.mc-private .ow-ui-popover-trigger:is(.mc-listening, [aria-expanded=true]) { background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); }
+.meet-phone .mc-private .ow-ui-popover-trigger { height: 44px; }
+.ow-ui-popover.mc-private-tools { width: min(332px, calc(100vw - 24px)); padding: 8px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); max-height: calc(100dvh - 80px); overflow-y: auto; }
+.mc-private-tools button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: var(--ow-radius-12); background: transparent; color: inherit; text-align: start; overflow-wrap: anywhere; font: 500 14px/20px var(--ow-font-family-body); }
+.mc-private-tools button:hover:not(:disabled) { background: var(--ow-color-state-hover); }
+.mc-private-tools button:disabled { opacity: .65; }
+.mc-private-tools button svg { flex: none; }
+.mc-private-tools p { margin: 4px 12px 8px; font: 400 12px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.mc-agent-status { position: absolute; z-index: 35; inset-block-start: calc(100% + 8px); inset-inline-end: 0; width: max-content; max-width: min(340px, calc(100vw - 32px)); max-height: calc(100dvh - 160px); overflow: auto; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-preview-control-hover); color: var(--ow-color-on-preview-stage); }
+.mc-agent-status:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font: 400 14px/20px var(--ow-font-family-body); }
+.mc-agent-status :is(section, a) { flex-basis: 100%; min-width: 0; }
+:is(.mc-window-head, .mc-float-head) .mc-private .ow-ui-popover-trigger > span { max-width: 20vw; }
+.mc-window-head .mc-agent-status { inset-inline-end: -80px; max-width: min(300px, calc(100vw - 48px)); }
+.mc-float-head:has(.mc-agent-status:not([hidden])) { flex-wrap: wrap; height: auto; row-gap: 0; padding-block-start: 6px; }
+.mc-float-head .mc-private:has(.mc-agent-status:not([hidden])) { display: contents; }
+.mc-float-head .mc-agent-status { position: static; order: 1; flex-basis: 100%; margin-block: 6px; padding: 4px 10px; font-size: 13px; max-width: 100%; max-height: max(40px, calc(100dvh - 158px)); }
+.mc-float-head .mc-agent-answer { margin: 0; padding: 4px 8px; line-height: 20px; }
+.mc-float-head .mc-agent-status > a { font-size: 12px; }
+.mc-agent-status span, .mc-agent-status a { display: block; }
+.mc-agent-status a, .mc-agent-disclosure { color: var(--ow-palette-primary-200); }
+.mc-agent-disclosure { padding: 4px 0; border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; }
+.mc-agent-disclosure:hover { text-decoration: underline; }
+.mc-agent-answer { max-height: min(35vh, 280px); overflow: auto; margin-block: 4px 8px; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-preview-stage); font-size: 14px; line-height: 24px; overflow-wrap: anywhere; }
+.mc-agent-answer p { margin: 0; white-space: pre-wrap; }

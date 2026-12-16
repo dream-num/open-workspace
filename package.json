@@ -245,6 +245,7 @@
     "libsql": "0.5.29",
     "matrix-js-sdk": "45.1.0",
     "mediasoup-client": "3.26.0",
+    "mysql2": "3.26.6",
     "open-bot-avatar": "0.4.0",
     "openid-client": "6.9.0",
     "parse5": "7.3.0",

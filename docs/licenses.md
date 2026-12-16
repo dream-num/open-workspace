@@ -6,6 +6,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+[mysql2 3.26.6](https://www.npmjs.com/package/mysql2/v/3.26.6) (MIT, about 653 KiB unpacked) provides prepared statements and TLS for MySQL connections. Only the automation server loads this JavaScript driver, on demand.
+
 [Undici 7.30.5](https://www.npmjs.com/package/undici/v/7.30.5) (MIT, about 1.7 MB unpacked) provides isolated HTTP, HTTPS and SOCKS5 dispatchers for server-side model connections. Changing the process-wide proxy would also redirect unrelated traffic.
 
 The [MCP provider marks](../modules/automation/client/provider-marks.svg) identify third-party services in the connection manager. The local SVG sprite (18,036 bytes) packs the original paths from [SVG Logos by Gil Barbara](https://github.com/gilbarbara/logos) via [Iconify logos 1.2.21](https://www.npmjs.com/package/@iconify-json/logos/v/1.2.21) for Asana, Atlassian, GitHub, Intercom, Linear, monday.com, Notion, Salesforce and Sentry. HubSpot and Stripe use the paths and brand colors from [Simple Icons 16.41.0](https://www.npmjs.com/package/simple-icons/v/16.41.0). Both collections use CC0-1.0. The marks belong to their respective owners and remain subject to their individual terms and [brand guidelines](https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md). The browser loads one local asset without contacting a logo service.

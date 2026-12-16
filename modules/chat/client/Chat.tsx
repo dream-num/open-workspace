@@ -551,9 +551,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
           : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}
       </a>
-      {view.huddle && calls.ready && view.may.call.allowed && <button type="button" className="ch-nav-huddle"
-        title={t("chat.huddle.joinIn", { name })} aria-label={t("chat.huddle.joinIn", { name })}
-        onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}><Headphones size={18}/></button>}
+      {view.huddle && calls.ready && view.may.call.allowed && <IconButton className="ch-nav-huddle" size="sm"
+        icon={Headphones} label={t("chat.huddle.joinIn", { name })}
+        onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}/>}
       <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
         <p className="ch-menu-label">{t("chat.sections.moveTo")}</p>
         {sections.map((sec) => {

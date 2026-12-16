@@ -1317,7 +1317,7 @@ export function Conversation({ calls, inHome, storage, initialView, summaryAvail
         {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
         {view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <div className="ch-call-actions">
           {huddle && view.may.call.allowed
-            ? <button type="button" className="ch-icon-button ch-join-huddle" aria-label={t("chat.huddle.join")} title={t("chat.huddle.join")} onClick={() => openCall(huddle)}><Headphones size={20}/></button>
+            ? <IconButton className="ch-icon-button ch-join-huddle" icon={Headphones} label={t("chat.huddle.join")} onClick={() => openCall(huddle)}/>
             : <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
                 aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
           <Popover className="ch-call-menu" label={t("chat.call.options")} icon={<ChevronDown size={16}/>}>

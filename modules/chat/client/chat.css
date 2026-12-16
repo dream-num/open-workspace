@@ -132,8 +132,7 @@
 .ch-nav-row { position: relative; display: flex; align-items: center; border-radius: var(--ow-radius-16); }
 .ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: 36px; }
 .ch-nav-row:has(.ch-nav-huddle) .ch-nav-item { padding-inline-end: 64px; }
-.ch-nav-huddle { position: absolute; inset-inline-end: 32px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-primary); background: transparent; cursor: pointer; }
-.ch-nav-huddle:hover { background: var(--ow-color-state-hover); }
+.ch-nav-row > .ch-nav-huddle { position: absolute; inset-inline-end: 32px; width: 28px; height: 28px; color: var(--ow-color-primary); }
 .ch-nav-more { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); opacity: 0; }
 .ch-nav-row:hover .ch-nav-more, .ch-nav-row:focus-within .ch-nav-more, .ch-nav-more:has([aria-expanded="true"]) { opacity: 1; }
 @media (hover: none) { .ch-section-menu, .ch-nav-more { opacity: 1; } }
@@ -245,7 +244,7 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-rule-status { min-width: 0; max-width: 65%; height: 24px; padding: 0 4px; overflow: hidden; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-primary); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .ch-conversation-tools { display: flex; align-items: center; gap: 2px; }
 .ch-call-actions { display: inline-flex; align-items: center; border-radius: var(--ow-radius-16) var(--ow-radius-4) var(--ow-radius-4) var(--ow-radius-16); background: var(--ow-color-surface-container); }
-.ch-call-actions > .ch-icon-button { flex: none; }
+.ch-call-actions > .ch-join-huddle svg { width: 20px; height: 20px; }
 .ch-call-actions > .ch-join-huddle { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ch-call-menu .popover-trigger { display: grid; place-items: center; width: 24px; height: 40px; padding: 0; background: transparent; border: 0; border-radius: var(--ow-radius-4); color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ch-call-menu .popover-trigger:hover { background: var(--ow-color-state-hover); }

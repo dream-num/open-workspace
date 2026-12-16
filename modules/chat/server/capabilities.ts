@@ -115,7 +115,7 @@ const conversation = {
     last: {
       type: "object",
       properties: {
-        id: { type: "string" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, snippet: { type: "string" },
+        id: { type: "string" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, expiresAt: { type: "integer" }, snippet: { type: "string" },
         voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." },
         card: {
           type: "object",
@@ -247,7 +247,7 @@ const chatInvitationSchema: JsonSchema = {
     respondedAt: { type: "integer" },
   },
 };
-const fileCard: JsonSchema = {
+export const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
   properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" },
     shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." },
@@ -284,7 +284,7 @@ const threadFilters = {
 } as const;
 
 const messagePreview = { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
-      sender: chatAuthorSchema, text: { type: "string" }, kind: { enum: ["text", "file", "voice", "meeting"] } } } as const;
+      sender: chatAuthorSchema, text: { type: "string" }, expiresAt: { type: "integer" }, kind: { enum: ["text", "file", "voice", "meeting"] } } } as const;
 
 const message = {
   type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],

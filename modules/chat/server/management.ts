@@ -1,3 +1,4 @@
+import { fileCard } from "./capabilities.ts";
 import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -477,6 +478,7 @@ export function spaceManagement(deps: ManagementDeps) {
       message: pin.message,
       ...(msg.thread ? { thread: msg.thread } : {}),
       text: shown?.text ?? "",
+      ...(shown?.files.length ? { files: shown.files } : {}),
       sender: shown?.sender ?? { kind: "person", id: msg.sender, name: msg.sender },
       sentAt: msg.sentAt,
       pinnedBy: pin.pinnedBy,
@@ -965,6 +967,7 @@ export function spaceManagement(deps: ManagementDeps) {
   const object = (properties: Record<string, unknown>, required: string[]) => ({ type: "object" as const, additionalProperties: false, required, properties });
   const pinSchema = object({
     conversation: id, message: id, thread: { type: "string" }, text: { type: "string" }, sender: chatAuthorSchema,
+    files: { type: "array", items: fileCard },
     sentAt: { type: "integer" }, pinnedBy: id, pinnedAt: { type: "integer" }, note: { type: "string" }, byAgent: { type: "string" },
   }, ["conversation", "message", "text", "sender", "sentAt", "pinnedBy", "pinnedAt"]);
   const flagSchema = object({

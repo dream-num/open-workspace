@@ -968,6 +968,7 @@ export function createChat(deps: ChatDeps) {
           }
         }
       }
+      if (lastView && last?.expiresAt !== undefined) lastView.expiresAt = last.expiresAt;
       latest.set(conversation.id, lastView);
     }
     return { people, latest };
@@ -4268,7 +4269,11 @@ export function createChat(deps: ChatDeps) {
         const previews = new Map(messages.filter(message => message.thread).map(reply => [reply.thread, reply]));
         return messages.filter(message => !message.thread).map(root => {
           const reply = previews.get(root.id);
-          if (root.replies && reply && reply.position === root.replies.lastPosition) root.replies.latestReply = quoteOf(reply);
+          if (root.replies && reply && reply.position === root.replies.lastPosition) {
+            const preview = quoteOf(reply);
+            if (preview.state === "available" && reply.expiresAt !== undefined) preview.expiresAt = reply.expiresAt;
+            root.replies.latestReply = preview;
+          }
           return root;
         });
       }

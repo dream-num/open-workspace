@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, signInAs, visit, workIn } from "./support/accounts";
 
 /*
  * Personal custom Chat sidebar sections (Google Chat / Slack model):
@@ -279,6 +279,11 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     const thread = panel.getByRole("complementary", { name: "Thread" });
     await expect(thread).toBeVisible();
     await expect(row).toBeVisible();
+    await ada.setViewportSize({ width: 390, height: 844 });
+    await thread.getByRole("button", { name: "Call options" }).click();
+    await ada.getByRole("button", { name: "Send a Meet link" }).click();
+    await thread.getByRole("button", { name: "Remove meeting" }).click();
+    await ada.setViewportSize(size);
     await thread.getByRole("link", { name: "Back to main chat: " + name }).click();
     await expect(thread).toHaveCount(0);
     await expect(row).toHaveAttribute("aria-current", "true");
@@ -454,6 +459,34 @@ test("CHAT-020, CHAT-031: Home groups topics by latest reply and keeps both filt
   }
 });
 
+test("CHAT-162: Home hides expired main messages and thread previews without a cleanup event", async ({ page }) => {
+  const [, ada] = accounts;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Private review", people: [], historyEnabled: false });
+  try {
+    const send = (text: string, thread?: string) => call<{ id: string; expiresAt?: number }>(ada, "chat.message.send", { conversation: space.id, text, thread });
+    const root = await send("Temporary agenda");
+    const reply = await send("Temporary answer", root.id);
+    const last = await send("Temporary update");
+    expect(reply.expiresAt).toBeDefined();
+    expect(last.expiresAt).toBeDefined();
+    await signInAs(page, "Ada Lovelace");
+    await workIn(page);
+    await page.clock.install();
+    await visit(page, "#/chat");
+    const home = page.getByRole("region", { name: "Home", exact: true });
+    await expect(home).toContainText("Temporary answer");
+    await expect(home).toContainText("Temporary update");
+    // Advance only the browser. A refetch still returns the same page from the server.
+    const refreshed = page.waitForResponse(api("capabilities/chat.thread.list"));
+    await page.clock.fastForward(Math.max(last.expiresAt!, reply.expiresAt!) - Date.now() + 1000);
+    await refreshed;
+    await expect(home).not.toContainText(/Temporary (agenda|answer|update)/);
+    await expect(home).toContainText(space.name);
+  } finally {
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
 test("CHAT-020, CHAT-031: Home resizes beside a thread in both interface packs", async ({}, info) => {
   const [, ada, grace] = accounts;
   const size = ada.viewportSize()!;
@@ -537,7 +570,8 @@ test("CHAT-031: expanded panels keep covered messages unread until the timeline 
     const field = panel.getByRole("textbox", { name: "Message", exact: true });
     await expect(field).toBeVisible();
     await expect(panel.getByRole("log").getByRole("status")).toHaveCount(0);
-    await expect(panel.locator(".ch-conversation-tools").getByRole("link")).toHaveCount(2);
+    await expect(panel.getByRole("link", { name: "Search in this conversation" })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Close conversation" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Shared files", exact: true })).toHaveCount(0);
     await panel.getByRole("link", { name: "Expand conversation" }).click();
     await panel.getByRole("button", { name: "Shared files", exact: true }).click();
@@ -618,7 +652,8 @@ test("CHAT-010, CHAT-014, CHAT-070: one draft across surfaces, shared pins and s
     const header = panel.locator(".ch-conversation-head");
     const field = panel.getByRole("textbox", { name: "Message", exact: true });
     await expect(field).toBeVisible();
-    await expect(header.getByRole("button")).toHaveCount(0);
+    await expect(header.getByRole("button", { name: "Call options" })).toBeVisible();
+    await expect(header.getByRole("button", { name: "More options" })).toHaveCount(0);
     await capture("split");
     await panel.locator(".ch-plus .popover-trigger").click();
     await expect(panel.locator(".ch-plus .popover-items")).toBeVisible();
@@ -787,6 +822,12 @@ test("CHAT-014, CHAT-041: pinning a suggested Drive file uses the original messa
     const board = ada.getByRole("complementary", { name: "Pinned messages" });
     await board.getByRole("button", { name }).click();
     await expect(board.locator(".ch-resource")).toContainText(name);
+    // An older pin must keep its file even when it drops out of the recent shared files page.
+    await ada.route(api("capabilities/chat.file.list"), route => route.fulfill({ json: [] }));
+    await ada.reload();
+    await ada.getByRole("button", { name: "Board", exact: true }).click();
+    await expect(board.locator(".ch-resource")).toContainText(name);
+    await ada.unroute(api("capabilities/chat.file.list"));
     const { pins } = await call<{ pins: { message: string }[] }>(grace, "chat.pin.list", { conversation: space.id });
     expect(pins.map(pin => pin.message)).toEqual([message.id]);
     expect((await call<{ role: string }>(grace, "drive.access.explain", { id: file })).role).toBe("viewer");

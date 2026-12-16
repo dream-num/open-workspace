@@ -1328,6 +1328,16 @@ export function Conversation({ calls, narrow, inHome, popup, onPopup, storage, i
   </>;
   const mainLink = conversationHref({ conversation: id }, inHome);
   const threadOnly = preview || narrow;
+  const canCall = !popup && view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady;
+  const callMenu = (standalone: boolean) => <Popover className="ch-call-menu" label={t("chat.call.options")} icon={standalone ? <Phone size={20}/> : <ChevronDown size={16}/>}>
+    <Button disabled={calling || !!huddle || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => void startCall()}>
+      <Phone size={20}/>{view.kind === "direct" ? t("chat.call.person", { name }) : t("chat.call.start")}
+    </Button>
+    <Button disabled={!canSendLink} title={refused(view.may.post)} onClick={() => meetingPicker.current?.()}><Video size={20}/>{t("chat.call.sendLink")}</Button>
+    <Button disabled={calling || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => huddle ? openCall(huddle) : void startCall(true)}>
+      <Headphones size={20}/>{t(huddle ? "chat.huddle.join" : "chat.huddle.start")}
+    </Button>
+  </Popover>;
   return <VisibleReceipts conversation={view}><section data-wide={wide && !!side && !openThread} className={`ch-panel ch-conversation ${openThread && !compact ? "with-thread" : ""}`} aria-label={name}>
     {!(threadOnly && openThread) && <header className="ch-conversation-head" data-kind={view.kind}>
       {!popup && <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>}
@@ -1406,22 +1416,13 @@ export function Conversation({ calls, narrow, inHome, popup, onPopup, storage, i
             {t("chat.ephemeral.endAction")}
           </button>
         )}
-        {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
         </>}
-        {!popup && view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <div className="ch-call-actions">
+        {canCall && <div className="ch-call-actions">
           {huddle && view.may.call.allowed
             ? <IconButton className="ch-icon-button ch-join-huddle" icon={Headphones} label={t("chat.huddle.join")} onClick={() => openCall(huddle)}/>
             : <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
                 aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
-          <Popover className="ch-call-menu" label={t("chat.call.options")} icon={<ChevronDown size={16}/>}>
-            <Button disabled={calling || !!huddle || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => void startCall()}>
-              <Phone size={20}/>{view.kind === "direct" ? t("chat.call.person", { name }) : t("chat.call.start")}
-            </Button>
-            <Button disabled={!canSendLink} title={refused(view.may.post)} onClick={() => meetingPicker.current?.()}><Video size={20}/>{t("chat.call.sendLink")}</Button>
-            <Button disabled={calling || !view.may.call.allowed} title={refused(view.may.call)} onClick={() => huddle ? openCall(huddle) : void startCall(true)}>
-              <Headphones size={20}/>{t(huddle ? "chat.huddle.join" : "chat.huddle.start")}
-            </Button>
-          </Popover>
+          {callMenu(false)}
         </div>}
         {inHome && view.kind !== "ephemeral" && <a className="ch-icon-button" href={searchHref(new URLSearchParams({ conversation: id }), inHome)} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
         {!compact && <>
@@ -1518,6 +1519,7 @@ export function Conversation({ calls, narrow, inHome, popup, onPopup, storage, i
             <a className="ch-icon-button" href={mainLink} aria-label={t("chat.closeThread")} title={t("chat.closeThread")}><X size={20}/></a>
             <div><h2><a href={mainLink} title={t("chat.thread.backToChat", { name })}>{t("chat.thread")}</a></h2><span>{name}</span></div>
           </>}
+          {threadOnly && canCall && callMenu(true)}
           {/* A thread is resolved by whoever started it or a manager (AGH-242); resolved, it says so. */}
           {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
             <button type="button" className="text-button ch-arrange-trigger" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}

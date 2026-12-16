@@ -514,7 +514,7 @@ export function callCardState(notice: CallNotice, reader: string): CallCardState
 export interface ForwardedMessage { platform?: string; conversationName: string; authorName: string; sentAt: number; source?: ChatLink }
 /** A single quoted source as this reader may see it now. An unavailable source discloses no identifiers or text. */
 export type MessageQuote = { state: "unavailable" } | {
-  state: "available"; message: string; thread?: string; sender: ChatAuthor; text: string; kind: "text" | "file" | "voice" | "meeting";
+  state: "available"; message: string; thread?: string; expiresAt?: number; sender: ChatAuthor; text: string; kind: "text" | "file" | "voice" | "meeting";
 };
 
 export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "text" | "removed" | "unavailable" | "pendingCards"> & { voice?: unknown; meeting?: unknown; files: readonly unknown[] }): MessageQuote {
@@ -757,6 +757,7 @@ export interface SpaceTodoBoardView {
 
 /** A pinned message in a conversation (CHAT-014, AGH-224). */
 export interface PinView {
+  files?: FileCard[];
   conversation: string;
   message: string;
   thread?: string;
@@ -966,6 +967,7 @@ export interface ConversationView {
     id: string;
     sender: ChatAuthor;
     sentAt: number;
+    expiresAt?: number;
     snippet: string;
     voice?: boolean;
     card?: { state: "ok"; kind: ResolvedCardKind; name: string } | { state: "restricted" };

@@ -105,14 +105,8 @@ export function Board({ conversation, workspace, me, onClose }: {
     void change(() => share(new URL(url).href));
   }
   const people = new Map(conversation.people.map(person => [person.id, person]));
-  const byMessage = new Map<string, SharedFile[]>();
-  for (const entry of files) {
-    const group = byMessage.get(entry.message) ?? [];
-    group.push(entry);
-    byMessage.set(entry.message, group);
-  }
   const pinned = new Set(pins?.map(pin => pin.message));
-  const resources = pins?.filter(pin => hasLinks(pin.text) || byMessage.has(pin.message)) ?? [];
+  const resources = pins?.filter(pin => hasLinks(pin.text) || pin.files?.length) ?? [];
   const suggestions = new Map<string, string>();
   for (const entry of files) {
     if (!pinned.has(entry.message) && entry.file.state === "ok" && entry.file.name) suggestions.set(entry.message, entry.file.name);
@@ -125,7 +119,7 @@ export function Board({ conversation, workspace, me, onClose }: {
       <a href={conversationHref({ conversation: id, thread: pin.thread, message: pin.message })} onClick={onClose}>
         <Avatar person={pin.sender} size={28}/>
         <span><strong><AuthorName author={pin.sender}/></strong>
-          <small>{pin.text.slice(0, 160) || byMessage.get(pin.message)?.[0].file.name || t("chat.attachment")}</small>
+          <small>{pin.text.slice(0, 160) || pin.files?.[0].name || t("chat.attachment")}</small>
           {pin.note && <small>{pin.note}</small>}
           <small>{displayDate(pin.pinnedAt, locale, { month: "short", day: "numeric" })}{pin.byAgent ? ` · ${t("chat.pin.byAgent")}` : ""}</small>
         </span>
@@ -151,8 +145,8 @@ export function Board({ conversation, workspace, me, onClose }: {
         <summary>{t("chat.board.resources")}<ChevronDown size={18}/></summary>
         {resources.map(pin => <div key={pin.message} className="ch-resource">
           {hasLinks(pin.text) && <MessageText text={pin.text} mentions={[]} everyone={false} people={people} me={me}/>}
-          {byMessage.get(pin.message)?.map(entry => <Card key={entry.file.id} card={entry.file}
-            message={{ id: entry.message, conversation: id, thread: entry.thread } as ChatMessage}/>)}
+          {pin.files?.map(file => <Card key={file.id} card={file}
+            message={{ id: pin.message, conversation: id, thread: pin.thread } as ChatMessage}/>)}
         </div>)}
         {canPin && conversation.may.post.allowed && !conversation.encrypted && <button type="button" className="text-button" aria-expanded={adding} onClick={() => setAdding(!adding)}>
           <Plus size={18}/>{t("chat.board.add")}</button>}
@@ -167,7 +161,7 @@ export function Board({ conversation, workspace, me, onClose }: {
         {!suggestions.size && <small>{t("chat.board.empty")}</small>}
         <ul>{[...suggestions].slice(0, 5).map(([message, label]) => <li key={message}>
           <button type="button" className="ch-suggestion" disabled={busy || !canPin} title={t("chat.board.pin")} onClick={() => void change(() => chatApi.pin(id, message))}>
-            {byMessage.has(message) ? <FolderOpen size={18}/> : <Link size={18}/>}<span>{label}</span><Plus size={18}/>
+            {files.some(entry => entry.message === message) ? <FolderOpen size={18}/> : <Link size={18}/>}<span>{label}</span><Plus size={18}/>
           </button>
         </li>)}</ul>
       </details>

@@ -69,7 +69,7 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
   const threadUnread = home ? 0 : view.threadUnread;
   const unread = count > 0 || threadUnread > 0;
   const other = view.kind === "direct" || view.kind === "ephemeral" ? view.people.find((person) => person.id !== me) : undefined;
-  const { last } = view;
+  const last = view.last?.expiresAt !== undefined && view.last.expiresAt <= Date.now() ? undefined : view.last;
   // A removed root needs a live reply target to open its thread (CHAT-044).
   const latest = thread?.replies?.latestReply;
   const message = thread?.removed && latest?.state === "available" ? latest.message : undefined;

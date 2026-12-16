@@ -283,6 +283,9 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-call-menu .popover-trigger:hover { background: var(--ow-color-state-hover); }
 .ch-call-menu.open .popover-trigger { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 .ch-call-menu.open .popover-trigger svg { transform: rotate(180deg); }
+.ch-thread > header > .ch-call-menu { flex: none; }
+.ch-thread > header .ch-call-menu .popover-trigger { width: 40px; border-radius: 50%; }
+.ch-thread > header .ch-call-menu.open .popover-trigger svg { transform: none; }
 .ch .ch-call-menu .popover-items { min-width: 164px; max-width: min(320px, calc(100vw - 16px)); border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); }
 .ch .ch-call-menu .popover-items > button { min-height: 36px; padding: 8px 12px; justify-content: flex-start; gap: 12px; border-radius: 0; white-space: normal; overflow-wrap: anywhere; }
 .ch-call-menu .popover-items svg { flex: none; }
@@ -901,7 +904,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-content[data-home] .ch-thread > header:not(:has(.ch-arrange-trigger)) { flex-wrap: nowrap; }
 }
 @container chat-column (width < 540px) {
-  .ch-content[data-home] .ch-thread-path { flex: 1 0 calc(100% - 100px); }
+  .ch-content[data-home] .ch-thread-path { flex: 1 0 calc(100% - 144px); }
   .ch-content[data-home] .ch-thread > header > :is(.ch-resolve, .ch-resolved, .ch-follow, .ch-arrange-trigger) { order: 1; }
 }
 .ch-content[data-home] .ch-thread :is(.ch-timeline, .ch-composer) { padding-inline: max(16px, (100% - 896px) / 2); }

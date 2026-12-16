@@ -161,6 +161,12 @@ test("CHAT-157: restoring history does not make an expiring message cacheable", 
   const { id: conversation } = await space(setup, ["grace"], { historyEnabled: false });
   const sent = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Temporary" }, as("ada"));
   assert.ok(sent.expiresAt);
+  const reply = await setup.call<ChatMessage>("chat.message.send", { conversation, thread: sent.id, text: "Temporary reply" }, as("grace"));
+  const [topic] = await setup.call<ChatMessage[]>("chat.thread.list", { conversation, includeLatestReply: true }, as("ada"));
+  const preview = topic.replies?.latestReply;
+  assert.equal(topic.expiresAt, sent.expiresAt);
+  assert.ok(reply.expiresAt && preview?.state === "available");
+  assert.equal(preview.expiresAt, reply.expiresAt);
   await setup.call("chat.conversation.history.set", { conversation, historyEnabled: true }, as("ada"));
   const page = await setup.call<{ timelineRevision?: string }>("chat.message.list", { conversation }, as("grace"));
   assert.equal(page.timelineRevision, undefined);

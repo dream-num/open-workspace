@@ -1006,6 +1006,8 @@ test("group header offers threads and files, groups its menu and saves notificat
   const more = header.getByRole("button", { name: "More options" });
   const formatting = ada.getByRole("button", { name: "Formatting options", exact: true });
   await expect(formatting).toHaveText("");
+  await ada.bringToFront();
+  await ada.mouse.move(0, 0);
   await formatting.hover();
   await expect(ada.getByRole("tooltip", { name: "Formatting options" })).toBeVisible();
   await formatting.click();

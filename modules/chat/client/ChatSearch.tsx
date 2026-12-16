@@ -35,7 +35,7 @@ export function ChatSearch({ initial, conversations, current, scope, me, onFound
   const t = useT();
   const input = useRef<HTMLInputElement>(null);
   const [global, setGlobal] = useState(false);
-  const room = !global && conversations?.find(view => view.id === scope && view.kind !== "ephemeral");
+  const room = global ? undefined : conversations?.find(view => view.id === scope && view.kind !== "ephemeral");
   const name = room ? nameOf(room, me, t) : undefined;
   const list = useId();
   const [value, setValue] = useState(initial);
@@ -70,7 +70,7 @@ export function ChatSearch({ initial, conversations, current, scope, me, onFound
   }
   function search() {
     close(); input.current?.blur();
-    onSearch(query, global ? undefined : scope);
+    onSearch(query, room?.id);
   }
 
   return <div className="ch-search-wrap" data-open={expanded} aria-busy={busy}

@@ -103,6 +103,7 @@ export interface PresentationSlideInfo {
 
 /** Current state of a presented slide deck (AGH-134). */
 export interface PresentationDeckState {
+  playing?: boolean;
   slides: PresentationSlideInfo[];
   activeId: string | undefined;
   activeIndex: number;
@@ -124,6 +125,10 @@ export interface PresentationBridge {
   currentView(): PresentationViewOperation[];
   /** Present for slide decks: slide list, active slide, speaker notes and slide navigation (AGH-134). */
   deck?: {
+    /** Play the shared deck in place. The optional preview is local to the presenter. */
+    play(): boolean;
+    stop(): void;
+    Preview?: ComponentType<{ slideId: string; index: number }>;
     state(): PresentationDeckState;
     subscribe(listener: (state: PresentationDeckState) => void): () => void;
     goTo(slideId: string): Promise<void>;
@@ -200,7 +205,14 @@ export interface MountOptions {
    * Set when mounted inside a Meet call presentation (MA4; AGH-130, AGH-131): keeps collaboration connected for live
    * `liveshare.operation` delivery while disabling offline local caching, and holds followers strictly view-only.
    */
-  presentation?: { role: "presenter" | "follower" };
+  presentation?: {
+    role: "presenter" | "follower";
+    /** Local to this viewer. Never part of the shared view operations. */
+    darkMode?: {
+      getSnapshot(): boolean | undefined;
+      subscribe(listener: () => void): () => void;
+    };
+  };
   /**
    * Set when mounting an editor purely as a locked read-only viewer (such as Drive's preview of an original
    * uploaded Office file): locks content edits while keeping inspection tools such as the formula bar.

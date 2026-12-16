@@ -1462,6 +1462,91 @@ test("the composer emoji button toggles its picker and Escape restores keyboard 
   await expect(trigger).toBeFocused();
 });
 
+test("CHAT-010: Enter continues a formatted draft, exits an empty item and sends a plain message", async () => {
+  const [, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Lists ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  const formatting = ada.getByRole("button", { name: "Formatting options" });
+  await formatting.click();
+  await expect(box).toBeFocused();
+  await box.fill("Plan");
+  await box.press("Enter");
+  await expect(box).toHaveValue("Plan\n");
+  await ada.getByRole("button", { name: "Numbered list" }).click();
+  await ada.keyboard.insertText("Design");
+  await box.press("Enter");
+  await ada.keyboard.insertText("Test");
+  await box.press("Enter");
+  await expect(box).toHaveText("Plan\n1. Design\n2. Test\n3. ");
+  await box.press("Enter");
+  await ada.getByRole("button", { name: "Bulleted list" }).click();
+  await ada.keyboard.insertText("Review");
+  await box.press("Enter");
+  await ada.keyboard.insertText("Ship");
+  await box.press("Enter");
+  await box.press("Enter");
+  await ada.keyboard.insertText("Done");
+  await expect(box).toHaveText("Plan\n1. Design\n2. Test\n• Review\n• Ship\nDone");
+  await test.info().attach("Formatted draft", { body: await ada.locator(".ch-field").screenshot(), contentType: "image/png" });
+  await expect(message(timeline(ada), "Plan")).toHaveCount(0);
+  await box.press("ControlOrMeta+Enter");
+  const sent = message(timeline(ada), "Plan");
+  await expect(sent.locator("ol li")).toHaveText(["Design", "Test"]);
+  await expect(sent.locator("ul li")).toHaveText(["Review", "Ship"]);
+  await formatting.click();
+  await box.fill("Plain");
+  await box.press("Shift+Enter");
+  await ada.keyboard.insertText("text");
+  await box.press("Enter");
+  await expect(message(timeline(ada), "Plain text")).toBeVisible();
+
+  await box.fill("- Follow up");
+  await box.press("Enter");
+  await expect(box).toHaveText("• Follow up\n• ");
+  await box.press("ControlOrMeta+z");
+  await expect(box).toHaveText("• Follow up");
+  await box.press("ControlOrMeta+Enter");
+  await expect(message(timeline(ada), "Follow up").locator("li")).toHaveText("Follow up");
+});
+
+test("CHAT-010: quotes, colored underlines, links and code blocks reach the reader", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Marks ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  const tool = (name: string) => ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name, exact: true });
+  await box.fill("Review");
+  await box.press("ControlOrMeta+a");
+  await box.press("ControlOrMeta+u");
+  await tool("Text color").click();
+  await tool("Blue").click();
+  await expect(box.locator("u [data-chat-color=blue]")).toHaveText("Review");
+  await tool("Block quote").click();
+  await box.press("ArrowRight");
+  await box.press("Enter");
+  await box.press("Enter");
+  await expect(box.locator("u")).toHaveText("Review");
+  await tool("Insert link").click();
+  const dialog = ada.getByRole("dialog", { name: "Insert link" });
+  await dialog.getByRole("textbox", { name: "Text to display" }).fill("Guide");
+  await dialog.getByRole("textbox", { name: /Web address/ }).fill("javascript:void(0)");
+  await expect(dialog.getByRole("button", { name: "Insert" })).toBeDisabled();
+  await dialog.getByRole("textbox", { name: /Web address/ }).fill("https://example.com/guide");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await box.press("Enter");
+  await tool("Code block").click();
+  await ada.keyboard.insertText("- literal");
+  await box.press("Enter");
+  await ada.keyboard.insertText("*literal*");
+  await box.press("ControlOrMeta+Enter");
+  await openConversation(grace, room.id);
+  const sent = message(timeline(grace), "Review");
+  await expect(sent.locator("blockquote u [data-chat-color=blue]")).toHaveText("Review");
+  await expect(sent.getByRole("link", { name: "Guide", exact: true })).toHaveAttribute("href", "https://example.com/guide");
+  await expect(sent.locator("pre code")).toHaveText("- literal\n*literal*");
+});
+
 test("CHAT-010: keyboard formatting styles the selected words inline, edits a message and carries into a thread reply", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Formatting ${Date.now()}`, people: [ids.grace] });
@@ -1476,7 +1561,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   await box.press("Shift+ArrowRight");
   await box.press("ControlOrMeta+b");
   await expect(box.locator("strong")).toHaveText("检查");
-  await box.press("Enter");
+  await box.press("ControlOrMeta+Enter");
   await openConversation(grace, room.id);
   await expect(message(timeline(grace), "请检查明天的清单").locator("strong")).toHaveText("检查");
 
@@ -1486,7 +1571,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   for (let key = 0; key < 6; key++) await box.press("Shift+ArrowRight");
   await ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true }).click();
   await expect(box.locator("strong")).toHaveText("Review");
-  await box.press("Enter");
+  await box.press("ControlOrMeta+Enter");
   await expect(message(timeline(grace), "Reviewing").locator("strong")).toHaveText("Review");
 
   await box.fill("Review soon");
@@ -1501,7 +1586,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   await expect(box.locator("strong")).toHaveCount(0);
   await box.press("ControlOrMeta+i");
   await expect(box.locator("em")).toHaveText("soon");
-  await box.press("Enter");
+  await box.press("ControlOrMeta+Enter");
 
   await openConversation(grace, room.id);
   await expect(message(timeline(grace), "Review soon").locator("em")).toHaveText("soon");
@@ -1513,7 +1598,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   await ada.keyboard.insertText("Review today");
   for (let key = 0; key < 5; key++) await box.press("Shift+ArrowLeft");
   await box.press("ControlOrMeta+b");
-  await box.press("Enter");
+  await box.press("ControlOrMeta+Enter");
   const edited = message(timeline(grace), "Review today");
   await expect(edited.locator("strong")).toHaveText("today");
   await edited.locator("[data-message-content]").hover();
@@ -1524,7 +1609,7 @@ test("CHAT-010: keyboard formatting styles the selected words inline, edits a me
   await reply.press("ControlOrMeta+a");
   await reply.press("ControlOrMeta+i");
   await expect(reply.locator("em")).toHaveText("Needs review");
-  await reply.press("Enter");
+  await reply.press("ControlOrMeta+Enter");
   await expect(message(thread(grace), "Needs review").locator("em")).toHaveText("Needs review");
 });
 

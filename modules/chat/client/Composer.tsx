@@ -18,7 +18,7 @@ import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/reso
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Bold, Check, ChevronDown, Code, Copy, Crop, FolderOpen, Italic, List, ListOrdered, Mic, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, Copy, Crop, FolderOpen, Mic, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
@@ -34,9 +34,11 @@ import { InlineVideoCard } from "./MediaViewer";
 import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
 import { useEmojiCompletion } from "./EmojiCompletion";
 import { draftPattern, emojiDraft, emojiSpace } from "./emoji-draft";
+import { Formatting, InsertLink } from "./FormattingToolbar";
+import { breakLine, formatLines, lineFormat, type LineFormat } from "./rich-lines";
 import { formatSelection } from "./formatting";
 import { RichEditor, placeRange, readRange, type EditorRange } from "./RichEditor";
-import { changeRich, readRich, styled, toggleMark, writeRich, type RichDraft } from "./rich-draft";
+import { changeRich, readRich, styled, toggleMark, withMark, writeRich, type RichDraft } from "./rich-draft";
 import { pastedRich } from "./rich-clipboard";
 import type { ChatStorage, VoiceMode } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
@@ -46,7 +48,7 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 
 /*
  * The composer, as Google Chat's: a rounded field with formatting, emoji, files from Drive or the device, a meeting, and
- * mentions picked from the conversation's people (CHAT-010, CHAT-011). Enter sends and Shift+Enter starts a new line.
+ * mentions picked from the conversation's people (CHAT-010, CHAT-011). Enter continues formatted drafts. Mod+Enter sends in either mode.
  * What is being written is kept on this device until it is sent, so that coming back from a file finds it (CAT-12).
  * Files go into the sender's Drive first, and before a card is sent the sender is told who cannot open it (CHAT-041).
  *
@@ -139,9 +141,11 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
   const editor = useRef<HTMLDivElement>(null);
   const saved = useRef<EditorRange>({ start: 0, end: 0, direction: "none" });
   const [pending, setPending] = useState<string>();
-  const [activeStyle, setActiveStyle] = useState("");
+  const [cursor, setCursor] = useState(saved.current);
+  const [linkRange, setLinkRange] = useState<EditorRange>();
   const model = useMemo(() => readRich(writing), [writing]);
   const rich = styled(model) || pending !== undefined;
+  const multiline = formatting || rich;
   const view = useMemo(() => emojiDraft(model.text, emojiPattern), [model.text]);
   const undo = useRef<ComposerDraft[]>([]);
   const redo = useRef<ComposerDraft[]>([]);
@@ -339,6 +343,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     nextSelection.current = undefined;
     if (editor.current) {
       saved.current = range;
+      setCursor(range);
       placeRange(editor.current, range);
       return;
     }
@@ -361,8 +366,15 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     completion.close();
   }
 
+  function styleAt(start: number, end: number) {
+    if (start < end || start === 0 || model.text[start - 1] === "\n") {
+      return model.styles[start] ?? (model.styles[start - 1] === "pre" ? "pre" : "");
+    }
+    return model.styles[start - 1] ?? "";
+  }
+
   function editedRange(start: number, end: number, value: string, styles?: string[]) {
-    const style = pending ?? model.styles[start > 0 ? start - 1 : start] ?? "";
+    const style = pending ?? styleAt(start, end);
     return changeRich(model, start, end, value, styles ?? Array<string>(value.length).fill(style));
   }
 
@@ -379,10 +391,10 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
   function wrap(mark: InlineMark) {
     const { start, end, direction } = selection();
     if (start === end) {
-      const style = pending ?? model.styles[Math.max(0, start - 1)] ?? "";
+      const style = pending ?? styleAt(start, end);
       if (style === "pre") return;
       nextSelection.current = { start, end, direction };
-      setPending(style.includes(mark) ? style.replace(mark, "") : mark === "`" ? mark : style.replace("`", "") + mark);
+      setPending(withMark(style, mark, style.includes(mark)));
       return;
     }
     if (!rich) {
@@ -394,20 +406,22 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
     commit(toggleMark(model, start, end, mark), start, end, direction);
   }
 
-  function listify(ordered: boolean) {
-    const selected = selection();
-    const start = model.text.lastIndexOf("\n", selected.start - 1) + 1;
-    const lines = model.text.slice(start, selected.end).split("\n");
-    const prefixes = lines.map(line => /^(?:[-*•]|\d+[.)]) +/.exec(line)?.[0] ?? "");
-    const remove = prefixes.every(prefix => prefix && /\d/.test(prefix) === ordered);
-    let next = model;
-    let offset = start;
-    for (const [index, line] of lines.entries()) {
-      const prefix = remove ? "" : ordered ? `${index + 1}. ` : "- ";
-      next = changeRich(next, offset, offset + prefixes[index].length, prefix, Array<string>(prefix.length).fill(""));
-      offset += prefix.length + line.length - prefixes[index].length + 1;
-    }
-    commit(next, start === selected.end ? offset - 1 : start, offset - 1);
+  function format(type: LineFormat) {
+    const { start, end, direction } = selection();
+    const result = formatLines(model, start, end, type);
+    setPending(pending === "pre" ? undefined : result.pending);
+    commit(result.next, result.start, result.end, direction);
+  }
+
+  function newLine(start: number, end: number, soft: boolean) {
+    const { next, caret } = breakLine(model, start, end, soft);
+    setPending(undefined);
+    commit(next, caret);
+  }
+
+  function openLink() {
+    const range = selection();
+    if (lineFormat(model, range.start) !== "pre" && pending !== "pre") setLinkRange(range);
   }
 
   function insert(value: string, start = selection().start, end = selection().end) {
@@ -879,13 +893,23 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       }
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && (event.code === "Digit8" || event.key.toLowerCase() === "x")) {
+      event.preventDefault();
+      if (!event.repeat && currentLine !== "pre") {
+        setFormatting(true);
+        if (event.code === "Digit8") format("bullet");
+        else wrap("~");
+      }
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const key = event.key.toLowerCase();
-      if (key === "b" || key === "i") {
+      if (key === "b" || key === "i" || key === "u" || key === "k") {
         event.preventDefault();
         if (!event.repeat) {
           setFormatting(true);
-          wrap(key === "b" ? "*" : "_");
+          if (key === "k") openLink();
+          else wrap(key === "b" ? "*" : key === "i" ? "_" : "U");
         }
         return;
       }
@@ -906,13 +930,21 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       if (event.key === "Escape") { setMention(undefined); return; }
     }
     if (event.key === "Escape" && editing) { onCancelEdit(); return; }
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void submit();
+    if (event.key === "Enter") {
+      if (!event.shiftKey && (!multiline || event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        void submit();
+      } else if (rich) {
+        event.preventDefault();
+        const { start, end } = selection();
+        newLine(start, end, event.shiftKey);
+      }
     }
   }
 
-  const currentStyle = pending ?? (rich ? activeStyle : "");
+  const currentStyle = pending ?? (rich ? styleAt(cursor.start, cursor.end) : "");
+  const currentLine = pending === "pre" ? "pre" : rich ? lineFormat(model, cursor.start) : undefined;
+  const action = editing ? t("chat.saveEdit") : t("chat.send");
   const controls = completion.selected ? completion.id : active >= 0 ? pickerId : undefined;
   const selected = completion.selected ?? (active >= 0 ? `${pickerId}-${active}` : undefined);
   return <div
@@ -944,14 +976,17 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       })}
     </div>}
     <div className="ch-field">
-      {formatting && <div id={toolbarId} className="ch-format" onMouseDown={event => event.preventDefault()} role="toolbar" aria-label={t("chat.formatting")}>
-        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} aria-pressed={currentStyle.includes("*")} onClick={() => wrap("*")}><Bold size={20}/></button>
-        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} aria-pressed={currentStyle.includes("_")} onClick={() => wrap("_")}><Italic size={20}/></button>
-        <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} aria-pressed={currentStyle.includes("~")} onClick={() => wrap("~")}><Strikethrough size={20}/></button>
-        <button type="button" aria-label={t("chat.code")} title={t("chat.code")} aria-pressed={currentStyle.includes("`")} onClick={() => wrap("`")}><Code size={20}/></button>
-        <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={20}/></button>
-        <button type="button" aria-label={t("chat.numberedList")} title={t("chat.numberedList")} onClick={() => listify(true)}><ListOrdered size={20}/></button>
-      </div>}
+      {formatting && <Formatting id={toolbarId} style={currentStyle} line={currentLine} wrap={wrap} format={format} link={openLink}/>}
+      {linkRange && <InsertLink initial={model.text.slice(linkRange.start, linkRange.end)}
+        onClose={() => { setLinkRange(undefined); focusEditor(); }}
+        onInsert={value => {
+          const { start, end } = linkRange;
+          const prefix = !value.startsWith("[") && start && !/\s/.test(model.text[start - 1]) ? " " : "";
+          const suffix = !value.startsWith("[") && end < model.text.length && !/\s/.test(model.text[end]) ? " " : "";
+          const link = prefix + value + suffix;
+          commit(changeRich(model, start, end, link, Array<string>(link.length).fill("")), start + link.length);
+          setLinkRange(undefined);
+        }}/>}
       {dragging && <div className="ch-drop-banner" role="status"><Upload size={16} aria-hidden="true"/><span>{t("chat.dropFilesHint")}</span></div>}
       {(attached.length > 0 || meeting) && <div className="ch-attached" role="list" aria-label={t("chat.attachmentsQueue")}>
         {attached.map((entry) => {
@@ -996,11 +1031,11 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
       <div className="ch-draft">
         {rich && <RichEditor editor={editor} draft={model} slots={view.slots} label={label} disabled={!postPermission.allowed}
           composing={composingText} controls={controls} selected={selected} onKeyDown={keyDown} onPaste={pasted}
-          onEdit={editRich} onSelect={range => {
+          onEdit={editRich} onBreak={newLine} onSelect={range => {
             const moved = saved.current.start !== range.start || saved.current.end !== range.end;
             if (moved && styled(model)) setPending(undefined);
             saved.current = range;
-            setActiveStyle(model.styles[range.start === range.end ? Math.max(0, range.start - 1) : range.start] ?? "");
+            setCursor(range);
             field.current?.setSelectionRange(view.toField(range.start), view.toField(range.end));
             suggest(model.text, range.start, range.end);
           }} onBlur={() => { setMention(undefined); completion.close(); }}/>}
@@ -1064,7 +1099,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
           {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors className="ch-screenshot-icon" size={20}/>{t("chat.capture.screenshot")}</button>}
           {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
         </Popover>}
-        <button type="button" className={formatting ? "on" : undefined} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={24}/></button>
+        <button type="button" className={formatting ? "on" : undefined} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onMouseDown={event => event.preventDefault()} onClick={() => { setFormatting(!formatting); focusEditor(); }}><Type size={24}/></button>
         <span className="ch-emoji-holder">
           <button ref={emojiTrigger} type="button" aria-expanded={emoji} aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={24}/></button>
           {emoji && <EmojiPicker trigger={emojiTrigger} onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
@@ -1105,7 +1140,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMod
           </Popover>}
         </div>}
         <span className="ch-grow"/>
-        <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={postReason ?? (editing ? t("chat.saveEdit") : t("chat.send"))}
+        <button type="button" className="ch-send" aria-label={action} aria-keyshortcuts={multiline ? "Control+Enter Meta+Enter" : "Enter"}
+          title={postReason ?? (multiline ? `${action} (${shortcutText("Mod+Enter")})` : action)}
           disabled={!postPermission.allowed || empty || busy || !uploadsSettled} onClick={() => void submit()}>{editing ? <Check size={24}/> : <Send size={24} filled={!empty}/>}</button>
       </div>
       <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { enqueueFiles([...event.target.files ?? []]); event.target.value = ""; }}/>

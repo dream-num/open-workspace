@@ -1,4 +1,4 @@
-import { blocks, inlineDelimiters, inlineTags, type Inline, type InlineMark } from "@open-workspace/chat-contracts/text";
+import { blocks, inlineDelimiters, inlineTags, isColorMark, namedLinks, type Inline, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { replaceText, type ComposerDraft } from "./mentions.ts";
 
 // One style per UTF-16 position, the same units as the editor, mentions and Chat's 4096-character limit.
@@ -7,7 +7,7 @@ export interface RichDraft extends ComposerDraft { styles: string[] }
 export function readRich(draft: ComposerDraft): RichDraft {
   const { text, picked } = draft;
   const plain: RichDraft = { ...draft, styles: [] };
-  if (!/[*_~\x60]|\[(?:b|s|i|code)\]|^(?:\s*[-•]|\s*\d+[.)])\s/m.test(text)) return plain;
+  if (!/[*_~\x60]|\[(?:b|s|i|u|code|color=\w+)\]|\]\(https?:|^>|^(?:\s*[-•]|\s*\d+[.)])\s/m.test(text)) return plain;
   // The reader accepts an unfinished fence. While typing, keep its delimiters until it has a body and a closing line.
   if (text.includes("```")) {
     const lines = text.split("\n");
@@ -40,13 +40,18 @@ export function readRich(draft: ComposerDraft): RichDraft {
   }
   function inline(nodes: Inline[], style = "") {
     for (const node of nodes) {
-      if ("children" in node) inline(node.children, style + (node.type === "bold" ? "*" : node.type === "italic" ? "_" : "~"));
+      if (node.type === "color") inline(node.children, withMark(style, node.mark, false));
+      else if ("children" in node) inline(node.children, style + ({ bold: "*", italic: "_", underline: "U", strike: "~" })[node.type]);
+      else if (node.type === "link" && node.source) append(node.source, style);
       else append(node.text, node.type === "code" ? "`" : style);
     }
   }
   for (const [index, block] of blocks(text, mentions).entries()) {
     if (index) append("\n");
-    if (block.type === "paragraph") inline(block.children);
+    if (block.type === "paragraph") {
+      if (block.quote) append(block.quote);
+      inline(block.children);
+    }
     else if (block.type === "code") append(block.text, "pre");
     else for (const [at, item] of block.items.entries()) {
       if (at) append("\n");
@@ -59,7 +64,7 @@ export function readRich(draft: ComposerDraft): RichDraft {
 }
 
 export function styled(draft: RichDraft) {
-  return draft.styles.some(Boolean) || /^\s*(?:[-*•]|\d+[.)])\s/m.test(draft.text);
+  return draft.styles.some(Boolean) || /^>|^\s*(?:[-*•]|\d+[.)])\s/m.test(draft.text) || !namedLinks(draft.text).next().done;
 }
 
 export function changeRich(draft: RichDraft, start: number, end: number, value: string, styles: string[]) {
@@ -68,13 +73,18 @@ export function changeRich(draft: RichDraft, start: number, end: number, value: 
   return { ...next, styles: [...before.slice(0, start), ...styles, ...before.slice(end)] };
 }
 
+export function withMark(style: string, mark: InlineMark, remove: boolean) {
+  if (style === "pre") return style;
+  const rest = isColorMark(mark) ? [...style].filter(key => !isColorMark(key)).join("") : style.replaceAll(mark, "");
+  if (remove) return rest;
+  return mark === "`" ? mark : rest.replace("`", "") + mark;
+}
+
 export function toggleMark(draft: RichDraft, start: number, end: number, mark: InlineMark) {
   const styles = Array.from({ length: draft.text.length }, (_, i) => draft.styles[i] ?? "");
   const remove = styles.slice(start, end).every((style, i) => /\s/.test(draft.text[start + i]) || style.includes(mark));
   for (let at = start; at < end; at++) {
-    if (styles[at] === "pre") continue;
-    const rest = styles[at].replace(mark, "");
-    styles[at] = remove ? rest : mark === "`" ? mark : rest.replace("`", "") + mark;
+    styles[at] = withMark(styles[at], mark, remove);
   }
   return { ...draft, styles };
 }
@@ -86,9 +96,9 @@ export function writeRich({ text, picked, styles }: RichDraft): ComposerDraft {
   for (let at = 0; at < text.length;) {
     let end = at + 1;
     const style = styles[at] ?? "";
-    while (end < text.length && styles[end] === style && (style === "pre" || text[end] !== "\n")) end++;
+    while (end < text.length && styles[end] === style && (style === "pre" || (text[at] !== "\n" && text[end] !== "\n"))) end++;
     let from = at, to = end;
-    const prefix = (at === 0 || text[at - 1] === "\n") && /^(?:[-*•]|\d+[.)]) +/.exec(text.slice(at));
+    const prefix = (at === 0 || text[at - 1] === "\n") && /^(?:> ?|[ \t]*(?:[-*•]|\d+[.)])[ \t]+)/.exec(text.slice(at));
     if (prefix) from = Math.min(to, at + prefix[0].length);
     while (from < to && /\s/.test(text[from])) from++;
     while (from < to && /\s/.test(text[to - 1])) to--;

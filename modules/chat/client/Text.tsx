@@ -1,5 +1,5 @@
 import { imageEmojiUrl, type ChatPerson } from "@open-workspace/chat-contracts";
-import { blocks, type Inline, type Mention } from "@open-workspace/chat-contracts/text";
+import { blocks, textColors, type Inline, type Mention } from "@open-workspace/chat-contracts/text";
 import type { ReactNode } from "react";
 import { animatedEmoji, emojiText } from "./AnimatedEmoji";
 
@@ -15,6 +15,8 @@ function inline(nodes: Inline[], people: Map<string, ChatPerson>, me: string, ke
       case "text": return emojiText(node.text);
       case "bold": return <strong key={id}>{inline(node.children, people, me, `${id}.`)}</strong>;
       case "italic": return <em key={id}>{inline(node.children, people, me, `${id}.`)}</em>;
+      case "underline": return <u key={id}>{inline(node.children, people, me, `${id}.`)}</u>;
+      case "color": return <span key={id} data-chat-color={textColors[node.mark]}>{inline(node.children, people, me, `${id}.`)}</span>;
       case "strike": return <s key={id}>{inline(node.children, people, me, `${id}.`)}</s>;
       case "code": return <code key={id}>{node.text}</code>;
       case "link": return <a key={id} href={node.href} target="_blank" rel="noopener noreferrer nofollow" title={node.href}>{node.text}</a>;
@@ -34,6 +36,7 @@ export function MessageText({ text, mentions, everyone, people, me }: { text: st
       : block.type === "list" ? (block.ordered
         ? <ol key={index}>{block.items.map((item, at) => <li key={at}>{inline(item, people, me, `${index}.${at}.`)}</li>)}</ol>
         : <ul key={index}>{block.items.map((item, at) => <li key={at}>{inline(item, people, me, `${index}.${at}.`)}</li>)}</ul>)
+      : block.quote ? <blockquote key={index}>{inline(block.children, people, me, `${index}.`)}</blockquote>
       : <p key={index}>{inline(block.children, people, me, `${index}.`)}</p>)}
   </div>;
 }

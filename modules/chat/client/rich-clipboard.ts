@@ -1,5 +1,5 @@
 import { imageEmojiUrl } from "@open-workspace/chat-contracts";
-import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
+import { MESSAGE_LIMIT, textColors } from "@open-workspace/chat-contracts/text";
 import type { RichDraft } from "./rich-draft.ts";
 
 // Template contents stay inert. Only text, safe link destinations and Chat's own marks leave the template.
@@ -32,14 +32,19 @@ export function pastedRich(html: string): RichDraft | undefined {
     }
     const block = /^(p|div|pre|blockquote|li|ul|ol|h[1-6]|tr)$/.test(tag);
     if (block) line();
+    if (tag === "blockquote" && node.firstElementChild?.localName !== "p") append("> ");
+    if (tag === "p" && node.parentElement?.localName === "blockquote") append("> ");
     if (tag === "li") {
       const list = node.parentElement;
       append(list?.localName === "ol" ? `${Array.from(list.children).indexOf(node) + 1}. ` : "- ");
     }
     if (tag === "td" && node.previousElementSibling) append("\t");
-    if (tag === "pre") style = "pre";
+    if (tag === "pre" || (tag === "code" && node.classList.contains("ch-code-block"))) style = "pre";
     if (style !== "pre") {
       if (/^(b|strong|h[1-6])$/.test(tag) || css.fontWeight === "bold" || Number(css.fontWeight) >= 600) style += "*";
+      const color = Object.entries(textColors).find(([, name]) => name === node.dataset.chatColor);
+      if (color) style += color[0];
+      if (tag === "u" || css.textDecoration.includes("underline") || css.textDecorationLine.includes("underline")) style += "U";
       if (tag === "em" || tag === "i" || css.fontStyle === "italic") style += "_";
       if (/^(s|strike|del)$/.test(tag) || css.textDecoration.includes("line-through") || css.textDecorationLine.includes("line-through")) style += "~";
       if (tag === "code" || style.includes("`")) style = "`";

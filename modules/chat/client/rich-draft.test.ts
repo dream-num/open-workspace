@@ -43,3 +43,14 @@ test("CHAT-010: nested formats can be removed independently without exposing del
   assert.equal(writeRich(toggleMark(both, 0, 6, "*")).text, "_Launch_");
   assert.equal(writeRich(toggleMark(both, 0, 6, "_")).text, "*Launch*");
 });
+
+test("CHAT-010: quotes, fixed colors, underline and named links survive a draft round trip", () => {
+  const text = "> [u][color=blue]Review[/color][/u]\n[Guide](https://example.com/guide)\n```\n- literal\n*literal*\n```";
+  const draft = { text, picked: [] };
+  const visible = readRich(draft);
+  assert.equal(visible.styles[2], "UB");
+  assert.equal(visible.styles.at(-1), "pre");
+  assert.deepEqual(writeRich(visible), draft);
+  assert.equal(writeRich(toggleMark(visible, 2, 8, "R")).text, text.replace("blue", "red"));
+  assert.equal(writeRich(toggleMark(visible, 2, 8, "B")).text, text.replace("[color=blue]", "").replace("[/color]", ""));
+});

@@ -22,7 +22,7 @@ async function openConversation(page: Page, conversation: string) {
 async function send(page: Page, text: string) {
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.fill(text);
-  await box.press("Enter");
+  await box.press("ControlOrMeta+Enter");
 }
 
 test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", () => {
@@ -321,7 +321,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const preview = box.locator("strong");
       await expect(preview.locator("img")).toBeVisible();
       await expect(preview.locator(".ch-mention")).toHaveText("@Grace Hopper");
-      await box.press("Enter");
+      await box.press("ControlOrMeta+Enter");
       await expect(box).toHaveValue("");
       await openConversation(grace, room.id);
       const received = message(timeline(grace), "Ready").locator(".ch-text strong");
@@ -377,7 +377,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await session.send("Input.insertText", { text: "成功" });
       await expect(box).toContainText("成功");
       await expect(box.locator("strong")).toHaveText("Launch");
-      await box.press("Enter");
+      await box.press("ControlOrMeta+Enter");
       const sent = message(timeline(ada), "Launch");
       await expect(sent.locator(".ch-text strong")).toHaveText("Launch");
       await expect(sent.locator(".ch-text img")).toHaveCount(1);
@@ -426,7 +426,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await box.press("ControlOrMeta+End");
       await paste("", " ready");
       await expect(box).toContainText("QA ready");
-      await box.press("Enter");
+      await box.press("ControlOrMeta+Enter");
       const sent = message(timeline(ada), "Release");
       await expect(sent.locator(".ch-text li")).toHaveText(["Design", "QA ready"]);
       await expect(sent.locator(".ch-text code")).toHaveText("v2.1");
@@ -442,7 +442,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(box.locator("strong")).toHaveText("Launch notes");
       await ada.getByRole("button", { name: "Remove Launch.png", exact: true }).click();
       await expect(ada.locator(".ch-queue-item")).toHaveCount(1);
-      await box.press("Enter");
+      await box.press("ControlOrMeta+Enter");
       await ada.getByRole("button", { name: "Share and send", exact: true }).click({ timeout: 15000 });
       await openConversation(grace, room.id);
       const received = message(timeline(grace), "Launch notes");
@@ -553,6 +553,37 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
     } finally {
       await call(grace, "chat.preference.update", { quickReactions: previous.quickReactions });
       await call(hedy, "chat.policy.update", { emojiUploads: false, emojiReview: true });
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("CHAT-010: Chinese formatting controls fit a narrow composer", async () => {
+    const [, ada, grace] = accounts;
+    const preferences = () => call<{ preferences: { uiLocale: { version: number; own?: string } } }>(grace, "localization.preferences.get");
+    const initial = (await preferences()).preferences.uiLocale;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: "Design", people: [ids.grace] });
+    const viewport = grace.viewportSize();
+    try {
+      await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: initial.version } } });
+      await grace.setViewportSize({ width: 390, height: 844 });
+      await visit(grace, `#/chat/c/${room.id}`);
+      await grace.getByRole("button", { name: "格式选项" }).click();
+      const tools = grace.getByRole("toolbar", { name: "格式选项" });
+      await expect(tools.getByRole("button", { name: "代码块" })).toBeVisible();
+      expect(await tools.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await tools.getByRole("button", { name: "文字颜色" }).click();
+      await expect(tools.getByRole("button", { name: "蓝色" })).toBeVisible();
+      await test.info().attach("Formatting-ZH", { body: await grace.locator(".ch-field").screenshot(), contentType: "image/png" });
+      await grace.keyboard.press("Escape");
+      await tools.getByRole("button", { name: "编号列表" }).click();
+      await grace.keyboard.insertText("第一项");
+      await grace.keyboard.press("Enter");
+      await expect(grace.getByRole("textbox", { name: "消息", exact: true })).toHaveText("1. 第一项\n2. ");
+    } finally {
+      if (viewport) await grace.setViewportSize(viewport);
+      const version = (await preferences()).preferences.uiLocale.version;
+      if (initial.own) await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: initial.own, expectedVersion: version } } });
+      else await call(grace, "localization.preferences.reset", { expectedVersions: { uiLocale: version } });
       await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
     }
   });

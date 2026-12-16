@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
+import { isColorMark, namedLinks, textColors } from "@open-workspace/chat-contracts/text";
 import { EmojiGlyph } from "./AnimatedEmoji";
 import type { emojiDraft } from "./emoji-draft";
 import type { RichDraft } from "./rich-draft";
@@ -64,17 +65,39 @@ function contents(draft: RichDraft, slots: ReturnType<typeof emojiDraft>["slots"
   for (const { start, token } of slots) { breaks.add(start); breaks.add(start + token.length); }
   for (const { start, length } of picked) { breaks.add(start); breaks.add(start + length); }
   for (let i = 1; i < text.length; i++) if (styles[i] !== styles[i - 1]) breaks.add(i);
+  for (const match of text.matchAll(/^>/gm)) {
+    if (styles[match.index] !== "pre") {
+      breaks.add(match.index);
+      breaks.add(match.index + 1);
+    }
+  }
+  const links = new Map<number, { label: string; href: string }>();
+  for (const match of namedLinks(text)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (!URL.canParse(match[2]) || styles[start] === "pre" || styles[start]?.includes("`")) continue;
+    links.set(start, { label: match[1], href: match[2] });
+    breaks.add(start);
+    breaks.add(end);
+    for (let at = start + 1; at < end; at++) breaks.delete(at);
+  }
   const positions = [...breaks].sort((a, b) => a - b);
   return positions.slice(1).map((end, i) => {
     const start = positions[i];
     const style = styles[start] ?? "";
     const code = style.includes("`") || style === "pre";
+    const link = links.get(start);
     const image = !code && images.get(start);
     const mention = !code && picked.some(entry => entry.start === start);
-    const value = text.slice(start, end).replace(/(^|\n)[*-] /g, "$1• ");
-    let node = <span data-at={start} data-end={end} className={mention ? "ch-mention" : undefined}
-      contentEditable={image ? false : undefined}>{image ? <EmojiGlyph value={image}/> : code ? text.slice(start, end) : value}</span>;
-    if (code) node = <code>{node}</code>;
+    const color = [...style].find(isColorMark);
+    const quote = !code && text[start] === ">" && (!start || text[start - 1] === "\n");
+    const value = text.slice(start, end).replace(/^[*-] /gm, (marker, at) =>
+      start + at === 0 || text[start + at - 1] === "\n" ? "• " : marker);
+    let node = <span data-at={start} data-end={end} className={mention ? "ch-mention" : quote ? "ch-quote-mark" : link ? "ch-draft-link" : undefined} title={link?.href}
+      contentEditable={image || link ? false : undefined}>{link ? link.label : image ? <EmojiGlyph value={image}/> : code ? text.slice(start, end) : value}</span>;
+    if (code) node = <code className={style === "pre" ? "ch-code-block" : undefined}>{node}</code>;
+    if (color) node = <span data-chat-color={textColors[color]}>{node}</span>;
+    if (style.includes("U")) node = <u>{node}</u>;
     if (style.includes("~")) node = <s>{node}</s>;
     if (style.includes("_")) node = <em>{node}</em>;
     if (style.includes("*")) node = <strong>{node}</strong>;
@@ -82,11 +105,12 @@ function contents(draft: RichDraft, slots: ReturnType<typeof emojiDraft>["slots"
   });
 }
 
-export function RichEditor({ editor, draft, slots, label, disabled, controls, selected, onPaste, onKeyDown, onEdit, onSelect, onBlur, composing }: {
+export function RichEditor({ editor, draft, slots, label, disabled, controls, selected, onPaste, onKeyDown, onEdit, onBreak, onSelect, onBlur, composing }: {
   editor: RefObject<HTMLDivElement | null>; draft: RichDraft; slots: ReturnType<typeof emojiDraft>["slots"];
   label: string; disabled: boolean; controls?: string; selected?: string; composing: RefObject<boolean>;
   onPaste(event: ClipboardEvent<HTMLElement>): void; onKeyDown(event: KeyboardEvent<HTMLElement>): void;
   onEdit(start: number, end: number, value: string): void;
+  onBreak(start: number, end: number, soft: boolean): void;
   onSelect(range: EditorRange): void; onBlur(): void;
 }) {
   const ime = useRef<EditorRange | undefined>(undefined);
@@ -100,12 +124,12 @@ export function RichEditor({ editor, draft, slots, label, disabled, controls, se
       event.preventDefault();
       if (!range) return;
       if (event.inputType.startsWith("delete")) onEdit(range.start, range.end, "");
-      else if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") onEdit(range.start, range.end, "\n");
+      else if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") onBreak(range.start, range.end, event.inputType === "insertLineBreak");
       else if (event.data !== null) onEdit(range.start, range.end, event.data);
     }
     root.addEventListener("beforeinput", before);
     return () => root.removeEventListener("beforeinput", before);
-  }, [editor, composing, onEdit]);
+  }, [editor, composing, onEdit, onBreak]);
 
   function copy(event: ClipboardEvent<HTMLDivElement>) {
     const range = readRange(event.currentTarget);
@@ -116,8 +140,9 @@ export function RichEditor({ editor, draft, slots, label, disabled, controls, se
     // cloneContents omits any formatting ancestor shared by the two ends of the selection.
     let ancestor: Node | null = selection.commonAncestorContainer;
     while (ancestor && ancestor !== event.currentTarget) {
-      if (ancestor instanceof HTMLElement && ["STRONG", "EM", "S", "CODE"].includes(ancestor.tagName)) {
+      if (ancestor instanceof HTMLElement && (["STRONG", "EM", "U", "S", "CODE"].includes(ancestor.tagName) || ancestor.dataset.chatColor)) {
         const wrapper = document.createElement(ancestor.localName);
+        if (ancestor.dataset.chatColor) wrapper.dataset.chatColor = ancestor.dataset.chatColor;
         wrapper.append(...box.childNodes);
         box.append(wrapper);
       }
@@ -154,5 +179,6 @@ export function RichEditor({ editor, draft, slots, label, disabled, controls, se
       if (range) onEdit(range.start, range.end, event.data);
     }}>
     <span key={revision}>{contents(draft, slots)}</span>
+    {draft.text.endsWith("\n") && <br/>}
   </div>;
 }

@@ -1,4 +1,5 @@
 export default {
+  "copilot.attachment.noText": "No readable text was found in this file. Check the OCR settings for scans or provide a copy with selectable text.",
   "copilot.flow.queued": "The flow was queued. Check its progress in Studio under Activity.",
   "copilot.flow.version": "The flow did not start. Select the active manual version in Studio and try again.",
   "copilot.flow.failed": "The flow did not start. Check the inputs and whether the flow is turned on.",

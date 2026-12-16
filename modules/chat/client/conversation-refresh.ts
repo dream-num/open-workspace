@@ -4,7 +4,7 @@ export type Activity = Pick<ConversationView, "id" | "lastActivityAt" | "last" |
 
 type Row = Pick<ConversationView, "id" | "kind" | "pinnedAt" | "lastActivityAt">;
 
-function byActivity(a: Row, b: Row) {
+export function byActivity(a: Row, b: Row) {
   return Number(b.kind === "self") - Number(a.kind === "self")
     || (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)
     || b.lastActivityAt - a.lastActivityAt

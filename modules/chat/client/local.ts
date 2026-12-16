@@ -14,6 +14,7 @@ import type { ComposerDraft } from "./mentions";
 export type SavedDraft = ComposerDraft & { quote?: string; suggestion?: string };
 export type VoiceMode = "record" | "dictate";
 export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
+export interface SectionDisplay { rows?: number | "all"; alpha?: boolean; unread?: boolean }
 export type ChatStorage = ReturnType<typeof chatStorage>;
 
 function read<T>(key: string): T | undefined {
@@ -44,6 +45,7 @@ export function chatStorage(workspace: string, user: string) {
   const draftKey = (conversation: string, thread?: string) =>
     `open-workspace.chat.draft.${scope}.${JSON.stringify([conversation, thread ?? ""])}`;
   const splitPaneKey = `open-workspace.chat.splitPane.${scope}`;
+  const homeShareKey = `open-workspace.chat.homeShare.${scope}`;
   const voiceKey = `open-workspace.chat.voiceMode.${scope}`;
   const prefix = `open-workspace.chat.pending.${scope}.`;
   function all(): Pending[] {
@@ -71,9 +73,27 @@ export function chatStorage(workspace: string, user: string) {
       },
       clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),
     },
+    sections: {
+      get: (id: string) => read<SectionDisplay>(`open-workspace.chat.section.${scope}.${id}`) ?? {},
+      set: (id: string, display: SectionDisplay) => write(`open-workspace.chat.section.${scope}.${id}`, display),
+      positions() {
+        const value = read<{ direct: number; spaces: number }>(`open-workspace.chat.positions.${scope}`);
+        if (!value || !Number.isInteger(value.direct) || !Number.isInteger(value.spaces)) return { direct: 0, spaces: 1 };
+        return { direct: value.direct, spaces: value.spaces };
+      },
+      overrides: () => read<Record<string, "direct" | "spaces">>(`open-workspace.chat.groups.${scope}`) ?? {},
+      group: (groups: Record<string, "direct" | "spaces">) => write(`open-workspace.chat.groups.${scope}`, groups),
+      place: (direct: number, spaces: number) => write(`open-workspace.chat.positions.${scope}`, { direct, spaces }),
+    },
     splitPane: {
       get: () => read<boolean>(splitPaneKey) !== false,
       set: (enabled: boolean) => write(splitPaneKey, enabled),
+      share() {
+        const value = read<number>(homeShareKey);
+        return typeof value === "number" && value > 0 && value < 1 ? value : 0.46;
+      },
+      setShare: (share: number) => write(homeShareKey, share),
+      resetShare: () => remove(homeShareKey),
     },
     voiceMode: {
       get: (): VoiceMode => read<VoiceMode>(voiceKey) === "dictate" ? "dictate" : "record",

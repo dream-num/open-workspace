@@ -16,7 +16,6 @@ import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ConfirmDialog, Dialog } from "./Dialogs";
 import { DigestSection } from "./Digest";
-import { StandupSection } from "./SpaceStandup";
 import { agentPortrait, Avatar } from "./Message";
 import { SpaceGovernance } from "./SpaceGovernance";
 
@@ -85,7 +84,7 @@ function AgentOptions({ title, icon, children }: { title: string; icon: ReactNod
  * tone and sources, and stopping it. What cannot be done says why (CAT-31); duties no package built yet are shown
  * disabled, never as if they did something.
  */
-export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: { conversation: ConversationView; catalog: WorkspaceFile[]; onClose(): void; onChanged(): void }) {
+export function SpaceAgentDialog({ navigation, conversation, catalog, onClose, onChanged }: { navigation: ReactNode; conversation: ConversationView; catalog: WorkspaceFile[]; onClose(): void; onChanged(): void }) {
   const t = useT();
   const locale = useLocale();
   const whose = useWhose();
@@ -289,6 +288,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
   const dutyList = <fieldset className="ch-agent-duties">
     <legend>{t("chat.spaceAgent.duties")}</legend>
     {spaceAgentDuties.map((duty) => {
+      if (duty === "standups") return null;
       const built = spaceAgentDutiesBuilt.includes(duty);
       return <label key={duty} className="ch-check"><input type="checkbox" checked={duties.includes(duty)} disabled={!manages || !built || busy}
         onChange={(event) => setDuties(event.target.checked ? [...duties, duty] : duties.filter((entry) => entry !== duty))}/>
@@ -363,7 +363,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     <AgentOptions title={t("chat.spaceMemory.title")} icon={<BookOpen size={18} aria-hidden/>}>{memoryList}</AgentOptions>
   </div>;
 
-  return <Dialog title={<><AgentEntryMark size={20}/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
+  return <Dialog navigation={navigation} title={<><AgentEntryMark size={20}/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
     <div className="ch-agent-body">
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
     {agent && shown && <>
@@ -388,8 +388,6 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
       {conversation.role === "manager" && <SpaceGovernance conversation={conversation} hasHousekeeping={agent.duties.includes("housekeeping")} onChanged={onChanged}/>}
       {/* The digest is the duty of summaries' (CA5): shown once that duty is on. */}
       {agent.duties.includes("summaries") && <DigestSection conversation={conversation} manages={manages}/>}
-      {/* Daily stand-up on working days (CA7): shown once the stand-ups duty is on. */}
-      {agent.duties.includes("standups") && <StandupSection conversation={conversation} manages={manages}/>}
       <p className="ch-note">{t("chat.spaceAgent.appointedBy", { name: appointedBy })}. {agent.expiresAt !== undefined
         ? t("chat.spaceAgent.until", { date: displayDate(agent.expiresAt, locale, { dateStyle: "long" }) }) : t("chat.spaceAgent.untilRevoked")}</p>
       <p className="ch-note">{t("chat.spaceAgent.whom", { name: appointedBy })}</p>

@@ -1,9 +1,11 @@
-import { chatRoute, type ConversationView, type SpaceTodoBoardItem, type SpaceTodoBoardView } from "@open-workspace/chat-contracts";
-import { useT } from "@open-workspace/client-core/i18n";
+import { chatRoute, type ChatPerson, type ConversationView, type SpaceTodoBoardItem, type SpaceTodoBoardView } from "@open-workspace/chat-contracts";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, Plus, X } from "@open-workspace/client-core/ui/icons";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Check, CircleCheck, EllipsisVertical, MessageSquare, Trash2, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, X } from "@open-workspace/client-core/ui/icons";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ConfirmDialog } from "./Dialogs";
+import { Avatar } from "./Message";
 import { chatApi } from "./api";
 
 /*
@@ -21,22 +23,33 @@ function sourceHref(item: SpaceTodoBoardItem, conversation: string): string | un
   return "#" + chatRoute({ conversation, ...(anchor.thread ? { thread: anchor.thread } : {}), message: anchor.id });
 }
 
-export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: ConversationView; me: string; onClose(): void }) {
+export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, onMention }: {
+  conversation: ConversationView; me: string; adding: boolean; onAdding(value: boolean): void;
+  onClose(): void; onMention?(person: ChatPerson, title: string): void;
+}) {
   const t = useT();
+  const locale = useLocale();
+  // Due dates are calendar days and should never shift with the viewer's time zone.
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(locale, {
+    weekday: "short", month: "short", day: "numeric", timeZone: "UTC",
+  }), [locale]);
   const [board, setBoard] = useState<SpaceTodoBoardView>();
-  const [title, setTitle] = useState("");
-  const [due, setDue] = useState("");
+  const [editing, setEditing] = useState<SpaceTodoBoardItem>();
+  const [removing, setRemoving] = useState<SpaceTodoBoardItem>();
+  const [options, setOptions] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
+  const generation = useRef(0);
   const load = useCallback(() => {
+    const request = ++generation.current;
     void chatApi.spaceTodos(conversation.id).then((found) => {
-      if (mounted.current) { setBoard(found); setError(""); }
+      if (mounted.current && request === generation.current) setBoard(found);
     }, (failure) => {
-      if (mounted.current) setError(errorText(failure));
+      if (mounted.current && request === generation.current) setError(errorText(failure));
     });
   }, [conversation.id]);
 
@@ -57,42 +70,90 @@ export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: C
     finally { setBusy(false); }
   }
 
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    const clean = title.trim();
-    if (!clean || !board) return;
-    await act(async () => {
-      await chatApi.createSpaceTodo({ list: board.list, title: clean, ...(due ? { due } : {}) });
-      setTitle("");
-      setDue("");
-    });
+  function cancelEditor() {
+    onAdding(false);
+    setEditing(undefined);
   }
-
-  const open = (board?.items ?? []).filter((item) => item.state === "open");
+  const open = (board?.items ?? []).filter((item) => item.state !== "done");
   const done = (board?.items ?? []).filter((item) => item.state === "done");
   const pending = board?.pending ?? [];
 
+  function taskRow(item: SpaceTodoBoardItem) {
+    const mine = item.owner.id === me && item.access === "manage";
+    const finished = item.state === "done";
+    const waiting = item.state === "pending";
+    const href = sourceHref(item, conversation.id);
+    const owner = item.assignedTo ?? item.owner;
+    const person = conversation.people.find((entry) => entry.id === owner.id);
+    const name = person?.name ?? owner.name ?? owner.id;
+    const edit = () => { onAdding(false); setEditing(item); };
+    return <li key={item.id} data-todo={item.id} data-state={item.state}>
+      {editing?.id === item.id && !adding ? editor(editing) : <div className={finished ? "ch-task-row done" : "ch-task-row"}>
+        <button type="button" className={finished ? "ch-task-ring done" : "ch-task-ring"} disabled={busy || !mine || waiting}
+          title={mine ? t(finished ? "chat.tasks.reopen" : "chat.tasks.markDone") : t("chat.tasks.ownerOnly")}
+          aria-label={t(finished ? "chat.tasks.reopenNamed" : "chat.tasks.markDoneNamed", { title: item.title })}
+          onClick={() => void act(() => finished ? chatApi.reopenTodo(item.id) : chatApi.completeTodo(item.id))}>
+          {finished && <Check size={14}/>}
+        </button>
+        <div className="ch-task-info">
+          {mine && !finished && !waiting
+            ? <button type="button" className="ch-task-title" title={t("chat.tasks.edit")} onClick={edit}>{item.title}</button>
+            : <span className="ch-task-title">{item.title}</span>}
+          {item.notes && <small>{item.notes}</small>}
+          {waiting && <small>{t("chat.tasks.waiting", { name })}</small>}
+          {href && <a className="ch-task-source" href={href}><LinkIcon size={16}/>{t("chat.tasks.thread")}</a>}
+        </div>
+        <div className="ch-task-date">{item.due && <time dateTime={item.due.date} title={item.due.date} className={item.overdue ? "overdue" : ""}>
+          {dateFormat.format(Date.parse(item.due.date))} {item.due.time}
+        </time>}</div>
+        <button className="ch-task-person" type="button" disabled={!mine || finished || waiting} onClick={edit} title={name}>
+          <Avatar person={person ?? { id: owner.id, name }} size={24}/>
+          <span>{owner.id === me ? t("chat.tasks.mine") : name}</span>
+        </button>
+        <div className="ch-task-actions">
+          {onMention && person && <button type="button" className="ch-icon-button" title={t("chat.tasks.discuss")} aria-label={t("chat.tasks.discuss")}
+            onClick={() => onMention(person, item.title)}><MessageSquare size={18}/></button>}
+          {mine && <button type="button" disabled={busy} className="ch-icon-button" aria-label={t("chat.tasks.remove")} title={t("chat.tasks.remove")}
+            onClick={() => setRemoving(item)}><Trash2 size={18}/></button>}
+        </div>
+      </div>}
+    </li>;
+  }
+
+  function editor(item?: SpaceTodoBoardItem) {
+    if (!board) return null;
+    const list = board.list;
+    return <TaskEditor item={item} conversation={conversation} me={me} busy={busy} cancel={cancelEditor}
+      save={(title, notes, due, to) => void act(async () => {
+        const saved = item
+          ? await chatApi.updateSpaceTodo(item.id, { title, notes, expectedVersion: item.version,
+            ...(due !== (item.due?.date ?? "") && { due: due || null }) })
+          : await chatApi.createSpaceTodo({ list, title, notes, ...(due && { due }) });
+        // A failed hand-off leaves a saved task owned by the caller. Never repeat creation on retry.
+        cancelEditor();
+        if (to !== me) await chatApi.assignTodo(saved.id, to);
+      })}/>;
+  }
+
   return <aside className="ch-side ch-tasks" aria-label={t("chat.tasks.title")}>
     <header>
-      <div>
-        <h2>{t("chat.tasks.title")}</h2>
-        <a className="ch-tasks-open-all" href="#/calendar/tasks">{t("chat.tasks.openInTasks")}</a>
-      </div>
+      <h2>{t("chat.tasks.open")}</h2>
+      <a className="ch-tasks-open-all" href="#/calendar/tasks">{t("chat.tasks.openInTasks")}</a>
+      <button type="button" className="ch-icon-button" aria-label={t("chat.tasks.options")} aria-expanded={options} onClick={() => setOptions(!options)}><EllipsisVertical size={20}/></button>
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button>
     </header>
-    {error && <p className="ch-error" role="alert">{error}</p>}
-    {!board && !error && <p className="ch-note" role="status">{t("chat.loading")}</p>}
-    {board && <div className="ch-tasks-body">
-      <label className="ch-check ch-tasks-pref">
+    {options && board && (<label className="ch-check ch-tasks-pref">
         <input type="checkbox" checked={board.remindInPrivate} disabled={busy}
           onChange={(event) => void act(() => chatApi.setSpaceTodoPreferences(conversation.id, event.target.checked))}/>
         <span>{t("chat.tasks.remindPrivate")}</span>
-      </label>
-
+      </label>)}
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    {!board && !error && <p className="ch-note" role="status">{t("chat.loading")}</p>}
+    {board && <div className="ch-tasks-body">
       {pending.length > 0 && <section className="ch-tasks-pending" aria-label={t("chat.tasks.pendingTitle")}>
         <div className="ch-tasks-pending-head">
           <h3>{t("chat.tasks.pendingCount", { count: pending.length })}</h3>
-          <span className="ch-tasks-private"><Lock size={14} aria-hidden/>{t("chat.tasks.onlyYou")}</span>
+          {!pending.some(item => item.assignedTo) && <span className="ch-tasks-private"><Lock size={14} aria-hidden/>{t("chat.tasks.onlyYou")}</span>}
         </div>
         <ul>{pending.map((item) => {
           const href = sourceHref(item, conversation.id);
@@ -112,61 +173,58 @@ export function SpaceTasksPanel({ conversation, me, onClose }: { conversation: C
         })}</ul>
       </section>}
 
-      {board.canCreate && <form className="ch-tasks-form" onSubmit={(event) => void add(event)}>
-        <input className="ch-tasks-input" value={title} maxLength={1024} disabled={busy}
-          aria-label={t("chat.tasks.addPlaceholder")} placeholder={t("chat.tasks.addPlaceholder")}
-          onChange={(event) => setTitle(event.target.value)}/>
-        <div className="ch-tasks-form-row">
-          <input type="date" className="ch-tasks-date" value={due} disabled={busy}
-            aria-label={t("chat.tasks.dueDate")} onChange={(event) => setDue(event.target.value)}/>
-          <button type="submit" className="text-button ch-tasks-add" disabled={busy || !title.trim()}>
-            <Plus size={16} aria-hidden/>{t("chat.tasks.add")}
-          </button>
-        </div>
-      </form>}
-
       <section className="ch-tasks-list" aria-label={t("chat.tasks.open")}>
-        {open.length === 0 ? <p className="ch-empty">{t("chat.tasks.empty")}</p>
-          : <ul>{open.map((item) => {
-            const mine = item.owner.id === me && item.access === "manage";
-            const href = sourceHref(item, conversation.id);
-            return <li key={item.id} className="ch-task-row" data-todo={item.id} data-state={item.state}>
-              <button type="button" className="ch-task-ring" disabled={busy || !mine}
-                title={mine ? t("chat.tasks.markDone") : t("chat.tasks.ownerOnly")}
-                aria-label={t("chat.tasks.markDoneNamed", { title: item.title })}
-                onClick={() => void act(() => chatApi.completeTodo(item.id))}/>
-              <div className="ch-task-info">
-                <span className="ch-task-title">{item.title}</span>
-                <span className="ch-task-meta">
-                  <span className="ch-task-owner">{item.owner.name ?? item.owner.id}</span>
-                  {item.due?.date && <span className={`ch-task-due ${item.overdue ? "overdue" : ""}`}>
-                    <Clock3 size={16} aria-hidden/>{item.due.date}{item.overdue ? ` · ${t("chat.tasks.overdue")}` : ""}
-                  </span>}
-                  {href && <a className="ch-task-source" href={href}><LinkIcon size={16} aria-hidden/>{t("chat.tasks.thread")}</a>}
-                </span>
-              </div>
-            </li>;
-          })}</ul>}
+        <div className="ch-task-headings" aria-hidden="true">
+          <strong>{t("chat.tasks.column")}</strong><strong>{t("chat.tasks.date")}</strong><strong>{t("chat.tasks.assignee")}</strong>
+        </div>
+        {board.canCreate && (adding ? editor() : <button type="button" className="ch-task-new" onClick={() => { setEditing(undefined); onAdding(true); }}>
+          <CircleCheck size={20}/>{t("chat.tasks.addPlaceholder")}
+        </button>)}
+        <ul>{open.map(taskRow)}</ul>
       </section>
 
       {done.length > 0 && <section className="ch-tasks-done" aria-label={t("chat.tasks.completedCount", { count: done.length })}>
         <button type="button" className="ch-tasks-done-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
           {showDone ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}{t("chat.tasks.completedCount", { count: done.length })}
         </button>
-        {showDone && <ul>{done.map((item) => {
-          const mine = item.owner.id === me && item.access === "manage";
-          return <li key={item.id} className="ch-task-row done" data-todo={item.id} data-state={item.state}>
-            <button type="button" className="ch-task-ring done" disabled={busy || !mine}
-              title={mine ? t("chat.tasks.reopen") : t("chat.tasks.ownerOnly")}
-              aria-label={t("chat.tasks.reopenNamed", { title: item.title })}
-              onClick={() => void act(() => chatApi.reopenTodo(item.id))}><Check size={14} aria-hidden/></button>
-            <div className="ch-task-info">
-              <span className="ch-task-title">{item.title}</span>
-              <span className="ch-task-meta"><span className="ch-task-owner">{item.owner.name ?? item.owner.id}</span></span>
-            </div>
-          </li>;
-        })}</ul>}
+        {showDone && <ul>{done.map(taskRow)}</ul>}
       </section>}
     </div>}
+    {removing && <ConfirmDialog title={t("chat.tasks.remove")} action={t("chat.tasks.remove")}
+      text={t("chat.tasks.removeText", { title: removing.title })} onClose={() => setRemoving(undefined)}
+      onConfirm={async () => { await chatApi.deleteTodo(removing.id); load(); }}/>}
   </aside>;
+}
+
+function TaskEditor({ item, conversation, me, busy, cancel, save }: {
+  item?: SpaceTodoBoardItem; conversation: ConversationView; me: string; busy: boolean;
+  cancel(): void; save(title: string, notes: string, due: string, to: string): void;
+}) {
+  const t = useT();
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [notes, setNotes] = useState(item?.notes ?? "");
+  const [due, setDue] = useState(item?.due?.date ?? "");
+  const [to, setTo] = useState(me);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (title.trim() && !busy) save(title.trim(), notes.trim(), due, to);
+  }
+  return <form className="ch-tasks-form" onSubmit={submit}>
+    <input className="ch-tasks-input" autoFocus required value={title} maxLength={1024} disabled={busy}
+      aria-label={t("chat.tasks.addPlaceholder")} placeholder={t("chat.tasks.column")} onChange={(event) => setTitle(event.target.value)}/>
+    <textarea aria-label={t("chat.tasks.notes")} placeholder={t("chat.tasks.notes")} rows={2} value={notes} disabled={busy} onChange={event => setNotes(event.target.value)}/>
+    <div className="ch-tasks-form-row">
+      <input type="date" className="ch-tasks-date" value={due} disabled={busy} aria-label={t("chat.tasks.dueDate")} onChange={event => setDue(event.target.value)}/>
+      <select aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
+        <option value={me}>{t("chat.tasks.mine")}</option>
+        {conversation.people.filter(person => person.id !== me && !person.external).map(person =>
+          <option key={person.id} value={person.id}>{person.name}</option>)}
+      </select>
+    </div>
+    {to !== me && <small>{t("chat.tasks.assignHint")}</small>}
+    <div className="dialog-actions">
+      <button type="button" className="text-button" disabled={busy} onClick={cancel}>{t("chat.cancel")}</button>
+      <button type="submit" className="text-button" disabled={busy || !title.trim()}>{t(item ? "chat.save" : "chat.tasks.add")}</button>
+    </div>
+  </form>;
 }

@@ -553,7 +553,6 @@ export interface MessageActions {
   toInbox?(message: ChatMessage): void;
   toTask?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
-  proposeForDecision?(message: ChatMessage): void;
   useAsEvidence?(message: ChatMessage): void;
   copyLink?(message: ChatMessage): void;
 }
@@ -784,6 +783,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   useEffect(() => {
     if (!moreOpen) return;
     const focusFirst = window.requestAnimationFrame(() => {
+      // A keyboard user may already have moved from the trigger to a specific action.
+      if (moreMenuRef.current?.contains(document.activeElement)) return;
       const items = moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
       items?.[0]?.focus({ preventScroll: true });
     });
@@ -901,9 +902,6 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   if (actions.makeDecision && !message.unavailable) {
     group2.push({ key: "makeDecision", label: t("chat.makeDecision"), icon: <ListChecks size={18}/>, testId: "chat-make-decision", onSelect: () => actions.makeDecision!(message) });
-  }
-  if (actions.proposeForDecision && !message.unavailable) {
-    group2.push({ key: "proposeForDecision", label: t("chat.proposeForDecision"), icon: <ListChecks size={18}/>, testId: "chat-propose-for-decision", onSelect: () => actions.proposeForDecision!(message) });
   }
   if (actions.useAsEvidence && !message.unavailable) {
     group2.push({ key: "useAsEvidence", label: t("chat.useAsEvidence"), icon: <Bookmark size={18}/>, testId: "chat-use-as-evidence", onSelect: () => actions.useAsEvidence!(message) });

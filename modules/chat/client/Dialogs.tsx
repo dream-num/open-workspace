@@ -1,4 +1,4 @@
-import { CHAT_SECTION_MAX_NAME, DEFAULT_NOTIFICATION_PAUSE_MINUTES, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
+import { CHAT_SECTION_MAX_NAME, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { composing } from "@open-workspace/client-core/text";
@@ -8,8 +8,8 @@ import type { Recipient } from "@open-workspace/core/recipient";
 import { FileAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { FileAccessCheck } from "@open-workspace/core/file-sending";
-import { ChevronRight, Clock3, X } from "@open-workspace/client-core/ui/icons";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { X } from "@open-workspace/client-core/ui/icons";
+import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { chatApi, openRecipient, type FileCheck, type Member } from "./api";
 import { ConversationCoverEditor } from "./ConversationCoverEditor";
 import { Avatar, External } from "./Message";
@@ -18,74 +18,29 @@ import { chatExternalPolicy, chatSuggestions, type ChatPickerEntry } from "./peo
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
-export function Dialog({ title, onClose, children, wide, className = "" }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+export function Dialog({ title, onClose, children, wide, navigation, className = "" }: { navigation?: ReactNode; title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
   const id = useMemo(() => `ch-dialog-${Math.random().toString(36).slice(2)}`, []);
+  if (navigation) return <Modal className="ch-dialog ch-manage" labelledBy={id} onClose={onClose}>
+    {navigation}
+    <section className={`ch-manage-page ${className}`}>
+      <h2 id={id}>{title}</h2>
+      {children}
+    </section>
+  </Modal>;
   return <Modal className={`ch-dialog ${wide ? "wide" : ""} ${className}`} labelledBy={id} onClose={onClose}>
     <h2 id={id}>{title}</h2>
     {children}
   </Modal>;
 }
 
-export function NotificationsDialog({ conversation, pauseDurations = DEFAULT_NOTIFICATION_PAUSE_MINUTES, resumeTime, onClose, onSaved }: { conversation: ConversationView; pauseDurations?: readonly number[]; resumeTime?: string; onClose(): void; onSaved(): void }) {
+export function CreationPanel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
   const t = useT();
-  const initialLevel = conversation.muted ? "none" : conversation.notify;
-  const [notify, setNotify] = useState(initialLevel);
-  const [minutes, setMinutes] = useState<number | null>();
-  const [expanded, setExpanded] = useState(false);
-  const optionsId = useId();
-  const pauseButton = useRef<HTMLButtonElement>(null);
-  const duration = (value: number) => value % 60 !== 0 ? t("chat.pauseMinutes", { count: value }) : t("chat.pauseDurationHours", { count: value / 60 });
-  const currentPause = minutes === undefined && resumeTime && notify !== "none"
-    ? t("chat.pausedThrough", { time: resumeTime }) : undefined;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  function choosePause(value: number | null) {
-    setMinutes(value);
-    setExpanded(false);
-    pauseButton.current?.focus();
-  }
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try {
-      const changesLevel = notify !== initialLevel || conversation.muted;
-      let conversationPausedUntil: number | null | undefined;
-      if (minutes === null || (notify === "none" && resumeTime !== undefined)) conversationPausedUntil = null;
-      else if (minutes !== undefined && notify !== "none") conversationPausedUntil = Date.now() + minutes * 60_000;
-      await chatApi.preference({
-        conversation: conversation.id,
-        ...(changesLevel ? { notify, muted: false } : {}),
-        conversationPausedUntil,
-      });
-      onSaved();
-    } catch (failure) {
-      setError(errorText(failure));
-      setBusy(false);
-    }
-  }
-  return <Dialog title={t("chat.notifications")} onClose={onClose} className="ch-notification-dialog">
-    <form onSubmit={save}>
-      {(["all", "default", "none"] as const).map((level) => <label key={level} className="ch-radio">
-        <input type="radio" name="chat-notifications" checked={notify === level} onChange={() => { setNotify(level); if (level === "none") { setExpanded(false); setMinutes(undefined); } }}/>
-        <span>{t(`chat.notify.${level}`)}<small>{t(`chat.notify.${level}Means`)}</small></span>
-      </label>)}
-      <div className="ch-room-pause">
-        <button ref={pauseButton} type="button" className="ch-room-pause-toggle" disabled={notify === "none"} aria-expanded={expanded} aria-controls={optionsId} onClick={() => setExpanded(!expanded)}>
-          <Clock3 size={18}/><span>{t("chat.pauseNotifications")}</span>
-          {minutes ? <small>{duration(minutes)}</small> : currentPause ? <small>{currentPause}</small> : null}
-          <ChevronRight size={16}/>
-        </button>
-        <div id={optionsId} hidden={!expanded} className="ch-pause-options">
-          {pauseDurations.map(value => <button type="button" key={value} aria-pressed={minutes === value} onClick={() => choosePause(value)}>{duration(value)}</button>)}
-          {minutes !== null && (resumeTime || minutes) && <button type="button" onClick={() => choosePause(null)}>{t("chat.resumeNotifications")}</button>}
-        </div>
-      </div>
-      {error && <p className="ch-error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
-        <button className="text-button" disabled={busy}>{t("chat.save")}</button></div>
-    </form>
-  </Dialog>;
+  return <aside className="ch-side ch-create-panel" aria-label={title}>
+    <header><h2>{title}</h2>
+      <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button>
+    </header>
+    {children}
+  </aside>;
 }
 
 /** Choose people through the unified workspace address book, honoring BP33 external Chat policy. */
@@ -347,23 +302,27 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
 }
 
 export function ConversationCoverDialog({
+  navigation,
   conversation,
   onClose,
   onUpdated,
 }: {
   conversation: ConversationView;
   onClose: () => void;
+  navigation: ReactNode;
   onUpdated: (next: ConversationView) => void;
 }) {
   const t = useT();
-  return <Dialog title={t("chat.cover.dialogTitle")} onClose={onClose}>
+  return <Dialog navigation={navigation} title={t("chat.cover.dialogTitle")} onClose={onClose}>
     <ConversationCoverEditor conversation={conversation} onUpdated={onUpdated}/>
     <div className="dialog-actions"><button type="button" className="ch-cover-done" onClick={onClose}>{t("chat.done")}</button></div>
   </Dialog>;
 }
 
 /** A space's name, description and settings, for its managers; what a person may not change says why (CAT-31). */
-export function SpaceSettingsDialog({ conversation, onClose, onChanged, onUpdated, onForwardRules, onAgent }: { conversation: ConversationView; onClose: () => void; onChanged: () => void; onUpdated?: (next: ConversationView) => void; onForwardRules(): void; onAgent?(): void }) {
+export function SpaceSettingsDialog({ navigation, conversation, onClose, onChanged, onForwardRules }: {
+  navigation: ReactNode; conversation: ConversationView; onClose(): void; onChanged(): void; onForwardRules(): void;
+}) {
   const t = useT();
   const [name, setName] = useState(conversation.name);
   const [description, setDescription] = useState(conversation.description ?? "");
@@ -396,13 +355,8 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onUpdate
       setError(errorText(failure));
     }
   }
-  return <Dialog title={t("chat.spaceSettings")} onClose={onClose}>
-    <ConversationCoverEditor conversation={conversation} onUpdated={(next) => { onUpdated?.(next); onChanged(); }}/>
+  return <Dialog navigation={navigation} title={t("chat.spaceSettings")} onClose={onClose}>
     <button type="button" className="text-button" onClick={onForwardRules}>{t("chat.rules.title")}</button>
-    {/* "Agent for this space" (AGH-200): a manager appoints there; anyone else reads about it, or why there is none. */}
-    {onAgent && <button type="button" className="text-button" disabled={!conversation.agent && !conversation.may.appointAgent.allowed} onClick={onAgent}>
-      {conversation.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
-    {onAgent && !conversation.agent && !conversation.may.appointAgent.allowed && <p className="ch-note">{t(`chat.why.${conversation.may.appointAgent.why}`)}</p>}
     <form onSubmit={save}>
       <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} disabled={!rename.allowed} onChange={(event) => setName(event.target.value)}/></label>
       {!rename.allowed && <p className="ch-note">{t(`chat.why.${rename.why}`)}</p>}

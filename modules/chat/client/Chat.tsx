@@ -11,14 +11,17 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, Headphones, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, BellOff, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, Headphones, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2, PictureInPicture, X, MailOpen } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import "./chat.css";
+import { DrawerSection } from "./DrawerSection";
 import { ChatLoading } from "./ChatLoading";
+import { DoNotDisturbDialog, DoNotDisturbEntry } from "./DoNotDisturb";
 import { useNotificationPause } from "./useNotificationPause";
+import { ConversationNotifications } from "./ConversationNotifications";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { conversationRefresh, type Activity } from "./conversation-refresh";
@@ -30,6 +33,7 @@ import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ChatSettings } from "./Settings";
 import { conversationHref, inHomePane, searchHref } from "./home-pane";
+import { HomeColumn } from "./HomeColumn";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
 import { BrowseSpaces, EmptyPanel, HomeList, HomeSelection, MentionsList, SearchView, StarredView } from "./Views";
@@ -41,18 +45,6 @@ import { BrowseSpaces, EmptyPanel, HomeList, HomeSelection, MentionsList, Search
  * and the panels: Home with its selected conversation, or a full conversation with its thread. Live events (K2)
  * update the lists, unread marks and browser notifications where the person allowed them (CHAT-033).
  */
-
-const DIRECT_PREVIEW_SIZE = 5;
-
-/** Keep the existing activity order, reserving space for the open conversation and explicit pins. */
-function directPreview(items: ConversationView[], current?: string) {
-  const visible = new Set(items.filter(view => view.kind === "self" || view.pinned || view.id === current).map(view => view.id));
-  for (const view of items) {
-    if (visible.size >= DIRECT_PREVIEW_SIZE) break;
-    visible.add(view.id);
-  }
-  return { preview: items.filter(view => visible.has(view.id)), hidden: items.filter(view => !visible.has(view.id)) };
-}
 
 interface BuiltinCollapsed { agents: boolean; direct: boolean; spaces: boolean }
 const OPEN_SECTIONS: BuiltinCollapsed = { agents: false, direct: false, spaces: false };
@@ -78,12 +70,16 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [sections, setSections] = useState<ChatSectionView[]>([]);
-  const [showAllDirect, setShowAllDirect] = useState(false);
+  const [popup, setPopup] = useState<{ id: string; scope: string; minimized: boolean }>();
+  const [navError, setNavError] = useState("");
   const [builtinCollapsed, setBuiltinCollapsed] = useState<BuiltinCollapsed>(OPEN_SECTIONS);
   const [agentHome, setAgentHome] = useState<{ scope: string; spaces: AgentHomeSpace[] }>();
   const [sectionDialog, setSectionDialog] = useState<{ section?: ChatSectionView; assignConversation?: string }>();
+  const [dragging, setDragging] = useState(false);
+  const [groups, setGroups] = useState(storage?.sections.overrides);
+  const [positions, setPositions] = useState(storage?.sections.positions);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const draggingRef = useRef<{ id: string; kind: ConversationView["kind"]; section: string | null } | null>(null);
+  const draggingRef = useRef<{ id: string; section: string } | null>(null);
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
   const [threadBrowser, setThreadBrowser] = useState<{ room: string; fromDrawer: boolean }>();
@@ -104,22 +100,25 @@ export default function Chat({ app, route, files }: AppPageProps) {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, [browsingFromDrawer]);
-  const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
+  const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find" | "quiet">();
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const paused = useNotificationPause(pausedUntil);
-  const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
+  const [preferenceVersion, setPreferenceVersion] = useState(0);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
   const [splitPane, setSplitPane] = useState(() => storage?.splitPane.get() ?? true);
   const inHome = (place.view === "conversation" || place.view === "search") && inHomePane(route);
   const showHome = place.view === "home" || place.view === "threads" || inHome;
   const split = !narrow && (inHome || splitPane);
   const searchInHome = inHome || (showHome && split);
-  function toggleSplitPane() {
-    storage?.splitPane.set(!split);
-    setSplitPane(!split);
-    if (inHome) location.hash = "#/chat";
+  function changeSplitPane(enabled: boolean) {
+    storage?.splitPane.set(enabled);
+    setSplitPane(enabled);
+    if (!enabled && inHome) location.hash = "#/chat";
   }
+  useEffect(() => {
+    if (current) setPopup(previous => previous?.id === current ? undefined : previous);
+  }, [current]);
   const [membershipVersion, setMembershipVersion] = useState(0);
   const calls = useChatCalls(JSON.stringify([storage?.scope, current, membershipVersion]));
   const [starredVersion, setStarredVersion] = useState(0);
@@ -197,7 +196,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [ready, scope]);
   useEffect(() => {
     if (!storage) return;
-    setShowAllDirect(false);
+    setPopup(undefined);
+    setPositions(storage.sections.positions());
+    setGroups(storage.sections.overrides());
     setSplitPane(storage.splitPane.get());
     try {
       const raw = window.localStorage.getItem(`ow.chat.sections.builtin:${storage.scope}`);
@@ -241,22 +242,38 @@ export default function Chat({ app, route, files }: AppPageProps) {
     setSections((prev) => prev.filter((entry) => entry.id !== section.id));
     void chatApi.deleteSection(section.id).catch(() => setSections(previous));
   };
-  const assignConversation = (conversationId: string, targetSectionId: string | null) => {
+  const assignConversation = (conversationId: string, targetSectionId: string | null, group?: "direct" | "spaces") => {
+    // Built-in sections are local presentation choices. Moving a DM never changes its type or audience.
+    const updateGroup = (next: typeof groups) => {
+      setGroups(next);
+      storage?.sections.group(next ?? {});
+    };
+    const next = { ...groups };
+    if (group) next[conversationId] = group;
+    else delete next[conversationId];
+    updateGroup(next);
+    if (!targetSectionId && !sections.some(section => section.conversations.includes(conversationId))) return;
     const previous = sections;
     setSections((prev) => prev.map((entry) => {
       const filtered = entry.conversations.filter((id) => id !== conversationId);
       return entry.id === targetSectionId ? { ...entry, conversations: [...filtered, conversationId] } : { ...entry, conversations: filtered };
     }));
-    void chatApi.assignSection(conversationId, targetSectionId).catch(() => setSections(previous));
+    void chatApi.assignSection(conversationId, targetSectionId).catch(failure => {
+      setSections(previous);
+      updateGroup(groups);
+      setNavError(errorText(failure));
+    });
   };
   useEffect(() => {
-    if (ready) {
-      void chatApi.preference({}).then((answer) => {
-        setPausedUntil(answer.pausedUntil);
-        setQuickReactions(normalizeQuickReactions(answer.quickReactions));
-      }, () => {});
-    }
-  }, [ready, scope]);
+    if (!ready || !scope) return;
+    let live = true;
+    void chatApi.preference({}).then(answer => {
+      if (!live) return;
+      setPausedUntil(answer.pausedUntil);
+      setQuickReactions(normalizeQuickReactions(answer.quickReactions));
+    }, () => {});
+    return () => { live = false; };
+  }, [ready, scope, preferenceVersion]);
 
   useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope, detail) => {
     const type = event.type.slice(event.module.length + 1);
@@ -273,7 +290,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       feed.current?.changed(targeted ? room : undefined);
     }
     if (type === "policy.changed") refreshStatus();
-    if ((type === "membership.changed" || type === "conversation.cleared") && room === currentRef.current) {
+    if (type === "preference.changed" && !room) setPreferenceVersion(version => version + 1);
+    if ((type === "membership.changed" || type === "conversation.cleared") && (room === currentRef.current || room === popup?.id)) {
       // Reopen without pending pages from the previous history grant.
       setMembershipVersion((version) => version + 1);
     }
@@ -286,6 +304,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
     setMembershipVersion((version) => version + 1);
     refreshStatus();
+    setPreferenceVersion(version => version + 1);
     feed.current?.changed();
   });
 
@@ -338,29 +357,19 @@ export default function Chat({ app, route, files }: AppPageProps) {
     load();
     location.hash = conversationHref({ conversation: id }, inPane);
   }
-  function submit(search: string) {
+  const conversationSearch = place.view === "conversation" && (!inHome || narrow)
+    && conversations?.find(view => view.id === current)?.kind !== "ephemeral";
+  const searchScope = place.view === "search" ? place.conversation : conversationSearch ? current : undefined;
+  function submit(search: string, conversation?: string) {
     setOverlayOpen(false);
     const params = new URLSearchParams();
     if (search) params.set("q", search);
-    if (place.view === "search" && place.type) params.set("type", place.type);
+    if (conversation) params.set("conversation", conversation);
+    if (place.view === "search") {
+      for (const key of ["type", "sender", "after", "before"] as const) if (place[key]) params.set(key, place[key]);
+    }
     location.hash = searchHref(params, searchInHome);
   }
-  const pause = (minutes: number | null) => void chatApi.preference({ pausedUntil: minutes === null ? null : Date.now() + minutes * 60_000 }).then((answer) => setPausedUntil(answer.pausedUntil));
-  const quietLabel = t(paused ? "chat.doNotDisturbOn" : "chat.doNotDisturb");
-  const quietMenu = ready && <details className="account-card ch-quiet-menu">
-    <summary className="account-row">
-      <Moon size={18} filled={paused}/>
-      <span className="account-row-label">{quietLabel}</span>
-      <ChevronRight size={16} className="account-chevron"/>
-    </summary>
-    {paused ? <button type="button" onClick={() => pause(null)}>{t("chat.resumeNotifications")}</button> : <>
-      <button type="button" onClick={() => pause(30)}>{t("chat.pauseFor", { minutes: 30 })}</button>
-      <button type="button" onClick={() => pause(60)}>{t("chat.pauseFor", { minutes: 60 })}</button>
-      <button type="button" onClick={() => pause(8 * 60)}>{t("chat.pauseHours", { hours: 8 })}</button>
-    </>}
-    {permission === "default" && <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>{t("chat.allowBrowserNotifications")}</button>}
-  </details>;
-
   const hasDrawer = Boolean(status && (ready || storage));
   const surfaceBase = {
     mode: "workspace" as const,
@@ -368,10 +377,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
     title: appName(app, locale),
     barLeading: <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={hasDrawer ? drawer : false} disabled={!hasDrawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
     barSearch: ready ? <ChatSearch key={JSON.stringify([storage?.scope, route])} initial={place.view === "search" ? place.query : ""}
+      scope={searchScope}
       conversations={conversations} current={current} me={me} onFound={id => found(id, searchInHome)} onSearch={submit}/> : undefined,
     barActions: ready && <IconButton icon={Settings} label={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}/>,
-    accountStatus: ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={14} filled/></span> } : undefined,
-    accountItems: quietMenu,
+    accountStatus: ready && paused ? { label: t("chat.doNotDisturbOn"), icon: <span className="ch-account-moon" aria-hidden><Moon size={14} filled/></span> } : undefined,
+    accountItems: ready && <DoNotDisturbEntry until={paused ? pausedUntil : null} onOpen={() => setDialog("quiet")}/>,
   };
   const chatChrome = {
     as: "main" as const,
@@ -458,27 +468,28 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }
   const allConversations = conversations ?? [];
   const browse = threadRoom && allConversations.find(view => view.id === threadRoom);
+  const floatingRoom = popup?.scope === storage.scope && popup.id !== current && allConversations.find(view => view.id === popup.id);
+  const openPopup = (id: string) => {
+    if (current === id) location.hash = "#/chat";
+    setPopup({ id, scope: storage.scope, minimized: false });
+    if (narrow) setDrawer(false);
+  };
+  function saveRow(work: Promise<unknown>) {
+    setNavError("");
+    void work.then(load, failure => setNavError(errorText(failure)));
+  }
   const closeNarrowDrawer = () => { if (narrow) setDrawer(false); };
-  const self = allConversations.find((view) => view.kind === "self");
-  const unassignedSelf = self && !sectionByConversation.has(self.id) ? self : undefined;
-  const direct = allConversations.filter((view) => view.kind !== "space" && view.kind !== "self" && !sectionByConversation.has(view.id));
-  const directMessages = unassignedSelf ? [unassignedSelf, ...direct] : direct;
-  const { preview, hidden } = directPreview(directMessages, current ?? threadRoom);
-  const spaces = allConversations.filter((view) => view.kind === "space" && !sectionByConversation.has(view.id));
+  const groupOf = (view: ConversationView) => groups?.[view.id] ?? (view.kind === "space" ? "spaces" : "direct");
+  const unassigned = allConversations.filter(view => !sectionByConversation.has(view.id));
+  const directMessages = unassigned.filter(view => groupOf(view) === "direct")
+    .sort((a, b) => Number(b.kind === "self") - Number(a.kind === "self"));
+  const spaces = unassigned.filter(view => groupOf(view) === "spaces");
   const people = [...new Map(allConversations.flatMap((view) => view.people).map((person) => [person.id, person])).values()] as ChatPerson[];
   const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
     <a className="ch-shortcut" href={href} aria-current={active ? "page" : undefined}>{icon}<span>{label}</span></a>;
   const DRAG_MIME = "application/x-ow-chat-conversation";
-  const canDropInto = (targetKey: string, targetSectionId: string | null): boolean => {
-    const dragged = draggingRef.current;
-    if (!dragged) return false;
-    if (dragged.section === targetSectionId) return false;
-    if (targetKey === "default:direct") return dragged.kind !== "space" && dragged.section !== null;
-    if (targetKey === "default:spaces") return dragged.kind === "space" && dragged.section !== null;
-    return true;
-  };
-  const onSectionDragOver = (targetKey: string, targetSectionId: string | null) => (event: DragEvent<HTMLElement>) => {
-    if (!canDropInto(targetKey, targetSectionId) && !(draggingRef.current === null && event.dataTransfer.types.includes(DRAG_MIME))) return;
+  const onSectionDragOver = (targetKey: string) => (event: DragEvent<HTMLElement>) => {
+    if (!draggingRef.current || draggingRef.current.section === targetKey) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dropTarget !== targetKey) setDropTarget(targetKey);
@@ -492,24 +503,23 @@ export default function Chat({ app, route, files }: AppPageProps) {
     event.preventDefault();
     setDropTarget(null);
     const dragged = draggingRef.current;
-    const convId = event.dataTransfer.getData(DRAG_MIME) || dragged?.id;
+    setDragging(false);
+    const convId = dragged?.id;
     draggingRef.current = null;
     if (!convId) return;
-    const item = allConversations.find((entry) => entry.id === convId);
-    const currentSection = sectionByConversation.get(convId) ?? null;
-    if (currentSection === targetSectionId) return;
-    if (targetKey === "default:direct" && item?.kind === "space") return;
-    if (targetKey === "default:spaces" && item && item.kind !== "space") return;
-    assignConversation(convId, targetSectionId);
+    if (dragged.section === targetKey) return;
+    const group = targetKey === "default:direct" ? "direct" : targetKey === "default:spaces" ? "spaces" : undefined;
+    assignConversation(convId, targetSectionId, group);
   };
   const unreadSummary = (items: ConversationView[]) => {
     let unread = 0;
     let threads = 0;
     let mentions = 0;
     for (const item of items) {
+      mentions += item.mentions;
+      if (item.muted) continue;
       unread += item.unread;
       threads += item.threadUnread;
-      mentions += item.mentions;
     }
     if (!unread && !threads && !mentions) return null;
     return <>
@@ -520,24 +530,29 @@ export default function Chat({ app, route, files }: AppPageProps) {
   };
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
-    const unread = view.unread > 0 || view.threadUnread > 0;
+    const unread = !view.muted && (view.unread > 0 || view.threadUnread > 0);
     const other = view.people.find((person) => person.id !== me) ?? view.people[0];
     const peerDeparted = view.kind === "direct" && Boolean(view.peerDeparted || other?.state === "departed" || other?.state === "erased");
     const peerErased = view.peerState === "erased" || other?.state === "erased";
     const assignedSectionId = sectionByConversation.get(view.id) ?? null;
-    const defaultSectionLabel = t(view.kind === "space" ? "chat.spaces" : "chat.directMessages");
+    const section = assignedSectionId ?? "default:" + groupOf(view);
     const row = <div
       key={view.id}
       className="ch-nav-row"
+      onContextMenu={event => {
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLButtonElement>(".ch-nav-more .popover-trigger")?.click();
+      }}
       draggable
       onDragStart={(event) => {
-        draggingRef.current = { id: view.id, kind: view.kind, section: assignedSectionId };
+        setDragging(true);
+        draggingRef.current = { id: view.id, section };
         event.dataTransfer.setData(DRAG_MIME, view.id);
         event.dataTransfer.effectAllowed = "move";
       }}
-      onDragEnd={() => { draggingRef.current = null; setDropTarget(null); }}
+      onDragEnd={() => { setDragging(false); draggingRef.current = null; setDropTarget(null); }}
     >
-      <a className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={!inHome && current === view.id ? "page" : undefined}>
+      <a draggable={false} className={`ch-nav-item ${unread ? "unread" : ""}`} data-ignored={view.muted || undefined} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={!inHome && current === view.id ? "page" : undefined}>
         {view.kind === "space" || view.kind === "group"
           ? <ConversationAvatar conversation={view} size={24}/>
           : <Avatar person={other} size={24}/>}
@@ -547,14 +562,28 @@ export default function Chat({ app, route, files }: AppPageProps) {
           aria-label={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}
           title={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}><Clock3 size={14}/></span>}
         {peerDeparted && <span className="ch-nav-former">{t(peerErased ? "chat.deletedUser" : "chat.formerMember")}</span>}
-        {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
-        {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
-          : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}
+        {view.muted && <span className="ch-ignored-icon" role="img" title={t("chat.notify.ignored")} aria-label={t("chat.notify.ignored")}><BellOff size={16}/></span>}
+        {unreadSummary([view])}
       </a>
       {view.huddle && calls.ready && view.may.call.allowed && <IconButton className="ch-nav-huddle" size="sm"
         icon={Headphones} label={t("chat.huddle.joinIn", { name })}
         onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}/>}
+      {!narrow && <button type="button" className="ch-row-popup" title={t("chat.popup.open")} aria-label={t("chat.popup.open")} onClick={() => openPopup(view.id)}><PictureInPicture size={18}/></button>}
       <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
+        {view.last && <button type="button" onClick={() => {
+          if (current === view.id) location.hash = "#/chat";
+          if (popup?.id === view.id) setPopup(undefined);
+          saveRow(chatApi.markUnread(view.id, view.last!.id));
+        }}><MailOpen size={18}/>{t("chat.markAsUnread")}</button>}
+        {view.kind !== "self" && <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, pinned: !view.pinned }))}>
+          <Pin size={18} filled={view.pinned}/>{t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation")}</button>}
+        <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, starred: !view.starred }))}>
+          <Star size={18} filled={view.starred}/>{t(view.starred ? "chat.unstar" : "chat.star")}</button>
+        <ConversationNotifications conversation={view} onSaved={changes => {
+          setConversations(rows => rows?.map(row => row.id === view.id ? { ...row, ...changes } : row));
+          load();
+        }}/>
+        <hr/>
         <p className="ch-menu-label">{t("chat.sections.moveTo")}</p>
         {sections.map((sec) => {
           const active = assignedSectionId === sec.id;
@@ -562,9 +591,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
             {active ? <Check size={16}/> : <FolderInput size={16}/>}<span>{sec.name}</span>
           </button>;
         })}
-        {assignedSectionId !== null && <button type="button" onClick={() => assignConversation(view.id, null)}>
-          <FolderInput size={16}/><span>{t("chat.sections.moveToDefault", { section: defaultSectionLabel })}</span>
-        </button>}
+        {(["direct", "spaces"] as const).map(group => section !== "default:" + group && (
+          <button key={group} type="button" onClick={() => assignConversation(view.id, null, group)}>
+            <FolderInput size={16}/><span>{t(group === "direct" ? "chat.directMessages" : "chat.spaces")}</span>
+          </button>
+        ))}
         <button type="button" onClick={() => setSectionDialog({ assignConversation: view.id })}>
           <Plus size={16}/><span>{t("chat.sections.moveToNew")}</span>
         </button>
@@ -590,8 +621,43 @@ export default function Chat({ app, route, files }: AppPageProps) {
 
   // Packs with a sidebar header hide that slot on phones. Keep the Chat drawer in the overlay layer there.
   const floating = headerAction && narrow;
+  const renderConversation = (id: string, floating: boolean) => {
+    const target = !floating && place.view === "conversation" ? place : undefined;
+    return <Conversation calls={calls} narrow={narrow} inHome={!floating && inHome} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          initialView={conversations?.find(row => row.id === id && row.people[0]?.id === me)}
+          summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
+          ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
+          quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
+          popup={floating ? { minimize: () => setPopup(previous => previous && { ...previous, minimized: true }), close: () => setPopup(undefined) } : undefined}
+          onPopup={!floating && !inHome && !narrow ? () => openPopup(id) : undefined}
+          onLeft={() => { load(); if (floating) setPopup(undefined); else location.hash = "#/chat"; }} onChanged={load} onBrowseThreads={room => setThreadBrowser({ room, fromDrawer: false })}/>;
+  };
+  // The server orders custom sections. Insert the two device-local built-ins into that order.
+  const order = sections.map(section => section.id);
+  const slots = positions ?? { direct: 0, spaces: 1 };
+  for (const [key, position] of Object.entries(slots).sort((a, b) => a[1] - b[1])) order.splice(position, 0, key);
+  const moveSection = (source: string, target: string) => {
+    if (source === target || !order.includes(source)) return;
+    const next = order.filter(key => key !== source);
+    next.splice(order.indexOf(target), 0, source);
+    const direct = next.indexOf("direct");
+    const spaces = next.indexOf("spaces");
+    setPositions({ direct, spaces });
+    storage.sections.place(direct, spaces);
+    const custom = next.filter(key => key !== "direct" && key !== "spaces");
+    if (custom.some((key, index) => key !== sections[index]?.id)) {
+      const previous = sections;
+      setSections(custom.map(key => sections.find(section => section.id === key)!));
+      void chatApi.reorderSections(custom).then(setSections, failure => {
+        setSections(previous);
+        setPositions(slots);
+        storage.sections.place(slots.direct, slots.spaces);
+        setNavError(errorText(failure));
+      });
+    }
+  };
   const navigation = (
-      <nav className="ch-drawer" aria-label={t("chat.navigation")}>
+      <nav className="ch-drawer" data-dragging={dragging} aria-label={t("chat.navigation")}>
         {(!headerAction || floating) && (
           <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
             {newChatMenuItems}
@@ -600,6 +666,14 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {navLink("#/chat", t("chat.home"), <House size={20} filled={showHome}/>, showHome)}
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20} filled={place.view === "starred"}/>, place.view === "starred")}
+        {navError && <p role="alert" className="ch-error">{navError}</p>}
+        {dragging && <div className="ch-create-drop" onDragOver={event => event.preventDefault()} onDrop={event => {
+          event.preventDefault();
+          if (draggingRef.current) setSectionDialog({ assignConversation: draggingRef.current.id });
+          draggingRef.current = null;
+          setDropTarget(null);
+          setDragging(false);
+        }}><FolderInput size={20}/>{t("chat.sections.drop")}</div>}
         {agentsNav}
         {invitations.length > 0 && <section className="ch-invitations" aria-label={t("chat.invitations.title")}>
           <h2>{t("chat.invitations.title")}</h2>
@@ -628,82 +702,24 @@ export default function Chat({ app, route, files }: AppPageProps) {
             </li>)}
           </ul>
         </section>}
-        <section
-          className={`ch-section ${dropTarget === "default:direct" ? "drop-target" : ""}`}
-          data-section="direct"
-          aria-label={t("chat.directMessages")}
-          onDragOver={onSectionDragOver("default:direct", null)}
-          onDragLeave={onSectionDragLeave("default:direct")}
-          onDrop={onSectionDrop("default:direct", null)}
-        >
-          <div className="ch-section-head">
-            <h2 className="ch-section-heading">
-              <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.direct} onClick={() => toggleBuiltinCollapsed("direct")}>
-                {builtinCollapsed.direct ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
-                <span className="ch-section-title">{t("chat.directMessages")}</span>
-                {builtinCollapsed.direct && unreadSummary(directMessages)}
-              </button>
-            </h2>
-          </div>
-          {!builtinCollapsed.direct && <>
-            {(showAllDirect ? directMessages : preview).map(conversationLink)}
-            {hidden.length > 0 && <button type="button" className="ch-direct-toggle" aria-expanded={showAllDirect} onClick={event => {
-              if (showAllDirect) event.currentTarget.closest("nav")?.firstElementChild?.scrollIntoView({ block: "start" });
-              setShowAllDirect(!showAllDirect);
-            }}>
-              <span>{showAllDirect ? t("chat.directLess") : t("chat.directMore", { count: hidden.length })}</span>
-              {!showAllDirect && unreadSummary(hidden)}
-            </button>}
-            {directMessages.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
-          </>}
-        </section>
-        <section
-          className={`ch-section ${dropTarget === "default:spaces" ? "drop-target" : ""}`}
-          data-section="spaces"
-          aria-label={t("chat.spaces")}
-          onDragOver={onSectionDragOver("default:spaces", null)}
-          onDragLeave={onSectionDragLeave("default:spaces")}
-          onDrop={onSectionDrop("default:spaces", null)}
-        >
-          <div className="ch-section-head">
-            <h2 className="ch-section-heading">
-              <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.spaces} onClick={() => toggleBuiltinCollapsed("spaces")}>
-                {builtinCollapsed.spaces ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
-                <span className="ch-section-title">{t("chat.spaces")}</span>
-                {builtinCollapsed.spaces && unreadSummary(spaces)}
-              </button>
-            </h2>
-          </div>
-          {!builtinCollapsed.spaces && (spaces.length ? spaces.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noSpaces")}</p>)}
-        </section>
-        {sections.map((sec, index) => {
-          const items = allConversations.filter((view) => sectionByConversation.get(view.id) === sec.id);
-          return <section
-            key={sec.id}
-            className={`ch-section ch-section-custom ${dropTarget === sec.id ? "drop-target" : ""}`}
-            data-section={sec.id}
-            aria-label={sec.name}
-            onDragOver={onSectionDragOver(sec.id, sec.id)}
-            onDragLeave={onSectionDragLeave(sec.id)}
-            onDrop={onSectionDrop(sec.id, sec.id)}
-          >
-            <div className="ch-section-head">
-              <h2 className="ch-section-heading">
-                <button type="button" className="ch-section-toggle" aria-expanded={!sec.collapsed} onClick={() => toggleCustomCollapsed(sec)}>
-                  {sec.collapsed ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
-                  <span className="ch-section-title">{sec.name}</span>
-                  {sec.collapsed && unreadSummary(items)}
-                </button>
-              </h2>
-              <Popover className="ch-section-menu" label={t("chat.sections.options", { name: sec.name })} icon={<EllipsisVertical size={16}/>}>
+        {order.map(key => {
+          const index = sections.findIndex(section => section.id === key);
+          const sec = sections[index];
+          const builtin = key === "direct" ? "direct" : "spaces";
+          const items = sec ? allConversations.filter(view => sectionByConversation.get(view.id) === key) : key === "direct" ? directMessages : spaces;
+          const target = sec?.id ?? "default:" + key;
+          return <DrawerSection key={storage.scope + key} id={key} storage={storage} me={me} items={items} current={current ?? threadRoom}
+            name={sec?.name ?? t(key === "direct" ? "chat.directMessages" : "chat.spaces")}
+            empty={t(sec ? "chat.sections.empty" : key === "direct" ? "chat.noDirectMessages" : "chat.noSpaces")}
+            collapsed={sec?.collapsed ?? builtinCollapsed[builtin]} toggle={() => sec ? toggleCustomCollapsed(sec) : toggleBuiltinCollapsed(builtin)}
+            row={conversationLink} badges={unreadSummary} highlight={dropTarget === target} move={source => moveSection(source, key)}
+            onDragOver={onSectionDragOver(target)} onDragLeave={onSectionDragLeave(target)} onDrop={onSectionDrop(target, sec?.id ?? null)}
+            actions={sec && <>
                 <button type="button" onClick={() => setSectionDialog({ section: sec })}><Pencil size={16}/><span>{t("chat.sections.rename")}</span></button>
                 <button type="button" disabled={index === 0} onClick={() => moveSectionOrder(index, -1)}><ArrowUp size={16}/><span>{t("chat.sections.moveUp")}</span></button>
                 <button type="button" disabled={index === sections.length - 1} onClick={() => moveSectionOrder(index, 1)}><ArrowDown size={16}/><span>{t("chat.sections.moveDown")}</span></button>
                 <button type="button" className="ch-danger" onClick={() => removeSection(sec)}><Trash2 size={16}/><span>{t("chat.sections.delete")}</span></button>
-              </Popover>
-            </div>
-            {!sec.collapsed && (items.length ? items.map(conversationLink) : <p className="ch-nav-empty">{t("chat.sections.empty")}</p>)}
-          </section>;
+            </>}/>;
         })}
         <button type="button" className="ch-new-section" onClick={() => setSectionDialog({})}>
           <Plus size={16}/><span>{t("chat.sections.create")}</span>
@@ -723,10 +739,20 @@ export default function Chat({ app, route, files }: AppPageProps) {
     sidebar={floating ? undefined : navigation}
     overlays={<>
       {floating && navigation}
+      {floatingRoom && popup && <section className="ch-popup ch-content" aria-label={t("chat.popup.title")} data-presentation-message={messagePresentation}>
+        {popup.minimized ? <div className="ch-popup-bar">
+          <button type="button" title={t("chat.popup.restore")} onClick={() => setPopup({ ...popup, minimized: false })}>
+            <PictureInPicture size={18}/><strong>{nameOf(floatingRoom, me, t)}</strong>{unreadSummary([floatingRoom])}</button>
+          <IconButton icon={X} label={t("chat.closeConversation")} onClick={() => setPopup(undefined)}/>
+        </div> : renderConversation(floatingRoom.id, true)}
+      </section>}
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       {browse && <ThreadBrowser inHome={inHome && !browsingFromDrawer} key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
-      {settingsOpen && ready && <ChatSettings automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
+      {settingsOpen && ready && <ChatSettings splitPane={splitPane} onSplitPane={changeSplitPane} automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
+      {dialog === "quiet" && "configured" in status && <DoNotDisturbDialog until={paused ? pausedUntil : null}
+        durations={status.notificationPauseMinutes} onClose={() => setDialog(undefined)}
+        onSaved={until => { setPausedUntil(until); setDialog(undefined); }}/>}
       {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {dialog === "ephemeral" && ephemeralPolicy && <NewEphemeralDialog me={me} policy={ephemeralPolicy} initialPerson={ephemeralTarget} onClose={() => { setDialog(undefined); setEphemeralTarget(undefined); }} onMade={(view) => { setDialog(undefined); setEphemeralTarget(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
       {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={found}/>}
@@ -736,15 +762,12 @@ export default function Chat({ app, route, files }: AppPageProps) {
   >
       <div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
         {!inConversation && calls.placement}
-        {showHome && <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current} split={split} onToggleSplit={narrow ? undefined : toggleSplitPane}/>}
+        {showHome && <HomeColumn key={storage.scope} storage={storage} split={split}>
+          <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current} currentThread={place.view === "conversation" ? place.thread : undefined} split={split}/>
+        </HomeColumn>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
-          : place.view === "conversation" ? <Conversation calls={calls} inHome={inHome} key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
-          initialView={conversations?.find(row => row.id === place.conversation && row.people[0]?.id === me)}
-          summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
-          pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
-          quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
-          onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load} onBrowseThreads={room => setThreadBrowser({ room, fromDrawer: false })}/>
+          : place.view === "conversation" ? renderConversation(place.conversation, false)
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>

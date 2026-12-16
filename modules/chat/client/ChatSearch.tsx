@@ -29,11 +29,14 @@ function recentChats(views: ConversationView[], current: string | undefined, me:
   return rows;
 }
 
-export function ChatSearch({ initial, conversations, current, me, onFound, onSearch }: {
-  initial: string; conversations?: ConversationView[]; current?: string; me: string; onFound(id: string): void; onSearch(query: string): void;
+export function ChatSearch({ initial, conversations, current, scope, me, onFound, onSearch }: {
+  initial: string; conversations?: ConversationView[]; current?: string; me: string; onFound(id: string): void; scope?: string; onSearch(query: string, scope?: string): void;
 }) {
   const t = useT();
   const input = useRef<HTMLInputElement>(null);
+  const [global, setGlobal] = useState(false);
+  const room = !global && conversations?.find(view => view.id === scope && view.kind !== "ephemeral");
+  const name = room ? nameOf(room, me, t) : undefined;
   const list = useId();
   const [value, setValue] = useState(initial);
   const [open, setOpen] = useState(false);
@@ -67,14 +70,16 @@ export function ChatSearch({ initial, conversations, current, me, onFound, onSea
   }
   function search() {
     close(); input.current?.blur();
-    onSearch(query);
+    onSearch(query, global ? undefined : scope);
   }
 
   return <div className="ch-search-wrap" data-open={expanded} aria-busy={busy}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}>
     <form className="ch-search-box" role="search" onSubmit={event => { event.preventDefault(); if (!busy) search(); }}>
       <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={24}/></button>
-      <input ref={input} type="search" autoComplete="off" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")}
+      {name && <button className="ch-scope" type="button" aria-label={t("chat.scope.remove")} title={t("chat.scope.remove")}
+        onClick={() => { setGlobal(true); input.current?.focus(); }}><span>{name}</span><X size={16}/></button>}
+      <input ref={input} type="search" autoComplete="off" aria-label={t("chat.searchInChat")} placeholder={name ? t("chat.scope.hint", { name }) : t("chat.searchInChat")}
         value={value} readOnly={busy} aria-autocomplete="list" aria-controls={expanded && options.length ? list : undefined}
         aria-activedescendant={selected} onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
         onChange={event => edit(event.target.value)} onKeyDown={event => {
@@ -94,7 +99,7 @@ export function ChatSearch({ initial, conversations, current, me, onFound, onSea
       {error && <p role="alert" className="ch-error">{error}</p>}
       {failed && <p role="status">{t("workspace.recipients.failed")}</p>}
       {query && <button type="button" disabled={busy} onClick={search} onMouseDown={event => event.preventDefault()}>
-        <Search size={18}/>{t("chat.searchAll")}</button>}
+        <Search size={18}/>{t(name ? "chat.searchConversation" : "chat.searchAll")}</button>}
     </div>}
   </div>;
 }

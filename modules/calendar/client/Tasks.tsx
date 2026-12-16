@@ -8,7 +8,7 @@ import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import {
   AlignLeft, CalendarDays, Check, ChevronDown, ChevronRight, Clock3,
-  EllipsisVertical, GripVertical, Link, ListChecks, Pencil, Plus, Repeat, Star, StarFilled, Trash2, X,
+  EllipsisVertical, GripVertical, Link, ListChecks, Pencil, Plus, Repeat, Star, StarFilled, Trash2, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
@@ -171,7 +171,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
   }, [active, item, list, anchor, passage, me, t]);
   useEffect(() => {
     if (!highlightedTask) return;
-    const row = boardRef.current?.querySelector<HTMLElement>(`li[data-task-id="${CSS.escape(highlightedTask.taskId)}"]`);
+    const row = boardRef.current?.querySelector<HTMLElement>('li[data-anchor-highlight="true"]');
     if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
   }, [highlightedTask, loadedLists, todos]);
 
@@ -198,7 +198,10 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
       default: return false;
     }
   };
-  const counts = (list: string) => top.filter((todo) => todo.list === list && todo.state === "open").length;
+  // My Tasks also shows the caller's space work. Both rows act on the same record.
+  const inList = (todo: Todo, list: TodoList) => todo.list === list.id
+    || (list.primary && list.owner.id === me && todo.owner.id === me && Boolean(spaceIdOfTodoList(todo.list)));
+  const counts = (list: TodoList) => top.filter((todo) => inList(todo, list) && todo.state === "open").length;
   const toggle = (id: string) => {
     const next = new Set(hidden);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -254,7 +257,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
         {listsOpen && <>
           <ul>{lists.map((list) => <li key={list.id}>
             <label><Checkbox checked={!hidden.has(list.id)} onChange={() => toggle(list.id)}/><span>{listName(list)}</span></label>
-            <span className="cal-count">{counts(list.id)}</span>
+            <span className="cal-count">{counts(list)}</span>
           </li>)}</ul>
           {newList === undefined
             ? <button type="button" className="cal-text-button cal-new-list" onClick={() => setNewList("")}>{t("calendar.tasks.createList")}</button>
@@ -286,7 +289,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
         <ul>{pending.map((todo) => <li key={todo.id} className="cal-todo-row" data-task-id={todo.id} data-anchor-highlight={highlightedTask?.taskId === todo.id ? "true" : undefined}>
           <span className="cal-todo-main">
             <button type="button" className="cal-todo-open" onClick={() => onOpenItem(todo.id)}>{todo.title}</button>
-            <TodoChips todo={todo} zone={zone} today={today} me={me}/>
+            <TodoChips todo={todo} zone={zone} today={today} me={me} spaceName={lists.find((entry) => entry.id === todo.list)?.title}/>
             {todo.sourceChanged && <span>{t("calendar.tasks.minutesChanged")}</span>}
           </span>
           <button type="button" className="cal-text-button" onClick={() => void todosApi.dismiss(todo.id).then(() => changed(t("calendar.tasks.dismissed")), fail)}>{t("calendar.tasks.dismiss")}</button>
@@ -296,7 +299,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
       {loadedLists && <div className={`cal-board-cards ${multiColumn ? "multi-column" : ""}`}>
         {view === "all"
           ? shownLists.map((list) => <ListCard key={list.id} list={list} allLists={lists} listNameOf={listName} name={listName(list)}
-            todos={top.filter((todo) => todo.list === list.id && matches(todo))} stepsOf={stepsOf}
+            todos={top.filter((todo) => inList(todo, list) && matches(todo))} stepsOf={stepsOf}
             highlightedTaskId={highlightedTask?.taskId} highlightedListId={highlightedTask?.listId}
             zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>)
           : <ListCard allLists={lists} listNameOf={listName} name={t(`calendar.tasks.view.${view}`)} todos={filtered} stepsOf={stepsOf}
@@ -318,7 +321,8 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
 }
 
 /** The chips under a to-do's title: when it is due (overdue in red), when it is planned, its repetition, its steps, its people and its source. */
-export function TodoChips({ todo, zone, today, me, onClearDue }: {
+export function TodoChips({ todo, zone, today, me, spaceName, onClearDue }: {
+  spaceName?: string;
   todo: Todo; zone: TimeZoneId; today: PlainDate; me?: string; onClearDue?: () => void;
 }) {
   const t = useT();
@@ -328,6 +332,7 @@ export function TodoChips({ todo, zone, today, me, onClearDue }: {
   const due = todo.due && (todo.due.at
     ? t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.due.at, zone))), time: timeText(todo.due.at, zone, locale) })
     : dayWord(todo.due.date));
+  const space = spaceIdOfTodoList(todo.list);
   return <span className="cal-chips">
     {todo.acceptedInMeeting && <span className="cal-date-chip cal-accepted-chip" data-testid="accepted-in-meeting">{t("calendar.tasks.acceptedInMeeting")}</span>}
     {me && todo.owner.id !== me && todo.owner.name && <span className="cal-date-chip">{todo.owner.name}</span>}
@@ -343,6 +348,7 @@ export function TodoChips({ todo, zone, today, me, onClearDue }: {
     {todo.steps.total > 0 && <span className="cal-steps-count" aria-label={t("calendar.tasks.stepsDone", { done: todo.steps.done, total: todo.steps.total })}>{todo.steps.done}/{todo.steps.total}</span>}
     {todo.related.length > 0 && <span className="cal-faces" aria-label={t("calendar.tasks.relatedCount", { count: todo.related.length })}>
       {todo.related.slice(0, 3).map((person) => <span key={person.id} className="cal-face" aria-hidden>{[...(person.name ?? person.id)][0]?.toLocaleUpperCase()}</span>)}</span>}
+    {space && spaceName && <a href={`#/chat/c/${encodeURIComponent(space)}`} className="cal-date-chip" title={spaceName} aria-label={spaceName}><Users size={16}/></a>}
     {todo.source && <span className="cal-chip-icon" aria-label={todo.source.available ? t("calendar.tasks.hasSource") : t("calendar.tasks.sourceUnavailable")}><Link size={14}/></span>}
   </span>;
 }
@@ -409,8 +415,15 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
     return () => { document.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("keydown", onKey); };
   }, [menuOpen, taskMenuId]);
 
-  const open = sortTodos(todos.filter((todo) => todo.state !== "done"), sortMode, locale);
+  const active = todos.filter((todo) => todo.state !== "done");
+  // Manual positions belong to a single list. Keep linked space rows outside that ordering.
+  const local = list?.primary ? active.filter(todo => todo.list === list.id) : active;
+  const open = sortMode === "order" && list?.primary
+    ? [...sortTodos(local, sortMode, locale), ...active.filter(todo => todo.list !== list.id)]
+    : sortTodos(active, sortMode, locale);
   const done = todos.filter((todo) => todo.state === "done");
+  // Clearing a personal list must not delete completed work from a shared space.
+  const completedInList = list?.primary ? done.filter(todo => todo.list === list.id) : done;
   useEffect(() => {
     if (highlightedTaskId && done.some((todo) => todo.id === highlightedTaskId)) setShowDone(true);
   }, [highlightedTaskId, done]);
@@ -440,7 +453,8 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
     void todosApi.update(todo.id, { starred: next }).then(() => onChanged(t(next ? "calendar.tasks.starred" : "calendar.tasks.unstarred")), onFail);
   };
   const place = (todo: Todo, index: number) => {
-    const others = open.filter((entry) => entry.id !== todo.id);
+    if (!list || todo.list !== list.id) return;
+    const others = open.filter((entry) => entry.list === list.id && entry.id !== todo.id);
     const position = positionBetween(others[index - 1]?.position, others[index]?.position);
     void todosApi.update(todo.id, { position }).then(() => onChanged(t("calendar.tasks.moved")), onFail);
   };
@@ -448,10 +462,11 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
     if (!key.altKey || (key.key !== "ArrowUp" && key.key !== "ArrowDown")) return;
     key.preventDefault();
     const target = index + (key.key === "ArrowUp" ? -1 : 1);
-    if (target >= 0 && target < open.length) place(todo, target);
+    if (target >= 0 && target < local.length) place(todo, target);
   };
   const drop = (index: number) => (event: DragEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     const todo = open.find((entry) => entry.id === dragged);
     setDragged(undefined);
     if (todo) place(todo, index > open.indexOf(todo) ? index - 1 : index);
@@ -487,8 +502,8 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
 
   const deleteAllCompleted = () => {
     setMenuOpen(false);
-    if (!done.length) return;
-    void Promise.all(done.map((entry) => todosApi.remove(entry.id))).then(() => onChanged(t("calendar.tasks.completedDeleted")), onFail);
+    if (!completedInList.length) return;
+    void Promise.all(completedInList.map((entry) => todosApi.remove(entry.id))).then(() => onChanged(t("calendar.tasks.completedDeleted")), onFail);
   };
 
   const submitSubtask = (parent: Todo) => {
@@ -504,20 +519,22 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
   const renderRow = (todo: Todo, index: number, step = false) => {
     const expanded = expandedId === todo.id && !step && todo.access !== "read" && todo.state !== "pending";
     const menuHere = taskMenuId === todo.id;
+    const linked = list?.primary && todo.list !== list.id;
+    const reorderable = !step && writable && todo.state !== "done" && !!list && !linked && sortMode === "order";
     const dueDay = todo.due?.date;
     return <li key={todo.id}
       data-task-id={todo.id}
-      data-anchor-highlight={highlightedTaskId === todo.id ? "true" : undefined}
+      data-anchor-highlight={!linked && highlightedTaskId === todo.id ? "true" : undefined}
       className={`cal-todo-row ${todo.state === "done" ? "done" : ""} ${step ? "step" : ""} ${expanded ? "expanded" : ""}`}
-      draggable={!step && writable && todo.state !== "done" && list !== undefined && sortMode === "order" && !expanded}
+      draggable={reorderable && !expanded}
       onDragStart={() => setDragged(todo.id)}
       onDragOver={(event) => { if (dragged) event.preventDefault(); }}
-      onDrop={step ? undefined : drop(index)}
+      onDrop={reorderable ? drop(index) : undefined}
       onClick={(event) => {
         if ((event.target as HTMLElement).closest("button, input, textarea, a, .cal-task-menu-wrap")) return;
         if (!step && todo.access !== "read" && todo.state !== "pending") setExpandedId(expanded ? undefined : todo.id);
       }}>
-      {!step && writable && todo.state !== "done" && list && sortMode === "order" && (
+      {reorderable && (
         <span className="cal-todo-grip" title={t("calendar.tasks.dragToReorder")} aria-hidden><GripVertical size={16}/></span>
       )}
       <button type="button" className={`cal-ring ${todo.state === "done" ? "done" : ""}`} disabled={todo.access === "read" || todo.state === "pending"}
@@ -535,10 +552,10 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
         />
       ) : (
         <span className="cal-todo-main">
-          <button type="button" className="cal-todo-open" onClick={() => onOpen(todo)} onKeyDown={step ? undefined : keys(todo, index)}
-            aria-keyshortcuts={step ? undefined : "Alt+ArrowUp Alt+ArrowDown"}>{todo.title}</button>
+          <button type="button" className="cal-todo-open" onClick={() => onOpen(todo)} onKeyDown={reorderable ? keys(todo, index) : undefined}
+            aria-keyshortcuts={reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined}>{todo.title}</button>
           {todo.notes && <span className="cal-todo-notes-preview">{todo.notes}</span>}
-          <TodoChips todo={todo} zone={zone} today={today} me={me}
+          <TodoChips todo={todo} zone={zone} today={today} me={me} spaceName={allLists.find((entry) => entry.id === todo.list)?.title}
             onClearDue={todo.access !== "read" && dueDay ? () => void todosApi.update(todo.id, { due: null, expectedVersion: todo.version }).then(() => onChanged(t("calendar.tasks.dueMoved"), true), onFail) : undefined}/>
         </span>
       )}
@@ -632,7 +649,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
             </button>
           </>}
           <div className="cal-menu-sep" role="separator"/>
-          <button type="button" role="menuitem" disabled={done.length === 0 || !writable} onClick={deleteAllCompleted}>
+          <button type="button" role="menuitem" disabled={completedInList.length === 0 || !writable} onClick={deleteAllCompleted}>
             <span>{t("calendar.tasks.deleteCompleted")}</span>
           </button>
         </div>}
@@ -695,7 +712,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
         </div>
       </div>
     )}
-    <ul className="cal-todos" onDragOver={(event) => { if (dragged) event.preventDefault(); }} onDrop={drop(open.length)}>
+    <ul className="cal-todos" onDragOver={(event) => { if (dragged) event.preventDefault(); }} onDrop={drop(local.length)}>
       {open.map((todo, index) => [
         renderRow(todo, index),
         ...stepsOf(todo).map((step) => renderRow(step, index, true)),

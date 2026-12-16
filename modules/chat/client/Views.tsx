@@ -1,4 +1,4 @@
-import { CONVERSATION, chatRoute, searchMessageTypes, type ChatMessage, type ChatPerson, type ConversationView, type SearchMessageType, type StarredMessageView } from "@open-workspace/chat-contracts";
+import { CONVERSATION, chatRoute, searchMessageTypes, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type SearchMessageType, type StarredMessageView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
@@ -7,17 +7,20 @@ import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { useOpenPanel, togglePanel } from "@open-workspace/client-core/panels";
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { formatActivity } from "@open-workspace/client-core/model";
+import { displayTimeZone } from "@open-workspace/client-core/localization";
+import { formatActivity, formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { AtSign, Clock3, Columns2, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Clock3, MessageCircleReply, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChatLoading } from "./ChatLoading";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
 import { ConversationAvatar } from "./GroupAvatar";
 import { conversationHref, searchHref } from "./home-pane";
+import { dayIn } from "./days";
+import { useHomeThreads } from "./useHomeThreads";
+import { threadTitle } from "./ThreadNavigation";
 import { AuthorName, Avatar, External } from "./Message";
 
 /*
@@ -26,42 +29,79 @@ import { AuthorName, Avatar, External } from "./Message";
  * thread have badges of their own; a conversation with guests is marked External (CHAT-063).
  */
 
-export function ConversationRow({ view, me, split, active, onUnread }: { view: ConversationView; me: string; split?: boolean; active?: boolean; onUnread?(): void }) {
+interface HomeEntry {
+  view: ConversationView;
+  thread?: ChatMessage;
+}
+
+function homeTime({ view, thread }: HomeEntry) {
+  return thread ? thread.replies?.lastAt ?? thread.sentAt : view.last?.sentAt ?? view.createdAt;
+}
+
+function PreviewAuthor({ author, me }: { author: ChatAuthor; me: string }) {
+  const t = useT();
+  if (author.kind === "app") return <AuthorName author={author}/>;
+  if (author.id === me) return t("chat.you");
+  return author.state === "erased" ? t("chat.deletedUser") : author.name.split(" ")[0];
+}
+
+function ThreadPreview({ thread, me }: { thread: ChatMessage; me: string }) {
+  const t = useT();
+  const reply = thread.replies?.latestReply;
+  return <>
+    <span className="ch-row-last">
+      <PreviewAuthor author={thread.sender} me={me}/>: {thread.unavailable ? t("chat.messageUnavailable") : threadTitle(thread, t)}
+    </span>
+    <span className="ch-row-last ch-row-reply">{reply?.state === "available"
+      ? <><PreviewAuthor author={reply.sender} me={me}/>: {reply.text || (reply.kind === "voice" ? t("chat.voice.message")
+        : reply.kind === "meeting" ? t("chat.meeting") : t("chat.attachment"))}</>
+      : t("chat.messageUnavailable")}</span>
+  </>;
+}
+
+export function ConversationRow({ view, thread, me, split, active, onUnread, home }: HomeEntry & {
+  me: string; split?: boolean; active?: boolean; onUnread?(): void; home?: boolean;
+}) {
   const t = useT();
   const locale = useLocale();
   const name = nameOf(view, me, t);
-  const unread = view.unread > 0 || view.threadUnread > 0;
+  const { unread: count, mentions } = thread?.replies ?? view;
+  const threadUnread = home ? 0 : view.threadUnread;
+  const unread = count > 0 || threadUnread > 0;
   const other = view.kind === "direct" || view.kind === "ephemeral" ? view.people.find((person) => person.id !== me) : undefined;
   const { last } = view;
+  // A removed root needs a live reply target to open its thread (CHAT-044).
+  const latest = thread?.replies?.latestReply;
+  const message = thread?.removed && latest?.state === "available" ? latest.message : undefined;
   return <li className={onUnread ? "ch-row-with-summary" : undefined} data-pinned={view.pinned ? "true" : undefined}>
-    <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} aria-current={active || undefined} href={conversationHref({ conversation: view.id }, split)}>
-      {view.kind === "space" || view.kind === "group"
-        ? <ConversationAvatar conversation={view} size={40}/>
-        : <Avatar person={other ?? view.people[0]} size={40}/>}
+    <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} aria-current={active || undefined} href={conversationHref({ conversation: view.id, thread: thread?.id, message }, split)}>
+      <span className="ch-row-avatar">
+        {view.kind === "space" || view.kind === "group"
+          ? <ConversationAvatar conversation={view} size={40}/>
+          : <Avatar person={other ?? view.people[0]} size={40}/>}
+        {thread && <span className="ch-row-thread" role="img" aria-label={t("chat.thread")}><MessageCircleReply size={12}/></span>}
+      </span>
       <span className="ch-row-text">
         <span className="ch-row-name"><span title={name}>{name}</span>
-          {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
+          {!thread && view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
           {view.kind === "ephemeral" && <span className="ch-chip ch-ephemeral-badge"><Clock3 size={14} aria-hidden/>{t(view.ephemeral?.endedAt ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}</span>}
           {view.kind === "direct" && view.peerDeparted && <span className="ch-chip ch-former-badge">{t(view.peerState === "erased" ? "chat.deletedUser" : "chat.formerMember")}</span>}
           {view.external && <External/>}
         </span>
-        <span className="ch-row-last">{view.kind === "ephemeral"
+        {thread ? <ThreadPreview thread={thread} me={me}/> : <span className="ch-row-last">{view.kind === "ephemeral"
           ? (view.ephemeral?.endedAt ? t("chat.ephemeral.endedPreview") : last ? t("chat.ephemeral.preview") : "")
-          : last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
-          : last.sender.id === me ? t("chat.you")
-          : last.sender.state === "erased" ? t("chat.deletedUser")
-          : last.sender.name.split(" ")[0]}: {last.card
+          : last && <><PreviewAuthor author={last.sender} me={me}/>: {last.card
             ? (last.card.state === "ok"
               ? t("chat.preview.card", { kind: t(`chat.kind.${last.card.kind}`), title: last.card.name })
               : t("chat.preview.sharedFile"))
-            : (last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment")))}</>}</span>
+            : (last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment")))}</>}</span>}
       </span>
       <span className="ch-row-end">
-        <span className="ch-row-time">{formatActivity(view.lastActivityAt, locale)}</span>
+        <span className="ch-row-time">{home ? formatWhen(homeTime({ view, thread }), locale) : formatActivity(view.lastActivityAt, locale)}</span>
         <span className="ch-row-badges">
-          {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
-          {view.threadUnread > 0 && <span className="ch-badge thread" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}>{t("chat.threadBadge")}</span>}
-          {view.unread > 0 && <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>}
+          {mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
+          {threadUnread > 0 && <span className="ch-badge thread" aria-label={t("chat.unreadThreads", { count: threadUnread })}>{t("chat.threadBadge")}</span>}
+          {count > 0 && <span className="ch-badge" aria-label={t("chat.unreadMessages", { count })}>{count}</span>}
         </span>
       </span>
     </a>
@@ -70,19 +110,30 @@ export function ConversationRow({ view, me, split, active, onUnread }: { view: C
   </li>;
 }
 
-export function HomeList({ conversations, me, current, split, onToggleSplit }: {
-  conversations: ConversationView[] | undefined; me: string; current?: string; split: boolean; onToggleSplit?(): void;
+export function HomeList({ conversations, me, current, currentThread, split }: {
+  conversations: ConversationView[] | undefined; me: string; current?: string; currentThread?: string; split: boolean;
 }) {
   const t = useT();
   const title = t("chat.home");
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [threadsOnly, setThreadsOnly] = useState(false);
+  const zone = displayTimeZone();
+  const day = useMemo(() => dayIn(zone), [zone]);
+  const [today, setToday] = useState(() => day(Date.now()));
+  useEffect(() => {
+    const refresh = () => setToday(day(Date.now()));
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [day]);
   const session = useSession();
   const workspace = session?.principal?.workspace?.id;
   const panel = useOpenPanel();
   const assistant = appById("copilot");
   const offered = assistant?.sidePanel && assistant.state !== "planned" && !turnedOff(assistant, session?.servicesOff);
   const [selected, setSelected] = useState<string>();
-  const eligible = (view: ConversationView) => !view.encrypted && view.kind !== "ephemeral" && (view.unread > 0 || view.threadUnread > 0);
+  const eligible = (view: ConversationView) => !view.muted && !view.encrypted && view.kind !== "ephemeral" && (view.unread > 0 || view.threadUnread > 0);
   const source = offered && conversations?.find(view => view.id === selected && eligible(view))?.id;
   useEffect(() => {
     if (!source || !workspace || panel !== "copilot") return;
@@ -95,18 +146,66 @@ export function HomeList({ conversations, me, current, split, onToggleSplit }: {
     setSelected(id);
     if (panel !== "copilot") togglePanel("copilot");
   }
-  const shown = (conversations ?? []).filter((view) => !unreadOnly || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0);
+  const { results, error, more, hasMore, loadMore, loading: loadingThreads } = useHomeThreads(conversations);
+  // A new read marker invalidates the room's pages. Restore the offset when the fresh rows arrive.
+  const feed = useRef<HTMLDivElement>(null);
+  const offset = useRef(0);
+  const pending = !conversations || conversations.some(view => view.hasThreads && !results?.has(view));
+  useLayoutEffect(() => {
+    if (!pending && feed.current) feed.current.scrollTop = offset.current;
+  }, [pending]);
+  useLayoutEffect(() => {
+    offset.current = 0;
+    if (feed.current) feed.current.scrollTop = 0;
+  }, [threadsOnly, unreadOnly]);
+  const recent: HomeEntry[] = [];
+  const earlier: HomeEntry[] = [];
+  function add(entry: HomeEntry) {
+    const group = day(homeTime(entry)) === today ? recent : earlier;
+    group.push(entry);
+  }
+  for (const view of conversations ?? []) {
+    const threads = results?.get(view) ?? [];
+    if (!view.muted && !threadsOnly && (!unreadOnly || view.unread)) {
+      // Mentions in replies belong to their own rows. Starred and the drawer keep the combined count.
+      const inThreads = threads.reduce((sum, root) => sum + (root.replies?.mentions ?? 0), 0);
+      add({ view: inThreads ? { ...view, mentions: Math.max(0, view.mentions - inThreads) } : view });
+    }
+    for (const thread of threads) {
+      if (view.muted && !thread.replies?.following) continue;
+      if (!unreadOnly || thread.replies?.unread) add({ view, thread });
+    }
+  }
+  function rows(entries: HomeEntry[], label: string) {
+    const pinnedAt = (entry: HomeEntry) => entry.thread ? 0 : entry.view.pinnedAt ?? 0;
+    entries.sort((a, b) => pinnedAt(b) - pinnedAt(a) || homeTime(b) - homeTime(a));
+    return <ul className="ch-rows" aria-label={label}>{entries.map(({ view, thread }) =>
+      <ConversationRow key={thread?.id ?? view.id} home view={view} thread={thread} me={me} split={split}
+        active={current === view.id && currentThread === thread?.id}
+        onUnread={!thread && offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>;
+  }
+  const empty = !recent.length && !earlier.length;
+  const loading = pending || loadingThreads;
   return <section className="ch-panel ch-list ch-home" aria-label={title}>
     <header className="ch-list-head">
-      <h1>{title}</h1>
+      <h1>{t("chat.home.today")}</h1>
       <label className="ch-switch"><span>{t("chat.unreadOnly")}</span>
         <input type="checkbox" role="switch" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)}/></label>
-      {onToggleSplit && <IconButton className="ch-icon-button ch-split-toggle" icon={Columns2} label={t("chat.splitPane")}
-        active={split} aria-pressed={split} onClick={onToggleSplit}/>}
+      <button type="button" className="ch-thread-filter" aria-pressed={threadsOnly} onClick={() => setThreadsOnly(!threadsOnly)}>
+        <MessageCircleReply size={16}/>{t("chat.thread")}
+      </button>
     </header>
-    {!conversations ? <ChatLoading/>
-      : !shown.length ? <p className="ch-empty">{unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
-      : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me} split={split} active={current === view.id} onUnread={offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>}
+    <div className="ch-home-feed" ref={feed} onScroll={event => { if (!pending) offset.current = event.currentTarget.scrollTop; }}>
+      {error && <p role="alert" className="ch-error">{error}</p>}
+      {empty && !hasMore && (loading ? <ChatLoading/> : <p className="ch-empty">{unreadOnly ? t("chat.allRead")
+        : threadsOnly ? t("chat.noThreads") : t("chat.noConversations")}</p>)}
+      {recent.length > 0 && rows(recent, title)}
+      {earlier.length > 0 && <>
+        <h2>{t("chat.home.earlier")}</h2>
+        {rows(earlier, t("chat.home.earlier"))}
+      </>}
+      {hasMore && <button ref={more} type="button" className="text-button ch-older" disabled={loading} onClick={loadMore}>{t("chat.moreResults")}</button>}
+    </div>
   </section>;
 }
 

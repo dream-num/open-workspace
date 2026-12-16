@@ -5,6 +5,7 @@ import { Check, ListChecks, Lock, Plus, X } from "@open-workspace/client-core/ui
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { POLL_OPTION_MAX, POLL_OPTION_MIN, SURVEY_QUESTION_MAX, type ChatSurveyView } from "@open-workspace/core/space-async";
 import { useEffect, useState, type FormEvent } from "react";
+import { CreationPanel } from "./Dialogs";
 import { chatApi } from "./api";
 import { Dialog } from "./Dialogs";
 
@@ -74,7 +75,7 @@ export function CreateSurveyDialog({ conversation, thread, onClose, onCreated }:
     }
   }
 
-  return <Dialog title={t("chat.survey.createTitle")} onClose={onClose} wide className="ch-survey-dialog">
+  return <CreationPanel title={t("chat.survey.createTitle")} onClose={onClose}>
     <form className="ch-async-form" onSubmit={(event) => void submit(event)}>
       <label className="ch-label">
         {t("chat.survey.titleField")}
@@ -139,7 +140,7 @@ export function CreateSurveyDialog({ conversation, thread, onClose, onCreated }:
         </button>
       </div>
     </form>
-  </Dialog>;
+  </CreationPanel>;
 }
 
 function AnswerSurveyDialog({ survey, conversationId, onClose, onAnswered }: {

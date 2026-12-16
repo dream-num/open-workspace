@@ -5,8 +5,8 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Check, Clock3, ListChecks, Lock, Plus, X } from "@open-workspace/client-core/ui/icons";
 import { POLL_OPTION_MAX, POLL_OPTION_MIN, type ChatPollView } from "@open-workspace/core/space-async";
 import { useEffect, useState, type FormEvent } from "react";
+import { CreationPanel } from "./Dialogs";
 import { chatApi } from "./api";
-import { Dialog } from "./Dialogs";
 
 /*
  * Polls in Chat (CA7; requirements-agent-host, AGH-260; HAT-96):
@@ -53,7 +53,7 @@ export function CreatePollDialog({ conversation, thread, onClose, onCreated }: {
     }
   }
 
-  return <Dialog title={t("chat.poll.createTitle")} onClose={onClose} wide className="ch-poll-dialog">
+  return <CreationPanel title={t("chat.poll.createTitle")} onClose={onClose}>
     <form className="ch-async-form" onSubmit={(event) => void submit(event)}>
       <label className="ch-label">
         {t("chat.poll.questionField")}
@@ -94,7 +94,7 @@ export function CreatePollDialog({ conversation, thread, onClose, onCreated }: {
         </button>
       </div>
     </form>
-  </Dialog>;
+  </CreationPanel>;
 }
 
 export function PollCard({ poll: initial, conversation, me, people }: {

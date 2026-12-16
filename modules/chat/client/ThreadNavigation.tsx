@@ -14,7 +14,7 @@ import { chatApi } from "./api";
 import { Dialog } from "./Dialogs";
 import { AuthorName, Avatar } from "./Message";
 
-const titleOf = (root: ChatMessage, t: ReturnType<typeof useT>) =>
+export const threadTitle = (root: ChatMessage, t: ReturnType<typeof useT>) =>
   root.removed ? t("chat.messageRemoved") : snippet(root.text, 120) || root.files[0]?.name || t("chat.thread");
 
 const visibilityEvents = ["message.removed", "message.edited", "conversation.cleared", "membership.changed", "thread.resolved"].map(type => "chat." + type);
@@ -62,9 +62,9 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
     {expanded && <div className="ch-thread-tree" id={id}>
       {error ? <span role="alert">{error}</span> : !preview ? <span role="status">{t("chat.loading")}</span>
         : !preview.length ? <span>{t("chat.thread.noOpen")}</span> : preview.map(root =>
-          <a key={root.id} href={threadLink(root)} onClick={onNavigate} aria-current={active === root.id ? "page" : undefined} title={titleOf(root, t)}>
+          <a key={root.id} href={threadLink(root)} onClick={onNavigate} aria-current={active === root.id ? "page" : undefined} title={threadTitle(root, t)}>
             {root.replies?.following ? <FollowedStar/> : <MessageSquare size={14}/>}
-            <span className="ch-nav-name">{titleOf(root, t)}</span>
+            <span className="ch-nav-name">{threadTitle(root, t)}</span>
             {!!root.replies?.unread && <span className="ch-badge" aria-label={t("chat.unreadCount", { count: root.replies.unread })}>{root.replies.unread}</span>}
           </a>)}
       <Button size="sm" icon={Search} onClick={onBrowse}>{t("chat.thread.viewAll")}</Button>
@@ -145,7 +145,7 @@ function ThreadResults({ conversation, query, resolution, followedOnly, unreadOn
     {results.map(root => <a key={root.id} href={threadLink(root, inHome)} onClick={onClose}>
       <Avatar person={root.sender} size={32}/>
       <span className="ch-thread-info">
-        <strong>{root.replies?.following && <FollowedStar/>}<span className="ch-nav-name">{titleOf(root, t)}</span></strong>
+        <strong>{root.replies?.following && <FollowedStar/>}<span className="ch-nav-name">{threadTitle(root, t)}</span></strong>
         {root.threadMatch && <span className="ch-nav-name">{snippet(root.threadMatch.text, 160)}</span>}
         <small><AuthorName author={root.sender}/> · {t("chat.replies", { count: root.replies?.replies ?? 0 })}
           {root.replies?.resolved && <span className="ch-chip ch-resolved">{t("chat.thread.resolved")}</span>}

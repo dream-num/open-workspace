@@ -16,8 +16,12 @@ const levels: Record<TranslationLevel, string> = {
   default: "chat.settings.fromDefault", deployment: "chat.settings.fromDeployment", organization: "chat.settings.fromOrganization", person: "chat.settings.fromYou",
 };
 
-export function ChatSettings({ automatic, onChanged, onClose }: { automatic?: AutomaticTranslation; onChanged(state: AutomaticTranslation): void; onClose(): void }) {
+export function ChatSettings({ automatic, onChanged, splitPane, onSplitPane, onClose }: {
+  automatic?: AutomaticTranslation; onChanged(state: AutomaticTranslation): void;
+  splitPane: boolean; onSplitPane(enabled: boolean): void; onClose(): void;
+}) {
   const t = useT();
+  const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const [busy, setBusy] = useState(false);
   const [outsidePreviews, setOutsidePreviews] = useState(true);
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -79,6 +83,13 @@ export function ChatSettings({ automatic, onChanged, onClose }: { automatic?: Au
         <h3 id="ch-settings-media-title">{t("chat.settings.messageAndMedia")}</h3>
         <div className="ch-settings-row">
           <div>
+            <span>{t("chat.splitPane")}</span>
+            <small>{t("chat.splitPane.hint")}</small>
+          </div>
+          <Switch checked={splitPane} aria-label={t("chat.splitPane")} onCheckedChange={onSplitPane}/>
+        </div>
+        <div className="ch-settings-row">
+          <div>
             <span id="ch-receipts-label">{t("chat.receipts.title")}</span>
             <small id="ch-receipts-note">{receiptNote}</small>
           </div>
@@ -101,6 +112,11 @@ export function ChatSettings({ automatic, onChanged, onClose }: { automatic?: Au
           <button type="button" role="switch" className={`ch-setting-switch ${outsidePreviews ? "on" : ""}`} aria-checked={outsidePreviews}
             aria-labelledby="ch-outside-preview-label" aria-describedby="ch-outside-preview-note" disabled={previewBusy || !preferences} onClick={() => void toggleOutsidePreviews()}><span/></button>
         </div>
+        {permission === "default" && <div className="ch-settings-row">
+          <button type="button" className="text-button" onClick={() => void Notification.requestPermission().then(setPermission, failure => setError(errorText(failure)))}>
+            {t("chat.allowBrowserNotifications")}
+          </button>
+        </div>}
         {error && <p className="ch-error" role="alert">{error}</p>}
       </section>
     </div>

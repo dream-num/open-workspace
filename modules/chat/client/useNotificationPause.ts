@@ -1,4 +1,14 @@
+import { displayFormats, displayTimeZone } from "@open-workspace/client-core/localization";
+import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useReducer } from "react";
+import { dayIn } from "./days";
+
+export function notificationResumeTime(until: number, locale: string, now = Date.now()) {
+  const day = displayFormats()?.day ?? dayIn(displayTimeZone());
+  return displayDate(until, locale, day(until) === day(now)
+    ? { hour: "numeric", minute: "2-digit" }
+    : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
 
 /** Update the bell at expiry, including after a sleeping tab regains focus. */
 export function useNotificationPause(until: number | null | undefined) {

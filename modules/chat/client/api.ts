@@ -9,7 +9,7 @@ import type { RoleSkillSummary } from "@open-workspace/core/skills";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
 import type { Recipient } from "@open-workspace/core/recipient";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
-import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
+import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, OutsideLinkPreview, SpaceSettings, StarredMessageView,
 } from "@open-workspace/chat-contracts";
@@ -280,7 +280,7 @@ export const chatApi = {
     callCapability<{ meetings: SpaceMeetingView[] }>("chat.meeting.list", { conversation, ...(thread ? { thread } : {}) }),
   postMeetingMinutes: (conversation: string, meeting: string, input: { file?: string; summary?: string; decisions?: string[]; actionItems?: SpaceMeetingActionItem[]; share?: SharedRole }) =>
     callCapability<{ meeting: SpaceMeetingView; message: string; file?: string }>("chat.meeting.minutes.post", { conversation, meeting, ...input }),
-  /** Asynchronous work in Chat (CA7; AGH-260 to AGH-262): polls, anonymous surveys, and daily stand-ups. */
+  /** Asynchronous work in Chat (CA7, AGH-260 and AGH-261) includes polls and anonymous surveys. */
   createPoll: (conversation: string, input: { thread?: string; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; closesAt?: string; closeInMinutes?: number }) =>
     callCapability<{ poll: ChatPollView; message: string }>("chat.poll.create", { conversation, ...input }),
   votePoll: (conversation: string, poll: string, options: number[]) =>
@@ -306,25 +306,17 @@ export const chatApi = {
     callCapability<{ survey: ChatSurveyView }>("chat.survey.get", { conversation, survey }),
   listSurveys: (conversation: string, state?: "open" | "closed") =>
     callCapability<{ surveys: ChatSurveyView[] }>("chat.survey.list", { conversation, ...(state ? { state } : {}) }),
-  setStandup: (conversation: string, input: {
-    enabled: boolean; time?: string; cutoffMinutes?: number; remindAfterMinutes?: number;
-    questions?: string[]; participants?: string[]; businessCalendar?: string; timeZone?: string;
-  }) => callCapability<{ standup: SpaceStandupConfigView }>("chat.standup.set", { conversation, ...input }),
-  getStandup: (conversation: string) =>
-    callCapability<{ standup?: SpaceStandupConfigView; activeRound?: SpaceStandupRoundView; recentRounds: SpaceStandupRoundView[] }>("chat.standup.get", { conversation }),
-  submitStandup: (conversation: string, input: { round?: string; answers: StandupAnswerEntry[]; blockers?: string }) =>
-    callCapability<{ round: SpaceStandupRoundView }>("chat.standup.submit", { conversation, ...input }),
-  runStandup: (conversation: string, date?: string) =>
-    callCapability<{ started: boolean; skipped?: boolean; reason?: string; round?: SpaceStandupRoundView }>("chat.standup.run", { conversation, ...(date ? { date } : {}) }),
-  compileStandup: (conversation: string, round?: string) =>
-    callCapability<{ round: SpaceStandupRoundView; message?: string }>("chat.standup.compile", { conversation, ...(round ? { round } : {}) }),
   digestAvailability: () => chatApi.availabilityOf(capability("chat.digest.set")),
   /** A space's shared task board, reminder preference, and direct to-do actions (CA4; AGH-230 to AGH-234). */
   spaceTodos: (conversation: string) => callCapability<SpaceTodoBoardView>("chat.todos.board", { conversation }),
   setSpaceTodoPreferences: (conversation: string, remindInPrivate: boolean) =>
     callCapability<{ conversation: string; remindInPrivate: boolean }>("chat.todos.preferences.set", { conversation, remindInPrivate }),
-  createSpaceTodo: (input: { list: string; title: string; due?: string }) =>
+  createSpaceTodo: (input: { list: string; title: string; notes?: string; due?: string }) =>
     callCapability<SpaceTodoBoardItem>("todos.item.create", input),
+  updateSpaceTodo: (item: string, changes: { title: string; notes: string; due?: string | null; expectedVersion: number }) =>
+    callCapability<SpaceTodoBoardItem>("todos.item.update", { item, ...changes }),
+  assignTodo: (item: string, to: string) => callCapability<SpaceTodoBoardItem>("todos.item.assign", { item, to }),
+  deleteTodo: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
   confirmTodo: (item: string, expectedVersion?: number) =>
     callCapability<SpaceTodoBoardItem>("todos.item.confirm", { item, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }),
   dismissTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.dismiss", { item }),

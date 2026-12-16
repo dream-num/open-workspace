@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
 import { applyLocale, getLocale, registerMessages } from "../platform/client-core/src/i18n/index.ts";
 import { actionDescription, inputText } from "../modules/automation/client/labels.ts";
+import { driveLabel, driveTarget } from "../modules/automation/client/drive-fields.ts";
 import english from "../platform/client-core/src/i18n/messages.ts";
 import chinese from "../platform/client-core/src/i18n/zh-CN.ts";
 import flowsEnglish from "../modules/automation/client/messages.ts";
@@ -50,6 +51,14 @@ test("Studio, agent and notification labels cover the installed registry in both
       const { id, channels, description, input } = capability;
       check(workspace, `workspace.capability.${id}`, id);
       if (!channels.includes("automation") || id === "automation.approvals.step") continue;
+      for (const [field, schema] of Object.entries(input.properties ?? {})) {
+        const target = driveTarget(id, field);
+        if (id.startsWith("office.") && ["id", "file", "folder", "sources", "sample", "sourceFileId", "attachments"].includes(field)
+            && !["office.tool.result", "office.template.org.use"].includes(id)) assert.ok(target, `${id}.${field}`);
+        if (!target) continue;
+        check(flows, driveLabel(target, field, key => key), target);
+        assert.ok([schema.type].flat().includes("string") || schema.items?.type === "string", `${id}.${field}`);
+      }
       checkInputs(input, id, (path, part, source) => {
         const label = inputText(path, part, source);
         if (locale === "en-US" ? label !== source : label === source || !/\p{Script=Han}/u.test(label)) missing.push(`${path}.${part}`);

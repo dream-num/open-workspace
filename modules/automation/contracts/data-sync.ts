@@ -43,7 +43,12 @@ export const dataSyncStepIds = [DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_
 export const dataConnectionLayers = ["organization", "department", "personal"] as const;
 export type DataConnectionLayer = (typeof dataConnectionLayers)[number];
 
-export const dataConnectionKinds = ["sqlite", "postgres", "http"] as const;
+export const sqlServiceKinds = ["oracle", "clickhouse", "databricks", "snowflake"] as const;
+export type SqlServiceKind = (typeof sqlServiceKinds)[number];
+export const dataConnectionKinds = ["sqlite", "postgres", "http", "mysql", ...sqlServiceKinds] as const;
+export function isSqlService(kind: DataConnectionKind): kind is SqlServiceKind {
+  return sqlServiceKinds.some(value => value === kind);
+}
 export type DataConnectionKind = (typeof dataConnectionKinds)[number];
 
 export const dataConnectionAccessModes = ["read_only", "read_write"] as const;
@@ -87,6 +92,8 @@ export interface DataConnectionConfig {
   host?: string;
   port?: number;
   database?: string;
+  warehouse?: string;
+  schema?: string;
   user?: string;
   ssl?: boolean;
   /** HTTP auth mode and optional custom header name (bearer token / API key / password sealed separately). */
@@ -336,6 +343,8 @@ export const dataConnectionConfigSchema: JsonSchema = {
     host: { type: "string", maxLength: 255, description: "Database host name or address." },
     port: { type: "integer", minimum: 1, maximum: 65535, description: "Database TCP port." },
     database: { type: "string", maxLength: 200, description: "Database name." },
+    warehouse: { type: "string", maxLength: 255, description: "Databricks SQL warehouse ID or Snowflake warehouse name." },
+    schema: { type: "string", maxLength: 255, description: "Default schema for Databricks or Snowflake." },
     user: { type: "string", maxLength: 200, description: "Database username." },
     ssl: { type: "boolean", description: "Whether TLS/SSL is enabled." },
     authKind: { enum: ["none", "bearer", "header", "basic"], description: "HTTP authentication scheme." },

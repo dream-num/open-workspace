@@ -210,7 +210,7 @@ function RailHoverFlyout({
             {recentItems.length > 0 ? recentItems.map((item) => (
               <a key={item.id} className="ow-slack-flyout-link" href={item.href} onClick={onClose}>
                 {app.id === "chat"
-                  ? <MessageSquare size={15}/>
+                  ? <MessageSquare size={16}/>
                   : <ProductIcon kind={item.kind ?? "doc"} size={16}/>}
                 <span>{item.title}</span>
               </a>

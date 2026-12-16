@@ -585,8 +585,8 @@ function CalendarGrid({ app, route }: AppPageProps) {
     <button type="button" className="cal-round small" aria-label={t(`calendar.previous.${place.view}`)} title={t(`calendar.previous.${place.view}`)} onClick={() => go({ date: step(place, -1) })}><ChevronLeft size={20}/></button>
     <button type="button" className="cal-round small" aria-label={t(`calendar.next.${place.view}`)} title={t(`calendar.next.${place.view}`)} onClick={() => go({ date: step(place, 1) })}><ChevronRight size={20}/></button>
     <h1 className="cal-period">{title}</h1>
-    <button ref={findButton} type="button" className="cal-round cal-search-button" aria-label={t("workspace.search")} title={t("workspace.search")} onClick={() => { location.hash = routeOf(place) + "?search="; }}><Search size={22}/></button>
-    <Popover label={t("workspace.settings")} icon={<Settings size={22}/>} className="cal-settings-menu">
+    <button ref={findButton} type="button" className="cal-round cal-search-button" aria-label={t("workspace.search")} title={t("workspace.search")} onClick={() => { location.hash = routeOf(place) + "?search="; }}><Search size={24}/></button>
+    <Popover label={t("workspace.settings")} icon={<Settings size={24}/>} className="cal-settings-menu">
       {locationsEnabled && <button type="button" onClick={() => setDialog({ kind: "workLocation", date: place.date })}>{t("calendar.workloc.title")}</button>}
       <button type="button" onClick={() => setDialog({ kind: "mailEvents" })}>{t("calendar.mail.title")}</button>
       <button type="button" onClick={() => setDialog({ kind: "externalCalendars" })}>{t("calendar.coex.title")}</button>
@@ -659,7 +659,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
       app={app}
       title={taskView ? t("calendar.tasks.title") : undefined}
       className={`cal-page ${finding ? "cal-finding" : ""} ${drawer && !taskView ? "with-drawer" : ""}`}
-      barLeading={finding ? <><button type="button" className="cal-round" aria-label={t("calendar.backToCalendar")} onClick={closeSearch}><ArrowLeft size={22}/></button><h1>{t("workspace.search")}</h1></> : drawerButton}
+      barLeading={finding ? <><button type="button" className="cal-round" aria-label={t("calendar.backToCalendar")} onClick={closeSearch}><ArrowLeft size={24}/></button><h1>{t("workspace.search")}</h1></> : drawerButton}
       barNavigation={navigation}
       chrome={{ bodyClassName: taskView ? "cal-body cal-tasks" : "cal-body" }}
       sidebarAction={taskView ? taskView.sidebarAction : drawer && headerAction ? (
@@ -679,8 +679,8 @@ function CalendarGrid({ app, route }: AppPageProps) {
         <section className="cal-mini" aria-label={t("calendar.smallMonth")}>
           <div className="cal-mini-head">
             <span>{dateText(mini, locale, { month: "long", year: "numeric" })}</span>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.previous.month")} onClick={() => setMini(step({ view: "month", date: mini }, -1))}><ChevronLeft size={18}/></button>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.next.month")} onClick={() => setMini(step({ view: "month", date: mini }, 1))}><ChevronRight size={18}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.previous.month")} onClick={() => setMini(step({ view: "month", date: mini }, -1))}><ChevronLeft size={16}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.next.month")} onClick={() => setMini(step({ view: "month", date: mini }, 1))}><ChevronRight size={16}/></button>
           </div>
           <div className="cal-mini-grid" role="grid">
             <div role="row" className="cal-mini-row">{weekDays.map((day) => <span role="columnheader" key={day}>{dateText(day, locale, { weekday: "narrow" })}</span>)}</div>
@@ -705,7 +705,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
             const locLabel = loc ? (loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`)) : undefined;
             return <li key={other.id}>
               <span>{other.name}{locLabel ? ` · ${locLabel}` : ""}</span>{other.answer?.error && <span className="cal-muted"> · {t("calendar.notShared")}</span>}
-              <button type="button" className="cal-round tiny" aria-label={t("calendar.hidePerson", { name: other.name })} onClick={() => setOthers(others.filter((entry) => entry.id !== other.id))}><X size={14}/></button>
+              <button type="button" className="cal-round tiny" aria-label={t("calendar.hidePerson", { name: other.name })} onClick={() => setOthers(others.filter((entry) => entry.id !== other.id))}><X size={16}/></button>
             </li>;
           })}</ul>}
         </div>
@@ -714,7 +714,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
             <button type="button" className="cal-list-collapse" onClick={() => setDialog({ kind: "appointments" })}>
               <span>{t("calendar.schedule.pages")}</span>
             </button>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={18}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={16}/></button>
           </h2>
         </section>}
         <section className="cal-list cal-insights-side" aria-label={t("calendar.insights.title")}>
@@ -735,8 +735,8 @@ function CalendarGrid({ app, route }: AppPageProps) {
           onSettings={(calendar) => setDialog({ kind: "sharing", calendar })}/>
         <CalendarList heading={t("calendar.otherCalendars")} open={otherCalsOpen} onToggleOpen={() => setOtherCalsOpen(!otherCalsOpen)} calendars={theirs} unchecked={unchecked} onToggle={toggle}
           action={<span className="cal-list-actions">
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.team.browseTitle")} title={t("calendar.team.browseTitle")} onClick={() => setDialog({ kind: "discover" })}><Compass size={18}/></button>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={18}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.team.browseTitle")} title={t("calendar.team.browseTitle")} onClick={() => setDialog({ kind: "discover" })}><Compass size={16}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={16}/></button>
           </span>}/>
       </aside> : undefined}
       overlays={taskView ? <TodoMentionNotice onChanged={loadTodos}/> : <>
@@ -1038,7 +1038,7 @@ function TimeGrid({ scrollPosition, days, today, occurrences, highlightedOccurre
           const loc = locations.get(day);
           return <div key={day} className="cal-workloc-cell">
             {loc && <button type="button" className="cal-workloc-badge" data-testid={`workloc-${day}`} onClick={() => onWorkLocation(day)}>
-              {loc.kind === "home" ? <House size={12} aria-hidden/> : <Building size={12} aria-hidden/>}
+              {loc.kind === "home" ? <House size={14} aria-hidden/> : <Building size={14} aria-hidden/>}
               <span>{locText(loc)}</span>
             </button>}
           </div>;
@@ -1213,7 +1213,7 @@ function MonthGrid({ days, month, today, showWeekends, occurrences, highlightedO
               {number === 1 ? dateText(day, locale, { month: "short", day: "numeric" }) : number}
             </button>
             {loc && <button type="button" className="cal-workloc-badge cal-workloc-month" data-testid={`workloc-${day}`} onClick={() => onWorkLocation(day)}>
-              {loc.kind === "home" ? <House size={12} aria-hidden/> : <Building size={12} aria-hidden/>}
+              {loc.kind === "home" ? <House size={14} aria-hidden/> : <Building size={14} aria-hidden/>}
               <span>{locText(loc)}</span>
             </button>}
             {here.slice(0, 3).map((occurrence) => <button key={occurrence.id} type="button" className={inAllDayRow(occurrence) ? "cal-bar" : "cal-chip"}

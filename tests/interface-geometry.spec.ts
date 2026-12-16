@@ -5,7 +5,7 @@ async function box(control: Locator) {
   return (await control.boundingBox())!;
 }
 
-async function expectCenteredIcon(button: Locator) {
+async function expectCenteredIcon(button: Locator, size?: number) {
   // Read both boxes in the same frame while the responsive header settles.
   const glyph = button.locator("svg");
   await expect(glyph).toBeVisible();
@@ -16,6 +16,7 @@ async function expectCenteredIcon(button: Locator) {
   expect(Math.abs(icon.x + icon.width / 2 - target.x - target.width / 2)).toBeLessThanOrEqual(1);
   expect(Math.abs(icon.y + icon.height / 2 - target.y - target.height / 2)).toBeLessThanOrEqual(1);
   expect(icon.width).toBe(icon.height);
+  if (size !== undefined) expect(icon.width).toBe(size);
 }
 
 async function expectRow(controls: Locator[], height: number) {
@@ -30,6 +31,37 @@ async function expectRow(controls: Locator[], height: number) {
   }
   return boxes;
 }
+
+test("the Google Chat header keeps its settings symbol centered at the header size", async ({ page }) => {
+  await page.goto("/?pack=google#/chat");
+  const settings = page.getByRole("button", { name: "Chat settings", exact: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectCenteredIcon(settings, 24);
+  }
+});
+
+test("resizing keeps the person card on screen and dismisses Drive menus anchored to a point", async ({ page }) => {
+  await page.goto("/#/files");
+  const modified = page.getByRole("button", { name: "Modified", exact: true });
+  await modified.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await modified.click();
+  await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto("/#/admin/p/organization.users");
+  await page.getByRole("button", { name: "Local user", exact: true }).first().click();
+  const card = page.getByRole("dialog", { name: "Local user", exact: true });
+  await expect(card).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+});
 
 for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
   test(`${pack} directory tabs keep their bounds when selected and invitation fields share both edges`, async ({ page }) => {
@@ -59,6 +91,37 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
       expect(role.x + role.width).toBeLessThanOrEqual(width);
       const [, send] = await expectRow(["Cancel", "Send invitation"].map(name => dialog.getByRole("button", { name })), height);
       expect(Math.abs(send.x + send.width - role.x - role.width)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test(`${pack} form actions keep their icon sizes and centers when the rail moves to the bottom`, async ({ page }) => {
+    await page.goto(`/?pack=${pack}#/forms`);
+    await page.getByRole("button", { name: /Blank form/ }).click();
+    await page.getByLabel("Question type").selectOption("multiple_choice");
+    const rail = page.getByRole("complementary", { name: "Form tools" });
+    const tools = ["Add question", "Import questions", "Add title and description", "Add image", "Add video", "Add section"];
+    const card = ["Duplicate question", "Delete question", "More options"];
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const name of tools) await expectCenteredIcon(rail.getByRole("button", { name, exact: true }), 24);
+      for (const name of card) await expectCenteredIcon(button(name), 20);
+      for (const name of ["Add option", "Generate options with AI"]) {
+        expect(await box(button(name).locator("svg"))).toMatchObject({ width: 16, height: 16 });
+      }
+      const theme = button("Customize theme");
+      await expectCenteredIcon(theme, 24);
+      await expectCenteredIcon(button("Share with collaborators"), 24);
+      const target = await box(theme);
+      expect(target).toMatchObject({ width: height, height });
+      if (width < 720) {
+        const publish = await box(button("Publish"));
+        expect(Math.abs(publish.y + publish.height / 2 - target.y - target.height / 2)).toBeLessThanOrEqual(1);
+        const save = button("Save");
+        await save.scrollIntoViewIfNeeded();
+        const bottom = await box(save);
+        expect(bottom.y + bottom.height).toBeLessThanOrEqual((await box(rail)).y);
+      }
     }
   });
 
@@ -189,3 +252,22 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
     }
   });
 }
+
+test("Dynamic group rules fit a phone and dismiss one layer at a time", async ({ page }) => {
+  await page.goto("/#/admin/p/organization.groups");
+  const trigger = page.getByRole("button", { name: "Create dynamic group" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Create dynamic group" });
+  const name = dialog.getByRole("textbox").first();
+  await name.fill("Europe");
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await dialog.locator("select").first().click();
+  await page.keyboard.press("Escape");
+  await expect(name).toHaveValue("Europe");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

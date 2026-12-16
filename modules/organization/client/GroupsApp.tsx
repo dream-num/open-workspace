@@ -101,7 +101,7 @@ function AllGroupsView({ query }: { query: string }) {
         >{t(`organization.groups.app.filter.${entry}`)}</button>)}
       </div>
       {!isGuest && <button type="button" className="grp-btn primary" onClick={() => setCreating(true)}>
-        <Plus size={18}/>{t("organization.groups.create")}
+        <Plus size={16}/>{t("organization.groups.create")}
       </button>}
     </div>
     {error && <p className="grp-alert" role="alert">{error}</p>}
@@ -118,7 +118,7 @@ function AllGroupsView({ query }: { query: string }) {
             {group.myRole && <span className="grp-badge primary">{t(`organization.groups.role.${group.myRole}`)}</span>}
             {group.settings.collaborativeInbox && <span className="grp-badge">{t("organization.groups.app.collaborativeBadge")}</span>}
             {group.membershipLocked && <span className="grp-badge warning" title={group.membershipLockSettings?.join(", ")}>
-              <Lock size={12}/>{t("organization.groups.itLockedBadge")}
+              <Lock size={14}/>{t("organization.groups.itLockedBadge")}
             </span>}
           </div>
           <div className="grp-meta">

@@ -117,11 +117,11 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
     sidebar={(
       <nav className={wideSidebar ? "mh-rail mh-rail-list" : "mh-rail"} aria-label={t("meet.home.rail")}>
         <a href="#/meet" className={tab === "meetings" ? "current" : ""} aria-current={tab === "meetings" ? "page" : undefined}>
-          <span className="mh-rail-pill" aria-hidden="true"><Video size={22} filled={tab === "meetings"}/></span>
+          <span className="mh-rail-pill" aria-hidden="true"><Video size={20} filled={tab === "meetings"}/></span>
           <span>{t("meet.home.meetings")}</span>
         </a>
         <a href="#/meet/calls" className={tab === "calls" ? "current" : ""} aria-current={tab === "calls" ? "page" : undefined}>
-          <span className="mh-rail-pill" aria-hidden="true"><Phone size={22}/></span>
+          <span className="mh-rail-pill" aria-hidden="true"><Phone size={20}/></span>
           <span>{t("meet.home.calls")}</span>
         </a>
       </nav>
@@ -355,7 +355,7 @@ function Calls({ off }: { off: boolean }) {
   return <section className="mh-calls" aria-label={t("meet.home.calls")}>
     <div className="mh-calls-card">
       <div className="mh-calls-search">
-        <label className="mh-calls-input"><Search size={22}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("meet.calls.search")} aria-label={t("meet.calls.search")}/></label>
+        <label className="mh-calls-input"><Search size={24}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("meet.calls.search")} aria-label={t("meet.calls.search")}/></label>
         <button type="button" className="mh-pill mh-pill-new" disabled={off || !chosen.length} title={off ? t("meet.home.callsOff") : undefined} onClick={ring}><Phone size={20}/><span>{chosen.length > 1 ? t("meet.calls.callGroup", { count: chosen.length }) : t("meet.calls.call")}</span></button>
       </div>
     </div>

@@ -529,7 +529,7 @@ function LauncherApps({ current }: { current: string }) {
                     title={pinTitle}
                     onClick={(event) => { event.preventDefault(); event.stopPropagation(); rail.togglePin(app.id); }}
                   >
-                    <Pin size={15}/>
+                    <Pin size={16}/>
                   </button>
                 </div>;
               })}
@@ -548,7 +548,7 @@ function LauncherApps({ current }: { current: string }) {
                   data-testid="rail-layout-reset"
                   onClick={(event) => { event.stopPropagation(); rail.reset(); }}
                 >
-                  <RotateCcw size={12}/><span>{t("workspace.interface.resetSidebar")}</span>
+                  <RotateCcw size={16}/><span>{t("workspace.interface.resetSidebar")}</span>
                 </button>
               )}
             </div>
@@ -569,7 +569,7 @@ function LauncherApps({ current }: { current: string }) {
                     title={unpinTitle}
                     onClick={(event) => { event.preventDefault(); event.stopPropagation(); rail.togglePin(app.id); }}
                   >
-                    <PinOff size={15}/>
+                    <PinOff size={16}/>
                   </button>
                 </div>;
               })}

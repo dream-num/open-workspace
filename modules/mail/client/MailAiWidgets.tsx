@@ -200,7 +200,7 @@ export function ThreadAiTools({
             return <li key={slot.start} className="ml-ai-slot">
               <span>{slot.label}</span>
               <div className="ml-ai-slot-actions">
-                {booked ? <a className="ml-text-button" href="#/calendar"><Check size={14} aria-hidden="true"/> {t("mail.ai.times.booked")}</a>
+                {booked ? <a className="ml-text-button" href="#/calendar"><Check size={16} aria-hidden="true"/> {t("mail.ai.times.booked")}</a>
                   : <button type="button" className="ml-outlined" disabled={bookingSlot === slot.start} onClick={() => void bookSlot(slot)}>
                     {t(bookingSlot === slot.start ? "mail.ai.times.booking" : "mail.ai.times.book")}
                   </button>}

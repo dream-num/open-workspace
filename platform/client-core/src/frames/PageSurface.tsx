@@ -11,7 +11,7 @@ export function SurfaceSearchBox({ label, value, onChange }: { label: string; va
   const field = useRef<HTMLInputElement>(null);
   return (
     <form className="ph-search" role="search" onSubmit={(event) => { event.preventDefault(); field.current?.focus(); }}>
-      <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
+      <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={24}/></button>
       <input
         ref={field}
         type="search"
@@ -27,7 +27,7 @@ export function SurfaceSearchBox({ label, value, onChange }: { label: string; va
           title={t("workspace.clearSearch")}
           onClick={() => { onChange(""); field.current?.focus(); }}
         >
-          <X size={22}/>
+          <X size={24}/>
         </button>
       )}
     </form>

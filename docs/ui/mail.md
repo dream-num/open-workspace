@@ -6,6 +6,10 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 
 ## The inbox
 
+In the workspace header at 1280px a long account name left 192–214px for search. The options panel needs space for a 120px label and a date field. Above 960px it uses at least 416px. At narrower widths it leaves 8px on either side of the screen. Escape closes an open folder picker first, then returns focus to the options button. New and renamed labels use the workspace dialog with a 480px maximum width, 24px padding and 16px minimum side margins.
+
+Add another mailbox (MAIL-007, MAIL-025) uses the same native modal as personal imports. Its maximum width is 560px with 16px viewport margins. Opening focuses Close. Escape dismisses it.
+
 | Part | Gmail |
 | --- | --- |
 | Page | `#f8fafd` behind everything |

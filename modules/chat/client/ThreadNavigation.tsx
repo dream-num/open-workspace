@@ -31,7 +31,7 @@ const threadLink = (root: ChatMessage) => "#" + chatRoute({ conversation: root.c
 
 export function FollowedStar() {
   const t = useT();
-  return <span className="ch-thread-star" role="img" title={t("chat.thread.followed")} aria-label={t("chat.thread.followed")}><Star size={15} filled/></span>;
+  return <span className="ch-thread-star" role="img" title={t("chat.thread.followed")} aria-label={t("chat.thread.followed")}><Star size={16} filled/></span>;
 }
 
 export function ThreadBranch({ view, name, active, children, onBrowse, onNavigate }: {

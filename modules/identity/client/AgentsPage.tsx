@@ -237,7 +237,7 @@ function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentVie
           onClick={() => attempt(() => callCapability("identity.app.revoke", { grant: agent.grant }))}>{t("identity.agents.disconnect")}</button>
       </div>
     </>}
-    {here && <div className="ca-row"><a className="ma-link" href={`#/agents/activity/${encodeURIComponent(agent.id)}`}><History size={18}/>{t("identity.agents.activityOf", { agent: name })}</a></div>}
+    {here && <div className="ca-row"><a className="ma-link" href={`#/agents/activity/${encodeURIComponent(agent.id)}`}><History size={16}/>{t("identity.agents.activityOf", { agent: name })}</a></div>}
   </section>;
 }
 
@@ -374,7 +374,7 @@ function PendingChangesTab({ scope }: { scope?: string }) {
               {item.targetKind === DRIVE_FILE_TARGET_KIND && item.targetId && (
                 <p>
                   <a className="ma-link" href={`#/file/${encodeURIComponent(item.targetId)}`}>
-                    <ExternalLink size={14}/>{t("identity.agents.pending.openFile")}
+                    <ExternalLink size={16}/>{t("identity.agents.pending.openFile")}
                   </a>
                 </p>
               )}

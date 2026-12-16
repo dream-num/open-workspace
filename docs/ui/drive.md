@@ -6,7 +6,7 @@ The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive
 
 ## Layout
 
-On narrow screens the file filters wrap as whole buttons, keeping the Modified menu within the viewport.
+On narrow screens the file filters wrap as whole buttons, keeping the Modified menu within the viewport. Resizing the window dismisses point-anchored menus so they cannot remain beyond the new edge.
 
 Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, the page was measured at the same width and positions agree within 1px (Google's page sits 1px higher as a whole).
 
@@ -189,6 +189,10 @@ Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.
 - Thumbnails for uploaded PDFs and for PDF files. Pictures and videos have them. Files of Docs, Smart Docs, Sheets, Slides, Smart Tables and Whiteboard show the cover the server draws; see [covers.md](covers.md).
 - The viewer was not compared with Google's by measurement: opening a file in Google's viewer records a visit in the account, so it waits for the owner.
 - Home shows "Suggested files" and no "Suggested folders".
+
+## Shared drive approvers
+
+At 1440 × 900 in Chrome on 2026-12-16 the workspace's designated leader field was 448px wide and ended at y=879, inside a dialog ending at y=884. The 533px suggestions panel opened below the visible area. It now matches the field width and opens 4px above it, using the same height limit as the Calendar sharing picker.
 
 ## The shared picker (OD3)
 

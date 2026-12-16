@@ -596,7 +596,7 @@ function EphemeralCountdown({ expiresAt, readTriggeredAt }: { expiresAt: number;
     data-read-triggered={readTriggeredAt !== undefined ? "true" : "false"}
     data-expires-at={String(expiresAt)}
   >
-    <Clock3 size={12} aria-hidden/>
+    <Clock3 size={14} aria-hidden/>
     {t(readTriggeredAt !== undefined ? "chat.ephemeral.countdownRead" : "chat.ephemeral.countdownUnread", { remaining })}
   </span>;
 }
@@ -978,7 +978,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
           <EphemeralCountdown expiresAt={message.expiresAt} readTriggeredAt={message.readTriggeredAt}/>
         )}
-        {message.starred && !removed && <span className="ch-starred-mark" title={t("chat.message.starred")} aria-label={t("chat.message.starred")}><StarFilled size={12} aria-hidden/></span>}
+        {message.starred && !removed && <span className="ch-starred-mark" title={t("chat.message.starred")} aria-label={t("chat.message.starred")}><StarFilled size={14} aria-hidden/></span>}
       </div>}
       {compact && conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
         <div className="ch-head ch-head-ephemeral">

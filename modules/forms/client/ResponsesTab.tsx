@@ -140,7 +140,7 @@ function FormattedAnswer({
             {item.sizeBytes ? (
               <span style={{ fontSize: 11, color: "var(--ow-color-on-surface-variant)" }}>{formatBytes(item.sizeBytes)}</span>
             ) : null}
-            {item.driveFileId && <ExternalLink size={12} />}
+            {item.driveFileId && <ExternalLink size={14} />}
           </a>
         ))}
       </div>
@@ -340,6 +340,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [selectedQIdx, setSelectedQIdx] = useState(0);
   const [gradeDrafts, setGradeDrafts] = useState<Record<string, { points: number; feedback: string }>>({});
+  const [summarizing, setSummarizing] = useState(false);
   const [aiResult, setAiResult] = useState<{ overview: string; themes: { theme: string; count: number; examples: string[] }[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -352,6 +353,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
         formsApi.summary(form.id),
         formsApi.listResponses(form.id),
       ]);
+      setAiResult(null);
       setSummary(sumRes);
       setResponses(listRes.responses);
       onCountChange?.(sumRes.totalResponses);
@@ -425,6 +427,8 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
   };
 
   const handleAiSummarize = async () => {
+    setSummarizing(true);
+    setAiResult(null);
     setBusy(true);
     setError(null);
     try {
@@ -433,6 +437,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      setSummarizing(false);
       setBusy(false);
     }
   };
@@ -494,6 +499,12 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
   };
 
   const totalCount = summary?.totalResponses ?? responses.length;
+  const hasOpenAnswers = form.questions.some((q) =>
+    (q.type === "short_answer" || q.type === "paragraph") && responses.some((r) => {
+      const answer = r.answers[q.id];
+      return typeof answer === "string" && answer.trim();
+    }),
+  );
 
   return (
     <div className="fm-canvas">
@@ -511,19 +522,20 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
           </div>
           <div className="fm-row">
             <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
-              <Table size={14} /> {t("forms.responses.openSmartTable")}
+              <Table size={16} /> {t("forms.responses.openSmartTable")}
             </a>
             {form.linkedSheetFileId ? (
               <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.linkedSheetFileId)}`}>
-                <ExternalLink size={14} /> {t("forms.responses.openSheet")}
+                <ExternalLink size={16} /> {t("forms.responses.openSheet")}
               </a>
             ) : canEdit ? (
               <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleLinkSheet()}>
-                <FileSpreadsheet size={14} /> {t("forms.responses.linkSheet")}
+                <FileSpreadsheet size={16} /> {t("forms.responses.linkSheet")}
               </button>
             ) : null}
-            <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleAiSummarize()}>
-              <AgentEntryMark size={14}/> {t("forms.responses.aiSummarize")}
+            <button type="button" className="fm-btn fm-btn-sm" disabled={busy || !hasOpenAnswers}
+              title={hasOpenAnswers ? undefined : t("forms.responses.aiNeedsText")} onClick={() => void handleAiSummarize()}>
+              <AgentEntryMark size={16}/> {summarizing ? t("forms.builder.generating") : t("forms.responses.aiSummarize")}
             </button>
           </div>
         </div>
@@ -537,7 +549,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
               className={`fm-btn fm-btn-sm${view === "summary" ? " fm-btn-primary" : " fm-btn-ghost"}`}
               onClick={() => setView("summary")}
             >
-              <ChartColumn size={14} /> {t("forms.responses.tabSummary")}
+              <ChartColumn size={16} /> {t("forms.responses.tabSummary")}
             </button>
             <button
               type="button"
@@ -562,7 +574,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
           <div className="fm-row">
             {canEdit && form.quizConfig.enabled && responses.length > 0 && (
               <button type="button" className="fm-btn fm-btn-sm" disabled={busy} onClick={() => void handleReleaseAll()}>
-                <Check size={14} /> {t("forms.quiz.releaseAll")}
+                <Check size={16} /> {t("forms.quiz.releaseAll")}
               </button>
             )}
             {canEdit && (
@@ -570,7 +582,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                 <span>{t("forms.responses.acceptingLabel")}</span>
                 <input
                   type="checkbox"
-                  className="fm-switch-input"
+                  role="switch"
                   checked={form.publishing.acceptingResponses}
                   disabled={busy}
                   onChange={() => void handleToggleAccepting()}
@@ -581,7 +593,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
         </div>
 
         <div className="fm-banner fm-banner-muted" style={{ paddingBlock: 8, paddingInline: 12, fontSize: 12 }}>
-          <Info size={14} /> <span>{t("forms.responses.smartTableOneWayHint")}</span>
+          <Info size={16} /> <span>{t("forms.responses.smartTableOneWayHint")}</span>
         </div>
 
         {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
@@ -695,7 +707,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                         {item.sizeBytes ? (
                           <span style={{ fontSize: 11, color: "var(--ow-color-on-surface-variant)" }}>{formatBytes(item.sizeBytes)}</span>
                         ) : null}
-                        {item.driveFileId && <ExternalLink size={12} />}
+                        {item.driveFileId && <ExternalLink size={14} />}
                       </a>
                     ))}
                   </div>
@@ -764,7 +776,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                   </span>
                   {resp.recordLocked && (
                     <span className="fm-badge">
-                      <Lock size={12} /> {t("forms.responses.recordLocked")}
+                      <Lock size={14} /> {t("forms.responses.recordLocked")}
                     </span>
                   )}
                 </div>
@@ -812,7 +824,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                 </button>
                 {current.recordLocked && (
                   <span className="fm-badge">
-                    <Lock size={12} /> {t("forms.responses.recordLocked")}
+                    <Lock size={14} /> {t("forms.responses.recordLocked")}
                   </span>
                 )}
               </div>
@@ -828,7 +840,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                     title={current.recordLocked ? t("forms.responses.recordLockedDeleteHint") : t("forms.action.delete")}
                     onClick={() => void handleDeleteResponse(current.id)}
                   >
-                    <Trash2 size={14} /> {t("forms.action.delete")}
+                    <Trash2 size={16} /> {t("forms.action.delete")}
                   </button>
                 )}
               </div>
@@ -894,7 +906,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
                   {t("forms.quiz.saveGrades")}
                 </button>
                 <button type="button" className="fm-btn fm-btn-primary" disabled={busy} onClick={() => void handleSaveGrades(true)}>
-                  <Check size={14} /> {t("forms.quiz.gradeAndRelease")}
+                  <Check size={16} /> {t("forms.quiz.gradeAndRelease")}
                 </button>
               </div>
             )}

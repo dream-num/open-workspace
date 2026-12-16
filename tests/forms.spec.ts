@@ -36,8 +36,12 @@ test("builds a branching form, publishes, submits a response, views summary & li
   await page.getByLabel("Section title").nth(1).fill("Dietary Notes");
   await page.locator('[data-section-id]').nth(1).getByRole("button", { name: "Add question" }).click();
   await page.locator('[data-section-id]').nth(1).getByLabel("Question title").fill("Dietary requirement");
+  await page.locator("[data-section-id]").nth(1).getByLabel("Question type").selectOption("short_answer");
 
   // Configure Option 2 to submit immediately (branching skip)
+  await page.getByRole("button", { name: "More options", exact: true }).first().click();
+  await page.getByRole("switch", { name: "Show section routing" }).check();
+  await page.keyboard.press("Escape");
   const branchSelects = page.getByLabel("Go to section based on answer");
   await branchSelects.nth(1).selectOption("submit");
 
@@ -86,7 +90,7 @@ test("runs a quiz template with delayed review, manual grade release & record lo
 
   // Verify quiz setting and switch to release after manual review
   await page.getByRole("tab", { name: "Settings" }).click();
-  await expect(page.getByLabel("Make this a quiz")).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Make this a quiz" })).toBeChecked();
   await page.getByLabel("Release grades").selectOption("after_review");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status")).toContainText("Settings saved.");
@@ -193,3 +197,513 @@ for (const pack of ["google", "slack"]) {
     }
   });
 }
+
+test("the Forms rail imports selected questions and persists media in the active section", async ({ page, request }) => {
+  test.slow();
+  const source = await request.post("/workspace-api/capabilities/forms.form.create", {
+    data: { title: "Import source", templateId: "event-registration" },
+  });
+  expect(source.ok()).toBeTruthy();
+  const original = await source.json();
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  const rail = page.getByRole("complementary", { name: "Form tools" });
+  const tool = (name: string) => rail.getByRole("button", { name, exact: true });
+  await expect(rail.getByRole("button")).toHaveCount(7);
+  const types = page.getByLabel("Question type").first();
+  await expect(types.locator("option")).toHaveText([
+    "Short answer", "Paragraph", "Multiple choice", "Checkboxes", "Dropdown", "File upload",
+    "Linear scale", "Rating", "Multiple choice grid", "Checkbox grid", "Date", "Time",
+    "Person", "Department", "Number", "Currency", "Email", "Phone", "Line items",
+  ]);
+  await tool("Add section").click();
+  await tool("Import questions").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Choose a form").selectOption({ label: "Import source" });
+  await dialog.getByRole("checkbox", { name: /How will you attend/ }).check();
+  await dialog.getByRole("button", { name: "Insert selected (1)" }).click();
+  const second = page.locator("[data-section-id]").nth(1);
+  await expect(second.getByLabel("Question title")).toHaveValue("How will you attend?");
+  await tool("Add title and description").click();
+  await second.getByPlaceholder("Block heading").fill("Programme");
+  await tool("Add image").click();
+  await dialog.getByLabel("Image URL").fill("javascript:alert(1)");
+  await expect(dialog.getByRole("button", { name: "Insert" })).toBeDisabled();
+  const imageUrl = `${await page.evaluate(() => location.origin)}/test-image.svg`;
+  await page.route(imageUrl, (route) => route.fulfill({
+    contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="12"/></svg>',
+  }));
+  await dialog.getByLabel("Image URL").fill(imageUrl);
+  await dialog.getByLabel("Alternative text").fill("Venue map");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await tool("Add video").click();
+  await page.route("https://www.youtube-nocookie.com/**", (route) => route.fulfill({ body: "" }));
+  await dialog.getByLabel("YouTube or direct video URL").fill("https://youtu.be/abcdefghijk");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await tool("Add question").click();
+  await expect(second.getByLabel("Question type").last()).toHaveValue("multiple_choice");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Form saved");
+  await page.reload();
+  await expect(second.getByRole("img", { name: "Venue map" })).toHaveJSProperty("naturalWidth", 40);
+  await expect(second.locator("iframe")).toHaveAttribute("src", "https://www.youtube-nocookie.com/embed/abcdefghijk");
+  const saved = await request.post("/workspace-api/capabilities/forms.form.get", { data: { id: page.url().split("/").at(-1) } });
+  const { form } = await saved.json();
+  expect(form.questions[1].baseFieldId).toBeTruthy();
+  expect(form.questions[1].id).not.toBe(original.questions[2].id);
+  expect(form.questions[1].options[0].branch).toBeUndefined();
+  expect(form.sections[1].layoutBlocks.map((b: { order: number }) => b.order)).toEqual([1, 2, 3]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tool("Help me write a question")).toBeInViewport();
+  await expect(tool("Add section")).toBeInViewport();
+  await page.getByRole("button", { name: "Publish" }).click();
+  await dialog.getByRole("button", { name: "Publish form" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Form published.");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await page.getByRole("link", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Programme" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Venue map" })).toBeVisible();
+  await expect(page.locator("iframe.fm-media")).toHaveAttribute("src", "https://www.youtube-nocookie.com/embed/abcdefghijk");
+});
+
+test("Escape dismisses one editor layer at a time and returns focus to its trigger", async ({ page }) => {
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const publish = button("Publish");
+    await publish.click();
+    const dialog = page.getByRole("dialog", { name: "Publish & share" });
+    const audience = dialog.getByRole("combobox", { name: "Who can respond" });
+    await audience.click();
+    expect(await audience.evaluate(el => el.matches(":open"))).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(audience).toBeFocused();
+    await audience.selectOption("departments");
+    await dialog.getByText("Prefilled link", { exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "Publish form" })).toBeInViewport();
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(publish).toBeFocused();
+
+    for (const name of ["Customize theme", "Import questions", "Add image", "Add video", "Create a new form with AI"]) {
+      const trigger = button(name);
+      await trigger.click();
+      const panel = name === "Customize theme" ? page.getByRole("complementary", { name }) : page.getByRole("dialog");
+      await expect(panel).toBeVisible();
+      await expect.poll(() => panel.evaluate(el => el.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+  }
+});
+
+test("the choice menu exposes relevant settings and persists independent mouse and keyboard changes", async ({ page }) => {
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  await page.getByLabel("Question type").selectOption("multiple_choice");
+  const more = page.getByRole("button", { name: "More options", exact: true });
+  const other = page.getByRole("button", { name: "Add “Other”" });
+  await other.click();
+  await expect(page.getByRole("button", { name: "Remove “Other”" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await more.click();
+  await expect(page.getByRole("switch", { name: "Validation rules" })).toHaveCount(0);
+  const description = page.getByRole("switch", { name: "Show description" });
+  const shuffle = page.getByRole("switch", { name: "Shuffle option order" });
+  for (const control of [description, shuffle]) {
+    await expect(control).not.toBeChecked();
+    const visibleThumb = await control.evaluate((element) => {
+      const thumb = getComputedStyle(element, "::before");
+      return thumb.content !== "none" && thumb.display !== "none" && thumb.opacity !== "0"
+        && parseFloat(thumb.width) > 0 && parseFloat(thumb.height) > 0
+        && thumb.backgroundColor !== getComputedStyle(element).backgroundColor;
+    });
+    expect(visibleThumb).toBe(true);
+  }
+  await description.check();
+  await expect(page.getByLabel("Question description")).toBeVisible();
+  await shuffle.press("Space");
+  await expect(shuffle).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await page.getByRole("button", { name: "Remove “Other”" }).click();
+  await page.getByRole("tab", { name: /Responses/ }).click();
+  await page.getByRole("tab", { name: "Questions" }).click();
+  await page.reload();
+  await expect(other).toBeVisible();
+  await more.click();
+  await expect(shuffle).toBeChecked();
+});
+
+test("AI suggestions use saved edits, let the editor retry, and insert only selected questions", async ({ page }) => {
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  await page.getByLabel("Form title").fill("Retreat itinerary");
+  const order: string[] = [];
+  page.on("response", (r) => {
+    if (r.url().endsWith("/forms.form.update") && r.ok()) order.push("saved");
+  });
+  await page.route("**/capabilities/forms.ai.suggest", async (route) => {
+    order.push(route.request().postDataJSON().goal);
+    if (order.length === 2) {
+      await route.fulfill({ status: 503, json: { code: "unavailable", message: "Model temporarily unavailable" } });
+      return;
+    }
+    await route.fulfill({ json: { questions: [
+      { id: "a", title: "Travel plans", type: "paragraph", required: false },
+      { id: "b", title: "Rate the location", type: "rating", ratingMax: 7, ratingIcon: "heart", required: false },
+    ] } });
+  });
+  await page.getByRole("button", { name: "Help me write a question" }).click();
+  const inline = page.getByRole("region", { name: "Help me write a question" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(inline.getByRole("textbox")).toBeFocused();
+  await expect(inline.getByRole("button", { name: "Generate" })).toBeDisabled();
+  await inline.getByRole("textbox").fill("Ask about travel");
+  await inline.getByRole("textbox").press("Enter");
+  await expect(inline.getByRole("alert")).toContainText("Model temporarily unavailable");
+  expect(order).toEqual(["saved", "Ask about travel"]);
+  await inline.getByRole("button", { name: "Generate" }).click();
+  await expect(inline.getByRole("checkbox")).toHaveCount(2);
+  await inline.getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByLabel("Question title")).toHaveCount(1);
+  await page.getByRole("button", { name: "Help me write a question" }).click();
+  await inline.getByRole("textbox").fill("Ask about travel");
+  await inline.getByRole("textbox").press("Enter");
+  await inline.getByRole("checkbox", { name: "Travel plans" }).uncheck();
+  await inline.getByRole("button", { name: "Insert (1)" }).click();
+  await expect(page.getByLabel("Question title")).toHaveCount(2);
+  // Switching tabs immediately must flush the pending insertion before unmounting the editor.
+  await page.getByRole("tab", { name: /Responses/ }).click();
+  await expect(page.getByRole("button", { name: "Summarize with AI" })).toBeDisabled();
+  await page.getByRole("tab", { name: "Questions" }).click();
+  await page.reload();
+  await expect(page.getByLabel("Question title").last()).toHaveValue("Rate the location");
+  await expect(page.getByLabel("Question type").last()).toHaveValue("rating");
+});
+
+test("dragging a question scrolls at both edges, clears selection and saves a cross-section drop", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  const result = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Long questionnaire",
+    sections: [
+      { id: "first", title: "First", order: 0, nextAction: { kind: "continue" } },
+      { id: "last", title: "Last", order: 1, nextAction: { kind: "submit" } },
+    ],
+    questions: Array.from({ length: 12 }, (_, i) => ({
+      id: `q-${i}`, sectionId: i < 6 ? "first" : "last", order: i, type: "short_answer", title: `Prompt ${i + 1}`, required: false,
+    })),
+  } });
+  expect(result.ok()).toBeTruthy();
+  const { id } = await result.json();
+  await page.goto(`/#/forms/${id}`);
+  const card = page.locator('[data-builder-question-id="q-0"]');
+  const handle = card.getByLabel("Drag to reorder question");
+  const preview = page.locator(".fm-drag-preview");
+  const first = page.locator('[data-section-id="first"]');
+  const last = page.locator('[data-section-id="last"]');
+  const scrollTop = () => page.evaluate(() => window.scrollY);
+  await card.getByLabel("Question title").selectText();
+  await handle.hover();
+  await page.mouse.down();
+  await page.mouse.move(550, 685, { steps: 8 });
+  await expect(preview).toHaveText("Prompt 1");
+  await expect(preview).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
+  // No further pointer events. The form must keep scrolling under a stationary cursor.
+  await expect.poll(scrollTop).toBeGreaterThan(720);
+  await page.mouse.move(550, 95);
+  await expect.poll(scrollTop).toBe(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(preview).toBeHidden();
+  await expect(first.getByLabel("Question title").first()).toHaveValue("Prompt 1");
+
+  await handle.hover();
+  await page.mouse.down();
+  await page.mouse.move(550, 716, { steps: 8 });
+  await expect(last.locator(".fm-section-add.fm-drop-before")).toBeInViewport();
+  const saved = page.waitForResponse((response) => response.url().endsWith("/forms.form.update") && response.ok());
+  await page.mouse.up();
+  await saved;
+  await expect(last.getByLabel("Question title").last()).toHaveValue("Prompt 1");
+  await expect(first.getByLabel("Question title")).toHaveCount(5);
+  await expect(page.locator(".fm-topbar-save-state")).toContainText("All changes saved");
+  await page.reload();
+  await expect(last.getByLabel("Question title").last()).toHaveValue("Prompt 1");
+  await expect(last.getByLabel("Question title")).toHaveCount(7);
+});
+
+test("dragging past a card midpoint moves a block after it and leaves text editable", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1100, height: 960 });
+  const result = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Mixed cards",
+    sections: [{ id: "one", title: "", order: 0, nextAction: { kind: "submit" },
+      layoutBlocks: [{ id: "intro", kind: "description", title: "About you", order: 0 }] }],
+    questions: [{ id: "name", sectionId: "one", order: 0, type: "short_answer", title: "Your name", required: false }],
+  } });
+  expect(result.ok()).toBeTruthy();
+  const { id } = await result.json();
+  await page.goto(`/#/forms/${id}`);
+  const block = page.locator("[data-block-id]");
+  const question = page.locator("[data-builder-question-id]");
+  const handle = block.getByLabel("Drag to reorder block");
+  await handle.hover();
+  const bounds = await question.boundingBox();
+  if (!bounds) throw new Error("Missing question card");
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 40, bounds.y + bounds.height * 0.75, { steps: 6 });
+  await expect(page.locator(".fm-section-add")).toHaveClass(/fm-drop-before/);
+  const saved = page.waitForResponse((response) => response.url().endsWith("/forms.form.update") && response.ok());
+  await page.mouse.up();
+  await saved;
+  await expect(page.locator(".fm-card-question").last()).toHaveAttribute("data-block-id", "intro");
+  await expect(page.locator(".fm-topbar-save-state")).toContainText("All changes saved");
+  await page.reload();
+  await expect(page.locator(".fm-card-question").last()).toHaveAttribute("data-block-id", "intro");
+  const title = question.getByLabel("Question title");
+  await title.selectText();
+  await page.keyboard.type("Preferred name");
+  await expect(title).toHaveValue("Preferred name");
+  await question.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Move question down" }).click();
+  await expect(page.locator(".fm-card-question").first()).toHaveAttribute("data-block-id", "intro");
+  await expect(title).toHaveValue("Preferred name");
+});
+
+test("an AI preview can be discarded or regenerated without creating files, then accepted exactly once", async ({ page, request }) => {
+  const driveFiles = async () => {
+    const response = await request.post("/workspace-api/capabilities/drive.file.list", { data: {} });
+    expect(response.ok()).toBeTruthy();
+    return (await response.json() as { id: string }[]).map((file) => file.id).sort();
+  };
+  let drafts = 0;
+  let creates = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/forms.form.create")) creates++;
+  });
+  await page.route("**/capabilities/forms.ai.draft", (route) => {
+    const input = route.request().postDataJSON();
+    expect(input.create).toBe(false);
+    expect(input.quiz).toBe(true);
+    drafts++;
+    return route.fulfill({ json: { draft: {
+      title: `Practice quiz ${drafts}`, description: "Choose one answer.", isQuiz: true,
+      sections: [{ id: "s1", title: "Arithmetic", order: 0, nextAction: { kind: "submit" } }],
+      questions: [{
+        id: "q1", sectionId: "s1", order: 0, type: "multiple_choice", title: "Two plus two?", required: true,
+        options: [{ id: "a", label: "Four" }, { id: "b", label: "Five" }], quiz: { points: 2, correctAnswers: ["Four"] },
+      }],
+    } } });
+  });
+  await page.goto("/#/forms");
+  const prompt = page.getByPlaceholder(/Describe a form/);
+  const generate = page.getByRole("button", { name: "Draft with AI" });
+  const dialog = page.getByRole("dialog", { name: "Review AI draft" });
+  await prompt.fill("A math quiz");
+  const before = await driveFiles();
+  await page.getByRole("checkbox", { name: "Quiz" }).check();
+  await generate.click();
+  await expect(dialog).toContainText("Practice quiz 1");
+  await expect(dialog.locator(".fm-preview-option")).toHaveText(["Four", "Five"]);
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(prompt).toHaveValue("A math quiz");
+  await generate.click();
+  await expect(dialog).toContainText("Practice quiz 2");
+  await dialog.getByRole("textbox").fill("A math quiz for primary school");
+  await expect(dialog.getByRole("button", { name: "Create form" })).toBeDisabled();
+  await dialog.getByRole("textbox").press("Enter");
+  await expect(dialog).toContainText("Practice quiz 3");
+  expect(creates).toBe(0);
+  expect(await driveFiles()).toEqual(before);
+  await dialog.getByRole("button", { name: "Create form" }).click();
+  await expect(page.getByLabel("Form title")).toHaveValue("Practice quiz 3");
+  expect(drafts).toBe(3);
+  expect(creates).toBe(1);
+  const saved = await request.post("/workspace-api/capabilities/forms.form.get", { data: { id: page.url().split("/").at(-1) } });
+  const { form } = await saved.json();
+  expect(form.quizConfig).toMatchObject({ enabled: true, releaseMode: "after_review" });
+  expect(form.questions[0].quiz.correctAnswers).toEqual(["Four"]);
+  expect(await driveFiles()).toEqual([...before, form.fileId, form.baseFileId].sort());
+});
+
+test("AI option suggestions can be discarded or selectively appended without replacing choices or branches", async ({ page, request }) => {
+  const result = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Trip",
+    sections: [
+      { id: "one", title: "Registration", order: 0, nextAction: { kind: "continue" } },
+      { id: "two", title: "Details", order: 1, nextAction: { kind: "submit" } },
+    ],
+    questions: [
+      { id: "name", sectionId: "one", order: 0, type: "short_answer", title: "Name", required: true },
+      { id: "travel", sectionId: "one", order: 1, type: "multiple_choice", title: "Transport", required: true,
+        options: [{ id: "a", label: "Walk", branch: { kind: "submit" } }, { id: "b", label: "Bus" }] },
+      { id: "days", sectionId: "two", order: 2, type: "checkboxes", title: "Days", required: false, options: [{ id: "c", label: "Friday" }] },
+      { id: "stop", sectionId: "two", order: 3, type: "dropdown", title: "Stop", required: false, options: [{ id: "d", label: "Park" }] },
+    ],
+  } });
+  expect(result.ok()).toBeTruthy();
+  const original = await result.json();
+  const read = async () => {
+    const response = await request.post("/workspace-api/capabilities/forms.form.get", { data: { id: original.id } });
+    return (await response.json()).form;
+  };
+  const calls: string[] = [];
+  await page.route("**/capabilities/forms.ai.suggest", (route) => {
+    const { formId, questionId, goal } = route.request().postDataJSON();
+    expect(formId).toBe(original.id);
+    calls.push(questionId);
+    const options = questionId === "stop" ? ["Library"] : goal ? ["Train", "Bicycle"] : ["Taxi", "Car"];
+    return route.fulfill({ json: { formId, questions: [], options } });
+  });
+  await page.goto(`/#/forms/${original.id}`);
+  const button = page.getByRole("button", { name: "Generate options with AI" });
+  await expect(button).toHaveCount(3);
+  const group = page.getByRole("group", { name: "Generate options with AI" });
+  const choice = (name: string) => group.getByRole("button", { name, exact: true });
+  // Opening the suggestions also moves keyboard focus into the card.
+  await button.last().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(choice("Library")).toBeVisible();
+  await expect(group).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button.last()).toBeFocused();
+  await button.first().click();
+  await expect(choice("Taxi")).toBeVisible();
+  await expect(choice("Add all")).toBeVisible();
+  await choice("Discard").click();
+  expect(calls).toEqual(["stop", "travel"]);
+  expect((await read()).version).toBe(original.version);
+
+  await button.first().click();
+  await choice("Describe the options you want").click();
+  await group.getByRole("textbox").fill("Public transport");
+  await group.getByRole("textbox").press("Enter");
+  await choice("Regenerate").click();
+  const saved = page.waitForResponse((response) => response.url().endsWith("/forms.form.update") && response.ok());
+  await choice("Train").click();
+  await expect(choice("Train")).toHaveCount(0);
+  await expect(choice("Bicycle")).toBeVisible();
+  await choice("Discard").click();
+  await saved;
+  await page.reload();
+  const choices = page.locator('[data-builder-question-id="travel"] .fm-clean-option');
+  await expect(choices).toHaveCount(3);
+  await expect(choices.last()).toHaveValue("Train");
+  const form = await read();
+  expect(form.questions).toHaveLength(4);
+  expect(form.questions[1].options.slice(0, 2)).toEqual(original.questions[1].options);
+  expect(form.questions[2].options).toEqual(original.questions[2].options);
+  expect(form.questions[3].options).toEqual(original.questions[3].options);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button.nth(1).click();
+  await expect(choice("Add all")).toBeInViewport();
+  const rail = await page.locator(".fm-floating-rail").boundingBox();
+  const add = await choice("Add all").boundingBox();
+  expect(add!.y + add!.height).toBeLessThan(rail!.y);
+  await choice("Add all").click();
+  await expect(page.locator('[data-builder-question-id="days"] .fm-clean-option')).toHaveCount(3);
+});
+
+test("the editor can preview a new form or suggest questions at the end without changing the current form", async ({ page, request }) => {
+  const response = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Field trip",
+    sections: [{ id: "one", title: "Participants", order: 0, nextAction: { kind: "submit" } }],
+    questions: ["Name", "Email"].map((title, order) => ({
+      id: `q${order}`, sectionId: "one", title, order, type: "short_answer", required: true,
+    })),
+  } });
+  const original = await response.json();
+  await page.goto(`/#/forms/${original.id}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Create a new form with AI").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Generate" })).toBeDisabled();
+  await dialog.getByRole("button", { name: /cycling trip/ }).click();
+  await expect(dialog.getByRole("textbox")).toHaveValue(/cycling trip/);
+  await expect(dialog.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await page.route("**/capabilities/forms.ai.suggest", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ formId: original.id });
+    return route.fulfill({ json: { questions: [{ id: "more", title: "Diet", type: "paragraph", required: false }] } });
+  });
+  await button("Suggest questions").click();
+  await expect(button("Insert (1)")).toBeVisible();
+  await button("Discard").click();
+  const read = await request.post("/workspace-api/capabilities/forms.form.get", { data: { id: original.id } });
+  expect((await read.json()).form.version).toBe(original.version);
+  await button("Suggest questions").click();
+  await button("Insert (1)").click();
+  await expect(page.getByLabel("Question title").last()).toHaveValue("Diet");
+});
+
+test("late options cannot appear on a different card or overwrite manual edits", async ({ page, request }) => {
+  const response = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Course preferences",
+    sections: [{ id: "s", title: "Courses", order: 0, nextAction: { kind: "submit" } }],
+    questions: ["Language", "Time"].map((title, order) => ({
+      id: `q${order}`, sectionId: "s", title, order, type: "dropdown", required: false,
+      options: [{ id: "a", label: order ? "Morning" : "English" }],
+    })),
+  } });
+  const { id } = await response.json();
+  await page.goto(`/#/forms/${id}`);
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/capabilities/forms.ai.suggest", async (route) => {
+    const first = route.request().postDataJSON().questionId === "q0";
+    if (first) await pending.promise;
+    await route.fulfill({ json: { formId: id, questions: [], options: first ? ["French"] : ["Evening"] } });
+  });
+  const generate = page.getByRole("button", { name: "Generate options with AI" });
+  await generate.first().click();
+  await expect(page.locator(".fm-ai-options [role=status]")).toBeVisible();
+  await generate.last().click();
+  await expect(page.getByRole("button", { name: "Evening" })).toBeVisible();
+  const lateResponse = page.waitForResponse((r) => r.url().endsWith("/forms.ai.suggest"));
+  pending.resolve();
+  await lateResponse;
+  await expect(page.getByRole("button", { name: "French" })).toHaveCount(0);
+  await page.locator(".fm-clean-option").last().fill("Afternoon");
+  await expect(page.locator(".fm-ai-options")).toHaveCount(0);
+  await expect(page.locator(".fm-clean-option").first()).toHaveValue("English");
+});
+
+test("moving a branching question removes only routes that would loop back to its new section", async ({ page, request }) => {
+  const response = await request.post("/workspace-api/capabilities/forms.form.create", {
+    data: { title: "Registration", templateId: "event-registration" },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { id } = await response.json();
+  await page.goto(`/#/forms/${id}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const question = page.locator('[data-builder-question-id="q-mode"]');
+  await question.getByRole("button", { name: "More options" }).click();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/forms.form.update") && r.ok());
+  await button("Move question down").click();
+  await saved;
+  await page.reload();
+  const routes = question.getByLabel("Go to section based on answer");
+  await expect(routes.first()).toHaveValue("continue");
+  await expect(routes.last()).toHaveValue("goto:sec-remote");
+  await button("Publish").click();
+  await button("Publish form").click();
+  await expect(page.getByRole("dialog").getByRole("status")).toContainText("Form published.");
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Preview" }).click();
+  await page.getByLabel("Full name").fill("Test attendee");
+  await page.getByLabel("Email address").fill("attendee@example.com");
+  await button("Next").click();
+  await page.getByRole("radio", { name: "In person" }).check();
+  await button("Submit").click();
+  await expect(page.getByRole("status")).toContainText("You are registered");
+});

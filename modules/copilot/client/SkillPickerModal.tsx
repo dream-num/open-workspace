@@ -560,7 +560,6 @@ export default function SkillPickerModal({
                 <input
                   type="checkbox"
                   role="switch"
-                  className="cp-switch"
                   checked={item.on}
                   disabled={Boolean(busyKey) || item.disabled}
                   aria-busy={isBusy || undefined}
@@ -590,7 +589,6 @@ export default function SkillPickerModal({
               <input
                 type="checkbox"
                 role="switch"
-                className="cp-switch"
                 checked={selected.on}
                 disabled={Boolean(busyKey) || selected.disabled}
                 aria-label={t(selected.on ? "copilot.setup.preferences.turnOff" : "copilot.skills.turnOnNamed", { name: selected.name })}

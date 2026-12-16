@@ -419,7 +419,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
         </div>
         {explanation && <div className="aiops-explain-box" role="region" aria-label={t("admin.aiops.explainHeading")} data-testid={`explain-setting-${setting.key}`}>
           <strong>{t("admin.aiops.explainSource", { source: explanation.effectiveSource })}</strong>
-          {explanation.locked && <span className="ad-locked"><Lock size={14}/>{t("admin.aiops.explainLocked", { layer: explanation.lockLayer ?? explanation.effectiveSource, reason: explanation.lockReason || t("admin.aiops.noReason") })}</span>}
+          {explanation.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.aiops.explainLocked", { layer: explanation.lockLayer ?? explanation.effectiveSource, reason: explanation.lockReason || t("admin.aiops.noReason") })}</span>}
           <p style={{ margin: 0 }}>{explanation.reason}</p>
           {explanation.layers.length > 0 && <ol className="aiops-explain-layers">
             {explanation.layers.map((layer, index) => (

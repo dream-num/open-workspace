@@ -200,7 +200,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                 onClick={() => setShareOpen((prev) => !prev)}
                 disabled={busy}
               >
-                <Send size={15} aria-hidden />
+                <Send size={16} aria-hidden />
                 <span>{t("decisions.brief.shareButton")}</span>
               </button>
             )}
@@ -212,7 +212,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                 onClick={() => void handleGenerate()}
                 disabled={busy}
               >
-                <AgentEntryMark size={15}/>
+                <AgentEntryMark size={16}/>
                 <span>
                   {activeBrief ? t("decisions.brief.regenerateButton") : t("decisions.brief.generateButton")}
                 </span>
@@ -242,7 +242,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
               <div className="dc-chip-row">
                 {activeBrief.aiLabeled && (
                   <span className="dc-pill dc-ai-mark" data-testid="decision-brief-ai-badge">
-                    <AgentEntryMark size={13}/>
+                    <AgentEntryMark size={14}/>
                     <span>{t("decisions.brief.aiGeneratedBadge")}</span>
                   </span>
                 )}
@@ -340,7 +340,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                 <strong>{activeBrief.brief.question}</strong>
                 {activeBrief.brief.deadlineAt && (
                   <span className="dc-pill">
-                    <Clock3 size={13} aria-hidden />
+                    <Clock3 size={14} aria-hidden />
                     <span>{t("decisions.list.deadline", { when: formatIso(activeBrief.brief.deadlineAt, locale) })}</span>
                   </span>
                 )}
@@ -447,7 +447,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                         <span className={`dc-pill dc-state-${prec.state}`}>{t(`decisions.state.${prec.state}`)}</span>
                         {prec.scope === "this_case_only" ? (
                           <span className="dc-pill dc-one-off-chip" data-testid="brief-precedent-one-off-chip">
-                            <TriangleAlert size={13} aria-hidden />
+                            <TriangleAlert size={14} aria-hidden />
                             <span>{t("decisions.evidence.scopeOneOff")}</span>
                           </span>
                         ) : (
@@ -484,7 +484,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                 <div className="dc-chip-row">
                   {activeBrief.brief.applicablePoliciesInForce.map((pol) => (
                     <span key={`${pol.policyId}-${pol.version}`} className="dc-pill">
-                      <ShieldCheck size={13} aria-hidden />
+                      <ShieldCheck size={14} aria-hidden />
                       <span>
                         {pol.title} ({pol.version})
                       </span>
@@ -515,7 +515,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                         )}
                         {src.inConflict && (
                           <span className="dc-pill dc-state-withdrawn" data-testid="decision-brief-conflict-badge">
-                            <TriangleAlert size={13} aria-hidden />
+                            <TriangleAlert size={14} aria-hidden />
                             <span>{t("decisions.brief.conflictBadge")}</span>
                           </span>
                         )}
@@ -549,7 +549,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                   ))}
                   {activeBrief.brief.contextCompletenessGaps.map((g, idx) => (
                     <li key={`g-${idx}`}>
-                      <Lock size={12} aria-hidden /> {t(`decisions.detail.gap.${g.kind}`)}
+                      <Lock size={14} aria-hidden /> {t(`decisions.detail.gap.${g.kind}`)}
                     </li>
                   ))}
                 </ul>
@@ -570,7 +570,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
               data-testid="decision-condition-add-toggle"
               onClick={() => setCondOpen((prev) => !prev)}
             >
-              <Plus size={15} aria-hidden />
+              <Plus size={16} aria-hidden />
               <span>{t("decisions.conditions.addToggle")}</span>
             </button>
           )}

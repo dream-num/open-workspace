@@ -544,7 +544,7 @@ export default function Contacts({ app, route }: AppPageProps) {
               {(selected.title || selected.company) && <p className="ct-muted">{[selected.title, selected.company].filter(Boolean).join(" · ")}</p>}
               {selected.labelIds && selected.labelIds.length > 0 && <div className="ct-chip-list">
                 {selected.labelIds.map(lid => labelMap.get(lid)).filter((l): l is ContactLabel => Boolean(l)).map(l =>
-                  <span key={l.id} className="ct-label-chip"><Tag size={12}/>{l.name}</span>)}
+                  <span key={l.id} className="ct-label-chip"><Tag size={14}/>{l.name}</span>)}
               </div>}
             </div>
           </div>

@@ -296,7 +296,8 @@ function placeUnder(trigger: HTMLElement, popup?: HTMLElement | null): CSSProper
     const height = popup.getBoundingClientRect().height;
     if (top + height > window.innerHeight - 8) {
       const above = name.top - height - 4;
-      top = above >= 8 ? above : Math.max(8, window.innerHeight - height - 8);
+      const bottomLimit = Math.max(8, window.innerHeight - height - 8);
+      top = above >= 8 ? Math.min(above, bottomLimit) : bottomLimit;
     }
   }
   return fixedPosition(trigger, left, top, width);

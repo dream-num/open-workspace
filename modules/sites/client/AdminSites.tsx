@@ -192,8 +192,8 @@ function NavigationRow({ settings, onSaved }: { settings: CompanyHomeSettings; o
           </SelectControl>
           <input className="ad-input" aria-label={t("sites.admin.itemTarget", { number: index + 1 })} placeholder={t(`sites.admin.placeholder.${item.kind}`)} value={item.value} required disabled={busy}
             onChange={(event) => change(index, { value: event.target.value })}/>
-          <button type="button" className="ad-button" disabled={busy || index === 0} aria-label={t("sites.admin.moveUp", { number: index + 1 })} onClick={() => move(index, -1)}><ArrowUp size={18}/></button>
-          <button type="button" className="ad-button" disabled={busy || index === items.length - 1} aria-label={t("sites.admin.moveDown", { number: index + 1 })} onClick={() => move(index, 1)}><ArrowDown size={18}/></button>
+          <button type="button" className="ad-button" disabled={busy || index === 0} aria-label={t("sites.admin.moveUp", { number: index + 1 })} onClick={() => move(index, -1)}><ArrowUp size={16}/></button>
+          <button type="button" className="ad-button" disabled={busy || index === items.length - 1} aria-label={t("sites.admin.moveDown", { number: index + 1 })} onClick={() => move(index, 1)}><ArrowDown size={16}/></button>
           <button type="button" className="ad-button" disabled={busy} aria-label={t("sites.admin.removeItem", { number: index + 1 })} onClick={() => setItems((list) => list.filter((_item, at) => at !== index))}>{t("sites.admin.remove")}</button>
         </li>)}
       </ol>

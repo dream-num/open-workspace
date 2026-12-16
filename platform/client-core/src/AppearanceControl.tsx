@@ -71,7 +71,7 @@ export function AppearanceSection({ compact = false }: { compact?: boolean }) {
             <span className="account-row-label">{t("workspace.appearance.palette")}</span>
             {appearance.paletteLocked && (
               <span className="account-appearance-locked" title={t("workspace.appearance.paletteLockedHint")}>
-                <Lock size={12}/>{t("workspace.appearance.paletteLocked")}
+                <Lock size={14}/>{t("workspace.appearance.paletteLocked")}
               </span>
             )}
           </div>

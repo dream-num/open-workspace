@@ -119,7 +119,7 @@ export default function AdminConnections() {
     <div className="fl-admin-section">
     <div className="fl-conn-heading">
       <h2 id="fl-conn-list">{t("flows.connections.services")}</h2>
-      <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setAdding(true)}><Plus size={18}/>{t("flows.connections.add")}</button>
+      <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setAdding(true)}><Plus size={16}/>{t("flows.connections.add")}</button>
     </div>
     {!connections.value ? !connections.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
       : !connections.value.length ? <p className="ad-message">{t("flows.connections.none")}</p>

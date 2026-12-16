@@ -214,6 +214,8 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     await more.focus();
     await host.keyboard.press("Enter");
     await expect(host.getByRole("menuitem", { name: "Make co-host" })).toBeVisible();
+    const actions = host.getByRole("menu").filter({ has: host.getByRole("menuitem", { name: "Make co-host" }) });
+    expect(await actions.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     await host.keyboard.press("Escape");
     await expect(more).toBeFocused();
     await search.fill("nobody-here");

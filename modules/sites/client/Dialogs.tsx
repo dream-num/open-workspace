@@ -482,7 +482,7 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
               {"url" in item.target && <option value="">{item.target.url}</option>}
               {pages.map((path) => <option key={path} value={path}>{path}</option>)}
             </SelectControl>
-            <button type="button" className="ss-icon" aria-label={t("sites.removeItem")} title={t("sites.removeItem")} onClick={() => setItems(items.filter((_item, at) => at !== index))}><Trash2 size={18}/></button>
+            <button type="button" className="ss-icon" aria-label={t("sites.removeItem")} title={t("sites.removeItem")} onClick={() => setItems(items.filter((_item, at) => at !== index))}><Trash2 size={20}/></button>
           </li>)}
         </ul>
         <button type="button" className="ss-add" disabled={!pages.length} onClick={() => setItems([...items, { label: t("sites.newItem"), target: { page: pages[0] } }])}><Plus size={18}/>{t("sites.addItem")}</button>

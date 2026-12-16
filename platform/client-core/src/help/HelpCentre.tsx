@@ -158,7 +158,7 @@ export default function HelpCentre({ route }: { route?: string }) {
             <span>{t("workspace.account.backToWorkspace")}</span>
           </a>
           <span className="ow-help-brand">
-            <CircleHelp size={22}/>
+            <CircleHelp size={24}/>
             <span>{t("workspace.help.title")}</span>
           </span>
         </div>

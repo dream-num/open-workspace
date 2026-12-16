@@ -62,7 +62,7 @@ function MailPreview({ request, mail }: { request: WorkspaceRequest; mail: NonNu
   if (remaining.size) rows.push([t("identity.request.mail.otherRecipients"), <Addresses addresses={[...remaining]}/>]);
   const subject = typeof mail.subject === "string" && mail.subject.trim() || t("identity.request.mail.noSubject");
   return <>
-    <div className="rq-preview-heading"><span className="rq-symbol"><Mail size={23}/></span><div>
+    <div className="rq-preview-heading"><span className="rq-symbol"><Mail size={24}/></span><div>
       <p className="rq-caption">{t("identity.request.mail.preview")}</p><h2><UserText>{subject}</UserText></h2>
     </div></div>
     <FactList rows={rows}/>
@@ -123,12 +123,12 @@ export function RequestPreview({ request, mail, reviewingMail }: {
   }
   if (shown?.targetVersion) rows.push([t("identity.request.fact.targetVersion"), <UserText>{shown.targetVersion}</UserText>]);
   return <section className="rq-preview">
-    {mail ? <MailPreview request={request} mail={mail}/> : <div className="rq-preview-heading"><span className="rq-symbol"><Icon size={23}/></span><div>
+    {mail ? <MailPreview request={request} mail={mail}/> : <div className="rq-preview-heading"><span className="rq-symbol"><Icon size={24}/></span><div>
       {access && resource?.name ? <><p className="rq-caption">{t("identity.request.type.access")}</p><h2><UserText>{resource.name}</UserText></h2></>
         : action ? <><p className="rq-caption">{t(label)}</p><h2><UserText>{shown?.calendar?.title || t("identity.request.calendar.untitled")}</UserText></h2></>
         : <h2>{t(label)}</h2>}
     </div>{access && resource && request.mayDecide && <a className="rq-file-link" href={`/d/${encodeURIComponent(resource.id)}`}>
-      {t("identity.request.openFile")}<ExternalLink size={15}/></a>}</div>}
+      {t("identity.request.openFile")}<ExternalLink size={16}/></a>}</div>}
     {description && !access && !mail && !action && <p><UserText>{description}</UserText></p>}
     <FactList rows={rows}/>
     {request.message && !request.systemMessage && <section className="rq-prose"><h3>{t("identity.request.message")}</h3><p><UserText>{request.message}</UserText></p></section>}

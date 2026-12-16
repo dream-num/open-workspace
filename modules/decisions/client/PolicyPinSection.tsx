@@ -136,7 +136,7 @@ export function PolicyPinSection({ decisionId, canEdit, locale, onChanged }: Pol
             <li key={pin.id} className="dc-policy-pin-item" data-testid={`policy-pin-item-${pin.policyId}`}>
               <div className="dc-policy-pin-chips">
                 <span className="dc-policy-version-chip" data-testid="policy-pin-chip">
-                  <Lock size={12} aria-hidden />{" "}
+                  <Lock size={14} aria-hidden />{" "}
                   {t("decisions.policyPin.chip", {
                     title: pin.policyTitle,
                     version: pin.policyVersionNumber,

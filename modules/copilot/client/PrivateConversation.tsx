@@ -50,7 +50,7 @@ function DeleteHistory({ onRemove }: { onRemove(): Promise<void> }) {
     finally { setBusy(false); }
   };
   return <>
-    <button type="button" className="cp-icon" aria-label={t("copilot.private.delete")} title={t("copilot.private.delete")} onClick={() => setConfirming(true)}><Trash2 size={18}/></button>
+    <button type="button" className="cp-icon" aria-label={t("copilot.private.delete")} title={t("copilot.private.delete")} onClick={() => setConfirming(true)}><Trash2 size={20}/></button>
     {confirming && <Dialog title={t("copilot.private.delete")} onClose={close}>
       <p>{t("copilot.private.deleteMessage")}</p>
       {error && <p role="alert">{error}</p>}

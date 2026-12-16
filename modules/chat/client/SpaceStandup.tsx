@@ -103,7 +103,7 @@ export function StandupSection({ conversation, manages, onSaved }: { conversatio
             onClick={() => setQuestions(questions.filter((_each, at) => at !== idx))}><X size={16}/></button>}
         </div>)}
         {questions.length < SURVEY_QUESTION_MAX && <button type="button" className="text-button" disabled={busy}
-          onClick={() => setQuestions([...questions, ""])}><Plus size={14}/> {t("chat.survey.addQuestion")}</button>}
+          onClick={() => setQuestions([...questions, ""])}><Plus size={16}/> {t("chat.survey.addQuestion")}</button>}
       </fieldset>
       {saved && <p className="ch-note" role="status">{t("chat.standup.saved")}</p>}
       {error && <p className="ch-error" role="alert">{error}</p>}

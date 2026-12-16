@@ -38,7 +38,7 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
       <span className="ch-row-text">
         <span className="ch-row-name"><span title={name}>{name}</span>
           {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
-          {view.kind === "ephemeral" && <span className="ch-chip ch-ephemeral-badge"><Clock3 size={12} aria-hidden/>{t(view.ephemeral?.endedAt ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}</span>}
+          {view.kind === "ephemeral" && <span className="ch-chip ch-ephemeral-badge"><Clock3 size={14} aria-hidden/>{t(view.ephemeral?.endedAt ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}</span>}
           {view.kind === "direct" && view.peerDeparted && <span className="ch-chip ch-former-badge">{t(view.peerState === "erased" ? "chat.deletedUser" : "chat.formerMember")}</span>}
           {view.external && <External/>}
         </span>
@@ -280,7 +280,7 @@ export function SearchView({ place, conversations, me, people }: {
       </SelectControl>
       <label>{t("chat.searchAfter")}<input type="date" value={after} onChange={(event) => setAfter(event.target.value)}/></label>
       <label>{t("chat.searchBefore")}<input type="date" value={before} onChange={(event) => setBefore(event.target.value)}/></label>
-      <button className="text-button" aria-label={t("chat.search")}><Search size={18}/>{t("chat.search")}</button>
+      <button className="text-button" aria-label={t("chat.search")}><Search size={16}/>{t("chat.search")}</button>
     </form>
     {error && <p className="ch-error" role="alert">{error}</p>}
     {!results ? <ChatLoading/> : !results.length ? <p className="ch-empty">{hasSearch ? t("chat.noResults") : t("chat.searchHint")}</p>
@@ -293,5 +293,5 @@ export function SearchView({ place, conversations, me, people }: {
 }
 
 export function EmptyPanel({ text }: { text: string }) {
-  return <section className="ch-panel ch-blank" aria-label={text}><span className="ch-blank-emblem" aria-hidden><MessageSquare size={32}/></span><p>{text}</p></section>;
+  return <section className="ch-panel ch-blank" aria-label={text}><span className="ch-blank-emblem" aria-hidden><MessageSquare size={48}/></span><p>{text}</p></section>;
 }

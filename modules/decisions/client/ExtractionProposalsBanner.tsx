@@ -199,7 +199,7 @@ export function ExtractionProposalsBanner({
                           disabled={busyId === ev.id}
                           onClick={() => void handleReview(ev.id, "confirmed")}
                         >
-                          <Check size={14} aria-hidden />
+                          <Check size={16} aria-hidden />
                           <span>{t("decisions.evidence.confirm")}</span>
                         </button>
                       )}
@@ -211,7 +211,7 @@ export function ExtractionProposalsBanner({
                           disabled={busyId === ev.id}
                           onClick={() => void handleReview(ev.id, "rejected")}
                         >
-                          <X size={14} aria-hidden />
+                          <X size={16} aria-hidden />
                           <span>{t("decisions.evidence.reject")}</span>
                         </button>
                       )}

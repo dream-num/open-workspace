@@ -277,7 +277,7 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
                 <small>{t("copilot.notebooks.counts", { sources: nb.sourceCount, notes: nb.noteCount })}</small>
               </button>
               <button type="button" className="cp-icon" aria-label={t("copilot.notebooks.delete")}
-                disabled={Boolean(busy)} onClick={() => void deleteNotebook(nb.id)}><Trash2 size={16}/></button>
+                disabled={Boolean(busy)} onClick={() => void deleteNotebook(nb.id)}><Trash2 size={20}/></button>
             </li>
           ))}
         </ul>
@@ -313,7 +313,7 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
                     <span className="nb-badge">{t(src.kind === "note" ? "copilot.notebooks.kindNote" : "copilot.notebooks.kindResource")}</span>
                     {src.readable === false && <span className="nb-badge nb-badge-warn">{t("copilot.notebooks.unavailable")}</span>}
                     <button type="button" className="cp-icon" aria-label={t("copilot.notebooks.removeSource")}
-                      disabled={Boolean(busy)} onClick={() => void removeSource(src.id)}><X size={16}/></button>
+                      disabled={Boolean(busy)} onClick={() => void removeSource(src.id)}><X size={20}/></button>
                   </li>
                 ))}
               </ul>

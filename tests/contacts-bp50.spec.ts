@@ -117,6 +117,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
     await expect(listbox).toBeVisible();
     await expect(listbox).toContainText("Acme Support Desk");
     await expect(listbox.locator(".pp-badge")).toContainText("External");
+    await expect(listbox).toBeInViewport({ ratio: 1 });
     await picker.press("Escape");
 
     // 8. CardDAV sync dialog opens and shows server URL.

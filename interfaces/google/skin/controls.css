@@ -618,6 +618,7 @@
   box-shadow: var(--ow-elevation-menu);
 }
 .ow-ui-menu-item {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;

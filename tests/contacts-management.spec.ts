@@ -36,6 +36,8 @@ test("BP50: personal contact selection, recovery, editing and compact navigation
       }
     }
     await button("Contacts navigation").click();
+    await expect(dialog).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await dialog.getByRole("button", { name: "Trash", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Trash is empty" })).toBeVisible();

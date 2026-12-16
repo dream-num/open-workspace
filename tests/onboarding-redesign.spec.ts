@@ -433,7 +433,15 @@ test("Redesigned agent identity card and SkillPickerModal search, category filte
     await expect(detail.locator(".cp-picker-md")).toContainText("name: contract-risk-brief");
     await expect(detail.locator(".cp-picker-md")).toContainText('title: "Contract risk brief"');
 
-    await skillList.getByRole("switch", { name: "Turn on Contract risk brief" }).click();
+    const listSwitch = skillList.getByRole("switch", { name: "Turn on Contract risk brief" });
+    const detailSwitch = detail.getByRole("switch");
+    for (const control of [listSwitch, detailSwitch]) {
+      await expect(control).not.toBeChecked();
+      await expect(control).toHaveCSS("width", "44px");
+      await expect(control).toHaveCSS("height", "26px");
+    }
+    await listSwitch.click();
+    await expect(detailSwitch).toBeChecked();
     await expect(modal.getByRole("status")).toContainText("1 skill active");
 
     // Verify 1-click open-source SKILL.md import tab parses and activates a pasted SKILL.md.

@@ -65,7 +65,7 @@ export function SchedulePreview({ anchor, setAnchor, adjustments, firstDay, zone
               const count = duration > 0 ? Math.floor((endMinute - startMinute) / duration) : 0;
               return <div key={index} className="cs-band" title={label} role="img" aria-label={label} style={position(startMinute, endMinute)}>
                 {count > 0 && <div style={{ height: count * duration * hour / 60, backgroundSize: "100% " + Math.max(2, duration * hour / 60) + "px" }}/>}
-                <CalendarDays size={15} aria-hidden/>
+                <CalendarDays size={16} aria-hidden/>
               </div>;
             })}
             {busy.map(({ start, end }, index) => {

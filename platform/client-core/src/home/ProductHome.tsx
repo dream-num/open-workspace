@@ -198,9 +198,9 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const drawerEntries: DrawerEntry[] = [
     ...apps().filter((entry) => !entry.home && entry.kinds?.length).map(appEntry),
     ...(phone && !templatesHidden ? [{ id: "action:templates", type: "action" as const,
-      node: <button type="button" onClick={() => setGallery(true)}><LayoutGrid size={22}/><span>{t("workspace.templateGallery")}</span></button> }] : []),
-    { id: "action:settings", type: "action", node: <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("workspace.settings")}</span></button> },
-    { id: "action:help", type: "action", node: <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("workspace.helpFeedback")}</span></button> },
+      node: <button type="button" onClick={() => setGallery(true)}><LayoutGrid size={24}/><span>{t("workspace.templateGallery")}</span></button> }] : []),
+    { id: "action:settings", type: "action", node: <button type="button" onClick={() => setDialog("settings")}><Settings size={24}/><span>{t("workspace.settings")}</span></button> },
+    { id: "action:help", type: "action", node: <button type="button" onClick={() => setDialog("help")}><CircleHelp size={24}/><span>{t("workspace.helpFeedback")}</span></button> },
     appEntry(homeApp()),
   ];
 
@@ -219,11 +219,11 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const Home = homeFrame();
   const Bar = shellBarFrame();
   const searchBox = <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
-    <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
+    <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={24}/></button>
     <input ref={search} type="search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} value={query}
       onChange={(event) => setQuery(event.target.value)}/>
     {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
-      onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
+      onClick={() => { setQuery(""); search.current?.focus(); }}><X size={24}/></button>}
   </form>;
   return <PageSurface mode="workspace" app={app} title={product} barSearch={searchBox} chrome={{ bar: false }}>
     <Home variants={[`ph-frame-${made.frame ?? "page"}`, ...(made.margins ? ["ph-margins"] : [])]} style={{ "--product": app.color } as CSSProperties}
@@ -297,13 +297,13 @@ export default function ProductHome({ app, files }: AppPageProps) {
           <div className="ph-recent-tools">
             <button type="button" className="ph-icon-button" aria-label={t(view === "grid" ? "workspace.listView" : "workspace.gridView")}
               title={t(view === "grid" ? "workspace.listView" : "workspace.gridView")} onClick={() => setView(view === "grid" ? "list" : "grid")}>
-              {view === "grid" ? <List size={24}/> : <LayoutGrid size={22}/>}</button>
+              {view === "grid" ? <List size={24}/> : <LayoutGrid size={24}/>}</button>
             <Popover className="ph-menu" label={t("workspace.sortOptions")} icon={<ArrowDownAZ size={24}/>}>
               {(Object.keys(sorts) as Sort[]).map((entry) => <button type="button" key={entry} role="menuitemradio" aria-checked={sort === entry}
                 onClick={() => writePreference("home-sort", entry)}>{sort === entry ? <Check size={18}/> : <i/>}{t(sorts[entry])}</button>)}
             </Popover>
             <button type="button" className="ph-icon-button" aria-label={t("workspace.openFilePicker")} title={t("workspace.openFilePicker")}
-              onClick={() => setDialog("picker")}><Folder size={22}/></button>
+              onClick={() => setDialog("picker")}><Folder size={24}/></button>
           </div>
         </div></div>
 

@@ -246,7 +246,7 @@ export function FilePicker(props: FilePickerProps) {
       <span className="fp-icon">{Icon ? <Icon size={20} className={container ? "fp-folder" : `fp-tone-${uploadTone(file)}`} filled={container} aria-hidden/> : <ProductIcon kind={file.kind} size={20}/>}</span>
       <span className="fp-name"><UserText>{file.name}</UserText>
         {container && <span className="sr-only">{t(file.kind === "project" ? "workspace.picker.drive" : "workspace.picker.path")}</span>}
-        {label && <small className="fp-why">{reason === "protected" && <Lock size={12} aria-hidden/>}{label}</small>}</span>
+        {label && <small className="fp-why">{reason === "protected" && <Lock size={14} aria-hidden/>}{label}</small>}</span>
       <span className="fp-where">{searching || tab === "recent" ? where(file) : file.owner && !isMine(file) ? file.owner.name ?? "" : t("workspace.picker.me")}</span>
       <span className="fp-when">{formatWhen(file.openedAt ?? file.savedAt ?? file.modifiedAt, locale)}</span>
       {container && <button type="button" tabIndex={-1} className="fp-open" aria-label={t("workspace.picker.openFolder", { name: file.name })} title={t("workspace.picker.openFolder", { name: file.name })}

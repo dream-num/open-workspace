@@ -102,7 +102,7 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
   const label = name ? t("meet.agent.tools", { name }) : t("meet.agent.unavailable");
   const hint = !identity?.active ? t("meet.agent.unavailable") : track ? undefined : t("meet.agent.micNeeded");
   const disclosure = t("meet.agent.disclosure");
-  const face = <Mark size={22} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/>;
+  const face = <Mark size={20} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/>;
   return <div className="mc-private">
     <Popover open={toolsOpen} onOpenChange={setToolsOpen} triggerLabel={label} triggerClassName={enabled ? "mc-listening" : ""}
       trigger={<>{face}<span>{name}</span><ChevronDown size={18}/></>} className="mc-private-tools">

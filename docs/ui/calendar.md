@@ -81,6 +81,8 @@ Live read-only inspection in desktop Chrome (`calendar.google.com` and `tasks.go
 
 ## In the workspace
 
+Guest suggestions follow the width of the Add guests field. In Chrome at 1280 × 840 on 2026-12-16, the workspace event editor had a 250px field at x=878. The default 533px people picker extended beyond the viewport. The list now ends at the field edge and keeps the active pack's row spacing.
+
 Updated on 2026-12-09 from the live measurements above:
 
 | Part | The workspace | Against Google Calendar |

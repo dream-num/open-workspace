@@ -280,7 +280,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                 <strong>{t("models.disclosure.explicitLabel")}</strong>
                 {(locks?.explicitLocked || locks?.publishedExplicitLocked) && (
                   <span className="md-lock-pill" data-testid="ai-disclosure-lock-explicit">
-                    <Lock size={12} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
+                    <Lock size={14} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
                   </span>
                 )}
                 <small>{t("models.disclosure.explicitHelp")}</small>
@@ -299,7 +299,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                 <strong>{t("models.disclosure.implicitLabel")}</strong>
                 {locks?.implicitLocked && (
                   <span className="md-lock-pill" data-testid="ai-disclosure-lock-implicit">
-                    <Lock size={12} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
+                    <Lock size={14} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
                   </span>
                 )}
                 <small>{t("models.disclosure.implicitHelp")}</small>
@@ -318,7 +318,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                 <strong>{t("models.disclosure.interactionLabel")}</strong>
                 {locks?.interactionLocked && (
                   <span className="md-lock-pill" data-testid="ai-disclosure-lock-interaction">
-                    <Lock size={12} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
+                    <Lock size={14} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
                   </span>
                 )}
                 <small>{t("models.disclosure.interactionHelp")}</small>

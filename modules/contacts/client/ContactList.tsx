@@ -67,15 +67,15 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
         onChange={event => event.target.checked ? onAll() : onSelect([])}/></label>
       {chosen.length > 0 ? <>
         <span role="status">{t("contacts.selection", { count: chosen.length })}</span>
-        <button disabled={busy || chosen.length < 2} title={t("contacts.merge")} aria-label={t("contacts.merge")} onClick={() => onAction("combine")}><Merge/></button>
-        <button disabled={busy} title={t("contacts.assign")} aria-label={t("contacts.assign")} onClick={() => onAction("assign")}><Tag/></button>
-        {email && <a aria-label={t("contacts.sendEmail")} title={t("contacts.sendEmail")} href={`mailto:${email}`}><Mail/></a>}
-        <button disabled={busy} aria-label={t("contacts.delete")} title={t("contacts.delete")} onClick={() => onAction("delete")}><Trash2/></button>
-        <button aria-label={t("contacts.clearSelection")} title={t("contacts.clearSelection")} onClick={() => onSelect([])}><X/></button>
+        <button disabled={busy || chosen.length < 2} title={t("contacts.merge")} aria-label={t("contacts.merge")} onClick={() => onAction("combine")}><Merge size={20}/></button>
+        <button disabled={busy} title={t("contacts.assign")} aria-label={t("contacts.assign")} onClick={() => onAction("assign")}><Tag size={20}/></button>
+        {email && <a aria-label={t("contacts.sendEmail")} title={t("contacts.sendEmail")} href={`mailto:${email}`}><Mail size={20}/></a>}
+        <button disabled={busy} aria-label={t("contacts.delete")} title={t("contacts.delete")} onClick={() => onAction("delete")}><Trash2 size={20}/></button>
+        <button aria-label={t("contacts.clearSelection")} title={t("contacts.clearSelection")} onClick={() => onSelect([])}><X size={20}/></button>
       </> : <span className="ct-grow"/>}
-      <button aria-label={t("contacts.print")} title={t("contacts.print")} onClick={() => window.print()}><Printer/></button>
-      <button aria-label={t("contacts.exportDownload")} title={t("contacts.exportDownload")} onClick={() => onAction("export")}><Download/></button>
-      <button aria-label={t("contacts.listSettings")} title={t("contacts.listSettings")} onClick={() => setSettings(true)}><SlidersHorizontal/></button>
+      <button aria-label={t("contacts.print")} title={t("contacts.print")} onClick={() => window.print()}><Printer size={20}/></button>
+      <button aria-label={t("contacts.exportDownload")} title={t("contacts.exportDownload")} onClick={() => onAction("export")}><Download size={20}/></button>
+      <button aria-label={t("contacts.listSettings")} title={t("contacts.listSettings")} onClick={() => setSettings(true)}><SlidersHorizontal size={20}/></button>
     </div>
     <div className="ct-book-head"><span>{t("contacts.name")}</span>{columns.map(key => <span key={key}>{t(key === "jobTitle" ? "contacts.titleCompany" : "contacts." + key)}</span>)}</div>
     {rows.map((row, index) => {
@@ -89,13 +89,13 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
             checked={ids.has(row.id)} onChange={event => onSelect(event.target.checked ? [...chosen, row] : chosen.filter(person => person.id !== row.id))}/></label>
           <button className="ct-open" onClick={() => onOpen(row)}><span>{row.name.full}</span>{columns.map(key => <span key={key} data-column={key}>{cell(row, key)}</span>)}</button>
           <div className="ct-row-tools">
-            {row.emails[0] && <button title={t("contacts.copyEmail")} aria-label={t("contacts.copyEmail")} onClick={() => void navigator.clipboard.writeText(row.emails[0]).catch(onError)}><Copy/></button>}
-            <button title={t("contacts.star")} aria-label={t("contacts.star")} aria-pressed={!!row.starred} onClick={() => onStar(row)}><Star filled={row.starred}/></button>
-            <button title={t("contacts.edit")} aria-label={t("contacts.edit")} onClick={() => onEdit(row)}><Pencil/></button>
+            {row.emails[0] && <button title={t("contacts.copyEmail")} aria-label={t("contacts.copyEmail")} onClick={() => void navigator.clipboard.writeText(row.emails[0]).catch(onError)}><Copy size={20}/></button>}
+            <button title={t("contacts.star")} aria-label={t("contacts.star")} aria-pressed={!!row.starred} onClick={() => onStar(row)}><Star size={20} filled={row.starred}/></button>
+            <button title={t("contacts.edit")} aria-label={t("contacts.edit")} onClick={() => onEdit(row)}><Pencil size={20}/></button>
             <Popover
               open={menuRowId === row.id}
               onOpenChange={open => setMenuRowId(open ? row.id : undefined)}
-              trigger={<EllipsisVertical/>}
+              trigger={<EllipsisVertical size={20}/>}
               triggerLabel={t("contacts.moreActions")}
               triggerClassName="ct-row-more-btn"
               align="end"
@@ -104,16 +104,16 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
             >
               <div className="ct-row-menu" role="menu" aria-label={row.name.full}>
                 <button type="button" role="menuitem" onClick={() => { setMenuRowId(undefined); setPrintingId(row.id); }}>
-                  <Printer size={18}/><span>{t("contacts.print")}</span><ExternalLink size={14} className="ct-row-menu-ext"/>
+                  <Printer size={20}/><span>{t("contacts.print")}</span><ExternalLink size={16} className="ct-row-menu-ext"/>
                 </button>
                 <button type="button" role="menuitem" onClick={() => action(row, "export")}>
-                  <Upload size={18}/><span>{t("contacts.exportDownload")}</span>
+                  <Upload size={20}/><span>{t("contacts.exportDownload")}</span>
                 </button>
                 <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenuRowId(undefined); onHide(row); }}>
-                  <Archive size={18}/><span>{t("contacts.hideFromContacts")}</span>
+                  <Archive size={20}/><span>{t("contacts.hideFromContacts")}</span>
                 </button>
                 <button type="button" role="menuitem" disabled={busy} onClick={() => action(row, "delete")}>
-                  <Trash2 size={18}/><span>{t("contacts.deleteShort")}</span>
+                  <Trash2 size={20}/><span>{t("contacts.deleteShort")}</span>
                 </button>
               </div>
             </Popover>

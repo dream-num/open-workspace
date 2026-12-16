@@ -160,7 +160,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
               {field.required ? " *" : ""}
             </span>
             <button type="button" className="ap-secondary ap-btn-inline" disabled={disabled} onClick={addRow}>
-              <Plus size={14} />
+              <Plus size={16} />
               {t("approvals.form.addLineItem")}
             </button>
           </div>
@@ -580,7 +580,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
                     style={{ padding: 2 }}
                     onClick={() => setField(field.id, "")}
                   >
-                    <X size={12} />
+                    <X size={14} />
                   </button>
                 )}
               </span>
@@ -767,7 +767,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
               disabled={disabled}
               onClick={() => setSectionStack((prev) => prev.slice(0, -1))}
             >
-              <ChevronLeft size={14} />
+              <ChevronLeft size={16} />
               {t("approvals.form.previousSection")}
             </button>
           ) : (
@@ -781,7 +781,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
               onClick={() => setSectionStack((prev) => [...prev, stepDecision.nextIndex!])}
             >
               {t("approvals.form.nextSection")}
-              <ChevronRight size={14} />
+              <ChevronRight size={16} />
             </button>
           )}
         </div>

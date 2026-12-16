@@ -43,7 +43,7 @@ export default function AdminFlows() {
               <button type="submit" className="fl-button primary">{t("flows.admin.pause")}</button>
               <button type="button" className="fl-button" onClick={() => setPausing(undefined)}>{t("flows.cancel")}</button>
             </form>
-            : <button type="button" className="fl-button" aria-label={t("flows.admin.pauseFlow", { name: flow.name })} onClick={() => setPausing(flow.id)}><CirclePause size={18}/>{t("flows.admin.pause")}</button>)}</td>
+            : <button type="button" className="fl-button" aria-label={t("flows.admin.pauseFlow", { name: flow.name })} onClick={() => setPausing(flow.id)}><CirclePause size={16}/>{t("flows.admin.pause")}</button>)}</td>
         </tr>)}</tbody>
       </table>}
     <StageOutcomesPanel />

@@ -75,7 +75,7 @@ export function IncidentsSummary() {
       <div className="aiops-card-lead">
         <h2 className="aiops-card-title">
           <span className="aiops-card-name">
-            {stopState?.active && <TriangleAlert size={18} aria-hidden="true"/>}
+            {stopState?.active && <TriangleAlert size={20} aria-hidden="true"/>}
             <span>{t("admin.aiops.homeTitle")}</span>
           </span>
           {openIncidents.length > 0 && <span className="aiops-badge danger">{t("admin.aiops.openCount", { count: openIncidents.length })}</span>}

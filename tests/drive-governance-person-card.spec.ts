@@ -179,6 +179,7 @@ test("Shared Drive governance UI, controlled publishing N=2 quorum, clickable Pe
     const leaderPicker = govSection.getByRole("combobox", { name: "Designated leaders" });
     await leaderPicker.click();
     await leaderPicker.fill("Morgan");
+    await expect(govSection.getByRole("option", { name: /Morgan Ellis/ })).toBeInViewport({ ratio: 1 });
     await page.getByRole("option", { name: /Morgan Ellis/ }).click();
     await expect(govSection.locator(".td-gov-approver-pill", { hasText: "Morgan Ellis" })).toBeVisible();
 

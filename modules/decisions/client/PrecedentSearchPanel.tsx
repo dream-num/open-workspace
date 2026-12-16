@@ -151,7 +151,7 @@ export function PrecedentSearchPanel({
           />
         </label>
         <button type="submit" className="dc-primary dc-btn-inline" data-testid="precedent-search-submit" disabled={loading}>
-          <Search size={15} aria-hidden />
+          <Search size={16} aria-hidden />
           <span>{t("decisions.precedents.searchButton")}</span>
         </button>
       </form>
@@ -197,7 +197,7 @@ export function PrecedentSearchPanel({
                   <span className={`dc-pill dc-state-${prec.state}`}>{t(`decisions.state.${prec.state}`)}</span>
                   {prec.scope === "this_case_only" ? (
                     <span className="dc-pill dc-one-off-chip" data-testid="precedent-one-off-chip">
-                      <TriangleAlert size={13} aria-hidden />
+                      <TriangleAlert size={14} aria-hidden />
                       <span>{t("decisions.evidence.scopeOneOff")}</span>
                     </span>
                   ) : (
@@ -223,7 +223,7 @@ export function PrecedentSearchPanel({
                 )}
                 {prec.decidedAt && (
                   <span>
-                    <Clock3 size={12} aria-hidden />{" "}
+                    <Clock3 size={16} aria-hidden />{" "}
                     {t("decisions.precedents.decidedOn", { when: formatIso(prec.decidedAt, locale) })}
                   </span>
                 )}

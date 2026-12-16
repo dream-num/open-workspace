@@ -231,8 +231,8 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
           <input type="date" aria-label={t("calendar.tasks.stepDue", { title: step.title })} value={step.due?.date ?? ""} disabled={!editable}
             onChange={(change) => void stepAct(() => todosApi.update(step.id, { due: change.target.value || null }))()}/>
           {editable && <>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.stepUp", { title: step.title })} disabled={index === 0} onClick={() => void moveStep(index, -1)}><ArrowUp size={14}/></button>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.stepDown", { title: step.title })} disabled={index === steps.length - 1} onClick={() => void moveStep(index, 1)}><ArrowDown size={14}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.stepUp", { title: step.title })} disabled={index === 0} onClick={() => void moveStep(index, -1)}><ArrowUp size={16}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.stepDown", { title: step.title })} disabled={index === steps.length - 1} onClick={() => void moveStep(index, 1)}><ArrowDown size={16}/></button>
           </>}
           {managing && <button type="button" className="cal-text-button small" onClick={stepAct(() => todosApi.update(step.id, { parent: null }))}>{t("calendar.tasks.makeTask")}</button>}
         </li>)}</ul>
@@ -247,7 +247,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
           <span className="cal-field-label">{t("calendar.tasks.related")}</span>
           {related.length > 0 && <ul aria-label={t("calendar.tasks.related")}>{related.map((person) => <li key={person.id}>
             <PersonName id={person.id} entry={person.name ? { name: person.name } : undefined}/>
-            {managing && <button type="button" className="cal-round tiny" aria-label={t("calendar.removeGuest", { name: person.name ?? person.id })} onClick={() => setRelated(related.filter((entry) => entry.id !== person.id))}><X size={14}/></button>}
+            {managing && <button type="button" className="cal-round tiny" aria-label={t("calendar.removeGuest", { name: person.name ?? person.id })} onClick={() => setRelated(related.filter((entry) => entry.id !== person.id))}><X size={16}/></button>}
           </li>)}</ul>}
           {managing && <PeoplePicker searchOnFocus={false} label={t("calendar.tasks.addPeople")} placeholder={t("calendar.tasks.addPeople")} kinds={["person"]} exclude={[...relatedIds, todo?.owner.id ?? me]}
             onPick={(entry) => setRelated([...related, { id: entry.id, name: entry.name }])}/>}

@@ -22,7 +22,7 @@ export default function Organizations() {
   if (!reader.deployment) return <><Heading title={t("organization.organizations.title")}/><p className="ad-message">{t("organization.organizations.deploymentOnly")}</p></>;
   return <>
     <Heading title={t("organization.organizations.title")} lead={t("organization.organizations.lead")}>
-      <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><Building size={18}/>{t("organization.organizations.create")}</button>
+      <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><Building size={16}/>{t("organization.organizations.create")}</button>
     </Heading>
     <Failure text={organizations.failure || failure}/>
     {organizations.answer && <div className="og-table-wrap"><table className="ad-table ad-records og-table" aria-label={t("organization.organizations.title")}>

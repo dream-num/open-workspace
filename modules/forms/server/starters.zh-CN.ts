@@ -7,6 +7,11 @@ export const chineseDefaults = {
   options: ["选项 1", "选项 2"],
   confirmation: "已记录您的回答。",
   responses: (title: string) => `${title}（回复）`,
+  noQuestions: "模型没有生成可用的新题目，请补充要求后重试。",
+  choiceRequired: "请选择已有的单选题、多选题或下拉题。",
+  modelUnavailable: "此工作区没有可用的 AI 模型服务。",
+  writtenResponseRequired: "至少有一条文字回答后才能生成摘要。",
+  missingSummary: "模型没有返回回答摘要，请重试。",
   titleRequired: "请输入表单标题。",
 };
 

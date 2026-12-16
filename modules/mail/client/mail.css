@@ -43,6 +43,9 @@
 .ml-search input::-webkit-search-cancel-button { display: none; }
 .ml-options { box-sizing: border-box; position: absolute; top: calc(100% + 4px); inset-inline: 0; max-height: calc(100dvh - 60px); overflow-y: auto; color: var(--ow-color-on-surface); z-index: 30; display: grid; gap: 4px; padding: 16px 24px; border-radius: 0 0 8px 8px; background: var(--ow-color-surface);
   box-shadow: var(--ow-elevation-menu); }
+/* Long mailbox names can leave the search trigger narrower than a date field. */
+@media (min-width: 961px) { .ml-options { min-width: 416px; } }
+.ml-options :is(input, select) { min-width: 0; }
 .ml-option { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; min-height: 40px; color: var(--ow-color-on-surface-variant); }
 .ml-option input:where(:not([type="checkbox"], [type="radio"])), .ml-option select { height: 34px; border: 0; border-bottom: 1px solid var(--ow-color-divider); border-radius: 0; background-color: transparent; color: var(--ow-color-on-surface); font: inherit; }
 .ml-option input:where(:not([type="checkbox"], [type="radio"])):focus, .ml-option select:focus { border-bottom-color: var(--ow-color-primary); box-shadow: 0 1px 0 0 var(--ow-color-primary); }
@@ -212,7 +215,8 @@
 .ml-reconnect p { flex: 1; margin: 0; }
 .ml-nav-note p { margin: 0 0 4px; }
 .ml-nav-note .ml-text-button { padding: 0; height: 28px; }
-.ml-dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: var(--ow-color-scrim); }
+.ml-dialog.ml-add-mailbox { box-sizing: border-box; width: min(560px, calc(100% - 32px)); border: 0; }
+.ml-add-mailbox::backdrop { background: var(--ow-color-scrim); }
 .ml-dialog { display: grid; gap: 12px; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 24px 24px; border-radius: 28px; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-dialog); }
 .ml-dialog header { display: flex; align-items: center; justify-content: space-between; }
@@ -254,7 +258,12 @@
 .ml-label-list button { min-height: 32px; padding: 4px 16px; }
 .ml-menu-title { margin: 4px 16px 8px; color: var(--ow-color-on-surface-variant); font-size: 14px; }
 .ml-check-box { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 2px solid var(--ow-color-on-surface-variant); border-radius: 2px; }
-.ml-label-dialog .ml-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 24px 24px; }
+.app-dialog.ml-label-dialog { width: min(480px, calc(100vw - 32px)); padding: 24px; max-height: calc(100dvh - 32px); }
+.ml-label-dialog form { display: grid; gap: 20px; }
+.ml-label-dialog h2 { margin: 0; }
+.ml-label-dialog label { display: grid; gap: var(--ow-control-gap-label); min-width: 0; }
+.ml-label-dialog input { min-width: 0; width: 100%; box-sizing: border-box; height: var(--ow-control-height-default); padding: 0 12px; font: inherit; }
+.ml-label-dialog .ml-dialog-actions { flex-wrap: wrap; gap: 8px; margin: 0; }
 .ml-saved { margin-inline-end: 8px; font-size: 12px; }
 
 /* BP22: calendar invite RSVP card, mail merge composer, legal signature preview, client access cards. */

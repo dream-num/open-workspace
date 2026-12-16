@@ -377,7 +377,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                           style={{ padding: 2 }}
                           onClick={() => setPersonFilter(null)}
                         >
-                          <X size={12} />
+                          <X size={14} />
                         </button>
                       </span>
                     ) : (
@@ -403,7 +403,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                 <p className="ap-muted">{t("approvals.loading")}</p>
               ) : items.length === 0 ? (
                 <div className="ap-empty">
-                  {embedded && <CircleCheckBig size={64}/>}
+                  {embedded && <CircleCheckBig size={48}/>}
                   <h2>{t(embedded && stateFilter === "pending" ? "approvals.inbox.noPending" : "approvals.empty.title")}</h2>
                   <p className="ap-muted">{t(embedded && stateFilter === "pending" ? "approvals.inbox.pendingHint" : "approvals.empty.body")}</p>
                 </div>
@@ -427,7 +427,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                           ) : (
                             <a className="ap-card-title ap-btn-inline" href={item.link}>
                               <span>{item.kind === "agent" ? capabilityText(t, item.title) : item.title}</span>
-                              <ExternalLink size={14} />
+                              <ExternalLink size={16} />
                             </a>
                           )}
                         </div>
@@ -441,7 +441,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                                 disabled={busyId === item.id}
                                 onClick={() => quickDecide(item, "approved")}
                               >
-                                <Check size={14} />
+                                <Check size={16} />
                                 {t("approvals.action.approve")}
                               </button>
                               <button
@@ -450,7 +450,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                                 disabled={busyId === item.id}
                                 onClick={() => quickDecide(item, "declined")}
                               >
-                                <X size={14} />
+                                <X size={16} />
                                 {t("approvals.action.decline")}
                               </button>
                             </>

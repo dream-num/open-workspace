@@ -303,7 +303,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
       <div className="ap-panel-head" style={{ marginBottom: 4 }}>
         <div className="ap-row">
           <button type="button" className="ap-btn-inline" onClick={onBack}>
-            <ChevronLeft size={18} />
+            <ChevronLeft size={16} />
             {t("approvals.action.back")}
           </button>
           <h1>{detail.title}</h1>
@@ -630,7 +630,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                   }}
                 />
                 <button type="button" className="ap-primary ap-btn-inline" disabled={busy || !commentText.trim()} onClick={postComment}>
-                  <Send size={14} />
+                  <Send size={16} />
                   {t("approvals.action.postComment")}
                 </button>
               </div>

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useDecisionIdentity } from "@open-workspace/client-core/decision-identity";
 import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
-import { errorText } from "@open-workspace/client-core/shell";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
 import {
   AppWindow,
   ArrowLeft,
@@ -203,6 +203,30 @@ async function fetchDirectoryCatalog(): Promise<{
   return { people, groups, departments };
 }
 
+function GoalDialog({ id, title, icon, onClose, children }: {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const heading = id + "-title";
+  return (
+    <Modal className="dc-modal dg-dialog" labelledBy={heading} onClose={onClose}>
+      <div className="dg-modal" data-testid={id}>
+        <div className="dg-modal-head">
+          <h2 id={heading}>{icon}{title}</h2>
+          <button type="button" className="dc-icon-btn" onClick={onClose} aria-label={t("decisions.goals.cancel")}>
+            <X size={20} aria-hidden />
+          </button>
+        </div>
+        {children}
+      </div>
+    </Modal>
+  );
+}
+
 export function CreateGoalModal({
   workspaceId,
   onClose,
@@ -263,16 +287,7 @@ export function CreateGoalModal({
   }
 
   return (
-    <section className="dg-card" style={{ marginBottom: "24px" }} data-testid="create-goal-modal" role="dialog" aria-label={t("decisions.goals.createHeading")}>
-      <div className="dg-card-head">
-        <h2 className="dg-card-heading">
-          <Flag size={18} aria-hidden />
-          <span>{t("decisions.goals.createHeading")}</span>
-        </h2>
-        <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose} aria-label={t("decisions.goals.cancel")}>
-          <X size={16} aria-hidden />
-        </button>
-      </div>
+    <GoalDialog id="create-goal-modal" title={t("decisions.goals.createHeading")} icon={<Flag size={24}/>} onClose={onClose}>
       <p className="dg-item-meta">{t("decisions.goals.createLead")}</p>
       {error && <p className="dc-error" role="alert" data-testid="create-goal-error">{error}</p>}
       <form className="dc-form" onSubmit={(e) => void handleSubmit(e)}>
@@ -362,7 +377,7 @@ export function CreateGoalModal({
           <button type="button" className="dg-btn dg-btn-ghost" onClick={onClose}>{t("decisions.goals.cancel")}</button>
         </div>
       </form>
-    </section>
+    </GoalDialog>
   );
 }
 
@@ -427,182 +442,171 @@ function ShareGoalModal({
   }
 
   return (
-    <div className="dg-modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dg-modal" role="dialog" aria-modal="true" aria-label={t("decisions.goals.shareHeading")} data-testid="goal-share-modal">
-        <div className="dg-modal-head">
-          <h2 className="dg-card-heading">
-            <Share2 size={18} aria-hidden />
-            <span>{t("decisions.goals.shareHeading")}</span>
-          </h2>
-          <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose} aria-label={t("decisions.goals.cancel")}>
-            <X size={16} aria-hidden />
-          </button>
-        </div>
-        <p className="dg-item-meta">{t("decisions.goals.shareLead")}</p>
+    <GoalDialog id="goal-share-modal" title={t("decisions.goals.shareHeading")} icon={<Share2 size={24}/>} onClose={onClose}>
+      <p className="dg-item-meta">{t("decisions.goals.shareLead")}</p>
 
-        {isOwner && goal.state === "active" && (
-          <form className="dg-inline-form" onSubmit={(e) => void handleGrant(e)}>
-            <div className="dg-segmented" style={{ alignSelf: "flex-start" }}>
-              {(["user", "group", "department"] as const).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  className={tab === kind ? "dg-seg-active" : undefined}
-                  data-testid={`goal-share-tab-${kind}`}
-                  onClick={() => { setTab(kind); setSelectedId(""); }}
-                >
-                  {kind === "user"
-                    ? t("decisions.goals.shareTabUser")
-                    : kind === "group"
-                      ? t("decisions.goals.shareTabGroup")
-                      : t("decisions.goals.shareTabDepartment")}
-                </button>
-              ))}
-            </div>
+      {isOwner && goal.state === "active" && (
+        <form className="dg-inline-form" onSubmit={(e) => void handleGrant(e)}>
+          <div className="dg-segmented" style={{ alignSelf: "flex-start" }}>
+            {(["user", "group", "department"] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                className={tab === kind ? "dg-seg-active" : undefined}
+                data-testid={`goal-share-tab-${kind}`}
+                onClick={() => { setTab(kind); setSelectedId(""); }}
+              >
+                {kind === "user"
+                  ? t("decisions.goals.shareTabUser")
+                  : kind === "group"
+                    ? t("decisions.goals.shareTabGroup")
+                    : t("decisions.goals.shareTabDepartment")}
+              </button>
+            ))}
+          </div>
 
-            <div className="dg-inline-form-row">
-              {tab === "user" ? (
-                userCandidates.length > 0 ? (
-                  <SelectControl
-                    className="dg-select"
-                    value={selectedId}
-                    aria-label={t("decisions.goals.sharePersonLabel")}
-                    data-testid="goal-share-person-select"
-                    onChange={(e) => setSelectedId(e.target.value)}
-                  >
-                    <option value="">{t("decisions.goals.shareSelectPerson")}</option>
-                    {userCandidates.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}{c.email ? ` (${c.email})` : ""}
-                      </option>
-                    ))}
-                  </SelectControl>
-                ) : (
-                  <input
-                    type="text"
-                    className="dg-input"
-                    value={selectedId}
-                    placeholder={t("decisions.goals.addParticipantPlaceholder")}
-                    data-testid="goal-share-person-input"
-                    onChange={(e) => setSelectedId(e.target.value)}
-                  />
-                )
-              ) : tab === "group" ? (
+          <div className="dg-inline-form-row">
+            {tab === "user" ? (
+              userCandidates.length > 0 ? (
                 <SelectControl
                   className="dg-select"
                   value={selectedId}
-                  aria-label={t("decisions.goals.shareTabGroup")}
-                  data-testid="goal-share-group-select"
+                  aria-label={t("decisions.goals.sharePersonLabel")}
+                  data-testid="goal-share-person-select"
                   onChange={(e) => setSelectedId(e.target.value)}
                 >
-                  <option value="">{t("decisions.goals.shareSelectGroup")}</option>
-                  {catalog.groups.map((g) => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
+                  <option value="">{t("decisions.goals.shareSelectPerson")}</option>
+                  {userCandidates.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}{c.email ? ` (${c.email})` : ""}
+                    </option>
                   ))}
                 </SelectControl>
               ) : (
-                <SelectControl
-                  className="dg-select"
+                <input
+                  type="text"
+                  className="dg-input"
                   value={selectedId}
-                  aria-label={t("decisions.goals.shareTabDepartment")}
-                  data-testid="goal-share-dept-select"
+                  placeholder={t("decisions.goals.addParticipantPlaceholder")}
+                  data-testid="goal-share-person-input"
                   onChange={(e) => setSelectedId(e.target.value)}
-                >
-                  <option value="">{t("decisions.goals.shareSelectDepartment")}</option>
-                  {catalog.departments.map((d) => (
-                    <option key={d.id} value={d.id}>{d.displayPath || d.name}</option>
-                  ))}
-                </SelectControl>
-              )}
-
+                />
+              )
+            ) : tab === "group" ? (
               <SelectControl
                 className="dg-select"
-                value={selectedRole}
-                aria-label={t("decisions.goals.roleSelectLabel")}
-                data-testid="goal-share-role-select"
-                onChange={(e) => setSelectedRole(e.target.value as Role)}
+                value={selectedId}
+                aria-label={t("decisions.goals.shareTabGroup")}
+                data-testid="goal-share-group-select"
+                onChange={(e) => setSelectedId(e.target.value)}
               >
-                <option value="viewer">{t("decisions.goals.shareRoleViewer")}</option>
-                <option value="commenter">{t("decisions.goals.shareRoleCommenter")}</option>
-                <option value="editor">{t("decisions.goals.shareRoleEditor")}</option>
+                <option value="">{t("decisions.goals.shareSelectGroup")}</option>
+                {catalog.groups.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
               </SelectControl>
+            ) : (
+              <SelectControl
+                className="dg-select"
+                value={selectedId}
+                aria-label={t("decisions.goals.shareTabDepartment")}
+                data-testid="goal-share-dept-select"
+                onChange={(e) => setSelectedId(e.target.value)}
+              >
+                <option value="">{t("decisions.goals.shareSelectDepartment")}</option>
+                {catalog.departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.displayPath || d.name}</option>
+                ))}
+              </SelectControl>
+            )}
+
+            <SelectControl
+              className="dg-select"
+              value={selectedRole}
+              aria-label={t("decisions.goals.roleSelectLabel")}
+              data-testid="goal-share-role-select"
+              onChange={(e) => setSelectedRole(e.target.value as Role)}
+            >
+              <option value="viewer">{t("decisions.goals.shareRoleViewer")}</option>
+              <option value="commenter">{t("decisions.goals.shareRoleCommenter")}</option>
+              <option value="editor">{t("decisions.goals.shareRoleEditor")}</option>
+            </SelectControl>
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy || !selectedId.trim()} data-testid="goal-share-add-btn">
+              <UserPlus size={16} aria-hidden />
+              <span>{t("decisions.goals.addParticipantSubmit")}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="dg-list">
+        {goal.participants.map((p) => (
+          <div key={p.userId} className="dg-person-row">
+            <div className="dg-person-meta">
+              <PersonChip id={p.userId} name={p.name} size={22} />
+              <span className="dg-badge dg-badge-neutral">{t(`workspace.decisionGoal.role.${p.role}`)}</span>
             </div>
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy || !selectedId.trim()} data-testid="goal-share-add-btn">
-                <UserPlus size={14} aria-hidden />
-                <span>{t("decisions.goals.addParticipantSubmit")}</span>
+            {isOwner && goal.state === "active" && p.userId !== goal.ownerId && (
+              <button
+                type="button"
+                className="dg-btn dg-btn-sm dg-btn-ghost"
+                disabled={busy}
+                onClick={() => void onRevokeShare({ kind: "user", id: p.userId })}
+              >
+                {t("decisions.goals.removeParticipant")}
               </button>
-            </div>
-          </form>
-        )}
+            )}
+          </div>
+        ))}
 
-        <div className="dg-list">
-          {goal.participants.map((p) => (
-            <div key={p.userId} className="dg-person-row">
-              <div className="dg-person-meta">
-                <PersonChip id={p.userId} name={p.name} size={22} />
-                <span className="dg-badge dg-badge-neutral">{t(`workspace.decisionGoal.role.${p.role}`)}</span>
-              </div>
-              {isOwner && goal.state === "active" && p.userId !== goal.ownerId && (
-                <button
-                  type="button"
-                  className="dg-btn dg-btn-sm dg-btn-ghost"
-                  disabled={busy}
-                  onClick={() => void onRevokeShare({ kind: "user", id: p.userId })}
-                >
-                  {t("decisions.goals.removeParticipant")}
-                </button>
-              )}
+        {groupAndDeptShares.length > 0 && (
+          <>
+            <div className="dg-item-meta" style={{ fontWeight: 600, marginTop: "4px" }}>
+              {t("decisions.goals.shareGroupsHeading")}
             </div>
-          ))}
-
-          {groupAndDeptShares.length > 0 && (
-            <>
-              <div className="dg-item-meta" style={{ fontWeight: 600, marginTop: "4px" }}>
-                {t("decisions.goals.shareGroupsHeading")}
-              </div>
-              {groupAndDeptShares.map((g, idx) => {
-                const display =
-                  g.subject.kind === "group"
-                    ? groupNameById.get(g.subject.id) ?? g.label ?? g.subject.id
-                    : g.subject.kind === DEPARTMENT_SUBJECT_KIND
-                      ? deptNameById.get(g.subject.id) ?? g.label ?? g.subject.id
-                      : g.label ?? g.subject.kind;
-                return (
-                  <div key={`${g.subject.kind}-${idx}`} className="dg-person-row" data-testid={`goal-share-grant-${g.subject.kind}`}>
-                    <div className="dg-person-meta">
-                      {g.subject.kind === DEPARTMENT_SUBJECT_KIND ? <Building size={16} aria-hidden /> : <Users size={16} aria-hidden />}
-                      <strong style={{ fontSize: "13px" }}>{display}</strong>
-                      <span className="dg-badge dg-badge-primary">{coreRoleLabel(g.role)}</span>
-                    </div>
-                    {isOwner && goal.state === "active" && (
-                      <button
-                        type="button"
-                        className="dg-btn dg-btn-sm dg-btn-ghost"
-                        disabled={busy}
-                        onClick={() => void onRevokeShare(g.subject as Subject)}
-                      >
-                        {t("decisions.goals.removeParticipant")}
-                      </button>
-                    )}
+            {groupAndDeptShares.map((g, idx) => {
+              const display =
+                g.subject.kind === "group"
+                  ? groupNameById.get(g.subject.id) ?? g.label ?? g.subject.id
+                  : g.subject.kind === DEPARTMENT_SUBJECT_KIND
+                    ? deptNameById.get(g.subject.id) ?? g.label ?? g.subject.id
+                    : g.label ?? g.subject.kind;
+              return (
+                <div key={`${g.subject.kind}-${idx}`} className="dg-person-row" data-testid={`goal-share-grant-${g.subject.kind}`}>
+                  <div className="dg-person-meta">
+                    {g.subject.kind === DEPARTMENT_SUBJECT_KIND ? <Building size={16} aria-hidden /> : <Users size={16} aria-hidden />}
+                    <strong style={{ fontSize: "13px" }}>{display}</strong>
+                    <span className="dg-badge dg-badge-primary">{coreRoleLabel(g.role)}</span>
                   </div>
-                );
-              })}
-            </>
-          )}
-        </div>
-
-        <div className="dg-modal-footer">
-          <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onCopyLink} data-testid="goal-share-copy-link">
-            <Copy size={14} aria-hidden />
-            <span>{t("decisions.goals.shareCopyLink")}</span>
-          </button>
-          <button type="button" className="dc-primary dg-btn dg-btn-sm" onClick={onClose}>
-            {t("decisions.goals.done")}
-          </button>
-        </div>
+                  {isOwner && goal.state === "active" && (
+                    <button
+                      type="button"
+                      className="dg-btn dg-btn-sm dg-btn-ghost"
+                      disabled={busy}
+                      onClick={() => void onRevokeShare(g.subject as Subject)}
+                    >
+                      {t("decisions.goals.removeParticipant")}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
       </div>
-    </div>
+
+      <div className="dg-modal-footer">
+        <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onCopyLink} data-testid="goal-share-copy-link">
+          <Copy size={16} aria-hidden />
+          <span>{t("decisions.goals.shareCopyLink")}</span>
+        </button>
+        <button type="button" className="dc-primary dg-btn dg-btn-sm" onClick={onClose}>
+          {t("decisions.goals.done")}
+        </button>
+      </div>
+    </GoalDialog>
   );
 }
 
@@ -653,66 +657,55 @@ function StartOaApprovalModal({
   }
 
   return (
-    <div className="dg-modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dg-modal" role="dialog" aria-modal="true" aria-label={t("decisions.goals.startApprovalHeading")} data-testid="goal-start-approval-modal">
-        <div className="dg-modal-head">
-          <h2 className="dg-card-heading">
-            <CircleCheckBig size={18} aria-hidden />
-            <span>{t("decisions.goals.startApprovalHeading")}</span>
-          </h2>
-          <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose} aria-label={t("decisions.goals.cancel")}>
-            <X size={16} aria-hidden />
-          </button>
-        </div>
-        <p className="dg-item-meta">{t("decisions.goals.startApprovalLead")}</p>
+    <GoalDialog id="goal-start-approval-modal" title={t("decisions.goals.startApprovalHeading")} icon={<CircleCheckBig size={24}/>} onClose={onClose}>
+      <p className="dg-item-meta">{t("decisions.goals.startApprovalLead")}</p>
 
-        {templates.length === 0 ? (
-          <p className="dg-item-meta">{t("decisions.goals.startApprovalNoTemplates")}</p>
-        ) : (
-          <form className="dc-form" onSubmit={(e) => void handleSubmit(e)}>
-            <label className="dc-field">
-              <span>{t("decisions.goals.startApprovalTemplateLabel")}</span>
-              <SelectControl
-                className="dg-select"
-                value={templateId}
-                data-testid="goal-approval-template-select"
-                onChange={(e) => setTemplateId(e.target.value)}
-              >
-                <option value="">{t("decisions.goals.startApprovalTemplateSelect")}</option>
-                {templates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
-                ))}
-              </SelectControl>
-            </label>
-            <label className="dc-field">
-              <span>{t("decisions.goals.startApprovalTitleLabel")}</span>
-              <input
-                type="text"
-                className="dg-input"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label className="dc-field">
-              <span>{t("decisions.goals.startApprovalNotesLabel")}</span>
-              <textarea
-                rows={3}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </label>
-            <div className="dg-modal-footer">
-              <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose}>
-                {t("decisions.goals.cancel")}
-              </button>
-              <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy || !templateId} data-testid="goal-approval-submit-btn">
-                {t("decisions.goals.startApprovalSubmit")}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
+      {templates.length === 0 ? (
+        <p className="dg-item-meta">{t("decisions.goals.startApprovalNoTemplates")}</p>
+      ) : (
+        <form className="dc-form" onSubmit={(e) => void handleSubmit(e)}>
+          <label className="dc-field">
+            <span>{t("decisions.goals.startApprovalTemplateLabel")}</span>
+            <SelectControl
+              className="dg-select"
+              value={templateId}
+              data-testid="goal-approval-template-select"
+              onChange={(e) => setTemplateId(e.target.value)}
+            >
+              <option value="">{t("decisions.goals.startApprovalTemplateSelect")}</option>
+              {templates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+              ))}
+            </SelectControl>
+          </label>
+          <label className="dc-field">
+            <span>{t("decisions.goals.startApprovalTitleLabel")}</span>
+            <input
+              type="text"
+              className="dg-input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+          <label className="dc-field">
+            <span>{t("decisions.goals.startApprovalNotesLabel")}</span>
+            <textarea
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </label>
+          <div className="dg-modal-footer">
+            <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose}>
+              {t("decisions.goals.cancel")}
+            </button>
+            <button type="submit" className="dc-primary dg-btn dg-btn-sm" disabled={busy || !templateId} data-testid="goal-approval-submit-btn">
+              {t("decisions.goals.startApprovalSubmit")}
+            </button>
+          </div>
+        </form>
+      )}
+    </GoalDialog>
   );
 }
 
@@ -797,78 +790,67 @@ function GenerateBriefingModal({
 }) {
   const t = useT();
   return (
-    <div className="dg-modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dg-modal" role="dialog" aria-modal="true" aria-label={t("decisions.goals.reportsHeading")} data-testid="goal-report-modal">
-        <div className="dg-modal-head">
-          <h2 className="dg-card-heading">
-            <AppWindow size={18} aria-hidden />
-            <span>{t("decisions.goals.reportsHeading")}</span>
-          </h2>
-          <button type="button" className="dg-btn dg-btn-sm dg-btn-ghost" onClick={onClose} aria-label={t("decisions.goals.cancel")}>
-            <X size={16} aria-hidden />
-          </button>
-        </div>
-        <p className="dg-item-meta">{t("decisions.goals.reportsLead")}</p>
+    <GoalDialog id="goal-report-modal" title={t("decisions.goals.reportsHeading")} icon={<AppWindow size={24}/>} onClose={onClose}>
+      <p className="dg-item-meta">{t("decisions.goals.reportsLead")}</p>
 
-        <div className="dc-form">
-          <label className="dc-field">
-            <span>{t("decisions.goals.reportAudienceLabel")}</span>
-            <input
-              type="text"
-              className="dg-input"
-              value={audience}
-              placeholder={t("decisions.goals.reportAudiencePlaceholder")}
-              data-testid="goal-report-audience-input"
-              onChange={(e) => onAudienceChange(e.target.value)}
-            />
-          </label>
-          <label className="dc-field">
-            <span>{t("decisions.goals.reportPromptLabel")}</span>
-            <input
-              type="text"
-              className="dg-input"
-              value={prompt}
-              placeholder={t("decisions.goals.reportPromptPlaceholder")}
-              data-testid="goal-report-prompt-input"
-              onChange={(e) => onPromptChange(e.target.value)}
-            />
-          </label>
-        </div>
-
-        <div className="dg-report-actions">
-          <button
-            type="button"
-            className="dc-primary dg-btn"
-            disabled={busy !== ""}
-            data-testid="goal-generate-site-btn"
-            onClick={() => void onGenerate("site")}
-          >
-            <AppWindow size={16} aria-hidden />
-            <span>{busy === "report-site" ? t("decisions.goals.generating") : t("decisions.goals.generateSite")}</span>
-          </button>
-          <button
-            type="button"
-            className="dg-btn dg-btn-ghost"
-            disabled={busy !== ""}
-            data-testid="goal-generate-smartdoc-btn"
-            onClick={() => void onGenerate("smartdoc")}
-          >
-            <FileText size={16} aria-hidden />
-            <span>{busy === "report-smartdoc" ? t("decisions.goals.generating") : t("decisions.goals.generateSmartDoc")}</span>
-          </button>
-          <button
-            type="button"
-            className="dg-btn dg-btn-ghost"
-            disabled={busy !== ""}
-            data-testid="goal-generate-slide-btn"
-            onClick={() => void onGenerate("slide")}
-          >
-            <Slideshow size={16} aria-hidden />
-            <span>{busy === "report-slide" ? t("decisions.goals.generating") : t("decisions.goals.generateSlide")}</span>
-          </button>
-        </div>
+      <div className="dc-form">
+        <label className="dc-field">
+          <span>{t("decisions.goals.reportAudienceLabel")}</span>
+          <input
+            type="text"
+            className="dg-input"
+            value={audience}
+            placeholder={t("decisions.goals.reportAudiencePlaceholder")}
+            data-testid="goal-report-audience-input"
+            onChange={(e) => onAudienceChange(e.target.value)}
+          />
+        </label>
+        <label className="dc-field">
+          <span>{t("decisions.goals.reportPromptLabel")}</span>
+          <input
+            type="text"
+            className="dg-input"
+            value={prompt}
+            placeholder={t("decisions.goals.reportPromptPlaceholder")}
+            data-testid="goal-report-prompt-input"
+            onChange={(e) => onPromptChange(e.target.value)}
+          />
+        </label>
       </div>
-    </div>
+
+      <div className="dg-report-actions">
+        <button
+          type="button"
+          className="dc-primary dg-btn"
+          disabled={busy !== ""}
+          data-testid="goal-generate-site-btn"
+          onClick={() => void onGenerate("site")}
+        >
+          <AppWindow size={16} aria-hidden />
+          <span>{busy === "report-site" ? t("decisions.goals.generating") : t("decisions.goals.generateSite")}</span>
+        </button>
+        <button
+          type="button"
+          className="dg-btn dg-btn-ghost"
+          disabled={busy !== ""}
+          data-testid="goal-generate-smartdoc-btn"
+          onClick={() => void onGenerate("smartdoc")}
+        >
+          <FileText size={16} aria-hidden />
+          <span>{busy === "report-smartdoc" ? t("decisions.goals.generating") : t("decisions.goals.generateSmartDoc")}</span>
+        </button>
+        <button
+          type="button"
+          className="dg-btn dg-btn-ghost"
+          disabled={busy !== ""}
+          data-testid="goal-generate-slide-btn"
+          onClick={() => void onGenerate("slide")}
+        >
+          <Slideshow size={16} aria-hidden />
+          <span>{busy === "report-slide" ? t("decisions.goals.generating") : t("decisions.goals.generateSlide")}</span>
+        </button>
+      </div>
+    </GoalDialog>
   );
 }
 
@@ -1240,7 +1222,7 @@ export function GoalDashboard({
           <h3 className="dg-finding-title">{f.title}</h3>
           <div className="dc-chip-row">
             <span className={severityBadgeClass(f.severity)}>
-              {f.severity === "high" && <TriangleAlert size={12} aria-hidden />}
+              {f.severity === "high" && <TriangleAlert size={14} aria-hidden />}
               <span>{t(`decisions.goals.severity.${f.severity}`)}</span>
             </span>
             {f.sourcePath === "model" && (
@@ -1288,7 +1270,7 @@ export function GoalDashboard({
             const href = passageAnchorHref(a.resource, a.anchor, a.revision ? { revision: a.revision } : undefined);
             return href ? (
               <a key={idx} href={href} className="dg-source-chip">
-                <LinkIcon size={12} aria-hidden />
+                <LinkIcon size={14} aria-hidden />
                 <span>{t("decisions.goals.openSourceLink")} #{idx + 1}</span>
               </a>
             ) : null;
@@ -1304,7 +1286,7 @@ export function GoalDashboard({
       <header className="dg-hero">
         <div className="dg-hero-main">
           <button type="button" className="dg-back-link" onClick={onBack}>
-            <ArrowLeft size={15} aria-hidden />
+            <ArrowLeft size={16} aria-hidden />
             <span>{t("decisions.goals.backToGoals")}</span>
           </button>
           <div className="dg-hero-title-row">
@@ -1324,7 +1306,7 @@ export function GoalDashboard({
             )}
             {goal.deadlineAt && (
               <span className="dg-badge dg-badge-neutral">
-                <Clock3 size={13} aria-hidden />
+                <Clock3 size={14} aria-hidden />
                 <span>{t("decisions.goals.deadlineDue", { when: formatWhen(goal.deadlineAt, locale) })}</span>
               </span>
             )}
@@ -1395,7 +1377,7 @@ export function GoalDashboard({
               data-testid="goal-copy-link-btn"
               onClick={() => void handleCopyGoalLink()}
             >
-              <Copy size={15} aria-hidden />
+              <Copy size={16} aria-hidden />
               <span>{t("decisions.goals.shareCopyLink")}</span>
             </button>
           )}
@@ -1432,7 +1414,7 @@ export function GoalDashboard({
                     data-testid="goal-run-advisor-btn"
                     onClick={() => void runBusy("advisor", async () => { await goalApi.runAdvisor(goal.id); }, t("decisions.goals.advisorCompleted"))}
                   >
-                    <RotateCw size={13} aria-hidden />
+                    <RotateCw size={16} aria-hidden />
                     <span>{t("decisions.goals.runAdvisorShort")}</span>
                   </button>
                 )}
@@ -1460,7 +1442,7 @@ export function GoalDashboard({
                       data-testid="goal-advisor-other-toggle"
                       onClick={() => setOtherFindingsOpen((v) => !v)}
                     >
-                      {otherFindingsOpen ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+                      {otherFindingsOpen ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
                       <span>{t("decisions.goals.advisorOtherToggle", { count: otherFindings.length })}</span>
                     </button>
                     {otherFindingsOpen && (
@@ -1490,7 +1472,7 @@ export function GoalDashboard({
                   data-testid="goal-start-approval-btn"
                   onClick={() => setApprovalModalOpen(true)}
                 >
-                  <CircleCheckBig size={14} aria-hidden />
+                  <CircleCheckBig size={16} aria-hidden />
                   <span>{t("decisions.goals.startApprovalButton")}</span>
                 </button>
               )}
@@ -1524,7 +1506,7 @@ export function GoalDashboard({
                             : m.externalRecord?.href;
                           return href ? (
                             <a key={m.id} href={href} className="dg-source-chip" data-testid={`goal-material-link-${m.id}`}>
-                              <LinkIcon size={12} aria-hidden />
+                              <LinkIcon size={14} aria-hidden />
                               <span>{m.title}</span>
                             </a>
                           ) : (
@@ -1581,7 +1563,7 @@ export function GoalDashboard({
                         className="dg-btn dg-btn-xs dg-btn-ghost"
                         onClick={() => setBindFormOpen((v) => !v)}
                       >
-                        <Plus size={13} aria-hidden />
+                        <Plus size={16} aria-hidden />
                         <span>{t("decisions.goals.addResourceShort")}</span>
                       </button>
                     )}
@@ -1601,7 +1583,7 @@ export function GoalDashboard({
                       title={t("decisions.goals.addWatchToggle")}
                       onClick={() => setWatchFormOpen((v) => !v)}
                     >
-                      <Plus size={13} aria-hidden />
+                      <Plus size={16} aria-hidden />
                       <span>{t("decisions.goals.addWatchToggle")}</span>
                     </button>
                   </div>
@@ -1817,7 +1799,7 @@ export function GoalDashboard({
                     className="dg-btn dg-btn-xs dg-btn-ghost"
                     onClick={() => setReportModalOpen(true)}
                   >
-                    <Plus size={13} aria-hidden />
+                    <Plus size={16} aria-hidden />
                     <span>{t("decisions.goals.generateReportShort")}</span>
                   </button>
                 )}

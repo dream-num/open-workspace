@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
@@ -34,6 +34,7 @@ import { SavedFileCover } from "@open-workspace/client-core/covers";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useFormList } from "./use-form-list";
 import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
+import { DraftDialog } from "./FormAssistant";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
 import { ResponsesTab } from "./ResponsesTab";
@@ -129,6 +130,8 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
   const t = useT();
   const { forms, refresh, error: listError } = useFormList();
   const [search, setSearch] = useState("");
+  const [aiQuiz, setAiQuiz] = useState(false);
+  const [drafting, setDrafting] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,22 +155,6 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
     try {
       const created = await formsApi.create({ title: name, templateId });
       window.location.hash = `#/forms/${encodeURIComponent(created.id)}`;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleAiDraft = async () => {
-    if (!aiPrompt.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await formsApi.aiDraft({ prompt: aiPrompt.trim(), create: true });
-      if (res.form) {
-        window.location.hash = `#/forms/${encodeURIComponent(res.form.id)}`;
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -218,18 +205,24 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
               className="fm-ai-bar"
               onSubmit={(e) => {
                 e.preventDefault();
-                void handleAiDraft();
+                if (aiPrompt.trim().length >= 3) setDrafting(true);
               }}
             >
               <input
                 type="text"
                 aria-label={t("forms.home.aiPromptPlaceholder")}
                 placeholder={t("forms.home.aiPromptPlaceholder")}
+                disabled={busy}
+                maxLength={4000}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
               />
-              <button type="submit" className="fm-btn fm-btn-primary" disabled={busy || !aiPrompt.trim()}>
-                <AgentEntryMark size={14}/> {t("forms.home.aiDraftButton")}
+              <label className="fm-row">
+                <input type="checkbox" checked={aiQuiz} disabled={busy} onChange={(e) => setAiQuiz(e.target.checked)} />
+                {t("forms.badge.quiz")}
+              </label>
+              <button type="submit" className="fm-btn fm-btn-primary" disabled={busy || aiPrompt.trim().length < 3}>
+                <AgentEntryMark size={16}/> {t("forms.home.aiDraftButton")}
               </button>
             </form>
           </div>
@@ -310,7 +303,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                       </a>
                       {item.baseFileId && (
                         <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(item.baseFileId)}`}>
-                          <ProductIcon kind="base" size={12}/> {t("forms.action.smartTable")}
+                          <ProductIcon kind="base" size={16}/> {t("forms.action.smartTable")}
                         </a>
                       )}
                       {item.role === "editor" && (
@@ -322,7 +315,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                           title={t("forms.action.delete")}
                           onClick={() => void handleDelete(item.id)}
                         >
-                          <Trash2 size={14} />
+                          <Trash2 size={20} />
                         </button>
                       )}
                     </div>
@@ -333,6 +326,11 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           )}
         </div>
       </section>
+      {drafting && <DraftDialog initialPrompt={aiPrompt.trim()} initialQuiz={aiQuiz} onClose={(prompt, quiz) => {
+        setAiPrompt(prompt);
+        setAiQuiz(quiz);
+        setDrafting(false);
+      }} />}
     </PageSurface>
   );
 }
@@ -352,6 +350,7 @@ export function FormWorkspace({
   const [liveTheme, setLiveTheme] = useState<FormTheme | null>(null);
   const [liveTitle, setLiveTitle] = useState<string | null>(null);
   const [responseCount, setResponseCount] = useState<number | null>(null);
+  const saveRef = useRef<() => Promise<boolean>>(null);
   const [saveState, setSaveState] = useState<{ dirty: boolean; saving: boolean }>({ dirty: false, saving: false });
   const [shareTarget, setShareTarget] = useState<{ file: WorkspaceFile; files: WorkspaceFile[] } | null>(null);
 
@@ -369,6 +368,12 @@ export function FormWorkspace({
     }
   };
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
+  const themeTrigger = useRef<HTMLButtonElement>(null);
+  const closeTheme = () => {
+    setShowThemeDrawer(false);
+    themeTrigger.current?.focus();
+  };
+  const [showDraft, setShowDraft] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -412,7 +417,7 @@ export function FormWorkspace({
           <div className="fm-card fm-col">
             <div className="fm-banner fm-banner-error" role="alert">{error}</div>
             <a className="fm-btn" href={backHref} style={{ width: "fit-content" }}>
-              <ChevronLeft size={14} /> {t("forms.action.back")}
+              <ChevronLeft size={16} /> {t("forms.action.back")}
             </a>
           </div>
         </div>
@@ -451,8 +456,20 @@ export function FormWorkspace({
     "--fm-bg": effectiveTheme.backgroundColor || "#f0ebf8",
   } as CSSProperties;
 
-  const updateFormState = (updated: FormDefinition) => {
+  const afterSave = async (action: () => void) => {
+    if (!saveRef.current || await saveRef.current()) action();
+  };
+
+  const followLink = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!saveState.dirty && !saveState.saving) return;
+    const hash = event.currentTarget.hash;
+    event.preventDefault();
+    void afterSave(() => { window.location.hash = hash; });
+  };
+
+  const updateFormState = (updated: FormDefinition, current = true) => {
     setResult((prev) => (prev ? { ...prev, form: updated } : prev));
+    if (!current) return;
     setLiveTheme(updated.theme);
     setLiveTitle(updated.title);
   };
@@ -468,10 +485,11 @@ export function FormWorkspace({
       <header className="fm-topbar">
         <div className="fm-topbar-row">
           <div className="fm-topbar-left">
-            <a className="fm-btn fm-btn-sm fm-btn-ghost" href={backHref}>
-              <ChevronLeft size={15} /> {t("forms.action.allForms")}
+            <a className="fm-btn fm-btn-sm fm-btn-ghost" href={backHref} onClick={followLink}
+              aria-label={t("forms.action.allForms")} title={t("forms.action.allForms")}>
+              <ChevronLeft size={16} /> <span className="fm-topbar-link-label">{t("forms.action.allForms")}</span>
             </a>
-            <ProductIcon kind="forms" size={22}/>
+            <ProductIcon kind="forms" size={24}/>
             <strong className="fm-topbar-title">{liveTitle ?? form.title}</strong>
             <span className={`fm-badge fm-badge-${form.status}`}>{statusText}</span>
             {result.canEdit && tab === "questions" && (
@@ -486,14 +504,22 @@ export function FormWorkspace({
           </div>
           <div className="fm-topbar-actions">
             {result.canEdit && tab === "questions" && (
+              <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.ai.newForm")}
+                title={t("forms.ai.newForm")} onClick={() => void afterSave(() => setShowDraft(true))}>
+                <AgentEntryMark size={20} />
+              </button>
+            )}
+            {showDraft && <DraftDialog onClose={() => setShowDraft(false)} />}
+            {result.canEdit && tab === "questions" && (
               <button
                 type="button"
                 className="fm-btn fm-btn-icon"
                 aria-label={t("forms.builder.themeDrawerTitle")}
                 title={t("forms.builder.themeDrawerTitle")}
+                ref={themeTrigger} aria-expanded={showThemeDrawer}
                 onClick={() => setShowThemeDrawer((v) => !v)}
               >
-                <Palette size={18} />
+                <Palette size={24} />
               </button>
             )}
             {result.canEdit && (
@@ -504,18 +530,20 @@ export function FormWorkspace({
                 title={t("forms.action.shareCollaborators")}
                 onClick={() => void openCollaboratorsShare(form.baseFileId)}
               >
-                <UserPlus size={18} />
+                <UserPlus size={24} />
               </button>
             )}
-            <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
-              <ProductIcon kind="base" size={14}/> {t("forms.action.smartTable")}
+            <a className="fm-btn fm-btn-sm" onClick={followLink} href={`#/file/${encodeURIComponent(form.baseFileId)}`}
+              aria-label={t("forms.action.smartTable")} title={t("forms.action.smartTable")}>
+              <ProductIcon kind="base" size={16}/> <span className="fm-topbar-link-label">{t("forms.action.smartTable")}</span>
             </a>
-            <a className="fm-btn fm-btn-sm" href={`#/forms/${encodeURIComponent(form.id)}/respond`}>
-              <Eye size={14} /> {t("forms.action.preview")}
+            <a className="fm-btn fm-btn-sm" onClick={followLink} href={`#/forms/${encodeURIComponent(form.id)}/respond`}
+              aria-label={t("forms.action.preview")} title={t("forms.action.preview")}>
+              <Eye size={16} /> <span className="fm-topbar-link-label">{t("forms.action.preview")}</span>
             </a>
             {result.canEdit && (
-              <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" onClick={() => setShowPublish(true)}>
-                <Send size={14} /> {t("forms.action.publish")}
+              <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" onClick={() => void afterSave(() => setShowPublish(true))}>
+                <Send size={16} /> {t("forms.action.publish")}
               </button>
             )}
           </div>
@@ -535,7 +563,7 @@ export function FormWorkspace({
             role="tab"
             aria-selected={tab === "responses"}
             className={`fm-tab${tab === "responses" ? " active" : ""}`}
-            onClick={() => setTab("responses")}
+            onClick={() => void afterSave(() => setTab("responses"))}
           >
             <span>{t("forms.tabs.responses")}</span>
             {responseCount !== null && responseCount > 0 && (
@@ -548,7 +576,7 @@ export function FormWorkspace({
               role="tab"
               aria-selected={tab === "settings"}
               className={`fm-tab${tab === "settings" ? " active" : ""}`}
-              onClick={() => setTab("settings")}
+              onClick={() => void afterSave(() => setTab("settings"))}
             >
               {t("forms.tabs.settings")}
             </button>
@@ -566,8 +594,8 @@ export function FormWorkspace({
               liveTheme={effectiveTheme}
               onThemeChange={setLiveTheme}
               onTitlePreview={setLiveTitle}
+              saveRef={saveRef}
               onDirtyChange={handleDirtyChange}
-              onToggleThemeDrawer={() => setShowThemeDrawer((v) => !v)}
               onSaved={updateFormState}
             />
           )}
@@ -587,11 +615,12 @@ export function FormWorkspace({
 
         {/* Live Google Forms-style right-side Theme Drawer */}
         {showThemeDrawer && result.canEdit && tab === "questions" && (
-          <aside className="fm-theme-drawer" aria-label={t("forms.builder.themeDrawerTitle")}>
+          <aside className="fm-theme-drawer" aria-label={t("forms.builder.themeDrawerTitle")}
+            onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing && !e.defaultPrevented) closeTheme(); }}>
             <div className="fm-theme-drawer-head">
-              <h3><Palette size={17} /> {t("forms.builder.themeDrawerTitle")}</h3>
-              <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.action.close")} onClick={() => setShowThemeDrawer(false)}>
-                <X size={16} />
+              <h3><Palette size={20} /> {t("forms.builder.themeDrawerTitle")}</h3>
+              <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.action.close")} autoFocus onClick={closeTheme}>
+                <X size={20} />
               </button>
             </div>
 
@@ -609,7 +638,7 @@ export function FormWorkspace({
                       aria-label={accent}
                       onClick={() => setLiveTheme((prev) => ({ ...(prev ?? form.theme), accentColor: accent, backgroundColor: bg }))}
                     >
-                      {selected && <Check size={14} />}
+                      {selected && <Check size={16} />}
                     </button>
                   );
                 })}
@@ -722,7 +751,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-make-quiz"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={quiz.enabled}
             onChange={(e) => setQuiz((prev) => ({ ...prev, enabled: e.target.checked }))}
           />
@@ -747,7 +776,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
               <input
                 id="fm-set-pts"
                 type="checkbox"
-                className="fm-switch-input"
+                role="switch"
                 checked={quiz.showPointValues}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, showPointValues: e.target.checked }))}
               />
@@ -757,7 +786,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
               <input
                 id="fm-set-corr"
                 type="checkbox"
-                className="fm-switch-input"
+                role="switch"
                 checked={quiz.showCorrectAnswers}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, showCorrectAnswers: e.target.checked }))}
               />
@@ -788,7 +817,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-anon"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={pub.anonymousInternal}
             onChange={(e) => setPub((prev) => ({ ...prev, anonymousInternal: e.target.checked }))}
           />
@@ -798,7 +827,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-limit1"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={pub.limitOneResponse}
             onChange={(e) => setPub((prev) => ({ ...prev, limitOneResponse: e.target.checked }))}
           />
@@ -808,7 +837,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-edit"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={pub.allowEditAfterSubmit}
             onChange={(e) => setPub((prev) => ({ ...prev, allowEditAfterSubmit: e.target.checked }))}
           />
@@ -818,7 +847,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-shuffle"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={Boolean(pub.shuffleQuestions)}
             onChange={(e) => setPub((prev) => ({ ...prev, shuffleQuestions: e.target.checked }))}
           />
@@ -828,7 +857,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-notify"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={pub.notifyOwners}
             onChange={(e) => setPub((prev) => ({ ...prev, notifyOwners: e.target.checked }))}
           />
@@ -884,7 +913,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-copy"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={post.sendCopyToRespondent}
             onChange={(e) => setPost((prev) => ({ ...prev, sendCopyToRespondent: e.target.checked }))}
           />
@@ -894,7 +923,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <input
             id="fm-set-another"
             type="checkbox"
-            className="fm-switch-input"
+            role="switch"
             checked={post.showSubmitAnother}
             onChange={(e) => setPost((prev) => ({ ...prev, showSubmitAnother: e.target.checked }))}
           />
@@ -906,7 +935,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
 
       <div className="fm-row" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" disabled={busy} onClick={() => void handleSave()}>
-          <Check size={14} /> {t("forms.action.save")}
+          <Check size={16} /> {t("forms.action.save")}
         </button>
       </div>
     </div>
@@ -981,7 +1010,7 @@ function RespondPage({ formId, query }: { formId: string; query: string }) {
           <div className="fm-card fm-col">
             <div className="fm-banner fm-banner-error" role="alert">{error}</div>
             <a className="fm-btn" href="#/forms" style={{ width: "fit-content" }}>
-              <ChevronLeft size={14} /> {t("forms.action.back")}
+              <ChevronLeft size={16} /> {t("forms.action.back")}
             </a>
           </div>
         </div>

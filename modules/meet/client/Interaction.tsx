@@ -371,7 +371,7 @@ function PollsTab({ call, host, kind }: { call: string; host: boolean; kind: "po
   return <div className="ma-section">
     {problem && <p className="ma-error" role="alert">{problem}</p>}
     {host && !creating && <button type="button" className="ma-primary" data-testid={isQuiz ? "new-quiz-btn" : "new-poll-btn"} onClick={() => setCreating(true)}>
-      <Plus size={18}/>{t(isQuiz ? "meet.interaction.quizStart" : "meet.interaction.pollStart")}
+      <Plus size={16}/>{t(isQuiz ? "meet.interaction.quizStart" : "meet.interaction.pollStart")}
     </button>}
     {host && creating && <form className="ma-form" onSubmit={submitCreate} data-testid={isQuiz ? "quiz-form" : "poll-form"}>
       <input

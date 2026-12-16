@@ -424,7 +424,7 @@ export default function AccountPanel({ children }: { children?: ReactNode }) {
       </div>}
 
       {invitations.map((invitation) => <div key={invitation.id} className="account-invitation" role="group" aria-label={t("workspace.invitationTo", { name: invitation.workspaceName })}>
-        <MailPlus size={22}/>
+        <MailPlus size={20}/>
         <p>{t("workspace.invitedBy", { name: invitation.invitedByName, organization: invitation.workspaceName })}</p>
         <div>
           <button type="button" className="account-text" onClick={() => attempt(answerInvitation(invitation, false))}>{t("workspace.decline")}</button>

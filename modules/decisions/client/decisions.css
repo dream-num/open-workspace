@@ -1177,42 +1177,30 @@ a.dg-item-title:hover {
   color: var(--ow-color-on-surface-variant);
 }
 
-/* Share Modal */
-.dg-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: var(--ow-color-scrim);
+/* Decision goal dialogs */
+.app-dialog.dg-dialog {
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
 }
-.dg-modal {
-  width: min(540px, 100%);
-  max-height: min(86vh, 680px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 24px 26px;
-  border-radius: var(--ow-radius-20, 20px);
-  border: 1px solid var(--ow-color-outline-variant);
-  background: var(--ow-color-surface);
-  box-shadow: var(--ow-elevation-popup);
-}
-.dg-modal-head {
+.dg-modal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.dg-modal-head,
+.dg-modal-head h2 {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
 }
-.dg-modal-head h2 {
-  margin: 0 !important;
-  font-size: 18px;
-  font-weight: var(--ow-font-weight-medium);
+.dg-modal-head { justify-content: space-between; }
+.dg-modal-head h2 { margin: 0; font-size: var(--ow-font-size-20); }
+.dg-modal-head svg, .dg-modal-head button { flex-shrink: 0; }
+.dg-modal-head h2 svg { color: var(--ow-color-primary); }
+.dg-modal .dc-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 520px) {
+  .dg-modal .dc-grid-2, .dg-modal .dg-inline-form-row { grid-template-columns: minmax(0, 1fr); }
+  .dg-modal .dg-segmented { border-radius: var(--ow-radius-16); }
 }
 .dg-modal-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;

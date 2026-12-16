@@ -1,25 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
+  AlignJustify,
+  AlignLeft,
   ArrowDown,
   ArrowUp,
+  Building,
+  CalendarDays,
   Check,
+  CircleChevronDown,
+  Clock3,
+  CloudUpload,
   CopyPlus,
+  DollarSign,
+  Ellipsis,
+  EllipsisVertical,
+  GalleryVertical,
   GitBranch,
+  Grid3x3,
+  Grip,
   GripVertical,
+  Hash,
   Heart,
+  Image,
+  Import,
   KeyRound,
   Layers,
-  Palette,
+  Mail,
+  PenLine,
+  Phone,
   Plus,
-  SlidersHorizontal,
+  Slideshow,
+  Sparkles,
+  SquareCheck,
   Star,
+  Table,
+  Target,
   ThumbUp,
   Trash2,
   Type,
+  Users,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { Popover } from "@open-workspace/client-core/ui/Popover";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   isSafeHttpUrl,
@@ -32,6 +55,10 @@ import {
   type FormTheme,
 } from "@open-workspace/forms-contracts";
 import { formsApi } from "./api";
+import { OptionSuggestions, QuestionSuggestions } from "./FormAssistant";
+import { ImportDialog, MediaDialog, useQuestionTypeLabel } from "./BuilderDialogs";
+import { FormMedia, sectionItems } from "./FormMedia";
+import { useBuilderDrag } from "./useBuilderDrag";
 
 export const ACCENT_SWATCHES: [string, string][] = [
   ["#673ab7", "#f0ebf8"],
@@ -44,27 +71,43 @@ export const ACCENT_SWATCHES: [string, string][] = [
   ["#ad1457", "#fce4ec"],
 ];
 
-const QUESTION_TYPES: FormQuestionType[] = [
-  "short_answer",
-  "paragraph",
-  "multiple_choice",
-  "checkboxes",
-  "dropdown",
-  "linear_scale",
-  "rating",
-  "multiple_choice_grid",
-  "checkbox_grid",
-  "date",
-  "time",
-  "file_upload",
-  "person",
-  "department",
-  "number",
-  "currency",
-  "email",
-  "phone",
-  "line_items",
-];
+// A move can make a formerly valid destination point back to the question's own section.
+function placeQuestion(question: FormQuestion, sectionId: string, removedId?: string): FormQuestion {
+  if (question.sectionId === sectionId && !removedId) return question;
+  const options = question.options?.map((option) => {
+    const branch = option.branch;
+    if (branch?.kind === "goto" && (branch.sectionId === sectionId || branch.sectionId === removedId)) {
+      return { ...option, branch: undefined };
+    }
+    return option;
+  });
+  return { ...question, sectionId, options };
+}
+
+const questionIcons = {
+  short_answer: AlignLeft,
+  paragraph: AlignJustify,
+  multiple_choice: Target,
+  checkboxes: SquareCheck,
+  dropdown: CircleChevronDown,
+  file_upload: CloudUpload,
+  linear_scale: Ellipsis,
+  rating: Star,
+  multiple_choice_grid: Grip,
+  checkbox_grid: Grid3x3,
+  date: CalendarDays,
+  time: Clock3,
+  person: Users,
+  department: Building,
+  number: Hash,
+  currency: DollarSign,
+  email: Mail,
+  phone: Phone,
+  line_items: Table,
+} satisfies Record<FormQuestionType, typeof Star>;
+
+const questionTypes = Object.keys(questionIcons) as FormQuestionType[];
+const groupStarts = new Set(["multiple_choice", "file_upload", "linear_scale", "date", "person"]);
 
 function nextId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
@@ -77,8 +120,8 @@ interface FormBuilderProps {
   onThemeChange: (theme: FormTheme) => void;
   onTitlePreview?: (title: string) => void;
   onDirtyChange?: (dirty: boolean, saving: boolean) => void;
-  onToggleThemeDrawer?: () => void;
-  onSaved: (form: FormDefinition) => void;
+  onSaved: (form: FormDefinition, current: boolean) => void;
+  saveRef: Ref<() => Promise<boolean>>;
 }
 
 export function FormBuilder({
@@ -88,38 +131,95 @@ export function FormBuilder({
   onThemeChange,
   onTitlePreview,
   onDirtyChange,
-  onToggleThemeDrawer,
   onSaved,
+  saveRef,
 }: FormBuilderProps) {
   const t = useT();
   const [title, setTitle] = useState(form.title);
   const [description, setDescription] = useState(form.description);
   const [sections, setSections] = useState<FormSection[]>(form.sections);
   const [questions, setQuestions] = useState<FormQuestion[]>(form.questions);
-  const [activeQId, setActiveQId] = useState<string | null>(form.questions[0]?.id ?? null);
+  const [activeId, setActive] = useState<string | null>(form.questions[0]?.id ?? null);
+  const [dialog, setDialog] = useState<"import" | FormLayoutBlock | null>(null);
+  const [assistant, setAssistant] = useState<"write" | "suggest" | "options" | null>(null);
+  const setActiveId = (id: string | null) => {
+    if (id !== activeId) setAssistant(null);
+    setActive(id);
+  };
+  const [descriptions, setDescriptions] = useState<Record<string, boolean>>({});
+  const [branches, setBranches] = useState<Record<string, boolean>>({});
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [openValidation, setOpenValidation] = useState<Record<string, boolean>>({});
   const [openQuizKey, setOpenQuizKey] = useState<Record<string, boolean>>({});
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverQId, setDragOverQId] = useState<string | null>(null);
-  const [dragOverSecId, setDragOverSecId] = useState<string | null>(null);
 
   const editSeqRef = useRef(0);
-  const saveInFlightRef = useRef(false);
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null);
   const lastSavedThemeRef = useRef(JSON.stringify(form.theme));
 
   const orderedSections = [...sections].sort((a, b) => a.order - b.order);
+  const column = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLElement>(null);
 
+  const itemsBySection = orderedSections.map((section) =>
+    sectionItems(questions.filter((q) => q.sectionId === section.id), section.layoutBlocks),
+  );
+
+  // Questions have a global order, but layout blocks count every card within their own section.
+  const applyItems = (lists: typeof itemsBySection) => {
+    const next: FormQuestion[] = [];
+    const updated = orderedSections.map((section, sectionIndex) => {
+      const layoutBlocks: FormLayoutBlock[] = [];
+      lists[sectionIndex].forEach((entry, order) => {
+        if ("kind" in entry) layoutBlocks.push({ ...entry, order });
+        else next.push({ ...placeQuestion(entry, section.id), order: next.length });
+      });
+      return { ...section, layoutBlocks };
+    });
+    setQuestions(next);
+    setSections(updated);
+    markDirty();
+  };
+
+  // Slots are counted before removing the source, including any title and media cards.
+  const moveItem = (from: number, index: number, to: number, slot: number) => {
+    if (from === to && (slot === index || slot === index + 1)) return;
+    const lists = itemsBySection.map((items) => [...items]);
+    const [item] = lists[from].splice(index, 1);
+    lists[to].splice(from === to && index < slot ? slot - 1 : slot, 0, item);
+    applyItems(lists);
+    setActiveId(item.id);
+  };
+  const { dragging, start, preview } = useBuilderDrag(moveItem);
+
+  const activeSection = itemsBySection.findIndex((items) => items.some((item) => item.id === activeId));
+  const activeIndex = itemsBySection[activeSection]?.findIndex((item) => item.id === activeId);
   useEffect(() => {
+    const tools = rail.current;
+    const body = column.current;
+    if (!tools || !body) return;
+    const align = () => {
+      const active = body.querySelector(".fm-card-question.active");
+      const y = active ? active.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
+      tools.style.setProperty("--fm-rail-offset", `${Math.max(0, y)}px`);
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [activeId, canEdit, activeSection, activeIndex]);
+
+  useLayoutEffect(() => {
     onDirtyChange?.(dirty, busy);
   }, [dirty, busy, onDirtyChange]);
 
   const markDirty = () => {
     editSeqRef.current += 1;
     setDirty(true);
+    setError(null);
     setNotice(null);
   };
 
@@ -132,9 +232,7 @@ export function FormBuilder({
     }
   }, [liveTheme, canEdit]);
 
-  const handleSave = async (silent = false) => {
-    if (saveInFlightRef.current) return;
-    saveInFlightRef.current = true;
+  const saveDraft = async (silent: boolean) => {
     const seqAtStart = editSeqRef.current;
     setBusy(true);
     setError(null);
@@ -159,7 +257,7 @@ export function FormBuilder({
         questions: normalizedQuestions,
       });
       lastSavedThemeRef.current = JSON.stringify(updated.theme);
-      onSaved(updated);
+      onSaved(updated, editSeqRef.current === seqAtStart);
       // Only overwrite local draft state if the user did not type again while the request was in flight.
       if (editSeqRef.current === seqAtStart) {
         setTitle(updated.title);
@@ -170,131 +268,111 @@ export function FormBuilder({
         setDirty(false);
       }
       if (!silent) setNotice(t("forms.builder.savedNotice"));
+      return editSeqRef.current === seqAtStart;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
-      saveInFlightRef.current = false;
+      saveInFlightRef.current = null;
       setBusy(false);
     }
   };
 
+  const handleSave = (silent = false) => {
+    if (!saveInFlightRef.current) saveInFlightRef.current = saveDraft(silent);
+    return saveInFlightRef.current;
+  };
+
+  // A tab switch unmounts the editor. Finish pending edits before leaving or publishing.
+  useImperativeHandle(saveRef, () => () => dirty || busy ? handleSave(true) : Promise.resolve(true));
+
   // Google Forms-style debounced auto-save whenever edits pause for 1.2s.
   useEffect(() => {
-    if (!canEdit || !dirty || busy || draggingId) return;
+    if (!canEdit || !dirty || busy || dragging || error) return;
     const timer = window.setTimeout(() => {
       void handleSave(true);
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [canEdit, dirty, busy, draggingId, title, description, sections, questions, liveTheme, form.version]);
+  }, [canEdit, dirty, busy, dragging, error, title, description, sections, questions, liveTheme, form.version]);
 
-  const dropQuestion = (sourceId: string, targetSectionId: string, targetQuestionId?: string) => {
-    if (!sourceId || sourceId === targetQuestionId) return;
-    setQuestions((prev) => {
-      const dragged = prev.find((q) => q.id === sourceId);
-      if (!dragged) return prev;
-      const without = prev.filter((q) => q.id !== sourceId);
-      const moved: FormQuestion = { ...dragged, sectionId: targetSectionId };
-      if (targetQuestionId) {
-        const targetIdx = without.findIndex((q) => q.id === targetQuestionId);
-        if (targetIdx >= 0) {
-          without.splice(targetIdx, 0, moved);
-          return without.map((item, i) => ({ ...item, order: i }));
-        }
-      }
-      // Append at the end of targetSectionId
-      let insertAt = without.length;
-      for (let i = without.length - 1; i >= 0; i--) {
-        if (without[i].sectionId === targetSectionId) {
-          insertAt = i + 1;
-          break;
-        }
-      }
-      without.splice(insertAt, 0, moved);
-      return without.map((item, i) => ({ ...item, order: i }));
+  const suggest = async (goal?: string, questionId?: string) => {
+    // The model reads the persisted form. Save only the author's existing edits.
+    if ((dirty || busy) && !(await handleSave(true))) throw new Error(t("forms.ai.saveFirst"));
+    return formsApi.aiSuggest({ formId: form.id, questionId, goal });
+  };
+
+  const activeSectionId = orderedSections[activeSection]?.id
+    ?? sections.find((s) => s.id === activeId)?.id
+    ?? orderedSections.at(-1)!.id;
+
+  const focusItem = (id: string) => {
+    setActiveId(id);
+    requestAnimationFrame(() => {
+      const card = column.current?.querySelector(`[data-builder-question-id="${id}"], [data-block-id="${id}"], [data-section-id="${id}"]`);
+      card?.scrollIntoView({ block: "nearest" });
+      const input = card?.querySelector<HTMLTextAreaElement | HTMLInputElement>(".fm-clean-qtitle, .fm-clean-title");
+      input?.select();
     });
-    setActiveQId(sourceId);
-    markDirty();
   };
 
-  const handleAiSuggest = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await formsApi.aiSuggest({ formId: form.id });
-      const activeSectionId =
-        questions.find((q) => q.id === activeQId)?.sectionId
-        ?? orderedSections[orderedSections.length - 1]?.id
-        ?? "sec-1";
-      const appended = res.questions.map((q, i) => ({
-        ...q,
-        id: nextId("q"),
-        sectionId: activeSectionId,
-        order: questions.length + i,
-      }));
-      setQuestions((prev) => [...prev, ...appended]);
-      if (appended[0]) setActiveQId(appended[0].id);
-      markDirty();
-      setNotice(t("forms.builder.suggestedNotice", { count: String(appended.length) }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+  const insertItems = (sectionId: string, added: (FormQuestion | FormLayoutBlock)[], after = activeId) => {
+    const section = orderedSections.findIndex((s) => s.id === sectionId);
+    if (section < 0 || !added.length) return;
+    const lists = [...itemsBySection];
+    const items = [...lists[section]];
+    const index = items.findIndex((item) => item.id === after);
+    items.splice(index >= 0 ? index + 1 : items.length, 0, ...added);
+    lists[section] = items;
+    applyItems(lists);
+    setDialog(null);
+    focusItem(added[0].id);
   };
 
-  const activeSectionId =
-    questions.find((q) => q.id === activeQId)?.sectionId
-    ?? orderedSections[orderedSections.length - 1]?.id
-    ?? "sec-1";
+  const insertQuestions = (picked: FormQuestion[]) => {
+    // A source form's smart table bindings and section destinations are private to that form.
+    const copies = picked.map((q) => ({
+      ...q,
+      id: nextId("q"),
+      baseFieldId: undefined,
+      quiz: form.quizConfig.enabled ? q.quiz : undefined,
+      options: q.options?.map(({ id, label }) => ({ id, label })),
+    }));
+    insertItems(activeSectionId, copies);
+  };
+
+  const suggestButton = useRef<HTMLButtonElement>(null);
+  const writeButton = useRef<HTMLButtonElement>(null);
+  const closeAssistant = () => {
+    setAssistant(null);
+    requestAnimationFrame(() => {
+      const target = assistant === "options" && activeId
+        ? column.current?.querySelector<HTMLElement>(`[data-builder-question-id="${CSS.escape(activeId)}"] .fm-generate-options`)
+        : assistant === "suggest" ? suggestButton.current : writeButton.current;
+      target?.focus({ preventScroll: true });
+    });
+  };
+  const assistantPanel = canEdit && (assistant === "write" || assistant === "suggest") && (
+    <QuestionSuggestions key={assistant} automatic={assistant === "suggest"} suggest={suggest}
+      onClose={closeAssistant} onInsert={insertQuestions} />
+  );
 
   const addQuestion = (sectionId: string) => {
-    const newQ: FormQuestion = {
-      id: nextId("q"),
-      sectionId,
-      order: questions.length,
-      type: "short_answer",
-      title: t("forms.builder.defaultQuestionTitle"),
-      required: false,
-    };
-    setQuestions((prev) => [...prev, newQ]);
-    setActiveQId(newQ.id);
-    markDirty();
+    insertItems(sectionId, [{
+      id: nextId("q"), sectionId, order: 0, type: "multiple_choice",
+      title: t("forms.builder.defaultQuestionTitle"), required: false,
+      options: [{ id: nextId("opt"), label: t("forms.builder.optionDefault", { num: "1" }) }],
+    }]);
   };
 
   const duplicateQuestion = (q: FormQuestion) => {
-    const copy: FormQuestion = {
-      ...structuredClone(q),
-      id: nextId("q"),
-      baseFieldId: undefined,
-      options: q.options?.map((o) => ({ ...o, id: nextId("opt") })),
-      gridRows: q.gridRows?.map((r) => ({ ...r, id: nextId("row") })),
-      gridColumns: q.gridColumns?.map((c) => ({ ...c, id: nextId("col") })),
-    };
-    setQuestions((prev) => {
-      const idx = prev.findIndex((item) => item.id === q.id);
-      const next = [...prev];
-      next.splice(idx >= 0 ? idx + 1 : next.length, 0, copy);
-      return next.map((item, i) => ({ ...item, order: i }));
-    });
-    setActiveQId(copy.id);
-    markDirty();
+    // Option and grid IDs are scoped to a question and may be referenced by its answer key.
+    insertItems(q.sectionId, [{ ...structuredClone(q), id: nextId("q"), baseFieldId: undefined }], q.id);
   };
 
-  const addLayoutBlock = (sectionId: string) => {
-    setSections((prev) =>
-      prev.map((s) => {
-        if (s.id !== sectionId) return s;
-        const blk: FormLayoutBlock = {
-          id: nextId("blk"),
-          kind: "description",
-          title: "",
-          description: "",
-          order: (s.layoutBlocks ?? []).length,
-        };
-        return { ...s, layoutBlocks: [...(s.layoutBlocks ?? []), blk] };
-      }),
-    );
-    markDirty();
+  const addLayoutBlock = (kind: "description" | "image" | "video") => {
+    const block = { id: nextId("blk"), kind, order: 0 };
+    if (kind === "description") insertItems(activeSectionId, [block]);
+    else setDialog(block);
   };
 
   const updateLayoutBlock = (sectionId: string, blockId: string, patch: Partial<FormLayoutBlock>) => {
@@ -308,15 +386,12 @@ export function FormBuilder({
     markDirty();
   };
 
-  const removeLayoutBlock = (sectionId: string, blockId: string) => {
-    setSections((prev) =>
-      prev.map((s) =>
-        s.id === sectionId
-          ? { ...s, layoutBlocks: (s.layoutBlocks ?? []).filter((b) => b.id !== blockId) }
-          : s,
-      ),
+  const removeItem = (sectionId: string, id: string) => {
+    const lists = itemsBySection.map((items, index) =>
+      orderedSections[index].id === sectionId ? items.filter((item) => item.id !== id) : items,
     );
-    markDirty();
+    applyItems(lists);
+    setActiveId(sectionId);
   };
 
   const addSection = () => {
@@ -336,63 +411,24 @@ export function FormBuilder({
       ];
     });
     markDirty();
+    focusItem(newSec.id);
   };
 
-  const updateQuestion = (qid: string, patch: Partial<FormQuestion>) => {
+  const updateQuestion = (qid: string, patch: Partial<FormQuestion>, fromSuggestion = false) => {
+    if (assistant === "options" && !fromSuggestion) setAssistant(null);
     setQuestions((prev) => prev.map((q) => (q.id === qid ? { ...q, ...patch } : q)));
     markDirty();
   };
 
-  const removeQuestion = (qid: string) => {
-    setQuestions((prev) => prev.filter((q) => q.id !== qid));
-    if (activeQId === qid) setActiveQId(null);
-    markDirty();
-  };
-
-  /** Moves a question up or down cleanly within its section, or across section boundaries when at the edge! */
-  const moveQuestion = (qid: string, dir: -1 | 1) => {
-    setQuestions((prev) => {
-      const targetQ = prev.find((q) => q.id === qid);
-      if (!targetQ) return prev;
-      const secIdx = orderedSections.findIndex((s) => s.id === targetQ.sectionId);
-      if (secIdx < 0) return prev;
-
-      const secQuestions = prev.filter((q) => q.sectionId === targetQ.sectionId);
-      const posInSec = secQuestions.findIndex((q) => q.id === qid);
-
-      // Reorder within the same section
-      if (posInSec + dir >= 0 && posInSec + dir < secQuestions.length) {
-        const swapWith = secQuestions[posInSec + dir];
-        const idxA = prev.findIndex((q) => q.id === targetQ.id);
-        const idxB = prev.findIndex((q) => q.id === swapWith.id);
-        const copy = [...prev];
-        [copy[idxA], copy[idxB]] = [copy[idxB], copy[idxA]];
-        return copy.map((q, i) => ({ ...q, order: i }));
-      }
-
-      // Cross section boundary into adjacent section
-      const nextSec = orderedSections[secIdx + dir];
-      if (!nextSec) return prev;
-      const without = prev.filter((q) => q.id !== qid);
-      const moved = { ...targetQ, sectionId: nextSec.id };
-      if (dir === -1) {
-        // Append to end of previous section
-        let insertAt = without.length;
-        for (let i = without.length - 1; i >= 0; i--) {
-          if (without[i].sectionId === nextSec.id) {
-            insertAt = i + 1;
-            break;
-          }
-        }
-        without.splice(insertAt, 0, moved);
-      } else {
-        // Prepend to start of next section
-        const firstInNext = without.findIndex((q) => q.sectionId === nextSec.id);
-        without.splice(firstInNext >= 0 ? firstInNext : without.length, 0, moved);
-      }
-      return without.map((q, i) => ({ ...q, order: i }));
-    });
-    markDirty();
+  const moveByOne = (section: number, index: number, direction: -1 | 1) => {
+    setMenuId(null);
+    if (direction < 0 && index === 0) {
+      if (section > 0) moveItem(section, index, section - 1, itemsBySection[section - 1].length);
+    } else if (direction > 0 && index === itemsBySection[section].length - 1) {
+      if (section + 1 < orderedSections.length) moveItem(section, index, section + 1, 0);
+    } else {
+      moveItem(section, index, section, direction < 0 ? index - 1 : index + 2);
+    }
   };
 
   const updateSection = (sid: string, patch: Partial<FormSection>) => {
@@ -403,13 +439,31 @@ export function FormBuilder({
   const removeSection = (sid: string) => {
     if (sections.length <= 1) return;
     const fallback = orderedSections.find((s) => s.id !== sid)!.id;
-    setQuestions((prev) => prev.map((q) => (q.sectionId === sid ? { ...q, sectionId: fallback } : q)));
-    setSections((prev) => prev.filter((s) => s.id !== sid));
+    const removed = sections.find((s) => s.id === sid);
+    setQuestions((prev) => prev.map((q) => placeQuestion(q, q.sectionId === sid ? fallback : q.sectionId, sid)));
+    setSections((prev) => prev.filter((s) => s.id !== sid).map((s) => {
+      const section = { ...s };
+      if (s.nextAction.kind === "goto" && s.nextAction.sectionId === sid) section.nextAction = { kind: "continue" };
+      if (s.id === fallback && removed?.layoutBlocks?.length) {
+        const offset = questions.filter((q) => q.sectionId === fallback).length + (s.layoutBlocks?.length ?? 0);
+        section.layoutBlocks = [...(s.layoutBlocks ?? []), ...removed.layoutBlocks.map((b) => ({ ...b, order: b.order + offset }))];
+      }
+      return section;
+    }));
+    setActiveId(fallback);
     markDirty();
   };
 
   const changeType = (q: FormQuestion, nextType: FormQuestionType) => {
-    const patch: Partial<FormQuestion> = { type: nextType };
+    const patch: Partial<FormQuestion> = { type: nextType, validation: undefined };
+    if (q.quiz) patch.quiz = { points: q.quiz.points, manualGrading: true };
+    if (!["multiple_choice", "checkboxes", "dropdown"].includes(nextType)) {
+      patch.options = undefined;
+      patch.allowOther = undefined;
+      patch.shuffleOptions = undefined;
+    } else if (nextType === "checkboxes") {
+      patch.options = q.options?.map(({ id, label }) => ({ id, label }));
+    }
     if ((nextType === "multiple_choice" || nextType === "checkboxes" || nextType === "dropdown") && !q.options?.length) {
       patch.options = [
         { id: nextId("opt"), label: t("forms.builder.optionDefault", { num: "1" }) },
@@ -457,37 +511,18 @@ export function FormBuilder({
     return { kind: "continue" };
   };
 
-  const typeLabel = (qt: FormQuestionType): string => {
-    switch (qt) {
-      case "short_answer": return t("forms.qtype.shortAnswer");
-      case "paragraph": return t("forms.qtype.paragraph");
-      case "multiple_choice": return t("forms.qtype.multipleChoice");
-      case "checkboxes": return t("forms.qtype.checkboxes");
-      case "dropdown": return t("forms.qtype.dropdown");
-      case "linear_scale": return t("forms.qtype.linearScale");
-      case "rating": return t("forms.qtype.rating");
-      case "multiple_choice_grid": return t("forms.qtype.multipleChoiceGrid");
-      case "checkbox_grid": return t("forms.qtype.checkboxGrid");
-      case "date": return t("forms.qtype.date");
-      case "time": return t("forms.qtype.time");
-      case "file_upload": return t("forms.qtype.fileUpload");
-      case "person": return t("forms.qtype.person");
-      case "department": return t("forms.qtype.department");
-      case "number": return t("forms.qtype.number");
-      case "currency": return t("forms.qtype.currency");
-      case "email": return t("forms.qtype.email");
-      case "phone": return t("forms.qtype.phone");
-      case "line_items": return t("forms.qtype.lineItems");
-    }
-  };
+  const typeLabel = useQuestionTypeLabel();
 
   const canMoveUp = (secIdx: number, qIdxInSec: number) => secIdx > 0 || qIdxInSec > 0;
   const canMoveDown = (secIdx: number, qIdxInSec: number, secLen: number) =>
     secIdx < orderedSections.length - 1 || qIdxInSec < secLen - 1;
 
   return (
-    <div className="fm-builder-stage">
-      <div className="fm-builder-col">
+    <div className={`fm-builder-stage${dragging ? " fm-reordering" : ""}`}>
+      <div className="fm-drag-preview" ref={preview} aria-hidden hidden={!dragging}>
+        <GripVertical size={20} /><span>{dragging?.label}</span>
+      </div>
+      <div ref={column} className="fm-builder-col">
         {/* Form header card (borderless Google Forms typography) */}
         <div className="fm-card fm-card-header fm-col">
           {liveTheme.headerImageUrl && isSafeHttpUrl(liveTheme.headerImageUrl) && (
@@ -517,59 +552,27 @@ export function FormBuilder({
             }}
           />
 
-          {canEdit && (
-            <div className="fm-row" style={{ justifyContent: "space-between", paddingBlockStart: 8, borderBlockStart: "1px solid var(--ow-color-divider-soft)" }}>
-              <span className="fm-topbar-save-state">
-                {busy ? t("forms.builder.savingShort") : dirty ? t("forms.builder.unsavedShort") : t("forms.builder.savedShort")}
-              </span>
-              <div className="fm-row" style={{ gap: 6 }}>
-                {onToggleThemeDrawer && (
-                  <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" onClick={onToggleThemeDrawer}>
-                    <Palette size={14} /> {t("forms.builder.themeButton")}
-                  </button>
-                )}
-                <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" disabled={busy} onClick={() => void handleAiSuggest()}>
-                  <AgentEntryMark size={14}/> {t("forms.builder.aiSuggest")}
-                </button>
-                <button type="button" className="fm-btn fm-btn-sm fm-btn-primary fm-btn-pill" disabled={busy} onClick={() => void handleSave()}>
-                  <Check size={14} /> {t("forms.action.save")}
-                </button>
-              </div>
-            </div>
-          )}
-
           {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
           {error && <div className="fm-banner fm-banner-error" role="alert">{error}</div>}
         </div>
 
         {/* Sections & questions */}
         {orderedSections.map((sec, sIdx) => {
-          const secQuestions = questions.filter((q) => q.sectionId === sec.id);
+          const items = itemsBySection[sIdx];
           return (
             <div key={sec.id} className="fm-col" data-section-id={sec.id}>
               <div
-                className={`fm-section-wrap${dragOverSecId === sec.id ? " fm-drop-section" : ""}`}
-                onDragOver={(e) => {
-                  if (!draggingId) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  setDragOverSecId(sec.id);
-                }}
-                onDragLeave={() => setDragOverSecId((cur) => (cur === sec.id ? null : cur))}
-                onDrop={(e) => {
-                  if (!draggingId) return;
-                  e.preventDefault();
-                  const src = e.dataTransfer.getData("text/plain") || draggingId;
-                  dropQuestion(src, sec.id);
-                  setDraggingId(null);
-                  setDragOverQId(null);
-                  setDragOverSecId(null);
-                }}
+                hidden={orderedSections.length === 1 && !sec.description && (!sec.title || sec.title === "Section 1")}
+                onFocus={() => setActiveId(sec.id)}
+                onClick={(e) => { if (!(e.target as Element).closest("button")) setActiveId(sec.id); }}
+                className="fm-section-wrap"
               >
-                <div className="fm-section-tab">
-                  <Layers size={12} />
-                  <span>{t("forms.builder.sectionIndex", { current: String(sIdx + 1), total: String(orderedSections.length) })}</span>
-                </div>
+                {orderedSections.length > 1 && (
+                  <div className="fm-section-tab">
+                    <Layers size={14} />
+                    <span>{t("forms.builder.sectionIndex", { current: String(sIdx + 1), total: String(orderedSections.length) })}</span>
+                  </div>
+                )}
                 <div className="fm-card fm-card-section fm-col">
                   <div className="fm-row-nowrap" style={{ justifyContent: "space-between" }}>
                     <input
@@ -588,7 +591,7 @@ export function FormBuilder({
                         title={t("forms.builder.deleteSection")}
                         onClick={() => removeSection(sec.id)}
                       >
-                        <Trash2 size={16} />
+                        <Trash2 size={20} />
                       </button>
                     )}
                   </div>
@@ -602,7 +605,7 @@ export function FormBuilder({
                   {orderedSections.length > 1 && (
                     <div className="fm-row" style={{ paddingBlockStart: 4 }}>
                       <label style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)", display: "inline-flex", alignItems: "center", gap: 4 }} htmlFor={`fm-sec-next-${sec.id}`}>
-                        <GitBranch size={14} /> {t("forms.builder.afterSection")}
+                        <GitBranch size={16} /> {t("forms.builder.afterSection")}
                       </label>
                       <SelectControl
                         id={`fm-sec-next-${sec.id}`}
@@ -623,46 +626,66 @@ export function FormBuilder({
                 </div>
               </div>
 
-              {/* Section layout blocks (Title & Text) */}
-              {(sec.layoutBlocks ?? []).map((blk) => (
-                <div key={blk.id} className="fm-card fm-col">
-                  <div className="fm-row-nowrap" style={{ justifyContent: "space-between" }}>
-                    <input
-                      className="fm-clean-title"
-                      style={{ fontSize: 17 }}
-                      placeholder={t("forms.builder.blockTitlePlaceholder")}
-                      value={blk.title ?? ""}
-                      disabled={!canEdit}
-                      onChange={(e) => updateLayoutBlock(sec.id, blk.id, { title: e.target.value })}
-                    />
-                    {canEdit && (
-                      <button
-                        type="button"
-                        className="fm-btn fm-btn-icon danger"
-                        aria-label={t("forms.builder.deleteBlock")}
-                        title={t("forms.builder.deleteBlock")}
-                        onClick={() => removeLayoutBlock(sec.id, blk.id)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    )}
+              {items.map((item, index) => {
+                const dragLabel = "kind" in item ? t("forms.builder.dragBlock") : t("forms.builder.dragToReorder");
+                const handle = canEdit && (
+                  <div className="fm-q-drag-handle" title={dragLabel} aria-label={dragLabel}
+                    onPointerDown={(e) => start(e, sIdx, index, item.id, item.title || dragLabel)}>
+                    <GripVertical size={20} />
                   </div>
-                  <input
-                    className="fm-clean-desc"
-                    placeholder={t("forms.builder.blockDescPlaceholder")}
-                    value={blk.description ?? ""}
-                    disabled={!canEdit}
-                    onChange={(e) => updateLayoutBlock(sec.id, blk.id, { description: e.target.value })}
-                  />
-                </div>
-              ))}
-
-              {/* Questions in section */}
-              {secQuestions.map((q, qIdx) => {
+                );
+                const isActive = activeId === item.id;
+                const cardClass = `fm-card fm-card-question fm-col${isActive ? " active" : ""}${dragging?.id === item.id ? " fm-dragging" : ""}`;
+                if ("kind" in item) {
+                  const blk = item;
+                  return (
+                    <div key={blk.id} className={cardClass}
+                      data-block-id={blk.id} onFocus={() => setActiveId(blk.id)} onClick={(e) => { if (!(e.target as Element).closest("button")) setActiveId(blk.id); }}>
+                      {handle}
+                      <div className="fm-row-nowrap" style={{ justifyContent: "space-between" }}>
+                        <input
+                          className="fm-clean-title"
+                          style={{ fontSize: 17 }}
+                          placeholder={t("forms.builder.blockTitlePlaceholder")}
+                          value={blk.title ?? ""}
+                          disabled={!canEdit}
+                          onChange={(e) => updateLayoutBlock(sec.id, blk.id, { title: e.target.value })}
+                        />
+                        {canEdit && (blk.kind === "image" || blk.kind === "video") && (
+                          <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.builder.editMedia")} onClick={() => setDialog(blk)}>
+                            <PenLine size={20} />
+                          </button>
+                        )}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="fm-btn fm-btn-icon danger"
+                            aria-label={t("forms.builder.deleteBlock")}
+                            title={t("forms.builder.deleteBlock")}
+                            onClick={() => removeItem(sec.id, blk.id)}
+                          >
+                            <Trash2 size={20} />
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        className="fm-clean-desc"
+                        placeholder={t("forms.builder.blockDescPlaceholder")}
+                        value={blk.description ?? ""}
+                        disabled={!canEdit}
+                        onChange={(e) => updateLayoutBlock(sec.id, blk.id, { description: e.target.value })}
+                      />
+                      <FormMedia block={blk} />
+                    </div>
+                  );
+                }
+                const q = item;
                 const hasOptions = q.type === "multiple_choice" || q.type === "checkboxes" || q.type === "dropdown";
                 const canBranch = q.type === "multiple_choice" || q.type === "dropdown";
-                const isActive = activeQId === q.id;
-                const valOpen = Boolean(openValidation[q.id]);
+                const canValidate = ["short_answer", "paragraph", "number", "currency", "checkboxes", "line_items", "file_upload"].includes(q.type);
+                const valOpen = canValidate && (openValidation[q.id] ?? Boolean(q.validation));
+                const showDescription = descriptions[q.id] ?? Boolean(q.description);
+                const showBranches = branches[q.id] ?? Boolean(q.options?.some((option) => option.branch));
                 const quizOpen = Boolean(openQuizKey[q.id]);
                 const qTitleRows = Math.max(1, Math.ceil((q.title.length || 1) / 48));
                 const showShortPreview = [
@@ -672,52 +695,14 @@ export function FormBuilder({
                 return (
                   <div
                     key={q.id}
-                    className={`fm-card fm-card-question fm-col${isActive ? " active" : ""}${draggingId === q.id ? " fm-dragging" : ""}${dragOverQId === q.id && draggingId !== q.id ? " fm-drop-before" : ""}`}
+                    className={cardClass}
                     data-builder-question-id={q.id}
-                    onClick={() => setActiveQId(q.id)}
-                    onDragOver={(e) => {
-                      if (!draggingId || draggingId === q.id) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      setDragOverQId(q.id);
-                      setDragOverSecId(null);
+                    onFocus={(e) => {
+                      if (!e.target.closest("button")) setActiveId(q.id);
                     }}
-                    onDragLeave={() => setDragOverQId((cur) => (cur === q.id ? null : cur))}
-                    onDrop={(e) => {
-                      if (!draggingId) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const src = e.dataTransfer.getData("text/plain") || draggingId;
-                      dropQuestion(src, sec.id, q.id);
-                      setDraggingId(null);
-                      setDragOverQId(null);
-                      setDragOverSecId(null);
-                    }}
+                    onClickCapture={() => setActiveId(q.id)}
                   >
-                    {canEdit && (
-                      <div
-                        className="fm-q-drag-handle"
-                        draggable
-                        title={t("forms.builder.dragToReorder")}
-                        aria-label={t("forms.builder.dragToReorder")}
-                        onDragStart={(e) => {
-                          setDraggingId(q.id);
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", q.id);
-                          const card = e.currentTarget.closest(".fm-card-question");
-                          if (card instanceof HTMLElement) {
-                            e.dataTransfer.setDragImage(card, 40, 20);
-                          }
-                        }}
-                        onDragEnd={() => {
-                          setDraggingId(null);
-                          setDragOverQId(null);
-                          setDragOverSecId(null);
-                        }}
-                      >
-                        <GripVertical size={16} />
-                      </div>
-                    )}
+                    {handle}
                     <div className="fm-q-head-row">
                       <textarea
                         className="fm-clean-qtitle"
@@ -728,20 +713,24 @@ export function FormBuilder({
                         onChange={(e) => updateQuestion(q.id, { title: e.target.value })}
                       />
                       <SelectControl
-                        className="fm-select"
-                        style={{ width: 196, flexShrink: 0 }}
+                        className="fm-select fm-question-type"
                         aria-label={t("forms.builder.questionTypeLabel")}
                         disabled={!canEdit}
                         value={q.type}
                         onChange={(e) => changeType(q, e.target.value as FormQuestionType)}
                       >
-                        {QUESTION_TYPES.map((qt) => (
-                          <option key={qt} value={qt}>{typeLabel(qt)}</option>
-                        ))}
+                        {questionTypes.map((qt) => {
+                          const Icon = questionIcons[qt];
+                          return (
+                            <option key={qt} value={qt} className={groupStarts.has(qt) ? "fm-type-group" : undefined}>
+                              <Icon size={20} aria-hidden />{typeLabel(qt)}
+                            </option>
+                          );
+                        })}
                       </SelectControl>
                     </div>
 
-                    {(isActive || q.description) && (
+                    {showDescription && (
                       <input
                         className="fm-clean-desc"
                         aria-label={t("forms.builder.questionDescLabel")}
@@ -786,7 +775,7 @@ export function FormBuilder({
                                 updateQuestion(q.id, { options: next });
                               }}
                             />
-                            {canBranch && orderedSections.length > 1 && (
+                            {canBranch && showBranches && orderedSections.length > 1 && (
                               <SelectControl
                                 className="fm-select fm-branch-select"
                                 aria-label={t("forms.builder.optionBranchLabel")}
@@ -812,13 +801,29 @@ export function FormBuilder({
                                 aria-label={t("forms.builder.removeOption")}
                                 onClick={() => updateQuestion(q.id, { options: (q.options ?? []).filter((x) => x.id !== opt.id) })}
                               >
-                                <X size={15} />
+                                <X size={20} />
                               </button>
                             )}
                           </div>
                         ))}
+                        {q.allowOther && (
+                          <div className="fm-option-row">
+                            <span className="fm-opt-marker" aria-hidden>
+                              {q.type === "dropdown" ? `${(q.options?.length ?? 0) + 1}.` : (
+                                <span className={q.type === "checkboxes" ? "fm-opt-check" : "fm-opt-radio"} />
+                              )}
+                            </span>
+                            <span className="fm-other-answer">{t("forms.runner.otherOption")}</span>
+                            {canEdit && (
+                              <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.builder.removeOther")}
+                                onClick={() => updateQuestion(q.id, { allowOther: false })}>
+                                <X size={20} />
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {canEdit && (
-                          <div className="fm-row" style={{ gap: 14, paddingBlockStart: 4 }}>
+                          <div className="fm-row fm-option-tools">
                             <button
                               type="button"
                               className="fm-btn fm-btn-sm fm-btn-ghost"
@@ -831,27 +836,28 @@ export function FormBuilder({
                                 })
                               }
                             >
-                              <Plus size={13} /> {t("forms.builder.addOption")}
+                              <Plus size={16} /> {t("forms.builder.addOption")}
                             </button>
-                            <label className="fm-switch">
-                              <input
-                                type="checkbox"
-                                className="fm-switch-input"
-                                checked={Boolean(q.allowOther)}
-                                onChange={(e) => updateQuestion(q.id, { allowOther: e.target.checked })}
-                              />
-                              <span>{t("forms.builder.allowOther")}</span>
-                            </label>
-                            <label className="fm-switch">
-                              <input
-                                type="checkbox"
-                                className="fm-switch-input"
-                                checked={Boolean(q.shuffleOptions)}
-                                onChange={(e) => updateQuestion(q.id, { shuffleOptions: e.target.checked })}
-                              />
-                              <span>{t("forms.builder.shuffleOptions")}</span>
-                            </label>
+                            {!q.allowOther && (
+                              <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost fm-add-other"
+                                onClick={() => updateQuestion(q.id, { allowOther: true })}>
+                                {t("forms.builder.addOther")}
+                              </button>
+                            )}
+                            {!(isActive && assistant === "options") && (
+                              <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost fm-generate-options"
+                                onClick={() => setAssistant("options")}>
+                                <Sparkles size={16} /> {t("forms.builder.aiOptions")}
+                              </button>
+                            )}
                           </div>
+                        )}
+                        {canEdit && isActive && assistant === "options" && (
+                          <OptionSuggestions questionId={q.id} suggest={suggest} onClose={closeAssistant}
+                            onAdd={(labels) => {
+                              const added = labels.map((label) => ({ id: nextId("opt"), label }));
+                              updateQuestion(q.id, { options: [...(q.options ?? []), ...added] }, true);
+                            }} />
                         )}
                       </div>
                     )}
@@ -882,7 +888,7 @@ export function FormBuilder({
                                     aria-label={t("forms.builder.removeGridRow")}
                                     onClick={() => updateQuestion(q.id, { gridRows: (q.gridRows ?? []).filter((x) => x.id !== row.id) })}
                                   >
-                                    <X size={14} />
+                                    <X size={20} />
                                   </button>
                                 )}
                               </div>
@@ -901,7 +907,7 @@ export function FormBuilder({
                                   })
                                 }
                               >
-                                <Plus size={12} /> {t("forms.builder.addGridRow")}
+                                <Plus size={16} /> {t("forms.builder.addGridRow")}
                               </button>
                             )}
                           </div>
@@ -929,7 +935,7 @@ export function FormBuilder({
                                     aria-label={t("forms.builder.removeGridCol")}
                                     onClick={() => updateQuestion(q.id, { gridColumns: (q.gridColumns ?? []).filter((x) => x.id !== col.id) })}
                                   >
-                                    <X size={14} />
+                                    <X size={20} />
                                   </button>
                                 )}
                               </div>
@@ -948,7 +954,7 @@ export function FormBuilder({
                                   })
                                 }
                               >
-                                <Plus size={12} /> {t("forms.builder.addGridCol")}
+                                <Plus size={16} /> {t("forms.builder.addGridCol")}
                               </button>
                             )}
                           </div>
@@ -957,7 +963,7 @@ export function FormBuilder({
                           <label className="fm-switch">
                             <input
                               type="checkbox"
-                              className="fm-switch-input"
+                              role="switch"
                               checked={Boolean(q.validation?.requireOnePerRow)}
                               onChange={(e) =>
                                 updateQuestion(q.id, {
@@ -1161,6 +1167,7 @@ export function FormBuilder({
                                 <label>{t("forms.builder.valFormat")}</label>
                                 <SelectControl
                                   className="fm-select"
+                                  aria-label={t("forms.builder.valFormat")}
                                   value={q.validation?.format ?? ""}
                                   onChange={(e) =>
                                     updateQuestion(q.id, {
@@ -1355,7 +1362,7 @@ export function FormBuilder({
                           <label className="fm-switch" style={{ alignSelf: "flex-end", paddingBottom: 6 }}>
                             <input
                               type="checkbox"
-                              className="fm-switch-input"
+                              role="switch"
                               disabled={!canEdit}
                               checked={Boolean(q.quiz?.manualGrading)}
                               onChange={(e) =>
@@ -1408,16 +1415,9 @@ export function FormBuilder({
                               className="fm-btn fm-btn-sm fm-btn-ghost"
                               onClick={() => setOpenQuizKey((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
                             >
-                              <KeyRound size={14} /> {t("forms.builder.answerKeyToggle")} ({q.quiz?.points ?? 0})
+                              <KeyRound size={16} /> {t("forms.builder.answerKeyToggle")} ({q.quiz?.points ?? 0})
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="fm-btn fm-btn-sm fm-btn-ghost"
-                            onClick={() => setOpenValidation((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
-                          >
-                            <SlidersHorizontal size={13} /> {t("forms.builder.validationHeading")}
-                          </button>
                         </div>
 
                         <div className="fm-q-footer-right">
@@ -1428,58 +1428,83 @@ export function FormBuilder({
                             title={t("forms.builder.duplicateQuestion")}
                             onClick={() => duplicateQuestion(q)}
                           >
-                            <CopyPlus size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            className="fm-btn fm-btn-icon"
-                            aria-label={t("forms.builder.moveUp")}
-                            title={t("forms.builder.moveUp")}
-                            disabled={!canMoveUp(sIdx, qIdx)}
-                            onClick={() => moveQuestion(q.id, -1)}
-                          >
-                            <ArrowUp size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            className="fm-btn fm-btn-icon"
-                            aria-label={t("forms.builder.moveDown")}
-                            title={t("forms.builder.moveDown")}
-                            disabled={!canMoveDown(sIdx, qIdx, secQuestions.length)}
-                            onClick={() => moveQuestion(q.id, 1)}
-                          >
-                            <ArrowDown size={16} />
+                            <CopyPlus size={20} />
                           </button>
                           <button
                             type="button"
                             className="fm-btn fm-btn-icon danger"
                             aria-label={t("forms.builder.deleteQuestion")}
                             title={t("forms.builder.deleteQuestion")}
-                            onClick={() => removeQuestion(q.id)}
+                            onClick={() => removeItem(sec.id, q.id)}
                           >
-                            <Trash2 size={16} />
+                            <Trash2 size={20} />
                           </button>
                           <span className="fm-v-divider" aria-hidden />
                           <label className="fm-switch">
                             <span>{t("forms.builder.requiredToggle")}</span>
                             <input
                               type="checkbox"
-                              className="fm-switch-input"
+                              role="switch"
                               checked={q.required}
                               onChange={(e) => updateQuestion(q.id, { required: e.target.checked })}
                             />
                           </label>
+                          <Popover trigger={<EllipsisVertical size={20} />} triggerLabel={t("forms.builder.more")}
+                            open={menuId === q.id} onOpenChange={(open) => setMenuId(open ? q.id : null)}
+                            triggerClassName="fm-btn fm-btn-icon" className="fm-question-menu">
+                            <label className="fm-switch">
+                              <span>{t("forms.builder.showDescription")}</span>
+                              <input type="checkbox" role="switch" checked={showDescription}
+                                onChange={() => setDescriptions((prev) => ({ ...prev, [q.id]: !showDescription }))} />
+                            </label>
+                            {canBranch && orderedSections.length > 1 && (
+                              <label className="fm-switch">
+                                <span>{t("forms.builder.showBranches")}</span>
+                                <input type="checkbox" role="switch" checked={showBranches}
+                                  onChange={() => setBranches((prev) => ({ ...prev, [q.id]: !showBranches }))} />
+                              </label>
+                            )}
+                            {canValidate && (
+                              <label className="fm-switch">
+                                <span>{t("forms.builder.validationHeading")}</span>
+                                <input type="checkbox" role="switch" checked={valOpen}
+                                  onChange={() => setOpenValidation((prev) => ({ ...prev, [q.id]: !valOpen }))} />
+                              </label>
+                            )}
+                            {hasOptions && (
+                              <label className="fm-switch fm-shuffle">
+                                <span>{t("forms.builder.shuffleOptions")}</span>
+                                <input type="checkbox" role="switch" checked={Boolean(q.shuffleOptions)}
+                                  onChange={(e) => updateQuestion(q.id, { shuffleOptions: e.target.checked })} />
+                              </label>
+                            )}
+                            {(items.length > 1 || orderedSections.length > 1) && (
+                              <>
+                                <button type="button" className="fm-move-question" disabled={!canMoveUp(sIdx, index)}
+                                  onClick={() => moveByOne(sIdx, index, -1)}>
+                                  <ArrowUp size={20} /> {t("forms.builder.moveUp")}
+                                </button>
+                                <button type="button" className="fm-move-question" disabled={!canMoveDown(sIdx, index, items.length)}
+                                  onClick={() => moveByOne(sIdx, index, 1)}>
+                                  <ArrowDown size={20} /> {t("forms.builder.moveDown")}
+                                </button>
+                              </>
+                            )}
+                          </Popover>
                         </div>
                       </div>
                     )}
                   </div>
                 );
-              })}
+              }).flatMap((card, index) => (
+                assistantPanel && activeSection === sIdx && activeIndex === index ? [card, assistantPanel] : card
+              ))}
+              {activeSection < 0 && activeSectionId === sec.id && assistantPanel}
 
               {canEdit && (
-                <div className="fm-row">
+                <div className="fm-row fm-section-add">
                   <button type="button" className="fm-btn fm-btn-sm" onClick={() => addQuestion(sec.id)}>
-                    <Plus size={14} /> {t("forms.builder.addQuestion")}
+                    <Plus size={16} /> {t("forms.builder.addQuestion")}
                   </button>
                 </div>
               )}
@@ -1490,56 +1515,70 @@ export function FormBuilder({
         {canEdit && (
           <div className="fm-row" style={{ justifyContent: "space-between", paddingBlockStart: 4 }}>
             <button type="button" className="fm-btn" onClick={addSection}>
-              <Layers size={15} /> {t("forms.builder.addSection")}
+              <Layers size={16} /> {t("forms.builder.addSection")}
             </button>
+            {questions.length >= 2 && title.trim() && !assistant && (
+              <button ref={suggestButton} type="button" className="fm-btn fm-btn-pill" onClick={() => {
+                setActive(orderedSections.at(-1)!.id);
+                setAssistant("suggest");
+              }}>
+                <Sparkles size={16} /> {t("forms.builder.aiSuggest")}
+              </button>
+            )}
             <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" disabled={busy} onClick={() => void handleSave()}>
-              <Check size={15} /> {t("forms.action.save")}
+              <Check size={16} /> {t("forms.action.save")}
             </button>
           </div>
         )}
       </div>
 
-      {/* Authentic Google Forms sticky floating right-side toolbar */}
       {canEdit && (
-        <aside className="fm-floating-rail" aria-label={t("forms.builder.addQuestion")}>
-          <button
-            type="button"
-            className="fm-rail-btn"
-            aria-label={t("forms.builder.addQuestion")}
-            title={t("forms.builder.addQuestion")}
-            onClick={() => addQuestion(activeSectionId)}
-          >
-            <Plus size={20} />
+        <aside ref={rail} className="fm-floating-rail" aria-label={t("forms.builder.tools")}>
+          <button ref={writeButton} type="button" className="fm-rail-btn fm-rail-ai" aria-expanded={!!assistantPanel}
+            aria-label={t("forms.builder.aiWrite")} title={t("forms.builder.aiWrite")} onClick={() => setAssistant(assistantPanel ? null : "write")}>
+            <PenLine size={24} /><Sparkles size={14} />
           </button>
-          <button
-            type="button"
-            className="fm-rail-btn"
-            aria-label={t("forms.builder.addBlock")}
-            title={t("forms.builder.addBlock")}
-            onClick={() => addLayoutBlock(activeSectionId)}
-          >
-            <Type size={18} />
-          </button>
-          <button
-            type="button"
-            className="fm-rail-btn"
-            aria-label={t("forms.builder.addSection")}
-            title={t("forms.builder.addSection")}
-            onClick={addSection}
-          >
-            <Layers size={18} />
-          </button>
-          <button
-            type="button"
-            className="fm-rail-btn"
-            disabled={busy}
-            aria-label={t("forms.builder.aiSuggest")}
-            title={t("forms.builder.aiSuggest")}
-            onClick={() => void handleAiSuggest()}
-          >
-            <AgentEntryMark size={18}/>
-          </button>
+          <div className="fm-rail-tools">
+            <button type="button" className="fm-rail-btn" aria-label={t("forms.builder.addQuestion")}
+              title={t("forms.builder.addQuestion")} onClick={() => addQuestion(activeSectionId)}>
+              <Plus size={24} />
+            </button>
+            <button type="button" className="fm-rail-btn" aria-label={t("forms.builder.import")}
+              title={t("forms.builder.import")} onClick={() => setDialog("import")}>
+              <Import size={24} />
+            </button>
+            <button type="button" className="fm-rail-btn" aria-label={t("forms.builder.addBlock")}
+              title={t("forms.builder.addBlock")} onClick={() => addLayoutBlock("description")}>
+              <Type size={24} />
+            </button>
+            <button type="button" className="fm-rail-btn" aria-label={t("forms.builder.addImage")}
+              title={t("forms.builder.addImage")} onClick={() => addLayoutBlock("image")}>
+              <Image size={24} />
+            </button>
+            <button type="button" className="fm-rail-btn" aria-label={t("forms.builder.addVideo")}
+              title={t("forms.builder.addVideo")} onClick={() => addLayoutBlock("video")}>
+              <Slideshow size={24} />
+            </button>
+            <button type="button" className="fm-rail-btn" aria-label={t("forms.builder.addSection")}
+              title={t("forms.builder.addSection")} onClick={addSection}>
+              <GalleryVertical size={24} />
+            </button>
+          </div>
         </aside>
+      )}
+      {dialog === "import" && (
+        <ImportDialog formId={form.id} onInsert={insertQuestions} onClose={() => setDialog(null)} />
+      )}
+      {dialog && typeof dialog !== "string" && (
+        <MediaDialog block={dialog} onClose={() => setDialog(null)} onSave={(block) => {
+          const section = sections.find((s) => s.layoutBlocks?.some((b) => b.id === block.id));
+          if (section) {
+            updateLayoutBlock(section.id, block.id, block);
+            setDialog(null);
+          } else {
+            insertItems(activeSectionId, [block]);
+          }
+        }} />
       )}
     </div>
   );

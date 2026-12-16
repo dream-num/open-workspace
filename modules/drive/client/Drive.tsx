@@ -908,7 +908,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const shield = (file: WorkspaceFile) => file.protected ? <Lock size={14} className="dr-protected" role="img" aria-label={t("drive.protected")}/> : null;
   const lockBadge = (file: WorkspaceFile) => file.lock?.locked
     ? <span className="dr-lock-badge" title={file.lock.note ?? t(file.lock.lockReason === "approved" ? "drive.approvals.lockReason.approved" : file.lock.lockReason === "pending_approval" ? "drive.approvals.lockReason.pending" : "drive.approvals.lockReason.manual")}>
-      <Lock size={12} aria-hidden/>{t("drive.approvals.lockedBadge")}
+      <Lock size={14} aria-hidden/>{t("drive.approvals.lockedBadge")}
     </span>
     : null;
   const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
@@ -1314,7 +1314,7 @@ export function Drive({ app, route, files }: AppPageProps) {
         </>}
       </div> : home ? <div className="dr-section">
         <button type="button" className="dr-section-toggle" aria-expanded={suggestions} onClick={() => setSuggestions(!suggestions)}>
-          <ChevronDown size={22}/>{t("drive.suggestedFiles")}</button>
+          <ChevronDown size={20}/>{t("drive.suggestedFiles")}</button>
         {viewToggle}
       </div> : page === "projects" && !searching ? <div className="dr-chips">
         <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
@@ -1373,7 +1373,7 @@ export function Drive({ app, route, files }: AppPageProps) {
                   {body(order)}
                 </>}
       </div>
-      {dropping && <div className="dr-drop" aria-hidden><FileUp size={28}/>{t("drive.dropFilesToUploadThemHere")}</div>}
+      {dropping && <div className="dr-drop" aria-hidden><FileUp size={24}/>{t("drive.dropFilesToUploadThemHere")}</div>}
     </main>
 
     <input ref={fileInput} type="file" multiple hidden aria-label={t("drive.fileUpload")} onChange={(event) => { receive(event.currentTarget.files); event.currentTarget.value = ""; }}/>

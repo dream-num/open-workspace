@@ -336,7 +336,7 @@ export function DecisionEvidencePanel({
         >
           <div className="dc-card-top">
             <div className="dc-chip-row">
-              <Lock size={15} aria-hidden />
+              <Lock size={16} aria-hidden />
               <strong>{t("decisions.evidence.restrictedTitle")}</strong>
               <span className="dc-pill">{t(`decisions.evidence.kind.${item.kind}`)}</span>
               <span className="dc-pill">{t("decisions.evidence.restrictedSourceBadge")}</span>
@@ -349,7 +349,7 @@ export function DecisionEvidencePanel({
                 disabled={explainLoading}
                 onClick={() => void handleExplain(item.id)}
               >
-                <GitBranch size={14} aria-hidden />
+                <GitBranch size={16} aria-hidden />
                 <span>{t("decisions.evidence.explain")}</span>
               </button>
             )}
@@ -405,7 +405,7 @@ export function DecisionEvidencePanel({
                 href={href}
                 data-testid={`evidence-anchor-link-${item.id}`}
               >
-                <ExternalLink size={14} aria-hidden />
+                <ExternalLink size={16} aria-hidden />
                 <span>{t("decisions.evidence.openAnchor")}</span>
               </a>
             )}
@@ -417,7 +417,7 @@ export function DecisionEvidencePanel({
                 disabled={explainLoading}
                 onClick={() => void handleExplain(item.id)}
               >
-                <GitBranch size={14} aria-hidden />
+                <GitBranch size={16} aria-hidden />
                 <span>{t("decisions.evidence.explain")}</span>
               </button>
             )}
@@ -469,7 +469,7 @@ export function DecisionEvidencePanel({
                   disabled={busy}
                   onClick={() => void handleConfirm(item.id, "confirmed")}
                 >
-                  <Check size={14} aria-hidden />
+                  <Check size={16} aria-hidden />
                   <span>{t("decisions.evidence.confirm")}</span>
                 </button>
                 <button
@@ -479,7 +479,7 @@ export function DecisionEvidencePanel({
                   disabled={busy}
                   onClick={() => void handleConfirm(item.id, "rejected")}
                 >
-                  <X size={14} aria-hidden />
+                  <X size={16} aria-hidden />
                   <span>{t("decisions.evidence.reject")}</span>
                 </button>
               </>
@@ -492,7 +492,7 @@ export function DecisionEvidencePanel({
                 disabled={busy}
                 onClick={() => void handleWithdraw(item.id)}
               >
-                <Trash2 size={14} aria-hidden />
+                <Trash2 size={16} aria-hidden />
                 <span>{t("decisions.evidence.withdraw")}</span>
               </button>
             )}
@@ -524,7 +524,7 @@ export function DecisionEvidencePanel({
                 }))
               }
             >
-              {isExpanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+              {isExpanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
               <span className="dc-pill dc-same-source-pill" data-testid="evidence-same-source-badge">
                 {t("decisions.evidence.sameSourceBadge")}
               </span>
@@ -790,7 +790,7 @@ export function DecisionEvidencePanel({
               <ol className="dc-lineage-list" data-testid="explain-lineage-chain">
                 {explanation.lineageChain.map((step) => (
                   <li key={step.id}>
-                    <LinkIcon size={13} aria-hidden />
+                    <LinkIcon size={16} aria-hidden />
                     <span>
                       <strong>{t(`decisions.evidence.kind.${step.kind}`)}</strong> ({step.assertion}) —{" "}
                       {step.quote?.exact || step.summary || step.id}

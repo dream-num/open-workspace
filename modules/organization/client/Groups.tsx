@@ -35,8 +35,8 @@ function GroupList() {
   return <>
     <Heading title={t("organization.groups.title")} lead={t("organization.groups.lead")}>
       {reader.administers && <>
-        <button type="button" className="ad-button" onClick={() => setCreatingDynamic(true)}><Bolt size={18}/>{t("organization.dynamic.createAction")}</button>
-        <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><GroupIcon size={18}/>{t("organization.groups.create")}</button>
+        <button type="button" className="ad-button" onClick={() => setCreatingDynamic(true)}><Bolt size={16}/>{t("organization.dynamic.createAction")}</button>
+        <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><GroupIcon size={16}/>{t("organization.groups.create")}</button>
       </>}
     </Heading>
     <Failure text={groups.failure}/>
@@ -48,13 +48,13 @@ function GroupList() {
           <td className="ad-record-title">
             <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
             {group.kind === "department" && <span className="og-dept-badge og-dept-group-badge">
-              <Building size={12}/>{t("organization.groups.departmentBadge")}
+              <Building size={14}/>{t("organization.groups.departmentBadge")}
             </span>}
             {group.kind === "dynamic" && <span className="og-dept-badge og-dynamic-group-badge">
-              <Bolt size={12}/>{t("organization.groups.dynamicBadge")}
+              <Bolt size={14}/>{t("organization.groups.dynamicBadge")}
             </span>}
             {group.membershipLocked && <span className="og-dept-badge og-it-lock" title={group.membershipLockSettings?.join(", ")}>
-              <Lock size={12}/>{t("organization.groups.itLockedBadge")}
+              <Lock size={14}/>{t("organization.groups.itLockedBadge")}
             </span>}
           </td>
           <td data-label={t("organization.email")}>{group.email ?? "—"}</td>
@@ -191,7 +191,7 @@ function GroupPage({ id }: { id: string }) {
           <td data-label={t("organization.groups.kind")}>{t(`organization.groups.kind.${member.kind}`)}</td>
           {reader.administers && !isAutomaticGroup && <td className="og-row-actions ad-record-status">
             <button type="button" className="ad-button og-icon" aria-label={t("organization.groups.removeName", { name: member.name })} title={t("organization.groups.remove")}
-              onClick={() => act(capability("organization.group.remove", { id, kind: member.kind, member: member.id }))}><UserMinus size={18}/></button>
+              onClick={() => act(capability("organization.group.remove", { id, kind: member.kind, member: member.id }))}><UserMinus size={16}/></button>
           </td>}
         </tr>)}</tbody>
       </table></div>)}

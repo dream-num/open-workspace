@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { ApprovalStarterTemplate } from "../platform/core/src/approvals.ts";
 import { accountRoutes } from "../platform/core/src/accounts.ts";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
@@ -121,6 +122,19 @@ test("Approvals Hub E2E: publish Discover starter template, live pre-submit rout
     await expect(linus.page.getByText("Approval recorded.")).toBeVisible();
     await expect(linus.page.locator(".ap-pill-status-approved").first()).toBeVisible();
 
+    // Recreate the mixed-language snapshot written by older Chinese starter packs.
+    const { starters } = await postCap<{ starters: ApprovalStarterTemplate[] }>(page, server.origin, "approvals.template.starters");
+    const leave = starters.find(item => item.slug === "leave-request")!;
+    const template = await postCap<{ id: string }>(page, server.origin, "approvals.template.create", {
+      slug: leave.slug, name: leave.nameZh, description: leave.descriptionZh, category: leave.category,
+      formSchema: leave.formSchema, chainSpec: leave.chainSpec, specialCases: leave.specialCases, publish: true,
+    });
+    const original = await postCap<{ id: string }>(grace.page, server.origin, "approvals.request.create", {
+      templateId: template.id, title: "Time away", formValues: {
+        leaveType: "Annual", days: 2, startDate: "2026-12-17", endDate: "2026-12-18", reason: "Handoff to Pat",
+      },
+    });
+
     // 7. Simplified Chinese (zh-CN) UI parity with zero missing translation keys
     const prefs = await postCap<{ preferences: { uiLocale: { version: number } } }>(
       page,
@@ -136,9 +150,36 @@ test("Approvals Hub E2E: publish Discover starter template, live pre-submit rout
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page.getByRole("heading", { name: "待我审批" })).toBeVisible();
     await expect(page.getByRole("button", { name: "发起审批" }).first()).toBeVisible();
+    await page.goto(`${server.origin}/#/flows/approvals`);
+    await expect(page.getByRole("heading", { name: "待我审批" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "发起审批" })).toHaveCount(0);
+    await page.getByRole("link", { name: "打开审批中心" }).click();
+    await page.getByRole("button", { name: "发起审批" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "审批模板" }).selectOption(template.id);
+    await expect(dialog.getByLabel(/请假类型/)).toHaveValue("Annual");
+    await expect(dialog.getByLabel(/请假类型/).locator("option:checked")).toHaveText("年假");
+    await expect(dialog).toContainText("直属主管审批");
+    await expect(dialog).not.toContainText(/is required|Leave type|Direct manager|non-submitter/);
+    await expect(dialog).not.toContainText("请填写“开始日期”");
+    await dialog.getByLabel(/开始日期/).focus();
+    await dialog.getByLabel(/总天数/).focus();
+    await expect(dialog).toContainText("请填写“开始日期”");
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.goto(`${server.origin}/#/approvals/${original.id}`);
+    await expect(page.getByRole("heading", { name: "Time away" })).toBeVisible();
+    await expect(page.getByText("年假", { exact: true })).toBeVisible();
+    await expect(page.locator(".ap-step-active")).toContainText("直属主管审批");
+    await expect(page.getByText("Handoff to Pat", { exact: true })).toBeVisible();
     await page.goto(`${server.origin}/#/approvals/templates`);
     await expect(page.getByRole("heading", { name: "审批模板", exact: true })).toBeVisible();
-    await page.goto(`${server.origin}/#/approvals/templates?starter=expense-claim`);
+    const savedLeave = page.locator(".ap-card").filter({ has: page.getByText("请假申请", { exact: true }) });
+    await savedLeave.getByRole("button", { name: "编辑", exact: true }).click();
+    await expect(page.getByText("长期请假升级审批", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await page.goto(`${server.origin}/#/flows/approvals/templates?starter=expense-claim`);
+    await expect(page).toHaveURL(/#\/approvals\/templates\?starter=expense-claim$/);
     await expect(page.locator('input[value="报销标题"]')).toBeVisible();
     await expect(page.locator('input[value="直属主管审核"]')).toBeVisible();
     const missingZh = await page.evaluate(() =>

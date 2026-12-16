@@ -1,6 +1,7 @@
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
+import { starterSummary } from "@open-workspace/core/approval-starters";
 import { approvalStarterTemplates } from "@open-workspace/core/approvals";
 import { useId, useMemo, useRef, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
@@ -183,12 +184,11 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
     {approvals && (!category || category === "approvals") && <section className="fl-templates" aria-label={t("flows.templates.approvals")}>
       <h2>{t("flows.templates.approvals")}</h2>
       <ul>{approvalStarterTemplates.map((starter) => {
-        const name = translateText(`flows.approvalStarter.${starter.slug}.name`, starter.name);
-        const description = translateText(`flows.approvalStarter.${starter.slug}.description`, starter.description);
+        const { name, description } = starterSummary(starter, locale);
         return <li key={starter.slug} className="fl-template">
           <h3>{name}</h3>
           <p>{description}</p>
-          <a className="fl-button" href={`#/flows/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useApprovalStarterNamed", { name })}>
+          <a className="fl-button" href={`#/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useApprovalStarterNamed", { name })}>
             {t("flows.templates.useApprovalStarter")}
           </a>
         </li>;

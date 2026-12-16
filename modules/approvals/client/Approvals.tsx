@@ -24,6 +24,8 @@ import {
   type ApprovalSubjectKind,
   type ApprovalTemplateView,
 } from "@open-workspace/core/approvals";
+import { savedStarterText } from "@open-workspace/core/approval-starters";
+import { DateField } from "./DateField";
 import { approvalsApi } from "./api";
 import { DelegationModal } from "./DelegationModal";
 import { RequestDetail } from "./RequestDetail";
@@ -88,13 +90,18 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
     setRefreshTick((n) => n + 1);
   }
 
-  // Load templates & starters once and on refresh
+  // Old Studio bookmarks still open the same template in the full center.
   useEffect(() => {
+    if (embedded && isTemplatesRoute) window.location.replace(`#/approvals/templates${queryPart ? `?${queryPart}` : ""}`);
+  }, [embedded, isTemplatesRoute, queryPart]);
+
+  useEffect(() => {
+    if (embedded) return;
     let live = true;
     void Promise.all([
       approvalsApi.listTemplates({ includeAll: true }),
       approvalsApi.listStarters(),
-      embedded ? undefined : approvalsApi.listHub({ view: "awaiting_me", state: "pending", limit: 100 }),
+      approvalsApi.listHub({ view: "awaiting_me", state: "pending", limit: 100 }),
     ])
       .then(([tplRes, starterRes, awaitingRes]) => {
         if (!live) return;
@@ -121,7 +128,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
     const parsedTo = dateTo ? Date.parse(`${dateTo}T23:59:59Z`) : undefined;
     approvalsApi
       .listHub({
-        view: embedded && stateFilter !== "pending" ? "all" : view,
+        view,
         ...(kindFilter ? { kind: kindFilter } : {}),
         ...(stateFilter ? { state: stateFilter } : {}),
         ...(templateFilter ? { templateId: templateFilter } : {}),
@@ -178,6 +185,8 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
     setError("");
     if (isTemplatesRoute || detailId) go(`#${base}`);
   }
+
+  if (embedded && isTemplatesRoute) return null;
 
   return (
     <PageSurface
@@ -308,14 +317,16 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
           ) : (
             <>
               <div className="ap-panel-head">
-                <h1>{embedded ? t("approvals.inbox.title") : t(`approvals.view.${view}`)}</h1>
-                <button
-                  type="button"
-                  className="ap-primary ap-btn-inline"
-                  onClick={() => setNewModalTemplateId("")}
-                >
-                  {t("approvals.nav.newRequest")}
-                </button>
+                <h1>{t(`approvals.view.${view}`)}</h1>
+                {embedded ? (
+                  <a className="ap-btn-inline" href="#/approvals">
+                    {t("approvals.inbox.open")} <ExternalLink size={16} />
+                  </a>
+                ) : (
+                  <button type="button" className="ap-primary ap-btn-inline" onClick={() => setNewModalTemplateId("")}>
+                    {t("approvals.nav.newRequest")}
+                  </button>
+                )}
               </div>
 
               <div className="ap-filters">
@@ -331,26 +342,26 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                   </SelectControl>
                 </label>
 
-                <label>
-                  <span className={embedded ? "sr-only" : undefined}>{t("approvals.filter.state")}</span>
-                  <SelectControl value={stateFilter} onChange={(e) => setStateFilter(e.target.value as ApprovalRequestStatus | "")}>
-                    <option value="">{t("approvals.filter.all")}</option>
-                    {approvalRequestStatuses.map((s) => (
-                      <option key={s} value={s}>
-                        {t(`approvals.status.${s}`)}
-                      </option>
-                    ))}
-                  </SelectControl>
-                </label>
-
                 {!embedded && <>
+                  <label>
+                    <span>{t("approvals.filter.state")}</span>
+                    <SelectControl value={stateFilter} onChange={(e) => setStateFilter(e.target.value as ApprovalRequestStatus | "")}>
+                      <option value="">{t("approvals.filter.all")}</option>
+                      {approvalRequestStatuses.map((s) => (
+                        <option key={s} value={s}>
+                          {t(`approvals.status.${s}`)}
+                        </option>
+                      ))}
+                    </SelectControl>
+                  </label>
+
                   <label>
                     <span>{t("approvals.filter.template")}</span>
                     <SelectControl value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
                       <option value="">{t("approvals.filter.all")}</option>
                       {templates.map((tpl) => (
                         <option key={tpl.id} value={tpl.id}>
-                          {tpl.name}
+                          {savedStarterText(tpl.slug, "name", tpl.name, locale)}
                         </option>
                       ))}
                     </SelectControl>
@@ -358,12 +369,12 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
 
                   <label>
                     <span>{t("approvals.filter.from")}</span>
-                    <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+                    <DateField value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
                   </label>
 
                   <label>
                     <span>{t("approvals.filter.to")}</span>
-                    <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                    <DateField value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
                   </label>
 
                   <div className="ap-filter-person">

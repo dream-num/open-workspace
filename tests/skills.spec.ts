@@ -120,8 +120,11 @@ test("Studio localizes all five sections and the skill flow picker in both packs
     for (const pack of ["google", "slack"]) {
       await page.goto(`/?pack=${pack}#/flows`);
       const nav = page.getByRole("navigation", { name: "Studio", exact: true });
-      await expect(nav.getByRole("link")).toHaveText(["发现", "流程", "技能", "审批", "连接"]);
+      await expect(nav.getByRole("link")).toHaveText(["发现", "流程", "技能", "待我审批", "连接"]);
       await expect(nav.getByRole("link", { name: "发现" })).toHaveAttribute("aria-current", "page");
+      await nav.getByRole("link", { name: "待我审批", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "待我审批" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "打开审批中心" })).toHaveAttribute("href", "#/approvals");
       await nav.getByRole("link", { name: "连接", exact: true }).click();
       await expect(nav.getByRole("link", { name: "连接", exact: true })).toHaveAttribute("aria-current", "page");
       await nav.getByRole("link", { name: "技能" }).click();

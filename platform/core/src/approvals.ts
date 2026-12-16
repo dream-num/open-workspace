@@ -1,3 +1,4 @@
+import { validationMessages } from "./form-validation.ts";
 import type { EventDefinition } from "./event.ts";
 import {
   evaluateFormPath,
@@ -317,6 +318,8 @@ export interface ApprovalRoutePreview {
   copyTo: { userId: string; name: string }[];
   warnings: string[];
   blockingErrors: string[];
+  /** Field issues also appear in blockingErrors for existing callers. */
+  fieldErrors?: { fieldId: string; message: string }[];
 }
 
 export interface ApprovalTemplateView {
@@ -404,6 +407,7 @@ export interface ApprovalRequestDetail {
   templateId: string | null;
   templateVersion: number | null;
   templateName: string | null;
+  templateSlug?: string;
   subjectKind: ApprovalSubjectKind;
   subjectRefId: string | null;
   title: string;
@@ -690,7 +694,8 @@ export function validateApprovalFormStructure(schema: ApprovalFormSchema): Valid
 export function validateAndComputeFormValues(
   schema: ApprovalFormSchema,
   rawValues: Record<string, unknown>,
-): { values: Record<string, unknown>; errors: string[]; amount?: number; currency?: string; visitedSectionIds?: string[] } {
+  locale?: string,
+): { fieldErrors: { fieldId: string; message: string }[]; values: Record<string, unknown>; errors: string[]; amount?: number; currency?: string; visitedSectionIds?: string[] } {
   const fields = approvalFormFieldsOf(schema);
   const declaredFieldIds = new Set(fields.map((f) => f.id));
   // Strictly construct `values` from declared schema field IDs so undeclared keys cannot shadow `contextData`
@@ -702,6 +707,12 @@ export function validateAndComputeFormValues(
     }
   }
   const errors: string[] = [];
+  const messages = validationMessages(locale);
+  const fieldErrors: { fieldId: string; message: string }[] = [];
+  function report(fieldId: string, message: string) {
+    errors.push(message);
+    fieldErrors.push({ fieldId, message });
+  }
   const shared = toSharedFormDefinition(schema);
   const questionById = new Map(shared.questions.map((q) => [q.id, q]));
   const hasMultiSections = Boolean(schema.sections && schema.sections.length > 1);
@@ -709,7 +720,7 @@ export function validateAndComputeFormValues(
   // 1. Evaluate multi-section conditional branching via the shared BP56 path simulator.
   const path = evaluateFormPath(shared, values as FormAnswers);
   if (path.cycleDetected) {
-    errors.push("Form section branching contains a cycle.");
+    errors.push(messages.cycle);
   }
   const reachable = new Set(path.reachableQuestionIds);
 
@@ -729,7 +740,7 @@ export function validateAndComputeFormValues(
     for (const field of fields) {
       if (reachable.has(field.id) || totalTargetIds.has(field.id)) continue;
       if (!isEmptyAnswer(values[field.id] as FormAnswerValue | undefined)) {
-        errors.push(`Field "${field.label}" belongs to a skipped section and cannot be submitted on this branch path.`);
+        errors.push(messages.skippedField(field.label));
       }
     }
   }
@@ -741,8 +752,8 @@ export function validateAndComputeFormValues(
     if (!question) continue;
     const rawVal = values[field.id];
     const wasArrayInput = Array.isArray(rawVal);
-    const { value, issues } = validateQuestionAnswer(question, rawVal as FormAnswerValue | undefined);
-    for (const issue of issues) errors.push(issue.message);
+    const { value, issues } = validateQuestionAnswer(question, rawVal as FormAnswerValue | undefined, locale);
+    for (const issue of issues) report(field.id, issue.message);
     if (value && typeof value === "object" && "rows" in value) {
       const li = value as LineItemsAnswer;
       // Preserve legacy array shape when caller passed an array for a legacy `columns` field; keep `{ rows, total }` otherwise.
@@ -766,7 +777,7 @@ export function validateAndComputeFormValues(
     // Legacy single boolean checkbox field (distinct from BP56 multi-select `checkboxes`).
     if (field.type === "checkbox") {
       if (rawVal === undefined || rawVal === null || rawVal === "") {
-        if (field.required) errors.push(`Field "${field.label}" is required.`);
+        if (field.required) report(field.id, messages.requiredField(field.label));
       } else {
         values[field.id] = Boolean(rawVal);
       }
@@ -777,7 +788,7 @@ export function validateAndComputeFormValues(
     if (field.type === "file" && typeof rawVal === "string") {
       const trimmed = rawVal.trim();
       if (!trimmed) {
-        if (field.required) errors.push(`Field "${field.label}" is required.`);
+        if (field.required) report(field.id, messages.requiredField(field.label));
       } else {
         values[field.id] = trimmed;
       }
@@ -793,8 +804,8 @@ export function validateAndComputeFormValues(
         ? { ...question, validation: { ...question.validation, min: 0 } }
         : question;
 
-    const { value, issues } = validateQuestionAnswer(effectiveQuestion, rawVal as FormAnswerValue | undefined);
-    for (const issue of issues) errors.push(issue.message);
+    const { value, issues } = validateQuestionAnswer(effectiveQuestion, rawVal as FormAnswerValue | undefined, locale);
+    for (const issue of issues) report(field.id, issue.message);
     if (value === null) continue;
 
     if (field.type === "currency" && (typeof rawVal === "number" || typeof rawVal === "string")) {
@@ -831,7 +842,7 @@ export function validateAndComputeFormValues(
       const amountField = fields.find((f) => f.id === schema.amountFieldId);
       const minBound = amountField?.validation?.min ?? amountField?.min;
       if (!amountField || minBound === undefined || minBound >= 0) {
-        const msg = `Field "${amountField?.label ?? schema.amountFieldId}" must not be negative.`;
+        const msg = messages.negativeField(amountField?.label ?? schema.amountFieldId);
         if (!errors.includes(msg)) errors.push(msg);
       }
     }
@@ -845,6 +856,7 @@ export function validateAndComputeFormValues(
   return {
     values,
     errors,
+    fieldErrors,
     ...(amount !== undefined ? { amount } : {}),
     currency,
     ...(hasMultiSections ? { visitedSectionIds: path.visitedSectionIds } : {}),
@@ -987,8 +999,8 @@ export const approvalStarterTemplates: readonly ApprovalStarterTemplate[] = [
     slug: "expense-claim",
     name: "Expense claim",
     nameZh: "费用报销",
-    description: "Reimburse business expenses with itemized lines and server-computed totals. Claims over 10,000 route to Finance leadership after manager review.",
-    descriptionZh: "包含明细行和服务端自动汇总金额的费用报销申请。超过 10,000 的申请在直属主管审批后自动路由至财务负责人。",
+    description: "Reimburse business expenses with itemized lines and server-computed totals. Claims over 10,000 route to the department head after manager review.",
+    descriptionZh: "包含明细行和服务端自动汇总金额的费用报销申请。超过 10,000 的申请在直属主管审批后由部门负责人审批。",
     category: "finance",
     formSchema: {
       amountFieldId: "totalAmount",
@@ -1022,7 +1034,7 @@ export const approvalStarterTemplates: readonly ApprovalStarterTemplate[] = [
         {
           id: "branch-high-value",
           kind: "branch",
-          label: "High-value finance escalation",
+          label: "High-value department escalation",
           branches: [
             {
               id: "over-10000",
@@ -1032,7 +1044,7 @@ export const approvalStarterTemplates: readonly ApprovalStarterTemplate[] = [
                 {
                   id: "step-finance-head",
                   kind: "step",
-                  label: "Finance approval (over 10,000)",
+                  label: "Department head approval (over 10,000)",
                   mode: "any_one",
                   target: { kind: "department_head" },
                 },
@@ -1179,8 +1191,8 @@ export const approvalStarterTemplates: readonly ApprovalStarterTemplate[] = [
     slug: "contract-review",
     name: "Contract review",
     nameZh: "合同审批",
-    description: "Review commercial contracts sequentially through department leadership and commercial/finance sign-off before execution.",
-    descriptionZh: "在签署前依次经部门负责人与商务/财务负责人审查商业合同。",
+    description: "Contracts go to the direct manager and then the department head before signing.",
+    descriptionZh: "签署前由直属主管和部门负责人依次审核合同。",
     category: "legal",
     formSchema: {
       amountFieldId: "contractValue",

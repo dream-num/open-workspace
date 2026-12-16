@@ -10,6 +10,7 @@ import {
   Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, UserPlus, X,
 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { starterChoice } from "@open-workspace/core/approval-starters";
 import type { ApprovalFormField, ApprovalRequestDetail } from "@open-workspace/core/approvals";
 import { hasExplicitAiDisclosureText } from "@open-workspace/core/ai-disclosure";
 import { approvalsApi, type ApprovalSummaryResult } from "./api";
@@ -231,6 +232,9 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
   }
 
   function renderFormValue(field: ApprovalFormField, val: unknown) {
+    if (typeof val === "string" && detail?.templateSlug && field.type === "single_select") {
+      return starterChoice(detail.templateSlug, field, val, locale);
+    }
     if (field.type === "line_items") {
       const rows = Array.isArray(val)
         ? (val as Record<string, unknown>[])
@@ -522,7 +526,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                 <span>{t("approvals.new.customTitle")}</span>
                 <input type="text" value={resubmitTitle} onChange={(e) => setResubmitTitle(e.target.value)} disabled={busy} />
               </label>
-              <FormFieldsInput schema={detail.formSchema} values={resubmitValues} onChange={setResubmitValues} disabled={busy} />
+              <FormFieldsInput templateSlug={detail.templateSlug} schema={detail.formSchema} values={resubmitValues} onChange={setResubmitValues} disabled={busy} />
               <label className="ap-field">
                 <span>{t("approvals.detail.resubmitNote")}</span>
                 <input

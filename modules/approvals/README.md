@@ -13,11 +13,12 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Owns
 
+- The full Approval Center at `#/approvals` and its Awaiting me view in Studio at `#/flows/approvals`. Studio shows pending decisions. Creation, history, delegation and template editing live in the center. Old Studio template links forward the selected starter.
 - Approval templates and immutable template versions (`approvals_templates`, `approvals_template_versions`)
 - Dedicated approval request records, chain steps, decisions, comments, and Chat card bindings (`approvals_requests`, `approvals_steps`, `approvals_comments`, `approvals_chat_cards`)
 - Away delegation rules and explicit AX1 agent approval delegations (`approvals_away_delegates`, `approvals_agent_delegations`)
 - Strict record-level read visibility registered with `modules/authorization`
-- Unified Approvals hub gathering template approvals, Drive file approvals, Flow decisions, Drive access requests, and AP3/agent confirmations
+- Approval Center gathering template approvals, Drive file approvals, Flow decisions, Drive access requests, and AP3/agent confirmations
 
 ## Offers to others
 

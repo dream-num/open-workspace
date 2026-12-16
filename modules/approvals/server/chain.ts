@@ -1,3 +1,8 @@
+import { moduleMessages } from "@open-workspace/server-core/localization";
+import type { LocalizationContext } from "@open-workspace/core/localization";
+import { starterChain, starterSchema } from "@open-workspace/core/approval-starters";
+import english from "./messages.ts";
+import chinese from "./messages.zh-CN.ts";
 import {
   convertCurrencyAmount,
   flattenChainNodes,
@@ -36,7 +41,11 @@ import type { ApprovalsRepository, StoredApprovalTemplate, StoredApprovalTemplat
  *     6. Separation of duties (BP57B conflicting role pairs + submitter vs any approver)
  */
 
+const routeMessages = moduleMessages(english, { "zh-CN": chinese });
+
 export interface ChainResolveDependencies {
+  localization?: LocalizationContext;
+  templateSlug?: string;
   repository: ApprovalsRepository;
   memberships?: Memberships;
   orgRoles?: () => OrganizationRolesPort | undefined;
@@ -134,6 +143,9 @@ export async function resolveApprovalChain(
   rules: EffectiveTemplateRules,
   rawFormValues: Record<string, unknown>,
 ): Promise<ApprovalRoutePreview> {
+  const t = await routeMessages(deps);
+  const locale = deps.localization?.uiLocale;
+  const slug = deps.templateSlug ?? "";
   const now = deps.now?.() ?? Date.now();
   const { repository, memberships } = deps;
   const orgRoles = deps.orgRoles?.();
@@ -143,7 +155,8 @@ export async function resolveApprovalChain(
   const blockingErrors: string[] = [];
 
   // 1. Validate & server-compute form values (including line item totals).
-  const validated = validateAndComputeFormValues(rules.formSchema, rawFormValues);
+  const schema = starterSchema(slug, rules.formSchema, locale);
+  const validated = validateAndComputeFormValues(schema, rawFormValues, locale);
   for (const err of validated.errors) blockingErrors.push(err);
   const amount = validated.amount;
   const currency = validated.currency ?? rules.formSchema.defaultCurrency ?? "USD";
@@ -170,7 +183,8 @@ export async function resolveApprovalChain(
   };
 
   // 3. Flatten nested conditional branches with default branch fallback.
-  const activeSpecs = flattenChainNodes(rules.chainSpec.nodes, validated.values, contextData);
+  const chain = starterChain(slug, rules.chainSpec, locale);
+  const activeSpecs = flattenChainNodes(chain.nodes, validated.values, contextData);
 
   // Helper: fetch active non-guest member check & directory profile cache
   const profileCache = new Map<string, {
@@ -316,7 +330,7 @@ export async function resolveApprovalChain(
           rawSteps.push({
             stepSpecId: `${spec.id}:dept:${idx}`,
             baseStepSpecId: spec.id,
-            label: `${spec.label} (level ${idx + 1})`,
+            label: t("approvals.route.level", { step: spec.label, level: idx + 1 }),
             mode: spec.mode,
             target: { kind: "department_head", departmentId: deptId },
             candidates: heads.map((userId) => ({ userId })),
@@ -367,7 +381,7 @@ export async function resolveApprovalChain(
           mode: spec.mode,
           target,
           candidates: [],
-          notes: ["Organization roles service is unavailable."],
+          notes: [t("approvals.route.roles")],
         });
       } else {
         const resolved = await orgRoles.resolveHolders(workspaceId, target.roleId, primaryDeptId).catch(() => undefined);
@@ -384,7 +398,7 @@ export async function resolveApprovalChain(
             roleName: resolved?.role.name ?? target.roleName,
             ...(resolved?.approvalLimit ? { approvalLimit: resolved.approvalLimit } : {}),
           })),
-          notes: resolved?.source === "inherited" && resolved.matchedDepartmentId ? [`Inherited from department ${resolved.matchedDepartmentId}`] : [],
+          notes: resolved?.source === "inherited" && resolved.matchedDepartmentId ? [t("approvals.route.inherited", { department: resolved.matchedDepartmentId })] : [],
         });
       }
     } else if (target.kind === "manager_chain") {
@@ -403,7 +417,7 @@ export async function resolveApprovalChain(
           rawSteps.push({
             stepSpecId: `${spec.id}:lvl:${lvl}`,
             baseStepSpecId: spec.id,
-            label: maxLevels === 1 ? spec.label : `${spec.label} (Level ${lvl})`,
+            label: maxLevels === 1 ? spec.label : t("approvals.route.managerLevel", { step: spec.label, level: lvl }),
             mode: spec.mode,
             target: { kind: "manager", level: lvl },
             candidates: [{ userId: mgr }],
@@ -436,7 +450,7 @@ export async function resolveApprovalChain(
           rawSteps.push({
             stepSpecId: `${spec.id}:until:${lvl}`,
             baseStepSpecId: spec.id,
-            label: `${spec.label} (Level ${lvl})`,
+            label: t("approvals.route.managerLevel", { step: spec.label, level: lvl }),
             mode: spec.mode,
             target: { kind: "manager", level: lvl },
             candidates: [{
@@ -444,11 +458,11 @@ export async function resolveApprovalChain(
               ...(matchedRole ? { roleId: matchedRole.id, roleName: matchedRole.name } : {}),
             }],
             notes: titleMatch
-              ? [`Matched stop title "${stop.title}"`]
+              ? [t("approvals.route.title", { title: stop.title! })]
               : roleMatch
-                ? [`Matched stop role "${matchedRole?.name ?? stop.roleId}"`]
+                ? [t("approvals.route.role", { role: matchedRole?.name ?? stop.roleId! })]
                 : headMatch
-                  ? ["Reached department head"]
+                  ? [t("approvals.route.head")]
                   : [],
           });
           if (titleMatch || roleMatch || headMatch) {
@@ -459,7 +473,7 @@ export async function resolveApprovalChain(
         if (added === 0) {
           rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
         } else if (!satisfied) {
-          warnings.push(`Step "${spec.label}" reached top of reporting chain before matching stop criterion.`);
+          warnings.push(t("approvals.route.top", { step: spec.label }));
         }
       } else if (stop.kind === "until_department_level") {
         const startIdx = stop.includeSubmitterDepartment === false ? deptChain.length - 2 : deptChain.length - 1;
@@ -472,7 +486,7 @@ export async function resolveApprovalChain(
           rawSteps.push({
             stepSpecId: `${spec.id}:dept:${idx}`,
             baseStepSpecId: spec.id,
-            label: `${spec.label} (Dept depth ${idx})`,
+            label: t("approvals.route.depth", { step: spec.label, level: idx }),
             mode: spec.mode,
             target: { kind: "department_head", departmentId: deptId },
             candidates: heads.map((userId) => ({ userId })),
@@ -491,7 +505,7 @@ export async function resolveApprovalChain(
           const actualCurrency = currency;
           const evalCurrency = stop.currency ?? actualCurrency;
           if (amount !== undefined && amount < 0) {
-            blockingErrors.push(`Step "${spec.label}": monetary amount must not be negative for DoA approval limit checks.`);
+            blockingErrors.push(t("approvals.route.negative", { step: spec.label }));
             rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
             continue;
           }
@@ -500,7 +514,7 @@ export async function resolveApprovalChain(
             const converted = convertCurrencyAmount(amount, actualCurrency, evalCurrency, stop.exchangeRates);
             if (converted === undefined) {
               blockingErrors.push(
-                `Step "${spec.label}": cannot convert request amount from ${actualCurrency} to DoA currency ${evalCurrency} without configured exchange rates.`,
+                t("approvals.route.exchange", { step: spec.label, from: actualCurrency, to: evalCurrency }),
               );
               rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
               continue;
@@ -525,8 +539,8 @@ export async function resolveApprovalChain(
               stepSpecId: `${spec.id}:doa:${lvl}`,
               baseStepSpecId: spec.id,
               label: covers
-                ? `${spec.label} (DoA authority met)`
-                : `${spec.label} (Manager level ${lvl})`,
+                ? t("approvals.route.covered", { step: spec.label })
+                : t("approvals.route.manager", { step: spec.label, level: lvl }),
               mode: spec.mode,
               target: { kind: "manager", level: lvl },
               candidates: [{
@@ -534,8 +548,8 @@ export async function resolveApprovalChain(
                 ...(limitInfo ? { roleId: limitInfo.roleId, roleName: limitInfo.roleName, approvalLimit: limitInfo.approvalLimit } : {}),
               }],
               notes: limitInfo
-                ? [`Approval limit ${limitInfo.approvalLimit.amount} ${limitInfo.approvalLimit.currency} (${covers ? "covers" : "below"} ${reqAmount} ${evalCurrency})`]
-                : [`No DoA approval limit held; escalating for ${reqAmount} ${evalCurrency}`],
+                ? [t("approvals.route.limit", { amount: limitInfo.approvalLimit.amount, currency: limitInfo.approvalLimit.currency, covers: covers ? "yes" : "no", required: reqAmount, unit: evalCurrency })]
+                : [t("approvals.route.escalate", { required: reqAmount, unit: evalCurrency })],
             });
             if (covers || amount === undefined) {
               authorityMet = true;
@@ -556,7 +570,7 @@ export async function resolveApprovalChain(
                 rawSteps.push({
                   stepSpecId: `${spec.id}:doa:role:${coveringRole.role.id}`,
                   baseStepSpecId: spec.id,
-                  label: `${coveringRole.role.name} (DoA authority)`,
+                  label: t("approvals.route.authority", { role: coveringRole.role.name }),
                   mode: spec.mode,
                   target: { kind: "role", roleId: coveringRole.role.id, roleName: coveringRole.role.name },
                   candidates: holders.map((userId) => ({
@@ -565,7 +579,7 @@ export async function resolveApprovalChain(
                     roleName: coveringRole.role.name,
                     approvalLimit: coveringRole.role.approvalLimit!,
                   })),
-                  notes: [`DoA role limit ${coveringRole.role.approvalLimit!.amount} ${coveringRole.role.approvalLimit!.currency} covers ${reqAmount} ${evalCurrency}`],
+                  notes: [t("approvals.route.roleCovers", { amount: coveringRole.role.approvalLimit!.amount, currency: coveringRole.role.approvalLimit!.currency, required: reqAmount, unit: evalCurrency })],
                 });
               }
             }
@@ -573,14 +587,14 @@ export async function resolveApprovalChain(
 
           if (amount !== undefined && !authorityMet && unconvertible.size > 0) {
             blockingErrors.push(
-              `Step "${spec.label}": cannot compare ${amount} ${actualCurrency} against DoA role limits in ${[...unconvertible].join(", ")} (missing exchange rate).`,
+              t("approvals.route.compare", { step: spec.label, amount, from: actualCurrency, currencies: [...unconvertible].join(", ") }),
             );
           }
 
           if (added === 0) {
             rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
           } else if (!authorityMet && amount !== undefined) {
-            warnings.push(`No approver in chain holds DoA approval limit >= ${reqAmount} ${evalCurrency}.`);
+            warnings.push(t("approvals.route.noLimit", { required: reqAmount, unit: evalCurrency }));
           }
         }
       }
@@ -623,7 +637,7 @@ export async function resolveApprovalChain(
     const actualCurrency = currency;
     const evalCurrency = stop.currency ?? actualCurrency;
     if (amount !== undefined && amount < 0) {
-      blockingErrors.push(`Step "${spec.label}": monetary amount must not be negative for DoA approval limit checks.`);
+      blockingErrors.push(t("approvals.route.negative", { step: spec.label }));
       rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
       return;
     }
@@ -632,7 +646,7 @@ export async function resolveApprovalChain(
       const converted = convertCurrencyAmount(amount, actualCurrency, evalCurrency, stop.exchangeRates);
       if (converted === undefined) {
         blockingErrors.push(
-          `Step "${spec.label}": cannot convert request amount from ${actualCurrency} to DoA currency ${evalCurrency} without configured exchange rates.`,
+          t("approvals.route.exchange", { step: spec.label, from: actualCurrency, to: evalCurrency }),
         );
         rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
         return;
@@ -665,7 +679,7 @@ export async function resolveApprovalChain(
             roleName: entry.role.name,
             approvalLimit: entry.role.approvalLimit!,
           })),
-          notes: [`Role limit ${entry.role.approvalLimit!.amount} ${entry.role.approvalLimit!.currency}`],
+          notes: [t("approvals.route.roleLimit", { amount: entry.role.approvalLimit!.amount, currency: entry.role.approvalLimit!.currency })],
         });
       }
       if (covers) {
@@ -675,13 +689,13 @@ export async function resolveApprovalChain(
     }
     if (amount !== undefined && !authorityMet && unconvertible.size > 0) {
       blockingErrors.push(
-        `Step "${spec.label}": cannot compare ${amount} ${actualCurrency} against DoA role limits in ${[...unconvertible].join(", ")} (missing exchange rate).`,
+        t("approvals.route.compare", { step: spec.label, amount, from: actualCurrency, currencies: [...unconvertible].join(", ") }),
       );
     }
     if (added === 0) {
       rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
     } else if (!authorityMet && amount !== undefined) {
-      warnings.push(`Role DoA escalation did not find an active holder with approval limit >= ${reqAmount} ${evalCurrency}.`);
+      warnings.push(t("approvals.route.noHolder", { required: reqAmount, unit: evalCurrency }));
     }
   }
 
@@ -705,7 +719,7 @@ export async function resolveApprovalChain(
         if (conflict) {
           const nameA = roleById.get(rA)?.name ?? rA;
           const nameB = roleById.get(rB)?.name ?? rB;
-          return `Separation of duties conflict between "${nameA}" and "${nameB}"${conflict.reason ? ` (${conflict.reason})` : ""}`;
+          return t("approvals.route.separation", { first: nameA, second: nameB, reason: conflict.reason ? ` (${conflict.reason})` : "" });
         }
       }
     }
@@ -726,7 +740,7 @@ export async function resolveApprovalChain(
     if (!inWindow && !calendarAway) return candidate;
     // Never delegate to the requester (submitter can never approve own request!).
     if (away.delegateUserId === requesterId) {
-      warnings.push(`Away delegate for ${candidate.userId} is the submitter and was skipped.`);
+      warnings.push(t("approvals.route.away", { user: candidate.userId }));
       return candidate;
     }
     const valid = await activeNonGuest([away.delegateUserId]);
@@ -734,7 +748,7 @@ export async function resolveApprovalChain(
     await loadProfiles([candidate.userId, away.delegateUserId]);
     const origName = profileCache.get(candidate.userId)?.name ?? candidate.userId;
     const delName = profileCache.get(away.delegateUserId)?.name ?? away.delegateUserId;
-    notes.push(`Routed to ${delName} on behalf of ${origName} (away)`);
+    notes.push(t("approvals.route.delegate", { delegate: delName, original: origName }));
     return {
       ...candidate,
       userId: away.delegateUserId,
@@ -763,8 +777,8 @@ export async function resolveApprovalChain(
     for (const c of afterAway) {
       const sodProblem = await hasSodConflict(c.userId, c.roleId);
       if (sodProblem) {
-        warnings.push(`Step "${stepLabel}": excluded fallback candidate ${c.userId} due to ${sodProblem}.`);
-        notes.push(`Excluded fallback candidate due to ${sodProblem}`);
+        warnings.push(t("approvals.route.fallbackConflict", { step: stepLabel, user: c.userId, reason: sodProblem }));
+        notes.push(t("approvals.route.excludedFallback", { reason: sodProblem }));
       } else {
         afterSod.push(c);
       }
@@ -784,7 +798,7 @@ export async function resolveApprovalChain(
           const tierNotes: string[] = [];
           const eligible = await filterFallbackCandidates(heads.map((userId) => ({ userId })), tierNotes, stepLabel);
           if (eligible.length > 0) {
-            notes.push(`Fallback: escalated up department tree to department ${deptChain[i]} head`, ...tierNotes);
+            notes.push(t("approvals.route.department", { department: deptChain[i] }), ...tierNotes);
             return eligible;
           }
         }
@@ -795,7 +809,7 @@ export async function resolveApprovalChain(
         const tierNotes: string[] = [];
         const eligible = await filterFallbackCandidates([{ userId: mgr }], tierNotes, stepLabel);
         if (eligible.length > 0) {
-          notes.push("Fallback: escalated to requester's manager", ...tierNotes);
+          notes.push(t("approvals.route.supervisor"), ...tierNotes);
           return eligible;
         }
       }
@@ -811,7 +825,7 @@ export async function resolveApprovalChain(
       const tierNotes: string[] = [];
       const eligible = await filterFallbackCandidates(admins.map((userId) => ({ userId })), tierNotes, stepLabel);
       if (eligible.length > 0) {
-        notes.push("Fallback: routed to template administrators", ...tierNotes);
+        notes.push(t("approvals.route.admins"), ...tierNotes);
         return eligible;
       }
     }
@@ -830,12 +844,12 @@ export async function resolveApprovalChain(
           const nextMgr = await managerOf(requesterId);
           if (nextMgr && nextMgr !== requesterId) {
             candidates.push({ userId: nextMgr });
-            notes.push("Submitter was matched as approver; escalated to next-level manager (self-approval forbidden)");
+            notes.push(t("approvals.route.selfEscalated"));
           } else {
-            notes.push("Submitter was matched as approver and removed (no next-level manager)");
+            notes.push(t("approvals.route.selfRemoved"));
           }
         } else {
-          notes.push("Submitter was matched as approver and skipped (self-approval forbidden)");
+          notes.push(t("approvals.route.selfSkipped"));
         }
       } else {
         candidates.push(c);
@@ -869,8 +883,8 @@ export async function resolveApprovalChain(
     for (const c of candidates) {
       const sodProblem = await hasSodConflict(c.userId, c.roleId);
       if (sodProblem) {
-        warnings.push(`Step "${raw.label}": excluded ${c.userId} due to ${sodProblem}.`);
-        notes.push(`Excluded due to ${sodProblem}`);
+        warnings.push(t("approvals.route.conflict", { step: raw.label, user: c.userId, reason: sodProblem }));
+        notes.push(t("approvals.route.excluded", { reason: sodProblem }));
       } else {
         afterSod.push(c);
       }
@@ -881,19 +895,19 @@ export async function resolveApprovalChain(
     let skippedReason: string | undefined;
     if (candidates.length === 0) {
       if (raw.candidates.some((c) => c.userId === requesterId) && rules.specialCases.approverIsSubmitter === "skip") {
-        skippedReason = "Approver is submitter (skipped)";
+        skippedReason = t("approvals.route.skipped");
       } else if (rules.specialCases.noApproverFound === "stop_with_reason") {
         blockingErrors.push(
-          `Step "${raw.label}" has no eligible approver. Assign a manager, role holder, or update the template routing rules before submitting.`,
+          t("approvals.route.missing", { step: raw.label }),
         );
       } else {
         const fallback = await resolveNoApproverFallback(notes, raw.label);
         if (fallback.length > 0) {
           candidates = fallback;
-          warnings.push(`Step "${raw.label}" had no direct approver and used fallback routing.`);
+          warnings.push(t("approvals.route.fallback", { step: raw.label }));
         } else {
           blockingErrors.push(
-            `Step "${raw.label}" could not resolve any eligible non-submitter approver even after fallback.`,
+            t("approvals.route.unresolved", { step: raw.label }),
           );
         }
       }
@@ -913,7 +927,7 @@ export async function resolveApprovalChain(
         : candidates.every((c) => seenApproversInChain.has(c.userId)));
 
     if (autoPassCandidate) {
-      notes.push("Auto-pass eligible: approver already appears in an earlier step");
+      notes.push(t("approvals.route.duplicate"));
     }
 
     // Record seen approvers & their roles for subsequent steps
@@ -959,15 +973,15 @@ export async function resolveApprovalChain(
   const hasActiveApprovalStep = resolvedSteps.some((step) => !step.skippedReason && step.approvers.length > 0);
   if (!hasActiveApprovalStep && blockingErrors.length === 0) {
     const fallbackNotes: string[] = [];
-    const fallbackCandidates = await resolveNoApproverFallback(fallbackNotes, "Approval fallback");
+    const fallbackCandidates = await resolveNoApproverFallback(fallbackNotes, t("approvals.route.fallbackStep"));
     if (fallbackCandidates.length > 0) {
       await loadProfiles(fallbackCandidates.flatMap((c) => [c.userId, ...(c.delegatedFromUserId ? [c.delegatedFromUserId] : [])]));
-      warnings.push("All configured steps were skipped; routed to a non-submitter fallback approver.");
+      warnings.push(t("approvals.route.rerouted"));
       resolvedSteps.push({
         stepOrder: stepOrder++,
         stepSpecId: "fallback-non-submitter",
         baseStepSpecId: "fallback-non-submitter",
-        label: "Fallback approval",
+        label: t("approvals.route.fallbackApproval"),
         mode: "any_one",
         target: { kind: "template_admins" },
         approvers: fallbackCandidates.map((c) => {
@@ -985,11 +999,11 @@ export async function resolveApprovalChain(
         }),
         notes: fallbackNotes.length
           ? fallbackNotes
-          : ["Fallback approver required because all configured steps were skipped (self-approval forbidden)."],
+          : [t("approvals.route.fallbackRequired")],
       });
     } else {
       blockingErrors.push(
-        "No eligible non-submitter approver remains after resolving the approval chain. Self-approval is not allowed.",
+        t("approvals.route.self"),
       );
     }
   }
@@ -1017,5 +1031,6 @@ export async function resolveApprovalChain(
     copyTo: validCopyTo.map((userId) => ({ userId, name: profileCache.get(userId)?.name ?? userId })),
     warnings,
     blockingErrors,
+    ...(validated.fieldErrors.length ? { fieldErrors: validated.fieldErrors } : {}),
   };
 }

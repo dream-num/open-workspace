@@ -15,6 +15,7 @@
     "./ai-feedback": "./src/ai-feedback.ts",
     "./aiops": "./src/aiops.ts",
     "./approvals": "./src/approvals.ts",
+    "./approval-starters": "./src/approval-starters.ts",
     "./attention": "./src/attention.ts",
     "./org-roles": "./src/org-roles.ts",
     "./audit-families": "./src/audit-families.ts",

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { starterChain, starterSchema, starterSummary } from "@open-workspace/core/approval-starters";
 import { approvalStarterTemplates, defaultSpecialCases } from "@open-workspace/core/approvals";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { departmentCapabilities } from "@open-workspace/core/departments";
@@ -564,7 +565,6 @@ export function createStarterPacks(options: {
   ): Promise<void> {
     const customApprovals = pack.customApprovals ?? [];
     if ((!pack.approvals.length && !customApprovals.length) || !hasCapability("approvals.template.create")) return;
-    const isZh = Boolean(locale && locale.toLowerCase().startsWith("zh"));
 
     const starterResult = await tryExecute<{ starters?: typeof approvalStarterTemplates }>(
       "approvals.template.starters",
@@ -594,11 +594,10 @@ export function createStarterPacks(options: {
           "approvals.template.create",
           {
             slug: starter.slug,
-            name: isZh ? starter.nameZh : starter.name,
-            description: isZh ? starter.descriptionZh : starter.description,
+            ...starterSummary(starter, locale),
             category: starter.category,
-            formSchema: starter.formSchema,
-            chainSpec: starter.chainSpec,
+            formSchema: starterSchema(starter.slug, starter.formSchema, locale),
+            chainSpec: starterChain(starter.slug, starter.chainSpec, locale),
             specialCases: starter.specialCases,
             publish: true,
           },
@@ -628,8 +627,8 @@ export function createStarterPacks(options: {
             name: localizeStarterPackText(custom.name, locale),
             description: localizeStarterPackText(custom.description, locale),
             category: custom.category,
-            formSchema: custom.formSchema,
-            chainSpec: custom.chainSpec,
+            formSchema: starterSchema(custom.slug, custom.formSchema, locale),
+            chainSpec: starterChain(custom.slug, custom.chainSpec, locale),
             specialCases: custom.specialCases ?? defaultSpecialCases(),
             publish: true,
           },

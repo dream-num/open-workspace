@@ -1,6 +1,6 @@
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Archive, Check, GitBranch, Layers, Plus, RefreshCw, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -26,6 +26,7 @@ import {
   type FormChoiceOption,
   type FormSection,
 } from "@open-workspace/core/approvals";
+import { savedStarterText, starterChoice, starterText } from "@open-workspace/core/approval-starters";
 import { localizeStarter } from "./starters";
 import { approvalsApi, type DepartmentOption, type OrgRoleOption } from "./api";
 
@@ -79,9 +80,12 @@ function createEmptyDraft(t: ReturnType<typeof useT>) {
   };
 }
 
+const categories = ["general", "finance", "hr", "travel", "procurement", "legal"];
+
 export function TemplateDesigner({ templates, starters: originals, canManage, initialStarterSlug, onRefresh, onStartRequest }: TemplateDesignerProps) {
   const t = useT();
-  const starters = useMemo(() => originals.map((item) => localizeStarter(item, t)), [originals, t]);
+  const locale = useLocale();
+  const starters = useMemo(() => originals.map((item) => localizeStarter(item, locale)), [originals, locale]);
 
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [roles, setRoles] = useState<OrgRoleOption[]>([]);
@@ -465,12 +469,22 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
             <div className="ap-row">
               <label className="ap-field" style={{ flex: 2 }}>
                 <span>{t("approvals.designer.name")}</span>
-                <input type="text" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                <input type="text" value={savedStarterText(draft.slug, "name", draft.name, locale)} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </label>
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.designer.category")}</span>
-                <input type="text" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} />
+                <SelectControl value={categories.includes(draft.category) ? draft.category : ""}
+                  onChange={(e) => setDraft({ ...draft, category: e.target.value })}>
+                  {categories.map(key => <option key={key} value={key}>{t(`approvals.category.${key}`)}</option>)}
+                  <option value="">{t("approvals.form.otherOption")}</option>
+                </SelectControl>
               </label>
+              {!categories.includes(draft.category) && (
+                <label className="ap-field" style={{ flex: 1 }}>
+                  <span>{t("approvals.form.otherPlaceholder")}</span>
+                  <input type="text" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} />
+                </label>
+              )}
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.designer.scopeDepartment")}</span>
                 <SelectControl
@@ -489,7 +503,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
             </div>
             <label className="ap-field">
               <span>{t("approvals.designer.description")}</span>
-              <textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+              <textarea value={savedStarterText(draft.slug, "description", draft.description, locale)} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
             </label>
           </div>
 
@@ -557,7 +571,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   <option value="">{t("approvals.designer.none")}</option>
                   {draft.formSchema.fields.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {f.label} ({f.id})
+                      {starterText(draft.slug, `field.${f.id}`, f.label, locale)} ({f.id})
                     </option>
                   ))}
                 </SelectControl>
@@ -600,14 +614,14 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     </label>
                     <label className="ap-field" style={{ flex: 1.5 }}>
                       <span>{t("approvals.designer.fieldLabel")}</span>
-                      <input type="text" value={field.label} onChange={(e) => updateField(idx, { label: e.target.value })} />
+                      <input type="text" value={starterText(draft.slug, `field.${field.id}`, field.label, locale)} onChange={(e) => updateField(idx, { label: e.target.value })} />
                     </label>
                     <label className="ap-field" style={{ flex: 1.1 }}>
                       <span>{t("approvals.designer.fieldType")}</span>
                       <SelectControl value={field.type} onChange={(e) => changeFieldType(idx, field, e.target.value as ApprovalFieldType)}>
                         {typeSelectValues.map((ft) => (
                           <option key={ft} value={ft}>
-                            {ft}
+                            {t(`approvals.fieldType.${ft}`)}
                           </option>
                         ))}
                       </SelectControl>
@@ -647,7 +661,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                           <input
                             type="text"
                             style={{ flex: 1.5 }}
-                            value={opt.label}
+                            value={starterChoice(draft.slug, field, opt.label, locale)}
                             onChange={(e) => {
                               const next = normalizedOptions.map((o, i) => (i === oIdx ? { ...o, label: e.target.value } : o));
                               updateField(idx, { options: next });
@@ -855,7 +869,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                       <span>{t("approvals.detail.stepLabel")}</span>
                       <input
                         type="text"
-                        value={node.label}
+                        value={starterText(draft.slug, `node.${node.id}`, node.label, locale)}
                         onChange={(e) =>
                           setDraft((prev) => ({
                             ...prev,
@@ -984,7 +998,9 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
               ) : (
                 <div key={node.id} className="ap-step">
                   <div className="ap-row" style={{ justifyContent: "space-between" }}>
-                    <strong>{node.label ?? t("approvals.designer.branchTitle")}</strong>
+                    <strong>
+                      {node.label ? starterText(draft.slug, `node.${node.id}`, node.label, locale) : t("approvals.designer.branchTitle")}
+                    </strong>
                     <button
                       type="button"
                       aria-label={t("approvals.action.remove")}
@@ -1252,7 +1268,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   <div key={tpl.id} className="ap-card">
                     <div className="ap-card-top">
                       <div className="ap-row">
-                        <strong>{tpl.name}</strong>
+                        <strong>{savedStarterText(tpl.slug, "name", tpl.name, locale)}</strong>
                         <span className={`ap-pill ap-pill-status-${tpl.status}`}>{t(`approvals.status.${tpl.status}`)}</span>
                         {tpl.activeVersion > 0 && (
                           <span className="ap-pill">{t("approvals.versionBadge", { version: tpl.activeVersion })}</span>
@@ -1284,7 +1300,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                         )}
                       </div>
                     </div>
-                    {tpl.description && <p className="ap-muted">{tpl.description}</p>}
+                    {tpl.description && <p className="ap-muted">{savedStarterText(tpl.slug, "description", tpl.description, locale)}</p>}
                   </div>
                 ))}
               </div>
@@ -1300,7 +1316,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   <div>
                     <div className="ap-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
                       <strong>{starter.name}</strong>
-                      <span className="ap-pill">{starter.category}</span>
+                      <span className="ap-pill">{t(`approvals.category.${starter.category}`)}</span>
                     </div>
                     <p className="ap-muted">{starter.description}</p>
                   </div>

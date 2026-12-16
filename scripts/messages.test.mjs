@@ -3,7 +3,8 @@ import { test } from "node:test";
 import admin from "../modules/admin/client/messages.ts";
 import adminChinese from "../modules/admin/client/messages.zh-CN.ts";
 import { localizeStarter } from "../modules/approvals/client/starters.ts";
-import approvals from "../modules/approvals/client/messages.zh-CN.ts";
+import { savedStarterText, starterChain, starterChoice, starterSchema, starterSummary } from "../platform/core/src/approval-starters.ts";
+import { STARTER_PACKS } from "../platform/core/src/starter-packs.ts";
 import { flowTemplates } from "../modules/automation/server/draft.ts";
 import flows from "../modules/automation/client/messages.zh-CN.ts";
 import { formTemplates } from "../modules/forms/contracts/templates.ts";
@@ -49,11 +50,54 @@ test("every form, flow and approval starter has a Chinese gallery entry (GLB-024
     check(flows, `flows.template.${id}`, ["name", "description", ...steps.map((_, index) => `step${index + 1}`)]);
   }
   for (const starter of approvalStarterTemplates) {
-    check(flows, `flows.approvalStarter.${starter.slug}`, ["name", "description"]);
-    localizeStarter(starter, id => {
-      assert.ok(approvals[id]?.trim(), id);
-      return approvals[id];
-    });
+    const summary = starterSummary(starter, "zh-CN");
+    assert.match(summary.name, /\p{Script=Han}/u);
+    assert.match(summary.description, /\p{Script=Han}/u);
+    assert.equal(localizeStarter(starter, "zh-CN").name, summary.name);
+    assert.deepEqual(localizeStarter(starter, "en-US"), starter);
+  }
+});
+
+test("every approval starter translates labels without changing stored choices or routing predicates", () => {
+  const industry = STARTER_PACKS.flatMap(pack => pack.customApprovals ?? []);
+  for (const item of industry) {
+    for (const key of ["name", "description"]) {
+      assert.equal(savedStarterText(item.slug, key, item[key].en, "zh-CN"), item[key]["zh-CN"]);
+      assert.equal(savedStarterText(item.slug, key, "Custom wording", "zh-CN"), "Custom wording");
+    }
+  }
+  const starters = [...approvalStarterTemplates, ...industry];
+  for (const { slug, formSchema, chainSpec } of starters) {
+    const before = structuredClone({ formSchema, chainSpec });
+    const localized = starterSchema(slug, formSchema, "zh-CN");
+    const translated = text => assert.match(text, /\p{Script=Han}/u, slug + " " + text);
+    for (const field of localized.fields) {
+      translated(field.label);
+      if (field.description) translated(field.description);
+      if (field.placeholder) translated(field.placeholder);
+      for (const column of field.columns ?? []) translated(column.label);
+      for (const option of field.options ?? []) {
+        if (field.id !== formSchema.currencyFieldId) translated(starterChoice(slug, field, option, "zh-CN"));
+        assert.equal(starterChoice(slug, field, option, "en-US"), option);
+      }
+      assert.deepEqual(field.options, formSchema.fields.find(f => f.id === field.id).options);
+    }
+    function checkNodes(nodes, source) {
+      for (const [index, node] of nodes.entries()) {
+        translated(node.label);
+        assert.equal(node.id, source[index].id);
+        if (node.kind !== "branch") continue;
+        for (const [i, branch] of node.branches.entries()) {
+          translated(branch.label);
+          const original = source[index].branches[i];
+          assert.deepEqual(branch.when, original.when);
+          checkNodes(branch.steps, original.steps);
+        }
+        checkNodes(node.defaultSteps, source[index].defaultSteps);
+      }
+    }
+    checkNodes(starterChain(slug, chainSpec, "zh-CN").nodes, chainSpec.nodes);
+    assert.deepEqual({ formSchema, chainSpec }, before);
   }
 });
 

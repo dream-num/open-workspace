@@ -27,7 +27,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, ChevronDown, ChevronRight, Clock3, Headphones, EllipsisVertical, FolderOpen, LayoutGrid, Maximize, MessageSquare, Phone, Pin, Search, Settings, Star, Users, Video, X,
+  ArrowLeft, Bell, BellOff, ChevronDown, ChevronRight, Clock3, Headphones, EllipsisVertical, FolderOpen, LayoutGrid, Maximize, MessageCircleReply, Phone, Pin, Search, Settings, Star, Users, Video, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -1264,6 +1264,12 @@ export function Conversation({ calls, inHome, storage, initialView, summaryAvail
   const canSendLink = view.may.post.allowed && (openThread ? !!root && !threadEditing : !editing && !mainCovered);
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
 
+  const threadListOpen = side === "threads" && !openThread;
+  function toggleThreadList() {
+    if (openThread) location.hash = conversationHref({ conversation: id }, inHome);
+    setSide(threadListOpen ? undefined : "threads");
+  }
+
   const starLabel = t(view.starred ? "chat.unstar" : "chat.star");
   const pinLabel = t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation");
   const notificationsOff = view.muted || view.notify === "none";
@@ -1332,7 +1338,7 @@ export function Conversation({ calls, inHome, storage, initialView, summaryAvail
         </div>}
         {view.kind !== "ephemeral" && <a className="ch-icon-button" href={searchHref(new URLSearchParams({ conversation: id }), inHome)} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
         {view.kind !== "ephemeral" && <>
-          <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20}/></button>
+          <button type="button" className={`ch-icon-button ${threadListOpen ? "on" : ""}`} aria-label={t("chat.thread.viewAll")} title={t("chat.thread.viewAll")} aria-pressed={threadListOpen} onClick={toggleThreadList}><MessageCircleReply size={20} filled={threadListOpen}/></button>
           <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.sharedFiles")} title={t("chat.sharedFiles")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><FolderOpen size={20} filled={side === "files"}/></button>
           {!view.encrypted && summaryAvail?.state === "ready" && <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={t("chat.summary.action")}
             aria-pressed={side === "summary"} onClick={() => setSide(side === "summary" ? undefined : "summary")}><AgentEntryMark size={20}/></button>}

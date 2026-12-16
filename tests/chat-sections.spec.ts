@@ -265,8 +265,7 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
 
     const root = panel.getByRole("article").filter({ hasText: "Ready to share?" });
     await root.focus();
-    await root.getByRole("button", { name: "More options" }).press("Enter");
-    await root.getByRole("menuitem", { name: "Reply in thread" }).press("Enter");
+    await root.getByRole("button", { name: "Reply in thread" }).press("Enter");
     const thread = panel.getByRole("complementary", { name: "Thread" });
     await expect(thread).toBeVisible();
     await expect(row).toBeVisible();

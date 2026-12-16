@@ -1,6 +1,6 @@
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { ChevronLeft, ChevronRight, Plus, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -13,6 +13,8 @@ import {
   type ApprovalFormSchema,
 } from "@open-workspace/core/approvals";
 import { nextSectionFrom, orderedSectionsOf, type CurrencyAnswer, type FormAnswers, type LineItemsAnswer } from "@open-workspace/core/forms";
+import { starterChoice } from "@open-workspace/core/approval-starters";
+import { DateField } from "./DateField";
 import { approvalsApi, type DepartmentOption } from "./api";
 
 interface FormFieldsInputProps {
@@ -20,9 +22,16 @@ interface FormFieldsInputProps {
   values: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
   disabled?: boolean;
+  templateSlug?: string;
+  fieldErrors?: { fieldId: string; message: string }[];
+  submitted?: boolean;
 }
 
-export function FormFieldsInput({ schema, values, onChange, disabled }: FormFieldsInputProps) {
+export function FormFieldsInput({
+  schema, values, onChange, disabled, templateSlug = "", fieldErrors = [], submitted,
+}: FormFieldsInputProps) {
+  const locale = useLocale();
+  const [touched, setTouched] = useState<string[]>([]);
   const t = useT();
   const fields = useMemo(() => approvalFormFieldsOf(schema), [schema]);
   const shared = useMemo(() => toSharedFormDefinition(schema), [schema]);
@@ -173,10 +182,11 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
             >
               {columns.map((col) => {
                 const isNum = col.type === "number" || col.type === "currency";
+                const CellInput = col.type === "date" ? DateField : "input";
                 return (
                   <label key={col.id} className="ap-field">
                     <span>{col.label}</span>
-                    <input
+                    <CellInput
                       type={isNum ? "number" : col.type === "date" ? "date" : "text"}
                       step={isNum ? "any" : undefined}
                       value={row[col.id] === undefined || row[col.id] === null ? "" : String(row[col.id])}
@@ -248,7 +258,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
                   disabled={disabled || field.readOnly}
                   onChange={() => setField(field.id, opt.label)}
                 />
-                <span>{opt.label}</span>
+                <span>{starterChoice(templateSlug, field, opt.label, locale)}</span>
               </label>
             ))}
             {field.allowOther && (
@@ -312,7 +322,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
               )}
               {options.map((opt) => (
                 <option key={opt.id} value={opt.label}>
-                  {opt.label}
+                  {starterChoice(templateSlug, field, opt.label, locale)}
                 </option>
               ))}
               {field.allowOther && <option value="__other__">{t("approvals.form.otherOption")}</option>}
@@ -361,7 +371,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
                     setField(field.id, next);
                   }}
                 />
-                <span>{opt.label}</span>
+                <span>{starterChoice(templateSlug, field, opt.label, locale)}</span>
               </label>
             ))}
             {field.allowOther && (
@@ -704,6 +714,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
       );
     }
 
+    const FieldInput = field.type === "date" ? DateField : "input";
     const inputType =
       field.type === "number"
         ? "number"
@@ -723,7 +734,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
           {field.label}
           {field.required ? " *" : ""}
         </span>
-        <input
+        <FieldInput
           type={inputType}
           step={inputType === "number" ? "any" : undefined}
           placeholder={field.placeholder}
@@ -756,7 +767,24 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
         </div>
       )}
 
-      {visibleFields.map(renderField)}
+      {visibleFields.map((field) => {
+        const errors = submitted || touched.includes(field.id) ? fieldErrors.filter(error => error.fieldId === field.id) : [];
+        return (
+          <div key={field.id} onBlur={(event) => {
+            // Inserting an error between pointer-down and click can move the action out from under the pointer.
+            if (event.relatedTarget instanceof HTMLButtonElement) return;
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setTouched(previous => previous.includes(field.id) ? previous : [...previous, field.id]);
+            }
+          }}>
+            {renderField(field)}
+            {errors.map(({ message }, index) => <div key={index} role="alert" className="ap-error">{message}</div>)}
+          </div>
+        );
+      })}
+      {submitted && isMultiSection && fieldErrors.some(error => !visibleFields.some(field => field.id === error.fieldId)) && (
+        <p className="ap-error" role="alert">{t("approvals.preview.otherSection")}</p>
+      )}
 
       {isMultiSection && (
         <div className="ap-row" style={{ justifyContent: "space-between", marginTop: 4 }}>

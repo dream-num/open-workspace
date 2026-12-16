@@ -11,6 +11,7 @@ import {
   type ApprovalSpecialCasesConfig,
   type DepartmentRouteOverride,
 } from "@open-workspace/core/approvals";
+import { productLocalization } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
 import type { CalendarOooPort } from "@open-workspace/server-core/approvals";
@@ -914,4 +915,25 @@ test("validateAndComputeFormValues strips undeclared condition-shadowing keys an
     },
   );
   assert.equal(chainPreview.steps[0].label, "VP Finance", "High-value branch MUST NOT be bypassed by undeclared `amount: 1`");
+});
+
+test("legacy leave preview separates field feedback and route blockers in the caller's locale", async () => {
+  const { deps } = makeFixture([{ id: "staff", name: "Staff" }]);
+  const source = approvalStarterTemplates.find(item => item.slug === "leave-request")!;
+  const formSchema = structuredClone(source.formSchema);
+  formSchema.fields.find(field => field.id === "reason")!.label = "Team handoff";
+  const rules = makeRules(source.chainSpec, { formSchema, templateAdminIds: [] });
+  const preview = (uiLocale: string) => resolveApprovalChain({
+    ...deps, templateSlug: source.slug, localization: { ...productLocalization, uiLocale },
+  }, WORKSPACE, "staff", rules, { leaveType: "Annual" });
+  const zh = await preview("zh-CN");
+  assert.deepEqual(zh.fieldErrors?.map(error => error.fieldId), ["startDate", "endDate", "days", "reason"]);
+  assert.ok(zh.blockingErrors.includes("请填写“开始日期”。"));
+  assert.ok(zh.blockingErrors.includes("请填写“Team handoff”。"));
+  assert.match(zh.blockingErrors.at(-1)!, /直属主管审批.*管理员/);
+  assert.equal(zh.computedValues.leaveType, "Annual");
+  const en = await preview("en-US");
+  assert.ok(en.blockingErrors.includes('"Start date" is required.'));
+  assert.equal(en.steps[0].label, "Direct manager approval");
+  assert.equal(en.steps[0].stepSpecId, zh.steps[0].stepSpecId);
 });

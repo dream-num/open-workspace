@@ -153,6 +153,8 @@ const connectionKinds = "'sqlite', 'postgres', 'http', 'mysql', 'oracle', 'click
 export const dataProviderMigration: Migration = {
   id: 856,
   name: "support network database providers in Studio connections",
+  // PostgreSQL replaces the old kind constraint in the same transaction.
+  removes: { since: "0.1.0" },
   dataMigration: {
     strategy: "copy-table",
     description: "Preserve all connection fields, node versions and grant hierarchies while widening the connection kind check.",

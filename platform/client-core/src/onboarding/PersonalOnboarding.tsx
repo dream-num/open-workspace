@@ -1,3 +1,4 @@
+import { useBrand } from "../brand";
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   accountCapabilities,
@@ -69,6 +70,7 @@ export default function PersonalOnboarding({
   exiting = false,
 }: PersonalOnboardingProps) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const nameFieldId = useId();
   const bioFieldId = useId();
   const titleFieldId = useId();
@@ -121,9 +123,9 @@ export default function PersonalOnboarding({
 
   useEffect(() => {
     if (mode === "onboarding") {
-      document.title = `${t("workspace.onboarding.title")} - Open Workspace`;
+      document.title = `${t("workspace.onboarding.title")} - ${product}`;
     }
-  }, [mode, t]);
+  }, [mode, t, product]);
 
   useEffect(() => {
     let live = true;
@@ -632,7 +634,7 @@ export default function PersonalOnboarding({
         </nav>
 
         <div className="setup-stage">
-          <aside className="setup-hero" aria-label={t("workspace.brand.showcaseLabel")}>
+          <aside className="setup-hero" aria-label={t("workspace.brand.showcaseLabel", { product })}>
             <p className="setup-hero-kicker">
               <span>{stepCode}</span>
               <span aria-hidden="true">·</span>

@@ -1,3 +1,4 @@
+import { useBrand } from "./brand";
 import { SelectControl } from "./ui/Select";
 import { useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
@@ -54,6 +55,7 @@ async function post<T>(path: string, body: object): Promise<T> {
 
 export default function Consent({ route, user }: { route: string; user: User }) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const [path, query = ""] = route.split("?");
   const params = Object.fromEntries(new URLSearchParams(query));
   const device = path === "/device";
@@ -129,13 +131,13 @@ export default function Consent({ route, user }: { route: string; user: User }) 
 
   const scopeText: Record<string, string> = {
     read: t("workspace.consentRead"), write: t("workspace.consentWrite"), administer: t("workspace.consentAdminister", { name: asked?.workspace.name ?? "" }),
-    openid: t("workspace.consentOpenid"), profile: t("workspace.consentProfile"), email: t("workspace.consentEmail"),
+    openid: t("workspace.consentOpenid", { product }), profile: t("workspace.consentProfile"), email: t("workspace.consentEmail"),
     groups: t("workspace.consentGroups", { name: asked?.workspace.name ?? "" }),
   };
   const items = asked?.items;
   const signIn = asked?.signIn === true;
   const heading = finished === "approved" ? t("workspace.consentDone") : finished === "declined" ? t("workspace.consentDeclined")
-    : asked ? t(signIn ? "workspace.consentSignInTo" : "workspace.consentAsks", { app: asked.app.name }) : device ? t("workspace.connectADevice") : t("workspace.signIn");
+    : asked ? t(signIn ? "workspace.consentSignInTo" : "workspace.consentAsks", { app: asked.app.name, product }) : device ? t("workspace.connectADevice") : t("workspace.signIn");
   // Allowed already: the answer is on its way, and the page says so instead of asking.
   const answering = signIn && asked?.granted && !asked.reauthenticate && !asked.refusal && !error;
 
@@ -186,7 +188,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
               <h2>{translateParts("workspace.grantSelect", { app: <strong key="app"><UserText>{asked.app.name}</UserText></strong> })}</h2>
               <ConsentItems items={items} selected={selected} onChange={setSelected} busy={busy}/>
             </> : <>
-              <h2>{t(signIn ? "workspace.consentWillShare" : "workspace.consentWillAllow", { app: asked.app.name })}</h2>
+              <h2>{t(signIn ? "workspace.consentWillShare" : "workspace.consentWillAllow", { app: asked.app.name, product })}</h2>
               <ul className="consent-scopes">
                 {asked.scopes.map((scope) => <li key={scope}><ShieldCheck size={20}/>{scopeText[scope] ?? scope}</li>)}
               </ul>

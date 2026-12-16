@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { useAppearance } from "./interface.ts";
 
 /*
  * An organization's brand on the page (U4; docs/design/interface.md, section 8). A page wears one interface pack and,
@@ -16,6 +17,15 @@ import { useSyncExternalStore } from "react";
 export interface BrandLink { label: string; href: string }
 /** A brand as an app hands it to the frame. Every part is optional: what is missing stays the pack's. */
 export interface Brand {
+  productName?: string | null;
+  /** Defaults for every location. Keep the overrides separate so they can be removed independently. */
+  sharedLogo?: { url: string } | null;
+  sharedLogoDark?: { url: string } | null;
+  favicon?: { url: string } | null;
+  signInLogo?: { url: string } | null;
+  signInLogoDark?: { url: string } | null;
+  logoDark?: { url: string } | null;
+  markDark?: { url: string } | null;
   /** The organization's name, beside its logo and in place of it where there is none. */
   name?: string | null;
   /** Images on the page's own origin. The logo is drawn in every header; the mark where the logo does not fit. */
@@ -33,6 +43,8 @@ export interface Brand {
 export interface BrandSource {
   /** Loads what it needs itself; nothing when the organization has no brand. A failure leaves the page as it is. */
   read(): Promise<Brand | undefined>;
+  /** Only the product name and images explicitly published for signed-out visitors. */
+  signIn?(): Promise<Brand | undefined>;
   /** The types of live event after which the brand is read again. */
   events?: string[];
 }
@@ -50,10 +62,14 @@ function ownAddress(url: string | undefined): string | undefined {
   if (!url) return undefined;
   try {
     const address = new URL(url, window.location.origin);
-    return address.origin === window.location.origin ? address.pathname + address.search : undefined;
+    return address.origin === window.location.origin && !address.pathname.startsWith("//") ? address.pathname + address.search : undefined;
   } catch {
     return undefined;
   }
+}
+function picture(image: { url: string } | null | undefined) {
+  const url = ownAddress(image?.url);
+  return url ? { url } : null;
 }
 const followable = (href: string) => href.startsWith("#/") || /^https:\/\//i.test(href);
 
@@ -79,8 +95,11 @@ const listeners = new Set<() => void>();
 export function applyBrand(brand: Brand | undefined) {
   current = brand && {
     ...brand,
-    logo: ownAddress(brand.logo?.url) ? { url: ownAddress(brand.logo?.url)! } : null,
-    mark: ownAddress(brand.mark?.url) ? { url: ownAddress(brand.mark?.url)! } : null,
+    sharedLogo: picture(brand.sharedLogo), sharedLogoDark: picture(brand.sharedLogoDark),
+    logo: picture(brand.logo), logoDark: picture(brand.logoDark),
+    mark: picture(brand.mark), markDark: picture(brand.markDark),
+    signInLogo: picture(brand.signInLogo), signInLogoDark: picture(brand.signInLogoDark),
+    favicon: picture(brand.favicon),
     navigation: (brand.navigation ?? []).filter((link) => link && typeof link.label === "string" && typeof link.href === "string" && followable(link.href)),
   };
   const root = document.documentElement;
@@ -96,9 +115,26 @@ export function applyBrand(brand: Brand | undefined) {
   listeners.forEach((listener) => listener());
 }
 
+/** Resolve at display time so replacing a shared image never rewrites a location's settings. */
+export function brandForTheme(brand: Brand, theme: "light" | "dark"): Brand {
+  const dark = theme === "dark";
+  const shared = dark ? brand.sharedLogoDark ?? brand.sharedLogo : brand.sharedLogo ?? brand.sharedLogoDark;
+  // A location with only a regular override keeps that image in both themes.
+  const image = (regular: Brand["logo"], variant: Brand["logo"]) => (dark ? variant : undefined) ?? regular ?? shared;
+  return {
+    ...brand,
+    logo: image(brand.logo, brand.logoDark),
+    mark: image(brand.mark, brand.markDark),
+    signInLogo: image(brand.signInLogo, brand.signInLogoDark),
+    favicon: brand.favicon ?? shared,
+  };
+}
+
 /** The brand in effect, for the parts of the page that draw its name, its marks and its links. */
 export function useBrand(): Brand | undefined {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => current, () => undefined);
+  const { resolvedTheme } = useAppearance();
+  const brand = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => current, () => undefined);
+  return useMemo(() => brand && brandForTheme(brand, resolvedTheme), [brand, resolvedTheme]);
 }
 
 const KEPT = "ow-brand";

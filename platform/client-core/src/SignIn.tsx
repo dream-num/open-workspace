@@ -1,3 +1,4 @@
+import { useBrand } from "./brand";
 import { useEffect, useState } from "react";
 import {
   accountRoutes,
@@ -58,6 +59,7 @@ const ssoStartHref = (provider: PublicSsoProvider) =>
 
 export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const [error, setError] = useState<string>(() => readSignInError() ?? "");
   const own = methods.some((method) => method.id === OWN_ACCOUNTS);
   const ways = methods.filter((method) => method.start);
@@ -184,7 +186,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
         setBusy(false);
       }
     };
-    return <SignInCard title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace")} error={error}
+    return <SignInCard title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace", { product })} error={error}
       onSubmit={ssoOpen ? () => void lookupCompanySso() : undefined}>
       {providers}
       {!ways.length && !ssoOpen && <p>{t("workspace.thisWorkspaceHasNoWayOf")}</p>}
@@ -213,7 +215,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
       }
       go(passkeysHere() ? "choose" : "password");
     };
-    return <SignInCard className="own" title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace")} error={error} onSubmit={() => void next()}>
+    return <SignInCard className="own" title={t("workspace.signIn")} lead={t("workspace.toContinueToOpenWorkspace", { product })} error={error} onSubmit={() => void next()}>
       <SignInField label={t("workspace.account.email")} type="email" inputMode="email" autoComplete="username webauthn" autoFocus value={email} onChange={setEmail}/>
       <div className="sign-in-actions">
         {passkeysHere() && <button type="button" className="sign-in-text" disabled={busy} onClick={() => void withPasskey()}>{t("workspace.account.signInWithPasskey")}</button>}

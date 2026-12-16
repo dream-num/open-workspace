@@ -1,3 +1,4 @@
+import { useBrand } from "./brand";
 import { useState } from "react";
 import type { User } from "@open-workspace/core/api";
 import { signInServiceRoutes } from "@open-workspace/core/sign-in-service";
@@ -17,6 +18,7 @@ const parameters = ["client_id", "post_logout_redirect_uri", "state"];
 
 export default function EndSession({ route, user }: { route: string; user: User }) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const query = new URLSearchParams(route.split("?")[1] ?? "");
   const request = Object.fromEntries([...query].filter(([name]) => parameters.includes(name)));
   const [busy, setBusy] = useState(false);
@@ -42,13 +44,13 @@ export default function EndSession({ route, user }: { route: string; user: User 
     <div className="sign-in-card consent">
       <div>
         <WorkspaceMark size={48}/>
-        <h1>{t("workspace.endSessionTitle")}</h1>
-        <p>{t("workspace.endSessionLead")}</p>
+        <h1>{t("workspace.endSessionTitle", { product })}</h1>
+        <p>{t("workspace.endSessionLead", { product })}</p>
         <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: user.email ?? user.name })}><Avatar user={user} size={24}/>{user.email ?? user.name}</p>
       </div>
       <div className="sign-in-ways">
         {error && <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{error}</p>}
-        <p className="consent-note">{t("workspace.endSessionNote")}</p>
+        <p className="consent-note">{t("workspace.endSessionNote", { product })}</p>
         <div className="consent-actions">
           <button type="button" className="secondary" disabled={busy} onClick={() => window.location.assign("#/")}>{t("workspace.endSessionStay")}</button>
           <button type="button" className="primary" disabled={busy} onClick={() => void signOut()}>{t("workspace.endSessionSignOut")}</button>

@@ -1,3 +1,4 @@
+import { useBrand } from "./brand";
 import { useEffect, useState } from "react";
 import { accountRoutes, type AccountStep, type LinkSummary, type PasskeyCreation } from "@open-workspace/core/accounts";
 import type { User } from "@open-workspace/core/api";
@@ -30,6 +31,7 @@ const home = () => {
 /** An invitation or set-up link: make the account, or join with the one signed in. */
 export default function Join({ token, user }: { token: string; user?: User }) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const summary = useLink(token);
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -50,7 +52,7 @@ export default function Join({ token, user }: { token: string; user?: User }) {
     </SignInCard>;
   }
   const title = summary.kind === "invitation" ? t("workspace.account.joinTitle", { organization: summary.workspaceName }) : t("workspace.account.setupTitle");
-  const lead = summary.kind === "invitation" ? t("workspace.account.invitedLead", { name: summary.invitedByName }) : t("workspace.account.setupLead");
+  const lead = summary.kind === "invitation" ? t("workspace.account.invitedLead", { name: summary.invitedByName, product }) : t("workspace.account.setupLead");
 
   if (user) {
     const join = () => attempt(async () => {

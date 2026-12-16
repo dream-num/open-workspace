@@ -1,3 +1,4 @@
+import { useBrand } from "../brand";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
@@ -64,6 +65,7 @@ const isPersonalStep = (step: SetupStepView) =>
 
 export default function Setup({ route, who }: { route: string; who: Session | null }) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const [token, setToken] = useState<string | undefined>(() => {
     const fromRoute = readLink(route);
     if (fromRoute) {
@@ -248,7 +250,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
         <div className="setup-rail-bar">
           <div className="setup-rail-head">
             <WorkspaceMark size={28}/>
-            <p className="setup-product">{t("workspace.setup.title")}</p>
+            <p className="setup-product">{t("workspace.setup.title", { product })}</p>
           </div>
           <div className="setup-tracks">
             {tracks.map((track) => (
@@ -287,7 +289,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
         </div>
       </nav>
       <div className="setup-stage">
-        <aside className="setup-hero" aria-label={t("workspace.brand.showcaseLabel")}>
+        <aside className="setup-hero" aria-label={t("workspace.brand.showcaseLabel", { product })}>
           <p className="setup-hero-kicker">
             <span>{stepCode}</span>
             <span aria-hidden="true">·</span>
@@ -308,7 +310,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
             {t("workspace.setup.insecureMedia")}{" "}
             <a href="#/admin/p/console.https">{t("workspace.setup.insecureMediaLink")}</a>
           </p>}
-          {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
+          {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title", { product })}>
             {(["steps", "help"] as const).map(tab => {
               const selected = (tab === "help") === showingHelp;
               return <button type="button" role="tab" key={tab} id={`setup-tab-${tab}`} aria-controls={`setup-panel-${tab}`}

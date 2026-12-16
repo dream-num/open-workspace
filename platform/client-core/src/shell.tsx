@@ -26,8 +26,14 @@ export const filePath = (file: WorkspaceFile) =>
   file.kind === "folder" || file.kind === "project" ? `#/${file.kind}/${file.id}` : `#${documentRoute(file.id)}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/** The same open, folded W appears on workspace entry pages and in the browser tab. */
-export function WorkspaceMark({ size = 28 }: { size?: number }) {
+/** Entry pages and navigation reuse the browser tab artwork with the active theme’s fill. */
+export function WorkspaceMark({ size = 28, entry = true }: { size?: number; entry?: boolean }) {
+  const brand = useBrand();
+  const src = entry && brand?.signInLogo?.url;
+  const [failed, setFailed] = useState<string>();
+  if (src && src !== failed) return <span className="product-icon" aria-hidden>
+    <img src={src} alt="" style={{ height: size, maxWidth: size * 3, objectFit: "contain" }} onError={() => setFailed(src)}/>
+  </span>;
   return <span className="product-icon" style={{ width: size, height: size }} aria-hidden>
     <svg width={size} height={size} viewBox="0 0 32 32" fill="var(--ow-color-on-surface)">
       <use href={`${workspaceMark}#workspace`}/>

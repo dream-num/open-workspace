@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, useDeferredValue, useEffect, useRef, useStat
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { isSuiteEnabled, linkRoute, sessionScope, useSession } from "./account";
 import { apps, appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
-import { followBrand } from "./brand";
+import { applyBrand, followBrand, useBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
@@ -214,6 +214,13 @@ function WorkspacePage({ route: requested }: { route: string }) {
   // The organization's brand is worn over the interface pack for every app (brand.ts), and read again when it changes.
   const rebrand = useRef<() => void>(undefined);
   const brand = scope && scope !== "offline" ? brandSource() : undefined;
+  const signInBrand = mustSignIn || outside ? brandSource()?.signIn : undefined;
+  useEffect(() => {
+    if (!signInBrand) return;
+    let live = true;
+    void signInBrand().then(value => { if (live) applyBrand(value); }, () => { /* Keep the built-in mark. */ });
+    return () => { live = false; applyBrand(undefined); };
+  }, [signInBrand]);
   useEffect(() => {
     if (!scope || !brand) return;
     const { reload, stop } = followBrand(scope, brand);
@@ -303,7 +310,20 @@ function WorkspacePage({ route: requested }: { route: string }) {
     moduleId: openModule, surfaceId: openFile ? `file:${openFile}` : `#${route}`,
     resources: openFile ? [{ workspace: organization, type: FILE_RESOURCE, id: openFile }] : [], providerId: GENERAL_CONTEXT,
   })), [openModule, openFile, route, organization]);
-  const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
+  const { productName: product, favicon } = useBrand() ?? {};
+  const iconUrl = favicon?.url;
+  useEffect(() => {
+    if (!iconUrl) return;
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!icon) return;
+    const { href, type } = icon;
+    icon.removeAttribute("type");
+    icon.href = iconUrl;
+    return () => { icon.type = type; icon.href = href; };
+  }, [iconUrl]);
+  const entryTitle = product ?? t("workspace.brand.name");
+  const appTitle = product ? `${appName(app ?? homeApp())} - ${product}` : `Open ${appName(app ?? homeApp())}`;
+  const tabTitle = mustSignIn ? `${t("workspace.signIn")} - ${entryTitle}` : outside ? `${t("workspace.noOrganization")} - ${entryTitle}` : subject ? `${subject} - ${appTitle}` : appTitle;
   const PageIdentity = !opening && files && known && !landing && app && !turnedOff(app, servicesOff) ? app.Identity : undefined;
   useEffect(() => { if (!PageIdentity) document.title = tabTitle; }, [PageIdentity, tabTitle]);
 
@@ -395,7 +415,7 @@ function WorkspacePage({ route: requested }: { route: string }) {
   return (
     <WorkspaceAppShell route={route} pending={pending} fallbackMode="workspace" currentAppId={shown.id} extraBanner={interfaceReloadBanner}>
       {PageIdentity && <PageIdentity>{identity =>
-        <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
+        <TabTitle title={identity ? `${appIdentityName(shown, identity)} - ${appTitle}` : tabTitle}/>
       }</PageIdentity>}
       {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
     </WorkspaceAppShell>

@@ -1,3 +1,4 @@
+import { useBrand } from "./brand";
 import { useId, type ReactNode } from "react";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface, type HairlineVariant } from "./atmosphere";
 import { getLocale, localeNames, setLocale, useT } from "./i18n";
@@ -15,6 +16,7 @@ export function SignInCard({ title, lead, person, error, className, stage = "por
   title: string; lead?: string; person?: string; error?: string; className?: string; stage?: HairlineVariant; onSubmit?: () => void; children: ReactNode;
 }) {
   const t = useT();
+  const product = useBrand()?.productName ?? t("workspace.brand.name");
   const other = interfaceLocales().find((locale) => locale !== getLocale());
   const ways = <>
     {error && <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{t(error)}</p>}
@@ -23,10 +25,10 @@ export function SignInCard({ title, lead, person, error, className, stage = "por
   return <main className="sign-in sign-in-staged">
     <AuroraStage intensity="standard"/>
     <div className="sign-in-shell">
-      <section className="sign-in-showcase" aria-label={t("workspace.brand.showcaseLabel")}>
+      <section className="sign-in-showcase" aria-label={t("workspace.brand.showcaseLabel", { product })}>
         <div className="sign-in-brand">
           <WorkspaceMark size={36}/>
-          <span className="sign-in-brand-name">{t("workspace.brand.name")}</span>
+          <span className="sign-in-brand-name" dir="auto">{product}</span>
         </div>
         <p className="sign-in-tagline">{t("workspace.brand.positioning")}</p>
         <div className="sign-in-stage">

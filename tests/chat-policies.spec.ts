@@ -232,6 +232,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
 
       // External space disables Upload from device and Add from Drive with clear refusal reason.
       await openConversation(ada, externalSpace.id);
+      await ada.getByRole("button", { name: "Add", exact: true }).click();
       const extUploadBtn = ada.locator(".ch-tools").getByRole("button", { name: "Upload from device" });
       const extDriveBtn = ada.locator(".ch-tools").getByRole("button", { name: "Add from Drive" });
       await expect(extUploadBtn).toBeDisabled();
@@ -244,12 +245,15 @@ test.describe("BP33 Chat policies on accounts server", () => {
 
       // Internal space still allows file sharing.
       await openConversation(ada, internalSpace.id);
+      await ada.getByRole("button", { name: "Add", exact: true }).click();
       await expect(ada.locator(".ch-tools").getByRole("button", { name: "Upload from device" })).toBeEnabled();
 
       // Turn file sharing completely off -> disabled in internal space too, and thirdPartyApps off disables Apps & integrations.
       await call(hedy, "chat.policy.update", { fileSharing: "off", thirdPartyApps: "off" });
       await openConversation(ada, internalSpace.id);
+      await ada.getByRole("button", { name: "Add", exact: true }).click();
       await expect(ada.locator(".ch-tools").getByRole("button", { name: "Upload from device" })).toBeDisabled();
+      await ada.keyboard.press("Escape");
       await ada.getByRole("button", { name: "More options" }).click();
       await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await expect(ada.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();

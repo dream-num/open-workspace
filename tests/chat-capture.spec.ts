@@ -151,9 +151,17 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       expect(Math.abs(arrow.x - scissors.x)).toBe(20);
       expect(video.y).toBe(arrow.y);
       expect(Math.abs(video.x - arrow.x)).toBe(32);
-      // Google Chat's own buttons keep their order; the capture button stands after them and before the microphone.
-      const order = await ada.locator(".ch-tools").evaluate((row) => [...row.children].map((child) => child.getAttribute("aria-label") ?? child.querySelector("button")?.getAttribute("aria-label") ?? child.className));
-      expect(order.indexOf("Screenshot")).toBeGreaterThan(order.indexOf("Add from Drive"));
+      const tools = ada.locator(".ch-tools");
+      const upload = tools.getByRole("button", { name: "Upload from device" });
+      const drive = tools.getByRole("button", { name: "Add from Drive" });
+      await expect(upload).toHaveCount(0);
+      await expect(drive).toHaveCount(0);
+      await tools.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(upload).toBeVisible();
+      await expect(drive).toBeVisible();
+      await tools.getByRole("button", { name: "Add a video meeting card" }).click();
+      await expect(ada.getByTestId("chat-video-message")).toHaveCount(0);
+      await ada.getByRole("button", { name: "Remove meeting" }).click();
 
       // Cancelled: the annotator opens, Escape closes it, and nothing was queued or uploaded.
       let uploads = 0;
@@ -236,6 +244,103 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await expect(message(ada, text)).toBeVisible({ timeout: 15_000 });
       await openConversation(grace, room.id);
       await expect(message(grace, text).locator("img").first()).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("a closed window or a failed encoder releases the capture and keeps the draft", async () => {
+    const [, ada] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Retry ${Date.now()}`, people: [ids.grace] });
+    try {
+      await openConversation(ada, room.id);
+      const field = ada.getByRole("textbox", { name: "Message", exact: true });
+      await field.fill("Keep this draft");
+      await ada.evaluate(() => {
+        const pick = navigator.mediaDevices.getDisplayMedia;
+        navigator.mediaDevices.getDisplayMedia = async () => {
+          navigator.mediaDevices.getDisplayMedia = pick;
+          const stream = await pick();
+          stream.getVideoTracks()[0]!.stop();
+          return stream;
+        };
+        MediaRecorder.prototype.start = () => { throw Error("Encoder unavailable"); };
+      });
+      await ada.getByTestId("chat-capture-main").click();
+      await expect(ada.locator(".ch-composer").getByRole("alert")).toHaveText("The capture didn't work. Try again.");
+      await ada.getByRole("button", { name: "More ways to capture" }).click();
+      await ada.getByRole("button", { name: "Screen recording", exact: true }).click();
+      const options = ada.getByTestId("chat-recording-options");
+      await options.getByRole("checkbox", { name: "Narrate with your microphone" }).uncheck();
+      await options.getByRole("button", { name: "Start recording" }).click();
+      const alert = ada.locator(".ch-capture-panel[role=alert]");
+      await expect(alert).toBeVisible({ timeout: 10_000 });
+      expect(await capturedStates(ada)).toEqual(["ended", "ended"]);
+      await alert.getByRole("button", { name: "Re-record" }).click();
+      await expect(options).toBeVisible();
+      await expect(field).toHaveValue("Keep this draft");
+      await expect(ada.locator(".ch-queue-item")).toHaveCount(0);
+    } finally {
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("cancelling while narration permission is pending releases both streams", async () => {
+    const [, ada] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Narration ${Date.now()}`, people: [ids.grace] });
+    try {
+      await openConversation(ada, room.id);
+      // Reuse the injected stream factory so the test observes every released track without a real microphone.
+      await ada.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = async () => {
+          const stream = await navigator.mediaDevices.getDisplayMedia();
+          const permission = Promise.withResolvers<void>();
+          document.body.addEventListener("allow-narration", () => permission.resolve(), { once: true });
+          await permission.promise;
+          return stream;
+        };
+      });
+      await ada.getByRole("button", { name: "More ways to capture" }).click();
+      await ada.getByRole("button", { name: "Screen recording", exact: true }).click();
+      await ada.getByTestId("chat-recording-options").getByRole("button", { name: "Start recording" }).click();
+      await expect.poll(() => capturedStates(ada)).toEqual(["live", "live"]);
+      await ada.getByTestId("chat-recording-starting").getByRole("button", { name: "Cancel" }).click();
+      expect(await capturedStates(ada)).toEqual(["ended", "live"]);
+      await ada.locator("body").dispatchEvent("allow-narration");
+      await expect.poll(() => capturedStates(ada)).toEqual(["ended", "ended"]);
+      await expect(ada.getByTestId("chat-recording-countdown")).toHaveCount(0);
+    } finally {
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("a fallback encoder keeps the recording for review when the shared stream ends", async () => {
+    const [, ada] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Desktop ${Date.now()}`, people: [ids.grace] });
+    try {
+      await openConversation(ada, room.id);
+      await ada.evaluate(() => {
+        const start = MediaRecorder.prototype.start;
+        MediaRecorder.prototype.start = () => {
+          MediaRecorder.prototype.start = start;
+          throw Error("First codec rejected this source");
+        };
+      });
+      await ada.getByRole("button", { name: "More ways to capture" }).click();
+      await ada.getByRole("button", { name: "Screen recording", exact: true }).click();
+      const options = ada.getByTestId("chat-recording-options");
+      await options.getByRole("checkbox", { name: "Narrate with your microphone" }).uncheck();
+      await options.getByRole("button", { name: "Start recording" }).click();
+      await expect(ada.getByTestId("chat-capture-stop")).toHaveAccessibleName(/^Stop recording \(0:0[2-9]\)$/, { timeout: 15_000 });
+      await ada.evaluate(() => {
+        const stream = (window as unknown as { __captured: MediaStream[] }).__captured.at(-1)!;
+        stream.getVideoTracks()[0]!.stop();
+      });
+      const review = ada.getByTestId("chat-recording-review");
+      await expect(review).toContainText("1280 × 720");
+      await expect.poll(() => review.locator("video").evaluate(video => video.videoWidth)).toBe(1280);
+      await expect(ada.locator(".ch-queue-item")).toHaveCount(0);
+      await review.getByRole("button", { name: "Discard" }).click();
     } finally {
       await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
     }

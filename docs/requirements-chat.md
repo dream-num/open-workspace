@@ -1,7 +1,7 @@
 # Open Workspace supplementary requirements: Chat
 
-Version: 1.7
-Date: 2026-12-13
+Version: 1.8
+Date: 2026-12-16
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
 
@@ -20,6 +20,8 @@ Version 1.5, of 2026-12-10, adds CAP-001, CAP-004 and CHAT-163 to CHAT-173 with 
 Version 1.6, of 2026-12-11, builds CHAT-166 (work package VM1) and adds CHAT-AT-166: the video message is recorded from its own button beside the microphone, whose menu already chooses between dictation and a voice message; the dialog, the clip, the two settings and the server's checks are as CHAT-166 says.
 
 Version 1.7 adds CHAT-174 for the owner's read receipt controls, direct check mark and group reader list at the `discuss` stage.
+
+Version 1.8 updates CHAT-172 at the owner’s request. Upload from device and Add from Drive appear only in the Add menu.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -388,7 +390,7 @@ One capture source serves Meet's screen sharing and Chat's captures, so that a d
 | CHAT-169 | P1 | Organization, department and group settings: `chat.screenshots.enabled` (default on), `chat.screenRecording.enabled` (default on), `chat.screenRecording.maxSeconds` (default 180 as Google Chat's recorded messages; 10 to 1800, the 30 minutes of Google Vids' recorder). A conversation says what its composer may capture in `capture: { screenshots, screenRecording, screenRecordingSeconds }`; an offer turned off is absent from the composer |
 | CHAT-170 | P1 | Ephemeral conversations take no capture (CHAT-161). A capture is a file in the sender's Drive in the conversation's folder: sharing checks (CHAT-041), the file-sharing policy, guests' limits, retention, legal holds, labels and the audit of uploads and messages apply as to any upload. Recall or deletion removes the card and leaves the file (CHAT-040) |
 | CHAT-171 | P0 | Capturing a screen or a camera is the client's own act and no capability. Everything after it is one: a program uploads a picture or a video and sends it with `chat.message.send`, and reads what a composer may capture from `chat.conversation.get` |
-| CHAT-172 | P1 | One split capture button after Upload and Add from Drive and before the microphone: its main part (scissors) takes a screenshot at once, its arrow opens Screenshot and Screen recording. While a recording runs it shows a red dot and the time and stops the recording. With one of the two turned off the button is the other and has no arrow; with both off, on a phone, where the capture source cannot pick, while editing and in ephemeral conversations it is absent. A composer narrower than 420px keeps both entries in the "+" menu. No keyboard shortcut in a browser |
+| CHAT-172 | P1 | The Add menu holds Upload from device and Add from Drive. One split capture button follows Emoji and precedes the recording controls. Its main part (scissors) takes a screenshot at once, its arrow opens Screenshot and Screen recording. While a recording runs it shows a red dot and the time and stops the recording. With one of the two turned off the button is the other and has no arrow; with both off, on a phone, where the capture source cannot pick, while editing and in ephemeral conversations it is absent. A composer narrower than 420px keeps both entries in the "+" menu. No keyboard shortcut in a browser |
 | CHAT-173 | P1 | Every capture ends in the composer, never sent by itself, and on the clipboard inside the click that confirms: a screenshot as a PNG picture ("Added to your message and copied"), a screen recording as its file's workspace link once the upload has made it ("Added to your message. Link copied"), since a browser's clipboard takes text, HTML and PNG and no video; a shell whose clipboard takes files copies the file (`platform/client-core/clipboard`). When the clipboard refuses, the capture still joins the composer and the queued recording keeps a "Copy link" button |
 
 ## 5. Order of delivery and acceptance

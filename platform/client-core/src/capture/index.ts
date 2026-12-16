@@ -55,8 +55,16 @@ const KINDS: Record<string, CaptureKind> = { browser: "tab", window: "window", m
  * that what was started here is finished here.
  */
 export function displayMediaOptions(request: CaptureRequest): Record<string, unknown> {
+  // A 5K desktop can exceed the encoder's frame size even when the codec is supported. Let the browser
+  // scale recordings to the 1080p target of SCREEN_BITS, leaving screenshots and call sharing untouched.
+  const video: MediaTrackConstraints = request.prefer ? { displaySurface: SURFACES[request.prefer] } : {};
+  if (request.purpose === "record") {
+    video.width = { max: 1920 };
+    video.height = { max: 1080 };
+    video.frameRate = { max: 30 };
+  }
   return {
-    video: request.prefer ? { displaySurface: SURFACES[request.prefer] } : true,
+    video: request.prefer || request.purpose === "record" ? video : true,
     audio: request.sound ?? false,
     ...(request.excludeSelf === undefined ? {} : { selfBrowserSurface: request.excludeSelf ? "exclude" : "include" }),
     ...(request.purpose === "still" ? { surfaceSwitching: "exclude" } : {}),
@@ -134,19 +142,23 @@ export function stopCapture(stream: MediaStream | undefined) {
  * second painted frame is taken where the browser says when frames are painted, and a short wait stands in elsewhere.
  */
 export async function grabFrame(stream: MediaStream): Promise<HTMLCanvasElement> {
+  const [track] = stream.getVideoTracks();
+  if (!track || track.readyState !== "live") throw new Error("The shared window was closed.");
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
   video.srcObject = stream;
   try {
-    await video.play();
+    // A window can close or stop producing frames before playback starts. Bound the whole wait.
     const painted = (video as HTMLVideoElement & { requestVideoFrameCallback?(callback: () => void): number }).requestVideoFrameCallback?.bind(video);
-    const settle = Promise.race([
-      painted ? new Promise<void>((done) => painted(() => painted(() => done()))) : new Promise<void>((done) => setTimeout(done, 250)),
+    await Promise.race([
+      video.play().then(() => new Promise<void>((done) => {
+        if (painted) painted(() => painted(() => done()));
+        else setTimeout(done, 250);
+      })),
       new Promise<void>((done) => setTimeout(done, 1500)),
     ]);
-    await settle;
-    if (!video.videoWidth || !video.videoHeight) throw new Error("The picture has no size.");
+    if (track.readyState !== "live" || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) throw new Error("The picture has no size.");
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;

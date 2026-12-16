@@ -1,7 +1,8 @@
 import { VOICE_AUDIO } from "@open-workspace/core/voice";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { CirclePause, Mic, Play, RotateCcw, Send, Stop, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { CirclePause, Mic, Play, RefreshCw, Send, Stop, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { useVoiceMeter } from "@open-workspace/client-core/voice";
 import { openMicrophone, type Microphone } from "@open-workspace/client-core/voice/capture";
 import { useEffect, useRef, useState } from "react";
 import type { VoiceDraft } from "./api";
@@ -43,7 +44,7 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
   const [phase, setPhase] = useState<Phase>();
   const [status, setStatus] = useState("");
   const [seconds, setSeconds] = useState(0);
-  const [level, setLevel] = useState(0);
+  const meter = useVoiceMeter("history");
   const [clip, setClip] = useState<Clip>();
   const [playing, setPlaying] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -66,7 +67,7 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
     forget();
     setPhase(undefined);
     setSeconds(0);
-    setLevel(0);
+    meter.reset();
   }
   // Leaving the composer lets go of the microphone and of what was recorded.
   useEffect(() => () => { capture.current?.lifetime.abort(); if (kept.current) URL.revokeObjectURL(kept.current.url); }, []);
@@ -86,7 +87,7 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
       own.levels.push(frame.level);
       own.bytes += frame.pcm.byteLength;
       setSeconds(own.bytes / VOICE_AUDIO.bytesPerSecond);
-      setLevel(frame.level);
+      meter.measure(frame.level);
       if (own.bytes >= maxSeconds * VOICE_AUDIO.bytesPerSecond) void finish("limit");
     }, () => {
       if (capture.current !== own || own.ending) return;
@@ -156,6 +157,7 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
     capture.current = undefined;
     forget();
     setSeconds(0);
+    meter.reset();
     start(true);
   }
   async function toggle() {
@@ -201,11 +203,11 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
         if (recording) void finish("review"); else start();
       }}><Mic aria-hidden="true" size={24} filled={recording}/></button>}
     {recording && <>
-      <span className="ch-rec-meter" aria-hidden="true"><i style={{ transform: `scaleY(${Math.min(1, .15 + level * 5)})` }}/></span>
+      <span className="ch-rec-meter" aria-hidden="true">{meter.bars()}</span>
       <span className="ch-rec-time" aria-hidden="true">{clock(seconds)}</span>
       <button type="button" aria-label={t("chat.voice.delete")} title={t("chat.voice.delete")} onClick={discard}><Trash2 aria-hidden="true" size={18}/></button>
-      <button type="button" aria-label={t("chat.voice.review")} title={t("chat.voice.review")} onClick={() => void finish("review")}><Stop aria-hidden="true" size={20}/></button>
-      <button type="button" className="ch-rec-send" aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void finish("send")}><Send aria-hidden="true" size={20}/></button>
+      <button type="button" className="ch-rec-stop" aria-label={t("chat.voice.review")} title={t("chat.voice.review")} onClick={() => void finish("review")}><Stop aria-hidden="true" size={24} filled/></button>
+      <button type="button" className="ch-rec-send" aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void finish("send")}><Send aria-hidden="true" size={24} filled/></button>
     </>}
     {clip && (phase === "recorded" || phase === "sending") && <>
       <audio ref={player} src={clip.url} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}/>
@@ -213,9 +215,9 @@ export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceReco
         onClick={() => void toggle()}>{playing ? <CirclePause aria-hidden="true" size={20}/> : <Play aria-hidden="true" size={20}/>}</button>
       <Bars values={clip.waveform}/>
       <span className="ch-rec-time">{clock(clip.seconds)}</span>
-      <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.again")} title={t("chat.voice.again")} onClick={again}><RotateCcw aria-hidden="true" size={18}/></button>
-      <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.delete")} title={t("chat.voice.delete")} onClick={discard}><Trash2 aria-hidden="true" size={18}/></button>
-      <button type="button" className="ch-rec-send" disabled={phase === "sending"} aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void deliver()}><Send aria-hidden="true" size={20}/></button>
+      <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.again")} title={t("chat.voice.again")} onClick={again}><RefreshCw aria-hidden="true" size={20}/></button>
+      <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.delete")} title={t("chat.voice.delete")} onClick={discard}><Trash2 aria-hidden="true" size={20}/></button>
+      <button type="button" className="ch-rec-send" disabled={phase === "sending"} aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void deliver()}><Send aria-hidden="true" size={24} filled/></button>
     </>}
     <span className="ch-rec-status" role="status" aria-live="polite" aria-atomic="true">{status}</span>
   </div>;

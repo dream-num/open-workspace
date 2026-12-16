@@ -45,6 +45,13 @@ async function selectMode(scope: Locator, mode: "record" | "dictate") {
 const listening = (scope: Locator) => scope.locator(".ow-voice-status");
 const words = (scope: Locator) => scope.locator(".ow-voice-words");
 const sendButton = (scope: Locator) => scope.getByRole("button", { name: "Send message", exact: true });
+async function expectInlineStatus(time: Locator, status: Locator) {
+  const timer = (await time.boundingBox())!;
+  const text = (await status.boundingBox())!;
+  expect(text.x).toBeGreaterThanOrEqual(timer.x + timer.width);
+  expect(text.y + text.height / 2).toBeCloseTo(timer.y + timer.height / 2, 0);
+}
+
 async function openConversation(page: Page, conversation: string) {
   await visit(page, `#/chat/c/${conversation}`);
   await expect(field(page)).toBeVisible();
@@ -148,7 +155,10 @@ test("VAT-04 and VAT-09: dictation drafts a thread reply and turning it off leav
   await expect(thread(grace).getByRole("button", { name: "Send transcript" })).toHaveCount(0);
   await expect(sendButton(thread(grace))).toBeHidden();
   await expect(thread(grace).getByRole("button", { name: "Stop voice input" })).toHaveAttribute("aria-pressed", "true");
-  await thread(grace).getByRole("button", { name: "Stop voice input" }).click();
+  await expect(thread(grace).locator(".ow-voice-meter i")).toHaveCount(32);
+  const stop = thread(grace).getByRole("button", { name: "Stop and review transcript" });
+  await expect(stop.locator("svg")).toHaveCSS("width", "24px");
+  await stop.click();
   const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
   await expect(reply).toHaveValue("We ship on Friday.");
   await expect(message(thread(grace), "We ship on Friday.")).toHaveCount(0);
@@ -168,6 +178,7 @@ test("VAT-04 and VAT-09: dictation drafts a thread reply and turning it off leav
   // Speech is added to a draft that has text, and Send sends all of it (VOI-031).
   await field(grace).fill("Agenda: ");
   await speak(main(grace), "review the launch plan");
+  await expectInlineStatus(main(grace).locator(".ow-voice-time"), listening(main(grace)));
   await main(grace).getByRole("button", { name: "Stop and review transcript" }).click();
   await expect(field(grace)).toHaveValue("Agenda: review the launch plan");
   await expect(message(timeline(ada), "Agenda: review the launch plan")).toHaveCount(0);
@@ -319,22 +330,51 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await hears(said);
     await record.click();
     await expect(status).toHaveText("Recording");
-    await expect(scope.locator(".ch-rec-meter")).toBeVisible();
+    const meter = scope.locator(".ch-rec-meter");
+    await expect(meter.locator("i")).toHaveCount(32);
+    expect((await meter.boundingBox())!.width).toBeGreaterThan(120);
+    const stop = scope.getByRole("button", { name: "Stop and listen" });
+    const discard = scope.getByRole("button", { name: "Delete recording" });
+    await expect(stop.locator("svg")).toHaveCSS("width", "24px");
+    await expect(stop).toHaveCSS("width", await discard.evaluate(button => getComputedStyle(button).width));
+    await expectInlineStatus(time, status);
+    const background = (button: Locator) => button.evaluate(element => getComputedStyle(element).backgroundColor);
+    const idle = await background(discard);
+    await expect(stop).toHaveCSS("background-color", idle);
+    await discard.hover();
+    await expect(discard).not.toHaveCSS("background-color", idle);
+    const hover = await background(discard);
+    await stop.hover();
+    await expect(stop).toHaveCSS("background-color", hover);
+    const send = scope.getByRole("button", { name: "Send voice message" });
+    await send.hover();
+    // The ordinary hover layer is translucent. Send must keep an opaque background under its white icon.
+    await expect(send).not.toHaveCSS("background-color", /rgba|\//);
     await expect(time).toHaveText(/^0:0[2-9]$/, { timeout: 20_000 });
     await expect(sendButton(scope)).toBeHidden();
     await scope.getByRole("button", { name: "Stop and listen" }).click();
     await expect(status).toHaveText("Recorded. Listen, then send or record again.");
+    await expectInlineStatus(time, status);
+    const again = scope.getByRole("button", { name: "Record again" });
+    for (const [button, label] of [[again, "Record again"], [discard, "Delete recording"]] as const) {
+      await expect(button).toHaveText("");
+      await expect(button.locator("svg")).toBeVisible();
+      await button.hover();
+      await expect(grace.getByRole("tooltip", { name: label })).toBeVisible();
+    }
     await scope.getByRole("button", { name: "Listen to the recording" }).click();
     await expect(scope.getByRole("button", { name: "Pause" })).toBeVisible();
     await expect(clip(ada)).toHaveCount(0);
     // Record again: the first recording is gone, and a new one runs.
-    await scope.getByRole("button", { name: "Record again" }).click();
+    await again.click();
     await expect(status).toHaveText("Recording");
     await expect(time).toHaveText(/^0:0[2-9]$/, { timeout: 20_000 });
     await scope.getByRole("button", { name: "Stop and listen" }).click();
     await expect(status).toHaveText("Recorded. Listen, then send or record again.");
+    await expectInlineStatus(time, status);
     await scope.getByRole("button", { name: "Send voice message" }).click();
     await expect(status).toHaveText("Voice message sent");
+    await expectInlineStatus(chooseVoice(scope), status);
     // One message, for both, and the composer is as before.
     await expect(clip(grace)).toHaveCount(1);
     await expect(clip(ada)).toHaveCount(1);

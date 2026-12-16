@@ -12,6 +12,7 @@ export interface RecordingPlace { conversation: string; thread?: string }
 
 export type ScreenRecordingState =
   | { phase: "idle" }
+  | ({ phase: "failed" } & RecordingPlace)
   | ({ phase: "starting" } & RecordingPlace)
   | ({ phase: "countdown"; left: number } & RecordingPlace)
   | ({ phase: "recording"; seconds: number; paused: boolean; maxSeconds: number; narrated: boolean } & RecordingPlace)
@@ -50,19 +51,40 @@ export const screenRecording = {
   async start(options: ScreenRecordingOptions): Promise<StartOutcome> {
     if (state.phase !== "idle") return { started: false, problem: "recording" };
     const place: RecordingPlace = { conversation: options.conversation, ...(options.thread ? { thread: options.thread } : {}) };
-    set({ phase: "starting", ...place });
-    // The microphone first: its question, where the browser asks one, comes before the picker and not over it.
-    let narration: MediaStream | undefined;
-    if (options.narrate) {
-      narration = await navigator.mediaDevices?.getUserMedia?.({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).catch(() => undefined);
-    }
+    const starting = { phase: "starting", ...place } as const;
+    set(starting);
+    // Open the picker within the click. Waiting for microphone permission first can lose user activation.
     const picked = await captureSource().pick({ purpose: "record", sound: options.sound, excludeSelf: false });
+    if (screenRecording.state() !== starting) {
+      if ("stream" in picked) stopCapture(picked.stream);
+      return { started: false };
+    }
     if ("problem" in picked) {
-      stopCapture(narration);
       set({ phase: "idle" });
       return { started: false, ...(picked.problem === "dismissed" ? {} : { problem: picked.problem }) };
     }
     const picture = picked.stream;
+    const video = picture.getVideoTracks()[0];
+    if (!video || video.readyState !== "live") {
+      stopCapture(picture);
+      set({ phase: "idle" });
+      return { started: false, problem: "failed" };
+    }
+    // A cancelled microphone prompt or countdown must never revive a discarded capture.
+    const abandon = () => { if (pending?.picture === picture) screenRecording.discard(); };
+    pending = { picture };
+    video.addEventListener("ended", abandon);
+    let narration: MediaStream | undefined;
+    if (options.narrate) {
+      try {
+        narration = await navigator.mediaDevices?.getUserMedia?.({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      } catch { /* The recording can continue without narration. */ }
+      if (pending?.picture !== picture) {
+        stopCapture(narration);
+        return { started: false };
+      }
+      if (narration) pending.narration = narration;
+    }
     const begin = () => {
       clearInterval(pending?.timer);
       pending = undefined;
@@ -75,20 +97,16 @@ export const screenRecording = {
       void mine.done.then((recording) => {
         if (active !== mine) return;
         active = undefined;
-        if (!recording) { set({ phase: "idle" }); return; }
+        if (!recording) { set({ phase: "failed", ...place }); return; }
         set({ phase: "review", recording, url: URL.createObjectURL(recording.blob), atLimit: recording.seconds >= options.maxSeconds, ...place });
       });
     };
-    // Sharing stopped from the browser's own bar during the countdown: there is nothing to record.
-    const abandon = () => { if (pending?.picture === picture) screenRecording.discard(); };
-    picture.getVideoTracks()[0]?.addEventListener("ended", abandon);
     let left = COUNTDOWN_SECONDS;
-    pending = { picture, ...(narration ? { narration } : {}) };
     set({ phase: "countdown", left, ...place });
     pending.timer = setInterval(() => {
       left -= 1;
       if (left > 0) { if (state.phase === "countdown") set({ ...state, left }); return; }
-      picture.getVideoTracks()[0]?.removeEventListener("ended", abandon);
+      video.removeEventListener("ended", abandon);
       begin();
     }, 1000);
     return { started: true, narrated: Boolean(narration) };

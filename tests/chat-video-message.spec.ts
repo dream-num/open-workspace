@@ -44,6 +44,33 @@ test.describe("Video messages from Chat's composer (VM1: CHAT-166)", () => {
     await closeAccounts(accounts ?? []);
   });
 
+  test("a busy camera offers a retry and leaves the typed draft alone", async () => {
+    const [, ada, grace] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Camera ${Date.now()}`, people: [await idOf(grace)] });
+    try {
+      await openConversation(ada, room.id);
+      const field = ada.getByRole("textbox", { name: "Message", exact: true });
+      await field.fill("Keep this draft");
+      await ada.evaluate(() => {
+        const devices = navigator.mediaDevices;
+        const open = devices.getUserMedia.bind(devices);
+        devices.getUserMedia = () => {
+          devices.getUserMedia = open;
+          throw Object.assign(Error("Camera busy"), { name: "NotReadableError" });
+        };
+      });
+      await ada.getByRole("button", { name: "Record a video message" }).click();
+      const dialog = ada.getByTestId("chat-video-message");
+      await expect(dialog.getByRole("alert")).toContainText("camera or microphone");
+      await dialog.getByRole("button", { name: "Try again" }).click();
+      await expect(dialog.getByRole("button", { name: "Start recording" })).toBeVisible();
+      await dialog.locator("header").getByRole("button", { name: "Cancel" }).click();
+      await expect(field).toHaveValue("Keep this draft");
+    } finally {
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
   test("a 20-second video message is recorded, recorded again, sent, and plays with its length for the reader", async ({}, info) => {
     test.setTimeout(240_000);
     const [, ada, grace] = accounts;

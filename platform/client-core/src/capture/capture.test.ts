@@ -15,7 +15,7 @@ test("a still stays on what was picked and may take this tab", () => {
 
 test("a recording with sound asks for the system's where a browser offers it, and opens on what is preferred", () => {
   assert.deepEqual(displayMediaOptions({ purpose: "record", sound: true, prefer: "window", excludeSelf: true }),
-    { video: { displaySurface: "window" }, audio: true, selfBrowserSurface: "exclude", systemAudio: "include" });
+    { video: { displaySurface: "window", width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } }, audio: true, selfBrowserSurface: "exclude", systemAudio: "include" });
 });
 
 test("a closed picker is not a failure", () => {

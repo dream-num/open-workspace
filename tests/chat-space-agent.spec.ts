@@ -419,7 +419,7 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
       await preview.first().click();
       await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 0");
-      await page.locator(".ch-thread > header a").click();
+      await page.locator(".ch-thread > header").getByRole("link", { name: "Close thread" }).click();
       await expect(page.locator(".ch-thread")).toHaveCount(0);
       const timeline = page.locator(".ch-timeline:not(.thread)");
       const inline = timeline.locator(".ch-message").filter({ hasText: "Proposal 6" }).locator(".ch-thread-summary");
@@ -428,7 +428,7 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       const before = await timeline.evaluate(element => element.scrollTop);
       await inline.click();
       await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 6");
-      await page.locator(".ch-thread > header a").click();
+      await page.locator(".ch-thread > header").getByRole("link", { name: "Close thread" }).click();
       await expect(page.locator(".ch-thread")).toHaveCount(0);
       expect(Math.abs(await timeline.evaluate(element => element.scrollTop) - before)).toBeLessThan(5);
     }

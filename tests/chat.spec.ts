@@ -702,6 +702,7 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await root.getByRole("button", { name: "Reply in thread" }).press("Enter");
   await expect(thread(grace)).toBeVisible();
   await send(grace, "Yes, after the review", "Reply in thread");
+  await expect(message(thread(grace), "Yes, after the review")).toBeVisible();
   const replyLink = otherRoot.getByRole("link", { name: /1 reply/ });
   await expect(replyLink).toBeVisible();
   // The new reply notification can cover the link while Ada is reading the timeline.
@@ -742,7 +743,9 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await openConversation(grace, room);
   const log = timeline(grace);
   const replies = message(log, "Ship on Friday?").getByRole("link", { name: /3 replies/ });
-  await replies.scrollIntoViewIfNeeded();
+  // Keep the link away from the edges so the click itself does not scroll the timeline.
+  await replies.evaluate(link => link.scrollIntoView({ block: "center" }));
+  await expect(replies).toBeInViewport({ ratio: 1 });
   const before = await log.evaluate((element) => element.scrollTop);
   expect(before).toBeLessThan(await log.evaluate((element) => element.scrollHeight - element.clientHeight - 100));
   await replies.click();

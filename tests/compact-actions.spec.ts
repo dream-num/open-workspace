@@ -19,7 +19,7 @@ for (const pack of ["google", "slack"]) {
   test(`${pack} resizing Chat into a drawer leaves the Unread switch reachable`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?pack=${pack}#/chat`);
-    const unread = page.getByRole("switch", { name: "Unread" });
+    const unread = page.getByRole("region", { name: "Home", exact: true }).getByRole("switch", { name: "Unread" });
     await expect(unread).toBeVisible();
     for (const width of [768, 390, 320, 1440]) {
       await page.setViewportSize({ width, height: 844 });

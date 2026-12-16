@@ -103,7 +103,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const search = ada.getByRole("searchbox", { name: "Search in chat" });
     const list = ada.getByRole("listbox", { name: "Find a person or conversation" });
     const person = list.getByRole("option").filter({ hasText: "Grace Hopper" });
-    if (viewport.width < 900) await ada.getByRole("button", { name: "Main menu" }).click();
+    if (viewport.width < 900) await expect(ada.getByRole("button", { name: "Main menu" })).toHaveAttribute("aria-expanded", "false");
     await search.click();
     await search.fill("Grace Hopper");
     await expect(person).toContainText("grace@example.com");
@@ -131,6 +131,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(ada.getByRole("heading", { name: "Grace Hopper", exact: true })).toBeVisible();
     await search.fill("Grace Hopper");
     await expect(person).toBeVisible();
+    // Split Home keeps search global. A full-screen conversation starts with its own scope.
+    const clearScope = ada.getByRole("button", { name: "Search all conversations" });
+    if (viewport.width < 900) await clearScope.click();
+    else await expect(clearScope).toHaveCount(0);
     await search.press("Enter");
     await expect(ada).toHaveURL(/#\/chat\/search\?q=Grace\+Hopper/);
     await expect(ada.locator(".ch-search-form")).toBeVisible();

@@ -177,3 +177,31 @@ test("BP82 RD.5: Full 6-stage decision trace demo in Chrome (precedents, evidenc
     await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConn.id } }).catch(() => undefined);
   }
 });
+
+test("Decision goal dialogs contain focus and restore it after Escape", async ({ page, request }) => {
+  await startEmpty({ request });
+  await page.goto("/#/decisions/goals");
+  const create = page.getByTestId("decisions-set-goal-nav-btn");
+  await create.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Set a Decision Goal");
+  await page.getByTestId("create-goal-title-input").fill("Plan the workshop");
+  await page.getByTestId("create-goal-submit-btn").click();
+  await expect(dialog).toBeHidden();
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const id of ["goal-share-btn", "goal-open-report-modal-btn", "goal-start-approval-btn"]) {
+    const trigger = page.getByTestId(id);
+    await trigger.click();
+    await expect(dialog.locator(":focus")).toHaveCount(1);
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    if (id === "goal-share-btn") {
+      await page.getByTestId("goal-share-role-select").click();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  }
+});

@@ -1983,7 +1983,7 @@ export const chatStatements: ChatStatements = {
       GROUP BY m.thread_id
       ${options.unreadOnly ? "HAVING MAX(CASE WHEN m.position > COALESCE(r.position, 0) AND (COALESCE(r.marked_unread, 0) = 1 OR m.app IS NOT NULL OR m.sender <> ?) THEN 1 ELSE 0 END) = 1" : ""}
     )
-    SELECT root.* FROM latest l CROSS JOIN chat_messages root
+    SELECT root.*, l.last_position FROM latest l CROSS JOIN chat_messages root
     ${followed ? "LEFT JOIN chat_follows f ON f.workspace_id = root.workspace_id AND f.conversation_id = root.conversation_id AND f.thread_id = root.id AND f.user_id = ?" : ""}
     ${options.resolution ? "LEFT JOIN chat_thread_resolutions s ON s.workspace_id = root.workspace_id AND s.conversation_id = root.conversation_id AND s.thread_id = root.id" : ""}
     WHERE root.id = l.thread_id AND root.workspace_id = ? AND root.conversation_id = ? AND root.thread_id = '' AND root.position >= ?
@@ -1994,7 +1994,13 @@ export const chatStatements: ChatStatements = {
     ORDER BY ${options.followedFirst ? "COALESCE(f.following, 0) DESC," : ""} l.last_position DESC LIMIT ?`,
     ...(options.unreadOnly ? [user] : []), workspace, conversation, from, now, ...(options.unreadOnly ? [user] : []),
     ...(followed ? [user] : []), workspace, conversation, from, now, ...(options.before !== undefined ? [options.before] : []), limit);
-    return rows.map(messageRow);
+    if (!options.includeLatestReply || !rows.length) return rows.map(messageRow);
+    // Only load bodies for this page, using the same reply positions that determined its order.
+    const replies = yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND conversation_id = ? AND position IN (${list(rows)})
+      AND removed_at IS NULL AND notice IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+      workspace, conversation, ...rows.map(row => row.last_position), now);
+    const latest = new Map(replies.map(row => [row.thread_id, messageRow(row)]));
+    return rows.map(row => ({ ...messageRow(row), latestReply: latest.get(row.id) }));
   },
   *threads(workspace, conversation, roots, from, now) {
     if (!roots.length) return [];

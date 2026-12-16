@@ -1,7 +1,8 @@
 import type { Mention } from "@open-workspace/chat-contracts";
 import { expect, test, type Locator, type Page, type Request, type WebSocket } from "@playwright/test";
 import { LIVE_ROUTE, readLiveClientMessage } from "../platform/core/src/live.ts";
-import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, signInAs, visit } from "./support/accounts";
+import { createTimeService, instant } from "../platform/intl/src/time.ts";
+import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, signInAs, visit, workIn } from "./support/accounts";
 import { clearAttention, openProduct } from "./support/workspace";
 
 /*
@@ -769,13 +770,12 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await expect(phoneTitle).toHaveCSS("font-size", "18px");
   const more = phoneHeader.getByRole("button", { name: "More options" });
   await more.click();
-  await grace.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
-  await expect(grace.getByRole("button", { name: "View members" })).toBeVisible();
+  await expect(phoneHeader.getByRole("button", { name: "View members" })).toBeVisible();
   await grace.keyboard.press("Escape");
   await expect(more).toBeFocused();
   await backHome.focus();
   await backHome.press("Enter");
-  await expect(ada.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await expect(ada.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
   await grace.setViewportSize({ width: 1440, height: 900 });
 });
 
@@ -890,6 +890,114 @@ test("CAT-13 and CAT-14: unread replies of two threads stay apart, and the launc
   await expect(message(timeline(grace), "Topic one").getByLabel("1 unread reply")).toHaveCount(0);
 });
 
+test("CHAT-032: direct notifications offer On and Off, and ignoring preserves the choice", async ({ page }) => {
+  const [, ada, grace] = accounts;
+  const { id } = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const original = await call<{ notify: string; muted: boolean }>(ada, "chat.conversation.get", { conversation: id });
+  await signInAs(page, "Ada Lovelace");
+  await workIn(page);
+  try {
+    await call(page, "chat.preference.update", { conversation: id, notify: "default", muted: false });
+    await openConversation(page, id);
+    const menu = page.locator(".ch-conversation-menu");
+    await menu.locator(".popover-trigger").click();
+    await expect(menu.getByRole("radio")).toHaveCount(2);
+    await expect(menu.getByRole("radio", { name: "On", exact: true })).toBeChecked();
+    await menu.getByRole("radio", { name: "Off", exact: true }).check();
+    await expect(menu.locator(".ch-notify")).toHaveAttribute("aria-busy", "false");
+    await visit(page, "#/chat");
+    const direct = chatNav(page).locator('[data-section="direct"]');
+    await direct.locator(".ch-section-head").hover();
+    await direct.getByRole("button", { name: "Section options for Direct messages" }).click();
+    await direct.getByRole("button", { name: "Show all", exact: true }).click();
+    const row = direct.locator(".ch-nav-row").filter({ has: page.locator(`a[href="#/chat/c/${id}"]`) });
+    const home = page.locator(`a.ch-row[href="#/chat/c/${id}?pane=home"]`);
+    const silent = await call<Message>(grace, "chat.message.send", { conversation: id, text: "Still in Home with notifications off" });
+    await expect(home).toContainText("Still in Home");
+    expect((await call<{ message: string }[]>(page, "chat.notification.list")).some(entry => entry.message === silent.id)).toBe(false);
+    await expect(row.getByRole("link")).toHaveClass(/unread/);
+    await row.click({ button: "right" });
+    await expect(row.getByRole("radio")).toHaveCount(2);
+    const off = row.getByRole("radio", { name: "Off", exact: true });
+    await expect(off).toBeChecked();
+    await row.getByRole("button", { name: "Ignore conversation" }).click();
+    await expect(row.getByRole("link")).toHaveAttribute("data-ignored", "true");
+    await expect(home).toHaveCount(0);
+    await page.reload();
+    await expect(row.getByRole("link")).not.toHaveClass(/unread/);
+    await row.click({ button: "right" });
+    await expect(off).toBeDisabled();
+    await row.getByRole("button", { name: "Stop ignoring" }).click();
+    await expect(home).toContainText("Still in Home");
+    await expect(off).toBeEnabled();
+    await expect(off).toBeChecked();
+    await row.getByRole("radio", { name: "On", exact: true }).check();
+    await expect(row.locator(".ch-notify")).toHaveAttribute("aria-busy", "false");
+    await expect.poll(() => call(page, "chat.conversation.get", { conversation: id })).toMatchObject({ muted: false, notify: "all" });
+  } finally {
+    await call(ada, "chat.preference.update", { conversation: id, notify: original.notify, muted: original.muted });
+  }
+});
+
+test("CHAT-031: ignored spaces stay quiet in the drawer and only followed topics appear on Home", async () => {
+  const [, ada, grace] = accounts;
+  const create = (name: string) => call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+  const room = await create("Workshop planning");
+  const other = await create("Team news");
+  const post = (text: string, thread?: string) => call<Message>(grace, "chat.message.send", { conversation: room.id, thread, text });
+  try {
+    await post("Initial agenda");
+    await visit(ada, "#/chat");
+    const spaces = chatNav(ada).locator('[data-section="spaces"]');
+    const link = spaces.locator(`a[href="#/chat/c/${room.id}"]`);
+    const rows = spaces.locator(".ch-nav-item").filter({ hasText: /Workshop planning|Team news/ });
+    const home = ada.locator(`a.ch-row[href^="#/chat/c/${room.id}"]`);
+    await expect(home).toContainText("Initial agenda");
+    await expect(rows.first()).toContainText(room.name);
+    await link.click({ button: "right" });
+    await spaces.getByRole("button", { name: "Ignore conversation" }).click();
+    await expect(link).toHaveAttribute("data-ignored", "true");
+    await ada.keyboard.press("Escape");
+    await expect(home).toHaveCount(0);
+    const unreadOnly = spaces.getByRole("switch");
+    await unreadOnly.click();
+    await expect(link).toHaveCount(0);
+    const skipped = await post("Unfollowed agenda");
+    await post("Not following this reply", skipped.id);
+    const root = await post("Review the agenda");
+    await call(ada, "chat.thread.follow", { conversation: room.id, thread: root.id, following: true });
+    await post("Following this reply", root.id);
+    await expect(home).toContainText("Review the agenda");
+    const mention = await call<Message>(grace, "chat.message.send", {
+      conversation: room.id, text: "@Ada Lovelace please confirm", mentions: [{ ref: personRef(ids.ada, room.id), start: 0, length: 13 }],
+    });
+    await expect(link.locator(".ch-badge.mention")).toBeVisible();
+    expect((await call<{ message: string }[]>(ada, "chat.notification.list")).some(entry => entry.message === mention.id)).toBe(false);
+    await expect(link.locator(".ch-badge:not(.mention), .ch-dot")).toHaveCount(0);
+    await expect(link).not.toHaveClass(/unread/);
+    await unreadOnly.click();
+    await expect(rows.first()).toContainText(other.name);
+    await expect(home).toHaveCount(1);
+    await expect(home).toHaveAttribute("href", new RegExp(`/t/${root.id}`));
+    await expect(home).not.toContainText("please confirm");
+    await ada.locator(".ch-list-head").getByRole("switch").check();
+    await expect(home).toHaveClass(/unread/);
+    await home.click();
+    await expect(thread(ada)).toContainText("Following this reply");
+    await visit(ada, "#/chat");
+    await expect(home).toContainText("Review the agenda");
+    await call(ada, "chat.thread.follow", { conversation: room.id, thread: root.id, following: false });
+    await expect(home).toHaveCount(0);
+    await link.click({ button: "right" });
+    await spaces.getByRole("button", { name: "Stop ignoring" }).click();
+    await expect(home).toHaveCount(3);
+    await expect(home.filter({ hasText: "please confirm" })).toHaveCount(1);
+    await expect(rows.first()).toContainText(room.name);
+  } finally {
+    for (const conversation of [room.id, other.id]) await call(ada, "chat.conversation.delete", { conversation });
+  }
+});
+
 test("group header offers threads and files, groups its menu and saves notification preferences", async () => {
   const [, ada] = accounts;
   const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.katherine] });
@@ -903,7 +1011,7 @@ test("group header offers threads and files, groups its menu and saves notificat
   await formatting.click();
   await expect(ada.getByRole("toolbar", { name: "Formatting options" })).toBeVisible();
   await formatting.click();
-  await expect(header.getByRole("link", { name: /Search/i })).toBeVisible();
+  await expect(header.getByRole("link", { name: /Search/i })).toHaveCount(0);
   const sharedFiles = header.getByRole("button", { name: "Shared files", exact: true });
   await expect(sharedFiles).toHaveText("");
   await expect(sharedFiles).toHaveAttribute("title", "Shared files");
@@ -939,61 +1047,155 @@ test("group header offers threads and files, groups its menu and saves notificat
   await menu.getByRole("button", { name: "Remove star" }).click();
   await expect(pin).toHaveAttribute("aria-pressed", "false");
   await expect(star).toHaveAttribute("aria-pressed", "false");
-  await expect(menu.locator(".ch-menu-shortcuts > button")).toHaveText(["Notifications", "Star", "Pin"]);
-  await expect(menu.locator(".popover-items > details > summary")).toHaveText(["People", "Conversation tools", "Manage conversation"]);
-  const manage = menu.getByText("Manage conversation", { exact: true });
-  await manage.click();
-  await expect(menu.getByRole("separator")).toBeVisible();
-  await expect(menu.locator("details[open] > hr ~ button")).toHaveText(["Clear my chat history", "Leave group chat"]);
-  await manage.click();
-  await menu.locator("summary").filter({ hasText: "People" }).press("Enter");
-  await expect(menu.getByRole("button", { name: "View members" })).toBeVisible();
-  await expect(menu.getByText("Notifications", { exact: true })).toBeHidden();
-  await menu.locator("summary").filter({ hasText: "People" }).press("Enter");
+  const settings = menu.getByRole("group", { name: "Conversation notifications" });
+  await expect(settings).toBeVisible();
+  const notificationBox = await settings.boundingBox();
+  const starBox = await star.boundingBox();
+  const pinBox = await pin.boundingBox();
+  expect(starBox!.y).toBeGreaterThanOrEqual(notificationBox!.y + notificationBox!.height);
+  expect(pinBox!.y).toBeGreaterThanOrEqual(starBox!.y + starBox!.height);
+  await expect(menu.locator("details")).toHaveCount(0);
+  await expect(menu.locator(".ch-menu-group:last-child > button")).toHaveText(["Leave group chat"]);
   await expect(menu.getByRole("button", { name: "View members" })).toHaveCount(0);
-  const notificationButton = menu.getByRole("button", { name: "Notifications", exact: true });
-  await expect(notificationButton).toHaveAttribute("aria-haspopup", "dialog");
-  await notificationButton.click();
-  const settings = ada.getByRole("dialog", { name: "Conversation notifications", exact: true });
-  const pause = settings.getByRole("button", { name: /^Pause notifications/ });
-  await settings.getByRole("radio", { name: /^All/ }).check();
-  await pause.click();
-  await settings.getByRole("button", { name: "1 hour", exact: true }).click();
-  await settings.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(settings).toBeHidden();
+  await expect(settings.getByRole("button", { name: /minute|hour|Pause/ })).toHaveCount(0);
+  await settings.getByRole("radio", { name: "All", exact: true }).check();
+  await expect(settings).toHaveAttribute("aria-busy", "false");
+  await settings.getByRole("button", { name: "Ignore conversation", exact: true }).click();
+  await expect(settings).toHaveAttribute("aria-busy", "false");
   await ada.reload();
   await more.click();
-  const status = menu.locator(".ch-notification-status");
-  await expect(status).toHaveText(/Notifications paused until .*\d:\d\d/);
-  await expect(notificationButton).toHaveAccessibleDescription(await status.innerText());
-  await notificationButton.click();
-  await expect(settings.getByRole("radio", { name: /^All/ })).toBeChecked();
-  await expect(pause).toContainText("Until");
-  await pause.click();
+  await expect(settings.getByRole("radio", { name: "All" })).toBeChecked();
+  await settings.getByRole("button", { name: "Stop ignoring" }).click();
+  await expect(settings).toHaveAttribute("aria-busy", "false");
+  await expect(settings.getByRole("radio", { name: "All" })).toBeEnabled();
+  await settings.getByRole("radio", { name: "Off" }).check();
+  await expect(settings).toHaveAttribute("aria-busy", "false");
+  await ada.reload();
+  await more.click();
+  await expect(settings.getByRole("radio", { name: "Off" })).toBeChecked();
+  await expect(settings).toContainText("Nothing. Mentions are still marked.");
+  await expect(ada.getByRole("dialog", { name: "Conversation notifications" })).toHaveCount(0);
+  await settings.getByRole("radio", { name: "Default" }).check();
+  await expect(settings).toHaveAttribute("aria-busy", "false");
+  // Pauses set by older clients remain reversible without exposing a new duration picker.
+  await call(ada, "chat.preference.update", { conversation: group.id, conversationPausedUntil: Date.now() + 3_600_000 });
+  await ada.reload();
+  await more.click();
+  await expect(settings.getByRole("status")).toContainText("Paused until");
   await settings.getByRole("button", { name: "Resume notifications" }).click();
-  await settings.getByRole("button", { name: "Save" }).click();
-  await more.click();
-  await expect(status).toHaveCount(0);
-  await notificationButton.click();
-  await settings.getByRole("radio", { name: /^Off/ }).check();
-  await expect(pause).toBeDisabled();
-  await settings.getByRole("button", { name: "Save" }).click();
-  await more.click();
-  await expect(status).toHaveText("Notifications are off");
-  await expect(notificationButton).toHaveAccessibleDescription("Notifications are off");
+  await expect(settings).toHaveAttribute("aria-busy", "false");
+  await expect(settings.getByRole("button", { name: "Ignore conversation" })).toBeVisible();
   await ada.keyboard.press("Escape");
-  const bar = ada.locator(".ch-bar");
-  const account = bar.locator(".account > .popover-trigger");
-  await account.click();
-  await bar.locator(".ch-quiet-menu > summary").press("Enter");
-  await bar.getByRole("button", { name: "Pause for 30 minutes" }).click();
-  await expect(account.locator(".ch-account-moon")).toBeVisible();
-  await visit(ada, "#/chat");
-  await expect(account).toHaveAccessibleName(/Do not disturb is on/);
-  await account.click();
-  await bar.getByText("Do not disturb is on", { exact: true }).click();
-  await bar.getByRole("button", { name: "Resume notifications" }).click();
-  await expect(account.locator(".ch-account-moon")).toHaveCount(0);
+});
+
+test("CHAT-032: Do not disturb opens outside the account menu, counts down and expires across Chat", async ({ page }) => {
+  await signInAs(page, "Ada Lovelace");
+  await workIn(page);
+  await page.clock.install();
+  const account = page.locator(".ch-bar .account > .popover-trigger");
+  const entry = page.locator(".ch-quiet-menu");
+  const dialog = page.getByRole("dialog", { name: "Do not disturb", exact: true });
+  const preferences = () => call<{ pausedUntil: number | null }>(page, "chat.preference.update");
+  const initial = await preferences();
+  try {
+    await visit(page, "#/chat");
+    const second = await page.context().newPage();
+    await visit(second, "#/chat");
+    await second.locator(".ch-bar .account > .popover-trigger").click();
+    const otherEntry = second.locator(".ch-quiet-menu");
+    await expect(otherEntry).toHaveText("Do not disturb");
+    await account.click();
+    await expect(entry.getByRole("button")).toHaveCount(1);
+    await expect(entry.getByRole("radio")).toHaveCount(0);
+    await entry.getByRole("button").press("Enter");
+    await expect(entry).toBeHidden();
+    await expect(dialog.getByRole("radio")).toHaveCount(7);
+    for (const label of ["30 minutes", "1 hour", "2 hours", "4 hours", "8 hours", "24 hours"]) {
+      await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(dialog.getByText(/^Until .*\d:\d\d/)).toHaveCount(6);
+    await dialog.getByRole("radio", { name: /Until a specific time/ }).check();
+    await dialog.getByRole("button", { name: "Turn on" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("valid future time");
+    await dialog.getByLabel(/End time/).fill("2000-01-01T10:00");
+    await dialog.getByRole("button", { name: "Turn on" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("valid future time");
+    await dialog.getByRole("radio", { name: /^30 minutes/ }).check();
+    await dialog.getByRole("button", { name: "Turn on" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(account.locator(".ch-account-moon")).toBeVisible();
+    await expect(otherEntry).toContainText("About 30 min left");
+    await second.close();
+    const saved = (await preferences()).pausedUntil;
+    expect(saved).toBeGreaterThan(Date.now() + 29 * 60_000);
+    await page.reload();
+    await expect(account).toHaveAccessibleName(/Do not disturb is on/);
+    await account.click();
+    await expect(entry).toContainText("About 30 min left");
+    await page.clock.fastForward(5 * 60_000);
+    await expect(entry).toContainText("About 25 min left");
+    // The second row of search must leave the account panel and its close button reachable on phones.
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await account.click();
+    await page.locator(".ch-bar .account-close").click();
+    await expect(entry).toBeHidden();
+    await account.click();
+    await entry.getByRole("button").click();
+    await dialog.getByRole("radio", { name: /^2 hours/ }).check();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect((await preferences()).pausedUntil).toBe(saved);
+    await page.clock.fastForward(25 * 60_000);
+    await expect(account.locator(".ch-account-moon")).toHaveCount(0);
+    await account.click();
+    await expect(entry.getByRole("button", { name: "Do not disturb", exact: true })).toBeVisible();
+  } finally {
+    await call(page, "chat.preference.update", { pausedUntil: initial.pausedUntil });
+  }
+});
+
+test("CHAT-032: a custom Chat pause respects the reader's zone and can be ended early in Chinese", async () => {
+  const [, , grace] = accounts;
+  const preferences = () => call<{ context: { timeZone: string }; preferences: { uiLocale: { version: number; own?: string } } }>(grace, "localization.preferences.get");
+  const before = await preferences();
+  const previous = (await call<{ pausedUntil: number | null }>(grace, "chat.preference.update")).pausedUntil;
+  const account = grace.locator(".ch-bar .account > .popover-trigger");
+  const entry = grace.locator(".ch-quiet-menu");
+  const dialog = grace.getByRole("dialog", { name: "免打扰", exact: true });
+  try {
+    await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: before.preferences.uiLocale.version } } });
+    await visit(grace, "#/chat");
+    await account.click();
+    await entry.getByRole("button").click();
+    await dialog.getByRole("radio", { name: "指定结束时间" }).check();
+    const end = dialog.getByLabel(/^结束时间/);
+    await end.fill("2000-01-01T10:00");
+    await dialog.getByRole("button", { name: "开启" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("未来时间");
+    const deadline = (Math.floor(Date.now() / 60_000) + 90) * 60_000;
+    await end.fill(createTimeService().toLocal(instant(deadline), before.context.timeZone).slice(0, 16));
+    await dialog.getByRole("button", { name: "开启" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await call<{ pausedUntil: number }>(grace, "chat.preference.update")).pausedUntil).toBe(deadline);
+    await account.click();
+    await expect(entry).toContainText(/还剩约 1 小时 \d+ 分钟/);
+    await entry.getByRole("button").click();
+    await dialog.getByRole("radio", { name: /^2 小时/ }).check();
+    await dialog.getByRole("button", { name: "更新" }).click();
+    await expect(dialog).toBeHidden();
+    await account.click();
+    await expect(entry).toContainText("还剩约 2 小时");
+    await entry.getByRole("button").click();
+    await dialog.getByRole("button", { name: "恢复通知" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await call<{ pausedUntil: number | null }>(grace, "chat.preference.update")).pausedUntil).toBeNull();
+    await expect(account.locator(".ch-account-moon")).toHaveCount(0);
+  } finally {
+    await call(grace, "chat.preference.update", { pausedUntil: previous });
+    const version = (await preferences()).preferences.uiLocale.version;
+    if (before.preferences.uiLocale.own) await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: before.preferences.uiLocale.own, expectedVersion: version } } });
+    else await call(grace, "localization.preferences.reset", { expectedVersions: { uiLocale: version } });
+  }
 });
 
 test("an employee filters Chat threads still awaiting their reply", async () => {
@@ -1322,9 +1524,8 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace], allowsGuests: true });
     await call(ada, "chat.message.send", { conversation: room.id, text: "Before the guest" });
     await openConversation(ada, room.id);
-    const options = ada.locator(".ch-conversation-head").getByRole("button", { name: "More options" });
-    await options.click();
-    await ada.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
+    const members = ada.locator(".ch-conversation-head").getByRole("button", { name: "View members" });
+    await members.click();
     await ada.getByRole("button", { name: "Add people" }).click();
     const add = ada.getByRole("dialog", { name: "Add people" });
     await add.getByRole("textbox", { name: "Add people by name or email" }).fill("Katherine");
@@ -1333,13 +1534,13 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     await expect(add.getByText("No earlier messages")).toBeVisible();
     await add.getByRole("button", { name: "Add", exact: true }).click();
     await expect(add).toHaveCount(0);
-    await options.click();
-    await ada.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
+    if (await members.getAttribute("aria-pressed") !== "true") await members.click();
     await ada.getByRole("button", { name: "Add people" }).click();
     await add.getByRole("textbox", { name: "Add people by name or email" }).fill("Hedy");
     await add.getByRole("option", { name: /Hedy Lamarr/ }).click();
     await expect(add.getByRole("spinbutton", { name: "Number of messages" })).toHaveAttribute("max", "50");
     await add.getByRole("button", { name: "Cancel" }).click();
+    await members.click();
 
     // The guest sees the space marked External, posts and replies (CAT-30).
     await openConversation(katherine, room.id);
@@ -1351,8 +1552,7 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     await call(katherine, "chat.message.send", { conversation: room.id, thread: posted.id, text: "And a reply" });
 
     // Each thing a guest may not do is refused with the reason (CAT-31).
-    await katherine.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
-    const people = katherine.locator(".ch-conversation-menu").getByText("People", { exact: true });
+    const people = katherine.locator(".ch-conversation-head").getByRole("button", { name: "View members" });
     await people.click();
     await expect(katherine.getByRole("button", { name: "Add people" })).toBeDisabled();
     await expect(katherine.getByRole("button", { name: "Add people" })).toHaveAttribute("title", "Guests can't do this.");
@@ -1368,6 +1568,7 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     expect([view.may.enableApps, view.may.startTask]).toEqual([
       { allowed: false, reason: "Guests can't add apps.", why: "guest" }, { allowed: false, reason: "Guests can't start agent tasks.", why: "guest" }]);
     await people.click();
+    await katherine.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
     await katherine.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await expect(katherine.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();
     await katherine.keyboard.press("Escape");
@@ -1438,7 +1639,10 @@ test("RTC-014: Chat call options stage a real Meet link and render an illustrate
   await ada.getByRole("button", { name: "Remove meeting" }).click();
   await expect(ada.getByRole("button", { name: "Send message", exact: true })).toBeDisabled();
   await ada.getByRole("button", { name: "Add", exact: true }).click();
-  await ada.getByRole("button", { name: "Add a video meeting card" }).click();
+  await expect(ada.getByRole("button", { name: "Add a video meeting card" })).toHaveCount(0);
+  await ada.keyboard.press("Escape");
+  await options.click();
+  await menu.getByRole("button", { name: "Send a Meet link" }).click();
   const createUrl = api("capabilities/meet.meeting.create");
   const release = Promise.withResolvers<void>();
   const box = ada.getByRole("textbox", { name: "Message", exact: true });

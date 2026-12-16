@@ -6,7 +6,7 @@ import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./supp
  *
  * Chrome E2E verification in model-free mode:
  *   1. Ordinary Chat messages NEVER show stance controls.
- *   2. Author / decision owner marks one Chat message with "Propose for decision …" for option v2.
+ *   2. An existing proposal links a Chat message to version 2 of an option.
  *   3. That linked proposal shows the 4 GM3 stance buttons (Agree, Disagree, Agree with conditions,
  *      Question) and the explicit non-voting notice: "Stances inform the decision; Ada Lovelace decides".
  *   4. Consulted Finance Lead (Grace) clicks "Agree with conditions" ("only with prepayment"), then
@@ -27,7 +27,7 @@ test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-test("BP90: Chat Propose for decision, 4 stances on proposal only, Agree with conditions -> Agree history, non-voting decider notice, emoji stays reaction", async () => {
+test("BP90: existing Chat proposal, 4 stances on proposal only, Agree with conditions -> Agree history, non-voting decider notice, emoji stays reaction", async () => {
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -35,7 +35,7 @@ test("BP90: Chat Propose for decision, 4 stances on proposal only, Agree with co
   await workIn(hedy, "default");
   await workIn(ada, "default");
   await workIn(grace, "default");
-  // BP93: Enable `decisions.governance` (default OFF) before testing BP90 Propose for decision & stance controls.
+  // BP93: Enable `decisions.governance` (default OFF) before testing BP90 stance controls.
   await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
   await hedy.reload({ waitUntil: "networkidle" });
   await grace.reload({ waitUntil: "networkidle" });
@@ -83,7 +83,7 @@ test("BP90: Chat Propose for decision, 4 stances on proposal only, Agree with co
     conversation: room.id,
     text: `Ordinary chat update ${stamp}: coffee is ready.`,
   });
-  const proposalMsg = await call<{ id: string }>(hedy, "chat.message.send", {
+  const proposalMsg = await call<{ id: string; text: string; sentAt: number }>(hedy, "chat.message.send", {
     conversation: room.id,
     text: `Proposal ${stamp}: offer Acme 12% discount with annual commitment (v2).`,
   });
@@ -98,17 +98,24 @@ test("BP90: Chat Propose for decision, 4 stances on proposal only, Agree with co
   await expect(hedyOrdinary.getByTestId("decision-stance-bar")).toHaveCount(0);
   await expect(hedyProposal.getByTestId("decision-stance-bar")).toHaveCount(0);
 
-  // Hedy marks proposalMsg via "Propose for decision…"
+  // The menu no longer creates proposals. Existing links still support stances.
   await hedyProposal.locator("[data-message-content]").hover();
   await hedyProposal.getByRole("button", { name: "More options" }).click();
-  await hedyProposal.getByTestId("chat-propose-for-decision").click();
-
-  const proposeDialog = hedy.getByTestId("chat-propose-dialog");
-  await expect(proposeDialog).toBeVisible();
-  await proposeDialog.getByTestId("chat-propose-decision-select").selectOption(decision.id);
-  await proposeDialog.getByTestId("chat-propose-option-select").selectOption(added.option.id);
-  await proposeDialog.getByTestId("chat-propose-submit").click();
-  await expect(proposeDialog).toHaveCount(0);
+  await expect(hedyProposal.getByTestId("chat-propose-for-decision")).toHaveCount(0);
+  await hedy.keyboard.press("Escape");
+  await call(hedy, "decisions.stance.propose", {
+    decisionId: decision.id,
+    optionId: added.option.id,
+    optionVersion: 2,
+    sourceKind: "chat_message",
+    sourceId: `${room.id}:${proposalMsg.id}`,
+    anchor: {
+      resource: { workspace: "default", type: "chat.message", id: proposalMsg.id },
+      anchor: { kind: "message", conversation: room.id, quote: { exact: proposalMsg.text } },
+      revision: String(proposalMsg.sentAt),
+    },
+  });
+  await hedy.reload();
 
   // Linked proposal shows the stance bar with 4 buttons & non-voting decider notice; ordinary message STILL has none!
   const hedyStanceBar = hedyProposal.getByTestId("decision-stance-bar");

@@ -142,6 +142,11 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       const capture = ada.getByTestId("chat-capture");
       await expect(capture.getByRole("button", { name: "Screenshot", exact: true })).toBeVisible();
       await expect(capture.getByRole("button", { name: "More ways to capture" })).toBeVisible();
+      const add = ada.locator(".ch-plus");
+      await add.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(add.getByRole("button", { name: "Upload from device" })).toBeVisible();
+      await expect(add.getByRole("button", { name: /Screenshot|Screen recording|Video meeting/ })).toHaveCount(0);
+      await ada.keyboard.press("Escape");
       const [scissors, arrow, video] = await ada.locator(".ch-capture button > svg, .ch-video-message > svg").evaluateAll(icons => icons.map(icon => {
         const box = icon.getBoundingClientRect();
         return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: getComputedStyle(icon).width };
@@ -159,7 +164,10 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await tools.getByRole("button", { name: "Add", exact: true }).click();
       await expect(upload).toBeVisible();
       await expect(drive).toBeVisible();
-      await tools.getByRole("button", { name: "Add a video meeting card" }).click();
+      await expect(tools.getByRole("button", { name: "Add a video meeting card" })).toHaveCount(0);
+      await ada.keyboard.press("Escape");
+      await ada.getByRole("button", { name: "Call options" }).click();
+      await ada.getByRole("button", { name: "Send a Meet link" }).click();
       await expect(ada.getByTestId("chat-video-message")).toHaveCount(0);
       await ada.getByRole("button", { name: "Remove meeting" }).click();
 
@@ -575,6 +583,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await ada.getByRole("button", { name: "Add", exact: true }).click();
       await expect(ada.locator(".ch-plus").getByRole("button", { name: "Screenshot" })).toBeVisible();
       await expect(ada.locator(".ch-plus").getByRole("button", { name: "Screen recording" })).toBeVisible();
+      await expect(ada.locator(".ch-plus").getByRole("button", { name: "Video meeting" })).toHaveCount(0);
       await ada.keyboard.press("Escape");
 
       // Screen recording off: the arrow is gone and the button is the screenshot alone.

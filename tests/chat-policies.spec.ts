@@ -86,6 +86,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await expect(ada.getByText("History is off — new messages expire after 24 hours")).toBeVisible();
       await ada.getByRole("button", { name: "More options" }).click();
       await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
+      await ada.locator(".ch-manage-nav").getByRole("button", { name: "Chat history" }).click();
       const turnOnBtn = ada.getByRole("button", { name: "Turn history on" });
       await expect(turnOnBtn).toBeDisabled();
       await ada.keyboard.press("Escape");
@@ -95,6 +96,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await openConversation(ada, room.id);
       await ada.getByRole("button", { name: "More options" }).click();
       await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
+      await ada.locator(".ch-manage-nav").getByRole("button", { name: "Chat history" }).click();
       await ada.getByRole("button", { name: "Turn history on" }).click();
       await expect(ada.getByText("History is on", { exact: true })).toBeVisible();
       await expect(timeline(ada)).toContainText("turned history on");

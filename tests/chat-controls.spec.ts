@@ -205,7 +205,7 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
 
       // Open Alpha and pin it via More options -> Pin conversation.
       await openConversation(ada, alpha.id);
-      await ada.locator(".ch-conversation-tools").getByRole("button", { name: "More options", exact: true }).click();
+      await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
       await ada.getByRole("button", { name: "Pin conversation", exact: true }).click();
 
       // Verify pin badge appears in drawer and Alpha sits above Beta!
@@ -238,7 +238,7 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
 
       // Unpin Alpha -> pin badge disappears and Beta returns above Alpha!
       await openConversation(ada, alpha.id);
-      await ada.locator(".ch-conversation-tools").getByRole("button", { name: "More options", exact: true }).click();
+      await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
       await ada.getByRole("button", { name: "Unpin conversation", exact: true }).click();
       await expect(drawer.locator(`a[href="#/chat/c/${alpha.id}"]`)).not.toHaveAttribute("data-pinned", "true");
       await expect.poll(async () => {
@@ -283,8 +283,9 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       await expect(message(timeline(grace), msg1)).toBeVisible();
 
       // Ada opens the personal history action from Manage conversation.
-      await ada.locator(".ch-conversation-tools").getByRole("button", { name: "More options", exact: true }).click();
+      await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
       await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
+      await ada.locator(".ch-manage-nav").getByRole("button", { name: "Chat history" }).click();
       await ada.getByRole("button", { name: "Clear my chat history", exact: true }).click();
 
       const confirmDialog = ada.getByRole("dialog");

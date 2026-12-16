@@ -14,14 +14,14 @@ import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support
  *      - Decision detail shows concise Evidence + compact 1-line execution status (`outcome-status-compact`),
  *        while hiding `"As known at"` (`outcome-ladder-bitemporal`), `"Explain lineage"`, `"Same source"` counters,
  *        `ContextCompletenessCard`, and `ExtractionProposalsBanner`;
- *      - Chat message More menu shows `"Use as evidence…"` and `"Mark as a decision"`, while hiding `"Propose for decision…"`;
+ *      - Members without an active role or scoped grant see no decision actions in Chat.
  *      - Admin nav shows `Feature suites` while hiding `Decision rights`, `Admin › Apps › Decisions`,
  *        and `Admin › Reporting › Decisions`.
  *   2. Toggles `Decisions Governance` ON in `Admin › Account › Feature suites`:
  *      - Immediately unlocks `Decision rights`, `Admin › Apps › Decisions`, and `Admin › Reporting › Decisions` in Admin nav;
  *      - Decision detail now shows `"My inferred positions"`, `"As known at"` bitemporal time traveler,
  *        `"Explain lineage"`, and `ContextCompletenessCard`;
- *      - Chat message More menu now shows `"Propose for decision…"`.
+ *      - Governance alone does not add a proposal action to Chat.
  *   3. Toggles `Decisions Core` OFF in `Admin › Account › Feature suites`:
  *      - Cascades `Decisions Governance` OFF cleanly;
  *      - Decisions disappears from the App Launcher, and Chat hides `"Use as evidence…"` & `"Mark as a decision"`.
@@ -134,14 +134,14 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await page.reload();
     await expect(page.getByTestId("schedule-review-btn")).toBeVisible({ timeout: 20_000 });
 
-    // Chat message More menu shows Use as evidence & Mark as a decision, hiding Propose for decision
+    // A suite alone does not make every chat message a decision entry point.
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     const chatMsg = page.getByRole("log", { name: "Messages" }).locator(`[id="message-${msg.id}"]`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
     await chatMsg.locator("[data-message-content]").hover();
     await chatMsg.getByRole("button", { name: "More options" }).click();
-    await expect(chatMsg.getByTestId("chat-use-as-evidence")).toBeVisible();
-    await expect(chatMsg.getByTestId("chat-make-decision")).toBeVisible();
+    await expect(chatMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
+    await expect(chatMsg.getByTestId("chat-make-decision")).toHaveCount(0);
     await expect(chatMsg.getByTestId("chat-propose-for-decision")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
@@ -177,12 +177,12 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await expect(page.getByTestId("evidence-independent-count")).toBeVisible();
     await expect(page.getByTestId("context-completeness-card")).toBeVisible();
 
-    // Chat message More menu now shows Propose for decision
+    // Even with governance enabled, authors write options in Decisions.
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
     await chatMsg.locator("[data-message-content]").hover();
     await chatMsg.getByRole("button", { name: "More options" }).click();
-    await expect(chatMsg.getByTestId("chat-propose-for-decision")).toBeVisible();
+    await expect(chatMsg.getByTestId("chat-propose-for-decision")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
     // -------------------------------------------------------------------------

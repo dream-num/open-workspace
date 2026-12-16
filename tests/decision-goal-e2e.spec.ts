@@ -82,12 +82,23 @@ test("ADR 0117: Scoped goal policy, shared Decision Identity, advisor mismatch, 
       text: `Discussion note ${stamp}: customer asked for 15% discount on Q4 quote.`,
     });
 
+    // A scoped initiator can start from Chat before collecting for any goal.
+    await visit(ada, `#/chat/c/${room.id}`);
+    const ownerMessage = ada.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
+    await ownerMessage.locator("[data-message-content]").hover();
+    await ownerMessage.getByRole("button", { name: "More options" }).click();
+    await expect(ownerMessage.getByTestId("chat-make-decision")).toBeVisible();
+    await expect(ownerMessage.getByTestId("chat-use-as-evidence")).toHaveCount(0);
+    await expect(ownerMessage.getByTestId("chat-propose-for-decision")).toHaveCount(0);
+    await ada.keyboard.press("Escape");
+
     await visit(grace, `#/chat/c/${room.id}`);
     const graceMsg = grace.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
     await expect(graceMsg).toBeVisible();
     await graceMsg.locator("[data-message-content]").hover();
     await graceMsg.getByRole("button", { name: "More options" }).click();
     await expect(graceMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
+    await expect(graceMsg.getByTestId("chat-make-decision")).toHaveCount(0);
     await expect(grace.getByTestId("shell-goal-indicator")).toHaveCount(0);
 
     await visit(grace, "#/decisions");
@@ -189,12 +200,17 @@ test("ADR 0117: Scoped goal policy, shared Decision Identity, advisor mismatch, 
     await graceMsgAfter.locator("[data-message-content]").hover();
     await graceMsgAfter.getByRole("button", { name: "More options" }).click();
     await expect(graceMsgAfter.getByTestId("chat-use-as-evidence")).toBeVisible();
+    await expect(graceMsgAfter.getByTestId("chat-make-decision")).toBeVisible();
+    await expect(graceMsgAfter.getByTestId("chat-propose-for-decision")).toHaveCount(0);
+    await test.info().attach("round2-decider", { body: await grace.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
     await visit(katherine, `#/chat/c/${room.id}`);
     const katherineMsg = katherine.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
     await katherineMsg.locator("[data-message-content]").hover();
     await katherineMsg.getByRole("button", { name: "More options" }).click();
     await expect(katherineMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
+    await expect(katherineMsg.getByTestId("chat-make-decision")).toHaveCount(0);
+    await test.info().attach("round2-observer", { body: await katherine.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
     // -----------------------------------------------------------------------
     // 5. Add 12% option + 15% chat evidence -> Advisor detects mismatch!

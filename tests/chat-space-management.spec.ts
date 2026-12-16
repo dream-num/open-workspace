@@ -124,13 +124,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await msgRow.getByRole("button", { name: "More options" }).click();
       await page.getByRole("menuitem", { name: "Pin to board" }).click();
 
-      const pinsBtn = page.locator(".ch-conversation-head").getByRole("button", { name: "Pinned messages" });
+      const pinsBtn = page.locator(".ch-conversation-head").getByRole("button", { name: "Board" });
       const pinsPanel = page.locator(".ch-side");
       await expect(pinsPanel).toContainText("Release calendar is updated every Monday.");
       await pinsPanel.getByRole("button", { name: "Close" }).click();
-      const pinsBtnBox = await menu(page).boundingBox();
-      await menu(page).click();
-      await page.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
+      const pinsBtnBox = await pinsBtn.boundingBox();
       await pinsBtn.click();
       await expect(pinsPanel).toContainText("Release calendar is updated every Monday.");
       const pinsPanelBox = await pinsPanel.boundingBox();

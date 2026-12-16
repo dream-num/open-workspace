@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * Personal custom Chat sidebar sections (Google Chat / Slack model):
@@ -70,14 +70,14 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   // Move both the Space AND the DM with Grace into `secOne` (mixed placement).
   const spaceRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${spaceHref}"]`) }).first();
   await spaceRow.hover();
-  await spaceRow.getByRole("button", { name: `Move ${spaceName}` }).click();
+  await spaceRow.getByRole("button", { name: `Conversation options for ${spaceName}` }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
   await expect(projectSection.locator(`a[href="${spaceHref}"]`)).toBeVisible();
   await expect(nav.getByRole("region", { name: "Spaces" }).locator(`a[href="${spaceHref}"]`)).toHaveCount(0);
 
   const dmRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${dmHref}"]`) }).first();
   await dmRow.hover();
-  await dmRow.getByRole("button", { name: "Move Grace Hopper" }).click();
+  await dmRow.getByRole("button", { name: "Conversation options for Grace Hopper" }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
   await expect(projectSection.locator(`a[href="${dmHref}"]`)).toBeVisible();
   await expect(nav.getByRole("region", { name: "Direct messages" }).locator(`a[href="${dmHref}"]`)).toHaveCount(0);
@@ -246,9 +246,19 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     const row = home.getByRole("link", { name });
     const field = ada.getByRole("textbox", { name: "Message", exact: true });
     const panel = ada.locator(".ch-conversation");
-    const toggle = home.getByRole("button", { name: "Split pane" });
+    const filter = home.getByRole("button", { name: "Thread", exact: true });
+    const toggleSplit = async (enabled: boolean) => {
+      await ada.getByRole("button", { name: "Chat settings" }).click();
+      const settings = ada.getByRole("dialog", { name: "Chat settings" });
+      const split = settings.getByRole("switch", { name: "Split pane" });
+      await expect(split).toHaveAttribute("aria-checked", String(!enabled));
+      await split.click();
+      await expect(split).toHaveAttribute("aria-checked", String(enabled));
+      await settings.getByRole("button", { name: "Close", exact: true }).click();
+    };
     const unread = home.getByRole("switch", { name: "Unread" });
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(home.getByRole("button", { name: "Split pane" })).toHaveCount(0);
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
     await expect(ada.getByRole("heading", { name: "Select a conversation" })).toBeVisible();
     await expect(ada.locator(".ch-selection .atmo-hairline-svg")).toBeVisible();
     await expect(row).toBeVisible();
@@ -269,7 +279,7 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     const thread = panel.getByRole("complementary", { name: "Thread" });
     await expect(thread).toBeVisible();
     await expect(row).toBeVisible();
-    await thread.getByRole("link", { name: "Close thread" }).click();
+    await thread.getByRole("link", { name: "Back to main chat: " + name }).click();
     await expect(thread).toHaveCount(0);
     await expect(row).toHaveAttribute("aria-current", "true");
 
@@ -293,18 +303,18 @@ test("CHAT-010, CHAT-020, CHAT-031: Home keeps its list while reading and replyi
     await expect(ada.getByRole("heading", { name: "Select a conversation" })).toBeVisible();
     await expect(home.locator("[aria-current]")).toHaveCount(0);
 
-    await toggle.click();
+    await toggleSplit(false);
     await ada.reload();
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(ada.locator(".ch-selection")).toHaveCount(0);
     await row.click();
     await expect(panel).toBeVisible();
     await expect(home).toHaveCount(0);
     await chatNav(ada).getByRole("link", { name: "Home", exact: true }).click();
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggleSplit(true);
+    await expect(ada.locator(".ch-selection")).toBeVisible();
 
     await ada.setViewportSize({ width: 390, height: 844 });
-    await expect(toggle).toBeHidden();
+    await expect(filter).toBeVisible();
     await row.click();
     await expect(home).toBeHidden();
     await panel.getByRole("link", { name: "Back to Home" }).click();
@@ -346,7 +356,7 @@ test("CHAT-020, CHAT-031, CHAT-070: search follows the conversation pane through
     const list = await home.boundingBox();
     const pane = await search.boundingBox();
     expect(pane!.x - list!.x - list!.width).toBe(16);
-    expect(pane!.width).toBe(list!.width);
+    expect(list!.width / (list!.width + pane!.width)).toBeCloseTo(0.46, 2);
     await info.attach("Search beside Home", { body: await ada.screenshot(), contentType: "image/png" });
     await result.click();
     await expect(openSearch).toBeVisible();
@@ -360,6 +370,7 @@ test("CHAT-020, CHAT-031, CHAT-070: search follows the conversation pane through
     await ada.setViewportSize(size);
     await expect(row).toBeVisible();
     const global = ada.getByRole("searchbox", { name: "Search in chat" });
+    await ada.getByRole("button", { name: "Search all conversations" }).click();
     await global.fill(word);
     await global.press("Enter");
     await expect(search.getByRole("combobox", { name: "In", exact: true })).toHaveValue("");
@@ -371,7 +382,148 @@ test("CHAT-020, CHAT-031, CHAT-070: search follows the conversation pane through
   }
 });
 
-test("CHAT-031: Home keeps covered messages unread until the timeline is visible", async () => {
+test("CHAT-020, CHAT-031: Home groups topics by latest reply and keeps both filters while returning to chat", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const size = ada.viewportSize()!;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Home topics", people: [ids.grace] });
+  const send = (page: Page, text: string, thread?: string) => call<{ id: string }>(page, "chat.message.send", { conversation: space.id, thread, text });
+  const endpoint = api("capabilities/chat.conversation.list");
+  try {
+    const first = await send(ada, "Review the agenda");
+    const second = await send(grace, "Confirm the room");
+    await send(grace, "Main timeline update");
+    await send(ada, "Room booked", second.id);
+    await send(grace, "Old answer", first.id);
+    await send(grace, "Agenda confirmed", first.id);
+    // Simulate a new day since the last main message. Thread activity stays on the server clock.
+    await ada.route(endpoint, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const room = json.find((row: Conversation) => row.id === space.id);
+      if (room?.last) room.last.sentAt -= 86_400_000;
+      await route.fulfill({ response, json });
+    });
+    await ada.setViewportSize({ width: 1280, height: 360 });
+    await ada.bringToFront();
+    await visit(ada, "#/chat");
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    const today = home.getByRole("heading", { name: "Today" });
+    const feed = home.locator(".ch-home-feed");
+    const rows = home.locator(`a[href^="#/chat/c/${space.id}/t/"]`);
+    const main = home.locator(`a[href="#/chat/c/${space.id}?pane=home"]`);
+    const filter = home.getByRole("button", { name: "Thread", exact: true });
+    const unread = home.getByRole("switch", { name: "Unread" });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("Review the agenda");
+    await expect(rows.first()).toContainText("Agenda confirmed");
+    await expect(rows.first()).not.toContainText("Old answer");
+    await expect(rows.last()).toContainText("Room booked");
+    await expect(home.getByRole("list", { name: "Earlier" })).toContainText("Main timeline update");
+    const y = (await today.boundingBox())!.y;
+    await feed.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    expect(await feed.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    expect((await today.boundingBox())!.y).toBe(y);
+    await expect(filter).toBeInViewport();
+    await ada.setViewportSize(size);
+    await filter.click();
+    await expect(main).toHaveCount(0);
+    await unread.check();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Agenda confirmed");
+    await unread.uncheck();
+    await rows.first().click();
+    const thread = ada.getByRole("complementary", { name: "Thread" });
+    await expect(thread).toContainText("Review the agenda");
+    await expect(thread).toContainText("Old answer");
+    await expect(thread).toContainText("Agenda confirmed");
+    await expect(home.locator("a[aria-current]")).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("aria-current", "true");
+    await expect(rows.first()).not.toHaveClass(/unread/);
+    await expect(ada.locator(".ch-conversation-head")).toHaveCount(0);
+    await info.attach("Home thread", { body: await ada.screenshot(), contentType: "image/png" });
+    await thread.getByRole("link", { name: "Back to main chat: Home topics" }).click();
+    await expect(thread).toHaveCount(0);
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+    await expect(ada.locator(".ch-main")).toContainText("Main timeline update");
+    await filter.click();
+    await expect(main).toHaveAttribute("aria-current", "true");
+  } finally {
+    await ada.unroute(endpoint);
+    await ada.setViewportSize(size);
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
+test("CHAT-020, CHAT-031: Home resizes beside a thread in both interface packs", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const size = ada.viewportSize()!;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Layout review", people: [ids.grace] });
+  const home = ada.getByRole("region", { name: "Home", exact: true });
+  const divider = ada.getByRole("separator", { name: /Resize Home list/ });
+  const thread = ada.getByRole("complementary", { name: "Thread", exact: true });
+  const width = (element: Locator) => element.evaluate(node => node.getBoundingClientRect().width);
+  const opacity = () => divider.evaluate(node => getComputedStyle(node, "::before").opacity);
+  try {
+    const root = await call<{ id: string }>(grace, "chat.message.send", { conversation: space.id, text: "Which layout?" });
+    await call(ada, "chat.message.send", { conversation: space.id, thread: root.id, text: "The second one" });
+    await ada.setViewportSize({ width: 1440, height: 900 });
+    for (const pack of ["google", "slack"]) {
+      await visit(ada, "?pack=" + pack + "#/chat");
+      if (pack === "slack") await expect(ada.getByTestId("slack-topbar")).toBeVisible();
+      await home.getByRole("button", { name: "Thread", exact: true }).click();
+      await home.getByRole("link", { name: /Which layout/ }).click();
+      await expect(thread).toContainText("The second one");
+      const header = thread.locator("header");
+      const controlsAligned = () => header.evaluate(element => {
+        const center = (selector: string) => {
+          const box = element.querySelector(selector)!.getBoundingClientRect();
+          return box.y + box.height / 2;
+        };
+        return [".ch-expand", ".ch-close"].every(button => Math.abs(center(button) - center("h2")) < 2);
+      });
+      await expect.poll(controlsAligned).toBe(true);
+      const initial = await width(home);
+      expect(initial / (initial + await width(thread))).toBeCloseTo(0.46, 2);
+      const handle = (await divider.boundingBox())!;
+      expect(handle.width).toBe(16);
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await ada.mouse.move(30, 30);
+      await expect.poll(opacity).toBe("0");
+      await divider.hover();
+      await expect.poll(opacity).not.toBe("0");
+      await info.attach(pack + " Home divider", { body: await ada.screenshot(), contentType: "image/png" });
+      await ada.mouse.down();
+      await ada.mouse.move(x - 80, y, { steps: 5 });
+      await ada.mouse.up();
+      await expect.poll(() => width(home)).toBeCloseTo(initial - 80, 0);
+      await expect(thread).toBeVisible();
+      await ada.reload();
+      await expect(thread).toContainText("The second one");
+      await expect.poll(() => width(home)).toBeCloseTo(initial - 80, 0);
+      await divider.press("ArrowRight");
+      await expect.poll(() => width(home)).toBeCloseTo(initial - 64, 0);
+      await divider.press("Home");
+      await expect.poll(() => width(home)).toBe(320);
+      await divider.press("End");
+      await expect.poll(() => width(thread)).toBeCloseTo(360, 0);
+      await expect.poll(controlsAligned).toBe(true);
+      await divider.dblclick();
+      await expect.poll(() => width(home)).toBeCloseTo(initial, 0);
+      await ada.setViewportSize({ width: 920, height: 800 });
+      await expect(divider).toBeHidden();
+      await expect(thread).toBeVisible();
+      await ada.setViewportSize({ width: 1440, height: 900 });
+      await expect.poll(() => width(home)).toBeCloseTo(initial, 0);
+    }
+  } finally {
+    await ada.setViewportSize(size);
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+    await visit(ada, "#/chat");
+  }
+});
+
+test("CHAT-031: expanded panels keep covered messages unread until the timeline is visible", async () => {
   const [, ada, grace] = accounts;
   const name = "Reading position " + Date.now();
   const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
@@ -385,17 +537,21 @@ test("CHAT-031: Home keeps covered messages unread until the timeline is visible
     const field = panel.getByRole("textbox", { name: "Message", exact: true });
     await expect(field).toBeVisible();
     await expect(panel.getByRole("log").getByRole("status")).toHaveCount(0);
+    await expect(panel.locator(".ch-conversation-tools").getByRole("link")).toHaveCount(2);
+    await expect(panel.getByRole("button", { name: "Shared files", exact: true })).toHaveCount(0);
+    await panel.getByRole("link", { name: "Expand conversation" }).click();
     await panel.getByRole("button", { name: "Shared files", exact: true }).click();
+    await panel.getByRole("button", { name: "Expand panel" }).click();
     const files = panel.getByRole("complementary", { name: "Shared files" });
     await expect(files).toBeVisible();
     const main = panel.locator(".ch-main");
     await expect(main).toHaveAttribute("inert", "");
-    await main.locator('[role="textbox"]:visible, textarea:visible').evaluate(element => element.focus());
+    await main.locator('[role="textbox"], textarea').first().evaluate(element => element.focus());
     expect(await main.evaluate(element => element.contains(document.activeElement))).toBe(false);
     const text = "A message behind Shared files";
     await call(grace, "chat.message.send", { conversation: space.id, text });
     await expect(main).toContainText(text);
-    await expect(home.getByRole("link", { name }).locator(".ch-badge")).toHaveText("1");
+    await expect(chatNav(ada).getByRole("link", { name }).locator(".ch-badge")).toHaveText("1");
     // Keep the panel open past both the normal and busy receipt delays.
     await expect(ada.waitForRequest(api("capabilities/chat.read.mark"), { timeout: 1000 })).rejects.toThrow(/Timeout/);
     expect(await unread()).toBe(1);
@@ -407,12 +563,13 @@ test("CHAT-031: Home keeps covered messages unread until the timeline is visible
 
     await entry.focus();
     await entry.getByRole("button", { name: "More options" }).press("Enter");
+    await expect(entry.getByRole("menuitem").first()).toBeFocused();
     await entry.getByRole("menuitem", { name: "Pin to board" }).press("Enter");
     const pins = panel.getByRole("complementary", { name: "Pinned messages" });
     await pins.getByRole("link", { name: new RegExp(text) }).click();
     await expect(pins).toHaveCount(0);
     await expect(entry).toBeInViewport();
-    await expect(home).toBeVisible();
+    await expect(home).toHaveCount(0);
   } finally {
     await call(ada, "chat.conversation.delete", { conversation: space.id });
   }
@@ -427,7 +584,9 @@ test("Chat Home and Mentions explain the empty views in Simplified Chinese", asy
   try {
     await visit(ada, "#/chat");
     const home = ada.getByRole("region", { name: "首页", exact: true });
-    await expect(home.getByRole("button", { name: "分栏模式" })).toBeVisible();
+    await expect(home.getByRole("heading", { name: "今天" })).toBeVisible();
+    await expect(home.getByRole("button", { name: "话题" })).toBeVisible();
+    await expect(home.getByRole("button", { name: "分栏模式" })).toHaveCount(0);
     await directRow(home, dm).click();
     await expect(ada.getByRole("link", { name: "展开对话" })).toHaveAttribute("href", "#/chat/c/" + dm.id);
     await ada.getByRole("link", { name: "关闭对话" }).click();
@@ -439,5 +598,202 @@ test("Chat Home and Mentions explain the empty views in Simplified Chinese", asy
   } finally {
     await ada.unroute(mentions);
     await call(ada, "localization.preferences.reset", { expectedVersions: { uiLocale: (await locale()).version } });
+  }
+});
+
+test("CHAT-010, CHAT-014, CHAT-070: one draft across surfaces, shared pins and scoped search", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Release planning", people: [ids.grace] });
+  const entry = await call<{ id: string }>(grace, "chat.message.send", { conversation: space.id, text: "Can we move the design review to Thursday?" });
+  await call(ada, "chat.message.send", { conversation: space.id, text: "Thursday works. I will update the calendar." });
+  await call(grace, "chat.message.send", { conversation: space.id, thread: entry.id, text: "Thanks, the room is free at three." });
+  await call(ada, "chat.message.pin", { conversation: space.id, message: entry.id });
+  const capture = async (name: string) => info.attach(name, { body: await ada.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  try {
+    await visit(ada, "#/chat");
+    await ada.bringToFront();
+    const home = ada.getByRole("region", { name: "Home", exact: true });
+    await home.locator(`a[href="#/chat/c/${space.id}?pane=home"]`).click();
+    const panel = ada.locator(".ch-conversation");
+    const header = panel.locator(".ch-conversation-head");
+    const field = panel.getByRole("textbox", { name: "Message", exact: true });
+    await expect(field).toBeVisible();
+    await expect(header.getByRole("button")).toHaveCount(0);
+    await capture("split");
+    await panel.locator(".ch-plus .popover-trigger").click();
+    await expect(panel.locator(".ch-plus .popover-items")).toBeVisible();
+    await expect(panel.locator(".ch-plus .popover-items")).not.toContainText(/Create poll|Create survey|Create task|Tasks|Daily stand-up/);
+    await ada.keyboard.press("Escape");
+    await header.getByRole("link", { name: "Expand conversation" }).click();
+    await header.getByRole("button", { name: "More options" }).click();
+    const menu = header.locator(".ch-conversation-menu");
+    await expect(menu.getByRole("button", { name: "Manage conversation" })).toBeVisible();
+    await expect(menu.locator(".ch-menu-label")).toHaveCount(0);
+    for (const name of ["View members", "Add people", "Open chat in a pop-up", "Search in this conversation", "Daily stand-up", "Clear my chat history", "Tasks", "Create poll", "Create survey"]) {
+      await expect(menu.getByRole("button", { name })).toHaveCount(0);
+    }
+    await capture("menu");
+    await ada.keyboard.press("Escape");
+    // A notification can reserve the bottom corner. The composer must still fit its own column.
+    const main = panel.locator(".ch-main");
+    await main.evaluate(node => node.style.setProperty("--ow-attention-width", "400px"));
+    await expect(main.locator(".ch-plus .popover-trigger")).toBeInViewport({ ratio: 1 });
+    await main.locator(".ch-plus .popover-trigger").click();
+    await expect(main.getByRole("button", { name: "Create poll" })).toBeVisible();
+    await ada.keyboard.press("Escape");
+    await main.evaluate(node => node.style.removeProperty("--ow-attention-width"));
+    const search = ada.getByRole("searchbox", { name: "Search in chat" });
+    await header.getByRole("button", { name: "View all threads", exact: true }).click();
+    await expect(header.getByRole("button", { name: "View all threads", exact: true })).toHaveText("Threads");
+    const side = panel.locator(".ch-side");
+    await expect(side.getByText(/Can we move/)).toBeVisible();
+    const filters = await side.getByRole("tab").first().boundingBox();
+    const title = await side.locator("header").boundingBox();
+    expect(filters!.y - title!.y - title!.height).toBeGreaterThan(0);
+    await capture("threads");
+    await header.getByRole("button", { name: "View members" }).click();
+    await expect(side.getByText("Grace Hopper")).toBeVisible();
+    await expect(side.getByRole("button", { name: "Add people" })).toBeEnabled();
+    await side.getByRole("button", { name: "Manage members" }).click();
+    await expect(ada.getByRole("dialog", { name: /Members/ })).toBeVisible();
+    await ada.keyboard.press("Escape");
+    await header.getByRole("button", { name: "Board", exact: true }).click();
+    await expect(side.getByText(/Can we move/)).toBeVisible();
+    await side.getByRole("button", { name: "Add resources" }).click();
+    const url = side.getByRole("textbox");
+    await url.fill("invalid");
+    await side.getByRole("button", { name: "Share and pin" }).click();
+    await expect(side.getByRole("alert")).toContainText("http");
+    await url.fill("https://example.org/review");
+    await side.getByRole("button", { name: "Share and pin" }).click();
+    await expect(side.locator(".ch-resource a")).toHaveAttribute("href", "https://example.org/review");
+    await expect(side.getByRole("alert")).toHaveCount(0);
+    await capture("board");
+    const pins = () => call<{ pins: unknown[] }>(grace, "chat.pin.list", { conversation: space.id });
+    expect((await pins()).pins).toHaveLength(2);
+    await side.locator(".ch-pin-row").filter({ hasText: "example.org" }).getByRole("button", { name: "Unpin" }).click();
+    await expect.poll(async () => (await pins()).pins.length).toBe(1);
+    await side.getByRole("button", { name: "Close", exact: true }).click();
+    await field.fill("See you on Thursday.");
+    await header.getByRole("button", { name: "Open chat in a pop-up" }).click();
+    const popup = ada.getByRole("region", { name: "Pop-up chat" });
+    await expect(popup.getByRole("textbox", { name: "Message", exact: true })).toHaveText("See you on Thursday.");
+    await expect(home).toBeVisible();
+    await capture("popup");
+    await popup.getByRole("button", { name: "Minimize chat" }).click();
+    await popup.getByTitle("Restore chat").click();
+    await popup.getByRole("link", { name: "Expand conversation" }).click();
+    await expect(popup).toHaveCount(0);
+    await expect(field).toHaveText("See you on Thursday.");
+    await field.press("Enter");
+    await expect(panel.getByRole("article").filter({ hasText: "See you on Thursday." })).toBeVisible();
+    await search.fill("Thursday");
+    await search.press("Enter");
+    await expect(ada).toHaveURL(new RegExp("conversation=" + space.id));
+    await expect(ada.getByRole("list", { name: "Search results" }).getByRole("link")).toHaveCount(3);
+    await capture("search");
+    await ada.getByRole("button", { name: "Search all conversations" }).click();
+    await search.press("Enter");
+    await expect(ada).not.toHaveURL(/conversation=/);
+    const row = chatNav(ada).locator(".ch-nav-row").filter({ has: ada.locator(`a[href="#/chat/c/${space.id}"]`) });
+    await row.hover();
+    await row.getByRole("button", { name: "Open chat in a pop-up" }).click();
+    await expect(popup.getByRole("heading", { name: "Release planning" })).toBeVisible();
+    await popup.getByRole("button", { name: "Close conversation" }).click();
+    await expect(popup).toHaveCount(0);
+  } finally {
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+  }
+});
+
+test("drawer groups resize, float, reorder and accept conversations without changing their type", async () => {
+  const [, ada] = accounts;
+  const created: string[] = [];
+  try {
+    for (const name of ["Design", "Planning", "Feedback"]) {
+      const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace] });
+      created.push(space.id);
+    }
+    await visit(ada, "#/chat");
+    const nav = chatNav(ada);
+    const spaces = nav.locator('[data-section="spaces"]');
+    const direct = nav.locator('[data-section="direct"]');
+    const grip = spaces.getByRole("slider");
+    await grip.scrollIntoViewIfNeeded();
+    const box = (await grip.boundingBox())!;
+    await ada.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await ada.mouse.down();
+    await ada.mouse.move(box.x + box.width / 2, 0, { steps: 5 });
+    await ada.mouse.up();
+    await expect(grip).toHaveAttribute("aria-valuenow", "1");
+    await grip.press("ArrowDown");
+    await expect(grip).toHaveAttribute("aria-valuenow", "2");
+    await spaces.getByRole("button", { name: /Show more/ }).click();
+    const list = spaces.locator(".floating");
+    await expect(list.getByRole("button", { name: "Show less" })).toBeVisible();
+    await ada.keyboard.press("Escape");
+    await spaces.locator(".ch-section-toggle").click();
+    await expect(grip).toHaveCount(0);
+    await spaces.locator(".ch-section-title").click();
+    await expect(list).toBeVisible();
+    await list.getByRole("button", { name: "Show less" }).click();
+    await expect(spaces.locator(".ch-nav-row")).toHaveCount(0);
+    await spaces.locator(".ch-section-toggle").click();
+    const unread = spaces.getByRole("switch");
+    await unread.click();
+    await expect(unread).toBeChecked();
+    await unread.click();
+    await spaces.locator(".ch-section-title").dragTo(direct.locator(".ch-section-title"));
+    await expect(nav.locator('[data-section="spaces"] ~ [data-section="direct"]')).toBeVisible();
+    const href = await spaces.locator(".ch-nav-row").first().getByRole("link").getAttribute("href");
+    const row = spaces.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${href}"]`) });
+    await row.click({ button: "right" });
+    const notifications = row.getByRole("group", { name: "Conversation notifications" });
+    await expect(notifications.getByRole("radio", { name: "Default" })).toBeVisible();
+    await expect(notifications.getByRole("button", { name: /minute|hour|Pause/ })).toHaveCount(0);
+    await notifications.getByRole("button", { name: "Ignore conversation", exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await spaces.getByRole("button", { name: /Show more/ }).click();
+    await expect(row.getByRole("link")).toHaveAttribute("data-ignored", "true");
+    await row.click({ button: "right" });
+    await notifications.getByRole("button", { name: "Stop ignoring" }).click();
+    await expect(row.getByRole("link")).not.toHaveAttribute("data-ignored", "true");
+    await ada.keyboard.press("Escape");
+    await list.getByRole("button", { name: "Show less" }).click();
+    await row.dragTo(direct.locator(".ch-section-title"));
+    const moved = direct.locator(`a[href="${href}"]`);
+    await expect(moved).toHaveAttribute("data-kind", "space");
+    await ada.reload();
+    await expect(moved).toBeVisible();
+    await expect(grip).toHaveAttribute("aria-valuenow", "2");
+    await expect(nav.locator('[data-section="spaces"] ~ [data-section="direct"]')).toBeVisible();
+    await moved.dragTo(spaces.locator(".ch-section-title"));
+    await expect(moved).toHaveCount(0);
+  } finally {
+    for (const conversation of created) await call(ada, "chat.conversation.delete", { conversation });
+  }
+});
+
+test("CHAT-014, CHAT-041: pinning a suggested Drive file uses the original message and preserves its access", async () => {
+  const [, ada, grace] = accounts;
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Planning files", people: [ids.grace] });
+  const name = "Roadmap " + Date.now();
+  const file = await make(ada, "sheet", name);
+  try {
+    await call(ada, "chat.file.grant", { conversation: space.id, files: [file], to: "conversation", role: "viewer" });
+    const message = await call<{ id: string }>(ada, "chat.message.send", { conversation: space.id, text: "Please review", files: [file] });
+    await visit(ada, "#/chat/c/" + space.id);
+    await ada.getByRole("button", { name: "Board", exact: true }).click();
+    const board = ada.getByRole("complementary", { name: "Pinned messages" });
+    await board.getByRole("button", { name }).click();
+    await expect(board.locator(".ch-resource")).toContainText(name);
+    const { pins } = await call<{ pins: { message: string }[] }>(grace, "chat.pin.list", { conversation: space.id });
+    expect(pins.map(pin => pin.message)).toEqual([message.id]);
+    expect((await call<{ role: string }>(grace, "drive.access.explain", { id: file })).role).toBe("viewer");
+    await board.getByRole("button", { name: "Unpin" }).click();
+    await expect(board.getByRole("button", { name })).toBeVisible();
+  } finally {
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
+    await remove(ada, file);
   }
 });

@@ -457,7 +457,6 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     await expect.poll(async () => (await call<{ passages: unknown[] }>(admin, "knowledge.search", { query: "Sundial", module: "drive" })).passages.length).toBeGreaterThan(0);
     await command({ sharedAnswer: "Friday." });
     await shared.getByRole("button", { name: "More options", exact: true }).first().click();
-    await shared.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
     await shared.getByRole("button", { name: "Ask Atlas about shared files" }).click();
     const question = shared.getByRole("dialog", { name: "Ask Atlas about shared files" });
     await expect(question.locator(".cp-face")).toHaveAttribute("data-shape", "rocket");

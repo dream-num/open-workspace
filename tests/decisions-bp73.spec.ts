@@ -182,6 +182,7 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
   await expect(ada.getByTestId("decision-state-badge")).toHaveText("Open");
   await expect(ada.getByTestId("decision-detail")).toContainText("Reopened 1×");
 
+  const chatGoal = await call<{ id: string }>(ada, "decisions.goal.create", { title: "Release review", createPrimaryDecision: false });
   // 4. Chat "Make this a decision" pins the chat thread and populates participants
   const room = await call<{ id: string }>(ada, "chat.conversation.create", {
     kind: "space",
@@ -200,6 +201,7 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
   await msgArticle.getByRole("button", { name: "More options" }).click();
   await msgArticle.getByTestId("chat-make-decision").click();
 
+  await call(ada, "decisions.goal.archive", { goalId: chatGoal.id, note: "Chat entry verified" });
   const chatDialog = ada.getByTestId("decisions-new-dialog");
   await expect(chatDialog).toBeVisible();
   await expect(chatDialog.getByTestId("decisions-chat-prefill")).toContainText("Pinned from Chat:");

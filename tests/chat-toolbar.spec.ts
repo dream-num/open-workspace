@@ -1,4 +1,5 @@
 import type { ChatEmojiList, ConversationView } from "@open-workspace/chat-contracts";
+import type { DecisionIdentitySnapshot } from "@open-workspace/core/decision-goals";
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
@@ -100,7 +101,9 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(moreMenu.getByRole("menuitem").last()).toBeInViewport({ ratio: 1 });
 
       const menuLabels = await moreMenu.getByRole("menuitem").allTextContents();
-      // BP93: "Propose for decision…" is gated by `decisions.governance` (default OFF).
+      // A shared test account can already have an active decision role in another space.
+      const identity = await call<DecisionIdentitySnapshot>(ada, "decisions.identity.me", {});
+      const canStart = identity.initiationPolicyMode === "scoped" && identity.canInitiateGoal;
       expect(menuLabels).toEqual([
         "Forward message",
         "Mark as unread",
@@ -108,8 +111,8 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
         "Pin to board",
         "Add to Tasks",
         "Copy message link",
-        "Mark as a decision",
-        "Use as evidence…",
+        ...(identity.hasActiveDeciderIdentity || canStart ? ["Mark as a decision"] : []),
+        ...(identity.hasActiveCollectorIdentity ? ["Use as evidence…"] : []),
         "Delete",
       ]);
 

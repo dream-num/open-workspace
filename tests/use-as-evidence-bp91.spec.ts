@@ -106,6 +106,7 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     // -------------------------------------------------------------------------
     // 1. Chat message -> "Use as evidence…" (`message` PinnedAnchor)
     // -------------------------------------------------------------------------
+    const chatGoal = await call<{ id: string }>(ada, "decisions.goal.create", { title: "Release review", createPrimaryDecision: false });
     const chatQuote = `ChatEvidence-${stamp}: Finance supports 12% only with full annual prepayment.`;
     const room = await call<{ id: string }>(ada, "chat.conversation.create", {
       kind: "space",
@@ -173,6 +174,7 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     expect(chatEv!.optionVersion).toBe(2);
     expect(chatEv!.conditions).toEqual(["Full year paid in advance"]);
     expect(chatEv!.anchor.resource.id).toBe(chatMsg.id);
+    await call(ada, "decisions.goal.archive", { goalId: chatGoal.id, note: "Chat entry verified" });
     expect(chatEv!.quote?.exact).toBe(chatQuote);
 
     // -------------------------------------------------------------------------

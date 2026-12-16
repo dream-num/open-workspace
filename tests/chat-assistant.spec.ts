@@ -142,7 +142,7 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     expect((await mcp(member, "chat_message_list", { conversation: room.id, forAssistant: true })).isError).not.toBe(true);
     expect((await mcp(member, "chat_message_list", { conversation: secret.id, forAssistant: true })).isError).toBe(true);
     await page.goto(server.origin + "/#/chat");
-    await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     const unreadRoot = await call("chat.message.send", { conversation: room.id, text: "Read topic before the unread summary" });
     const readRoot = await api(member)("chat.message.send", { conversation: room.id, text: "An unfollowed topic" });
     await call("chat.thread.follow", { conversation: room.id, thread: unreadRoot.id, following: true });
@@ -159,11 +159,17 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     };
     const markers = await counts();
     expect(markers.slice(0, 2)).toEqual([1, 1]);
+    const topics = await mcp(page, "chat_thread_list", { conversation: room.id, includeLatestReply: true });
+    expect(JSON.parse(topics.content[0].text)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: unreadRoot.id, replies: expect.objectContaining({
+        latestReply: expect.objectContaining({ state: "available", text: newAction }),
+      }) }),
+    ]));
     const unreadRead = await mcp(page, "chat_message_list", { conversation: room.id, unreadOnly: true, forAssistant: true });
     expect(JSON.parse(unreadRead.content[0].text).messages.map((message: { text: string }) => message.text)).toEqual([newPlan, newAction]);
     await page.request.post(control + "reset");
     await script([read(secret.id), read(room.id), { text: JSON.stringify({ context: newPlan, latest: newAction }) }]);
-    const row = page.getByRole("list", { name: "Home" }).getByRole("listitem").filter({ hasText: "Launch" });
+    const row = page.getByRole("list", { name: "Home" }).getByRole("listitem").filter({ hasText: newPlan });
     await row.hover();
     const choose = row.getByRole("button", { name: "Ask about unread messages in Launch" });
     await expect(choose.locator("img")).toHaveAttribute("src", (await page.locator('button[data-panel="copilot"] img').getAttribute("src"))!);

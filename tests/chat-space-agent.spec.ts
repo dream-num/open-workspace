@@ -101,10 +101,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(appoint.getByRole("radio", { name: "Dedicated to this space" })).toBeChecked();
       await appoint.getByRole("radio", { name: "Mochi, your agent" }).check();
       await expect(appoint.locator(".ch-agent-identity")).toHaveCount(0);
-      // All eight space agent duties are now built and selectable when appointing.
+      // Stand-ups are no longer offered in Chat, including the appointment flow.
       await expect(appoint.getByRole("checkbox", { name: /Answering questions/ })).toBeEnabled();
       await expect(appoint.getByRole("checkbox", { name: /Polls/ })).toBeEnabled();
-      await expect(appoint.getByRole("checkbox", { name: /Stand-ups/ })).toBeEnabled();
+      await expect(appoint.getByRole("checkbox", { name: /Stand-ups/ })).toHaveCount(0);
       await appoint.getByRole("button", { name: "Appoint" }).click();
       await expect(appoint).toBeHidden();
       // The header shows the agent, the "AI" mark, whose it is and its mode; a notice says who appointed it.
@@ -115,15 +115,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const notices = page.locator('[data-notice="agent"]');
       await expect(notices.last()).toHaveText("Ada Lovelace appointed Mochi · Ada Lovelace’s agent to this space. It acts when a member mentions it.");
       // The member list shows it first, apart from the people.
-      await menu(page).click();
-      await page.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
-      await page.getByRole("button", { name: "View members" }).click();
+      const peopleButton = page.locator(".ch-conversation-head").getByRole("button", { name: "View members" });
+      await peopleButton.click();
+      await page.getByRole("button", { name: "Manage members" }).click();
       const members = page.getByRole("dialog", { name: /^Members/ });
       const listed = members.getByRole("list", { name: "This space’s agent" });
       await expect(listed).toContainText("Mochi");
       await expect(listed).toContainText("AI");
       await expect(listed).toContainText("Ada Lovelace’s agent · When mentioned");
       await members.getByRole("button", { name: "Done" }).click();
+      await peopleButton.click();
       await info(page, viewport, "header");
 
       // HAT-73. Grace, a member, sees the agent too and is told why she cannot change it.
@@ -176,10 +177,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const group = await call<ConversationView>(page, "chat.conversation.create", { kind: "group", people: ["grace", "bob"] });
       await page.goto(origin + "/#/chat/c/" + group.id);
       await menu(page).click();
-      const people = page.locator(".ch-conversation-menu").getByText("People", { exact: true });
-      await people.click();
-      await expect(page.getByRole("button", { name: "View members" })).toBeVisible();
-      await people.click();
+      await expect(peopleButton).toBeVisible();
       await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await expect(page.getByRole("button", { name: "Agent for this space" })).toHaveCount(0);
       await page.keyboard.press("Escape");

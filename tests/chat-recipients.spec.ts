@@ -46,12 +46,11 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
   const heading = ada.getByRole("heading", { name: "Ada Lovelace (you)", exact: true });
   await expect(heading).toBeVisible();
   await expect(ada.locator(".ch-conversation-head")).toContainText("Only you can see this conversation");
-  const options = ada.locator(".ch-conversation-head").getByRole("button", { name: "More options" });
+  const members = ada.locator(".ch-conversation-head").getByRole("button", { name: "View members" });
   await expect(ada.getByRole("button", { name: "Add people" })).toHaveCount(0);
-  await options.click();
-  await ada.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
+  await members.click();
   await expect(ada.getByRole("button", { name: "Add people" })).toBeDisabled();
-  await ada.keyboard.press("Escape");
+  await members.click();
   // The address holds the id as a path segment, encoded: one's own conversation's id has a colon.
   const own = decodeURIComponent(/#\/chat\/c\/([^/?]+)/.exec(ada.url())![1]);
 

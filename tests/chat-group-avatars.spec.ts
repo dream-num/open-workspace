@@ -161,7 +161,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   // 2. Ordinary member Grace sees "Change cover" disabled with localized refusal tooltip.
   await grace.locator(".ch-conversation > header").getByRole("button", { name: "More options" }).click();
   await grace.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
-  const graceChangeBtn = grace.locator(".popover-items").getByRole("button", { name: "Change cover" });
+  const graceChangeBtn = grace.locator(".ch-manage-nav").getByRole("button", { name: "Change cover" });
   await expect(graceChangeBtn).toBeDisabled();
   await expect(graceChangeBtn).toHaveAttribute("title", /group manager|organization administrator/i);
   await grace.keyboard.press("Escape");
@@ -260,8 +260,8 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   await openConversation(ada, space.id);
   await ada.locator(".ch-conversation > header").getByRole("button", { name: "More options" }).click();
   await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
-  await ada.locator(".popover-items").getByRole("button", { name: "Space settings" }).click();
-  const settingsDialog = ada.getByRole("dialog", { name: "Space settings" });
+  await ada.locator(".ch-manage-nav").getByRole("button", { name: "Change cover" }).click();
+  const settingsDialog = ada.getByRole("dialog", { name: "Conversation cover" });
   await expect(settingsDialog).toBeVisible();
   await settingsDialog.locator("[data-testid='conversation-cover-input']").setInputFiles({
     name: "space-cover.png",
@@ -269,7 +269,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
     buffer: coverAmber,
   });
   await expect(settingsDialog.locator("[data-testid='conversation-avatar']")).toHaveAttribute("data-mode", "cover");
-  await settingsDialog.getByRole("button", { name: "Cancel" }).click();
+  await settingsDialog.getByRole("button", { name: "Done" }).click();
 
   // Non-member Katherine browsing discoverable spaces sees the space's custom cover and can load the image.
   await visit(katherine, "#/chat/browse");

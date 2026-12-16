@@ -73,23 +73,68 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       // AGH-231: Before any agent is appointed, Grace opens Tasks and adds a space task by hand.
       await grace.goto(href);
-      await grace.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
-      await grace.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
       await grace.getByRole("region", { name: "Sales" }).getByRole("button", { name: "Tasks", exact: true }).click();
       const gracePanel = grace.getByRole("complementary", { name: "Tasks" });
       await expect(gracePanel).toBeVisible();
+      await gracePanel.getByRole("button", { name: "Add a space task" }).click();
       await gracePanel.getByLabel("Add a space task").fill("Prepare renewal deck");
       await gracePanel.getByRole("button", { name: "Add", exact: true }).click();
       await expect(gracePanel.getByText("Prepare renewal deck")).toBeVisible();
 
       // Bob opens Tasks too and sees Grace's task, with a disabled complete ring because Grace owns it.
       await bob.goto(href);
-      await bob.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
-      await bob.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
       await bob.getByRole("region", { name: "Sales" }).getByRole("button", { name: "Tasks", exact: true }).click();
       const bobPanel = bob.getByRole("complementary", { name: "Tasks" });
       await expect(bobPanel.getByText("Prepare renewal deck")).toBeVisible();
       await expect(bobPanel.getByRole("button", { name: "Mark Prepare renewal deck done" })).toBeDisabled();
+
+      // Hand-off stays in Sales after acceptance. Only the owner can delete, and a mention stays a draft.
+      await gracePanel.getByRole("button", { name: "Add a space task" }).click();
+      await gracePanel.getByLabel("Add a space task").fill("Check contract terms");
+      await gracePanel.getByLabel("Details").fill("Review delivery dates");
+      await gracePanel.getByLabel("Due date").fill(friday);
+      await gracePanel.getByLabel("Assign to a member").selectOption("bob");
+      await gracePanel.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(gracePanel.getByText(/Waiting for Bob/)).toBeVisible();
+      const board = (conversation: string) => call<{ items: { title: string }[]; pending: { title: string }[] }>(page, "chat.todos.board", { conversation });
+      const before = await board(space.id);
+      expect([...before.items, ...before.pending].map(item => item.title)).not.toContain("Check contract terms");
+      await bobPanel.getByRole("button", { name: "Confirm", exact: true }).click();
+      const row = gracePanel.locator(".ch-task-row").filter({ hasText: "Check contract terms" });
+      await expect(row.getByRole("button", { name: "Bob Kahn" })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Delete task" })).toHaveCount(0);
+      expect((await board(space.id)).items.map(item => item.title)).toContain("Check contract terms");
+      const other = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Support", people: ["grace", "bob"] });
+      expect((await board(other.id)).items).toHaveLength(0);
+      await row.hover();
+      await test.info().attach(`shared-tasks-${viewport.width}`, { body: await grace.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await row.getByRole("button", { name: "Mention the assignee in chat" }).click();
+      await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/@Bob Kahn Check contract terms/);
+      if (viewport.width < 600) await grace.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
+      // My Tasks references the original item. Completing it here updates the other member's space board.
+      await bob.goto(origin + "/#/calendar/tasks");
+      const mine = bob.getByRole("region", { name: "My Tasks", exact: true });
+      await expect(mine.getByText("Check contract terms")).toBeVisible();
+      await expect(mine.getByText("Prepare renewal deck")).toHaveCount(0);
+      const personal = mine.locator(".cal-todo-row").filter({ hasText: "Check contract terms" });
+      const shared = bob.getByRole("region", { name: "Sales", exact: true }).locator(".cal-todo-row").filter({ hasText: "Check contract terms" });
+      await expect(personal).toHaveAttribute("data-task-id", (await shared.getAttribute("data-task-id"))!);
+      await expect(personal).toHaveAttribute("draggable", "false");
+      await expect(personal.getByRole("link", { name: "Sales" })).toHaveAttribute("href", "#/chat/c/" + space.id);
+      await personal.getByRole("button", { name: "Mark completed: Check contract terms" }).click();
+      await expect(row).toHaveCount(0);
+      const options = mine.getByRole("button", { name: "List options" });
+      await options.click();
+      await expect(mine.getByRole("menuitem", { name: "Delete all completed tasks" })).toBeDisabled();
+      await options.click();
+      await mine.getByRole("button", { name: /Completed \(1\)/ }).click();
+      await personal.getByRole("button", { name: "Mark uncompleted: Check contract terms" }).click();
+      await expect(row).toBeVisible();
+      await personal.getByRole("link", { name: "Sales" }).click();
+      await bob.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
+      await bobPanel.locator(".ch-task-row").filter({ hasText: "Check contract terms" }).getByRole("button", { name: "Delete task" }).click();
+      await bob.getByRole("dialog").getByRole("button", { name: "Delete task" }).click();
+      await expect(row).toHaveCount(0);
 
       // HAT-84 (AGH-230): Ada appoints Mochi with the todos duty in managed mode; Bob writes a commitment.
       await call(page, "chat.agent.appoint", { conversation: space.id, duties: ["todos"] });
@@ -150,11 +195,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(doneToggle).toBeVisible({ timeout: 15_000 });
       await doneToggle.click();
       await expect(bobPanelAgain.getByText(/send the quote/i)).toBeVisible();
+      await test.info().attach(`tasks-${viewport.width}`, { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
       // Calendar's Tasks app shows the same shared space list with the completed item (AGH-231, HAT-86).
       await bob.goto(origin + "/#/calendar/tasks");
       await expect(bob.getByRole("heading", { name: "Sales", exact: true })).toBeVisible({ timeout: 15_000 });
       const salesCard = bob.locator("section.cal-card", { has: bob.getByRole("heading", { name: "Sales", exact: true }) });
+      await expect(salesCard.getByRole("link", { name: "Sales" })).toHaveAttribute("href", "#/chat/c/" + space.id);
       await expect(salesCard.getByText("Prepare renewal deck")).toBeVisible();
       await expect(salesCard.getByRole("button", { name: /Completed \(1\)/ })).toBeVisible();
     } finally {

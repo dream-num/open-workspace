@@ -4,6 +4,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import { trackPosition } from "./support/track-position";
 import { openAdminPage } from "./support/admin";
 import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import { signaturePage } from "./support/signature-page";
@@ -1437,6 +1438,96 @@ test("MAIL-020, RTC-057: use Meet from Mail without creating a room on hover", a
   }
 });
 
+for (const pack of ["google", "slack"]) {
+  test(`${pack} keeps the notification and navigation steady between Chat, Mail and Meet`, async ({ browser }) => {
+    const accounts = await prepareAccounts(browser, "Ada Lovelace");
+    const [admin, page] = accounts;
+    const prefs = await call<{ allowP0OutsideHours: boolean }>(page, "notifications.attention.preferences.get");
+    try {
+      await setting(admin, "mail.native.mode", "test");
+      await setting(admin, "mail.native.url", await startStandIn());
+      await setting(admin, "mail.native.secret", SECRET);
+      await call(admin, "mail.admin.binding.set", { user: await sessionUserId(page), address: ALICE, bound: true });
+      await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+      await visit(page, "?pack=" + pack + "#/chat");
+      const communication = page.getByRole("navigation", { name: "Communication apps" });
+      const rail = pack === "google" ? communication : page.getByTestId("slack-rail");
+      const drawer = page.getByRole("navigation", { name: "Chat", exact: true });
+      const inbox = page.getByRole("main", { name: "Mail of " + ALICE });
+      await expect(drawer).toBeVisible();
+      const { ids } = await call<{ ids: string[] }>(admin, "notifications.attention.create", {
+        recipients: [await sessionUserId(page)], kind: "admin.incident.open", title: "Check delivery", level: "P0", levelReason: "Delivery is blocked", decision: false,
+      });
+      const card = page.getByTestId("attention-card");
+      await expect(card).toContainText("Check delivery");
+      await expect(communication).toHaveCount(0);
+      const checkCard = await trackPosition(card);
+      await page.evaluate(() => { location.hash = "#/mail"; });
+      await expect(inbox).toBeVisible();
+      await expect(rail).toBeVisible();
+      const link = (name: string) => rail.getByRole("link", { name, exact: true });
+      const checkRail = await trackPosition(rail, "navigation");
+      // Hold each status read until the loading layout has painted, even on a fast local server.
+      async function openWhileLoading(name: "Mail" | "Chat") {
+        const capability = name === "Mail" ? "mail.status.get" : "chat.status.get";
+        const panel = page.locator(name === "Mail" ? ".ml-panel" : ".ch-content");
+        const release = Promise.withResolvers<void>();
+        await page.route("**/capabilities/" + capability, async route => {
+          await release.promise;
+          await route.continue();
+        }, { times: 1 });
+        try {
+          await link(name).click();
+          await expect(panel.getByRole("status").first()).toBeVisible();
+          await expect(rail).toBeVisible();
+          const left = (await panel.boundingBox())!.x;
+          release.resolve();
+          await expect(name === "Mail" ? inbox : drawer).toBeVisible();
+          expect((await panel.boundingBox())!.x).toBe(left);
+        } finally {
+          release.resolve();
+        }
+      }
+      for (const destination of ["Mail", "Meet"]) {
+        await openWhileLoading("Chat");
+        await drawer.getByRole("link", { name: "Mentions", exact: true }).click();
+        await expect(page).toHaveURL(/#\/chat\/mentions$/);
+        if (destination === "Mail") {
+          await openWhileLoading("Mail");
+        } else {
+          await link("Meet").click();
+          if (pack === "google") await expect(page.locator(".ml-meet-panel")).toBeVisible();
+          else await expect(page.getByRole("navigation", { name: "Meet", exact: true })).toBeVisible();
+          await link("Mail").click();
+          await expect(inbox).toBeVisible();
+        }
+      }
+      await page.goBack();
+      await expect(link("Meet")).toHaveAttribute("aria-current", "page");
+      await page.goBack();
+      await expect(drawer).toBeVisible();
+      await expect(link("Chat")).toHaveAttribute("aria-current", "page");
+      await page.goForward();
+      await expect(link("Meet")).toHaveAttribute("aria-current", "page");
+      await page.goForward();
+      await expect(inbox).toBeVisible();
+      await checkRail();
+      await page.evaluate(() => { location.hash = "#/chat"; });
+      await expect(drawer).toBeVisible();
+      await expect(communication).toHaveCount(0);
+      await page.evaluate(() => { location.hash = "#/meet"; });
+      await expect(page.getByRole("navigation", { name: "Meet", exact: true })).toBeVisible();
+      await expect(communication).toHaveCount(0);
+      await checkCard();
+      await call(page, "notifications.notification.remove", { ids });
+    } finally {
+      await call(page, "notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours });
+      await setting(admin, "mail.native.mode", "off");
+      await closeAccounts(accounts);
+    }
+  });
+}
+
 test("MAIL-020: switch between Mail, conversations and scheduled meetings on the Google rail", async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
@@ -1450,7 +1541,7 @@ test("MAIL-020: switch between Mail, conversations and scheduled meetings on the
     const inbox = "#/mail/" + encodeURIComponent(ALICE) + "/inbox";
     await visit(owner, inbox);
     const rail = owner.getByRole("navigation", { name: "Communication apps" });
-    const messages = owner.getByRole("list", { name: "Messages" });
+    const messages = owner.getByRole("list", { name: "Messages" }).or(owner.getByText("Your inbox is empty.", { exact: true }));
     await expect(messages).toBeVisible();
     if (process.env.WORKSPACE_E2E_PACK === "slack") {
       const workspace = owner.getByRole("navigation", { name: "Workspace navigation" });

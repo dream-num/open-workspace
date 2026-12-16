@@ -1,7 +1,7 @@
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { activityCalendar } from "@open-workspace/client-core/model";
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useSession } from "@open-workspace/client-core/account";
@@ -655,8 +655,8 @@ export default function WebMail({ app, route }: AppPageProps) {
   const meeting = useMeetDialog();
   const foldKey = who ? `ow-mail.folded.${who.principal?.workspace?.id}.${me}` : undefined;
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || !window.matchMedia(PHONE_DRAWER).matches);
-  // The session resolves after the first render, including on return from Chat.
-  useEffect(() => {
+  // Restore the folded width before the first paint, including on return from Chat.
+  useLayoutEffect(() => {
     if (inline && foldKey && !window.matchMedia(PHONE_DRAWER).matches) setDrawer(sessionStorage.getItem(foldKey) !== "true");
   }, [inline, foldKey]);
   function toggleMenu() {
@@ -1132,13 +1132,14 @@ export default function WebMail({ app, route }: AppPageProps) {
   const counted = folders && folders.mailbox === address ? folders : undefined;
   const count = (folder: MailFolder) => counted?.folders.find((entry) => entry.folder === folder);
 
-  const hasDrawer = Boolean(!problem && status && mailboxes && (mailboxes.length || place.mailbox));
+  const loading = !problem && (!status || !mailboxes);
+  const hasDrawer = Boolean(!problem && !loading && (mailboxes?.length || place.mailbox || meet));
   const expanded = meet ? meetExpanded : drawer;
   const mailSurface = {
     mode: "workspace" as const,
     app,
     title: appName(app, locale),
-    barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={expanded} onClick={toggleMenu}><Menu size={24}/></button>,
+    barLeading: (hasDrawer || loading) && <button type="button" disabled={!hasDrawer} className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={expanded} onClick={toggleMenu}><Menu size={24}/></button>,
     barSearch: <div className="ml-search-place" ref={searchPlace} onKeyDown={(event) => {
       if (options && event.key === "Escape") {
         event.preventDefault();
@@ -1195,7 +1196,14 @@ export default function WebMail({ app, route }: AppPageProps) {
   const activeScope = useRef(listScope);
   activeScope.current = listScope;
   if (problem) return <PageSurface {...mailSurface} className="ml-page" chrome={mailChrome}><p className="ml-empty" role="alert">{problem}</p></PageSurface>;
-  if (!status || !mailboxes) return <PageSurface {...mailSurface} className="ml-page" chrome={mailChrome}><p className="ml-empty" role="status">{t("mail.web.loading")}</p></PageSurface>;
+  // Preserve the rail and header geometry while the mailbox list is in flight on return from Chat.
+  const pageClass = `ml-page ${inline ? "ml-inline" : ""} ${expanded ? "" : "folded"}`;
+  const chrome = { ...mailChrome, bodyClassName: "ml-main-row" };
+  const sidebar = { inline, expanded, meet, schedule, select: setMeet, act: meeting.act };
+  if (!status || !mailboxes) return <PageSurface {...mailSurface} className={pageClass} chrome={chrome}
+    sidebar={<MailSidebar {...sidebar} inbox="#/mail"><div className="ml-nav" aria-hidden/></MailSidebar>}>
+    <div className="ml-panel"><p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>
+  </PageSurface>;
   const closeSettings = () => setSettingsDialog(undefined);
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
@@ -1208,9 +1216,12 @@ export default function WebMail({ app, route }: AppPageProps) {
       : <PersonalImportDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>}</Suspense>
     : adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
-  if (!mailboxes.length && !place.mailbox) {
+  if (!mailboxes.length && !place.mailbox && !meet) {
     const off = status.mode === "off" && !canAdd;
-    return <PageSurface {...mailSurface} className="ml-page" chrome={mailChrome} overlays={dialog}>{said}<section className="ml-empty ml-setup" aria-label={t("mail.web.notReady")}>
+    return <PageSurface {...mailSurface} className={pageClass} chrome={chrome}
+      sidebar={inline && <MailSidebar {...sidebar} inbox="#/mail">{null}</MailSidebar>}
+      overlays={<>{dialog}{meeting.action && <MeetDialog action={meeting.action} invite={meeting.invite} close={() => meeting.act()}/>}</>}>
+      {said}<section className="ml-empty ml-setup" aria-label={t("mail.web.notReady")}>
       <Mail size={48} aria-hidden/>
       <h1>{t(off ? "mail.web.notSetUp" : "mail.web.noMailbox")}</h1>
       <p>{t(off ? (status.selfHosted ? "mail.web.serverMissing" : "mail.web.hostingUnavailable")
@@ -1262,8 +1273,8 @@ export default function WebMail({ app, route }: AppPageProps) {
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
   return <PageSurface
     {...mailSurface}
-    className={`ml-page ${inline ? "ml-inline" : ""} ${expanded ? "" : "folded"}`}
-    chrome={{ ...mailChrome, bodyClassName: "ml-main-row" }}
+    className={pageClass}
+    chrome={chrome}
     aside={aiPanel && address ? <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/> : undefined}
     sidebarAction={headerAction ? (
       <IconButton
@@ -1275,7 +1286,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         onClick={() => compose()}
       />
     ) : undefined}
-    sidebar={<MailSidebar inline={inline} expanded={expanded} meet={meet} schedule={schedule} select={setMeet} act={meeting.act} unread={count("inbox")?.unread} inbox={routeOf({ mailbox: address, view: "inbox", query: "" })}>
+    sidebar={<MailSidebar {...sidebar} unread={count("inbox")?.unread} inbox={routeOf({ mailbox: address, view: "inbox", query: "" })}>
       <nav className="ml-nav" aria-label={t("mail.web.folders")}>
         {!headerAction && (
           <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>

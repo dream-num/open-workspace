@@ -373,6 +373,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const chatChrome = {
     as: "main" as const,
     barClassName: "ch-bar",
+    bodyClassName: "ch-layout",
     barStartClassName: "ch-bar-start",
     barEndClassName: "ch-bar-end",
     logoClassName: "ch-logo",
@@ -425,7 +426,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     return <PageSurface
       {...surfaceBase}
       className={`ch ${drawer ? "drawer-open" : ""}`}
-      chrome={{ ...chatChrome, bodyClassName: "ch-layout" }}
+      chrome={chatChrome}
       sidebar={<nav className="ch-drawer" aria-label={t("chat.navigation")}>
         <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" ? "page" : undefined}><House size={20} filled={place.view !== "agent"}/><span>{t("chat.home")}</span></a>
         {agentsNav}
@@ -443,7 +444,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </PageSurface>;
   }
 
-  if (!status || !storage) return <PageSurface {...surfaceBase} className="ch" chrome={chatChrome}><ChatLoading/></PageSurface>;
+  if (!status || !storage) return <PageSurface {...surfaceBase} className={`ch ${drawer ? "drawer-open" : ""}`} chrome={chatChrome}
+    sidebar={drawer && <div className="ch-drawer" aria-hidden/>}>
+    <div className="ch-content"><div className="ch-panel"><ChatLoading/></div></div>
+  </PageSurface>;
 
   const sectionByConversation = new Map<string, string>();
   for (const sec of sections) {
@@ -704,7 +708,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   return <PageSurface
     {...surfaceBase}
     className={`ch ${drawer ? "drawer-open" : ""}`}
-    chrome={{ ...chatChrome, bodyClassName: "ch-layout" }}
+    chrome={chatChrome}
     sidebarAction={headerAction ? (
       <Popover label={t("chat.newChat")} align="start" icon={<MessageSquarePlus size={18}/>}>
         {newChatMenuItems}

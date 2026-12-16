@@ -1,4 +1,4 @@
-import { Suspense, useId, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { appById } from "@open-workspace/client-core/apps";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useBrand } from "@open-workspace/client-core/brand";
@@ -161,7 +161,7 @@ export function PageSurface({
       {bar}
       {chrome?.bodyClassName ? (
         <div className={chrome.bodyClassName}>
-          {CompanionRail && <Suspense fallback={null}><CompanionRail/></Suspense>}
+          {CompanionRail && <CompanionRail/>}
           {sidebar}
           {children}
           {aside}

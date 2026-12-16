@@ -12,10 +12,22 @@ import "./inline.css";
 const OPEN_DELAY = 130;
 const CLOSE_DELAY = 180;
 
+// Keep the canonical link shareable. The extra navigation belongs to this history entry only.
+function rememberRail() {
+  if (/^#\/chat(?:[/?]|$)/.test(location.hash) && !history.state?.mailRail) {
+    history.replaceState({ ...history.state, mailRail: true }, "");
+  }
+}
+
 /** The Google frame also mounts this rail beside Chat. Follow Mail's last mailbox on return. */
 export default function ChatRail() {
   const t = useT();
   const meeting = useMeetDialog();
+  // Carry the same layout through the drawer, search and conversation history.
+  useEffect(() => {
+    window.addEventListener("hashchange", rememberRail);
+    return () => window.removeEventListener("hashchange", rememberRail);
+  }, []);
   const folders = <>
     <a href="#/mail"><Mail size={20}/>{t("mail.folder.inbox")}</a>
     <a href="#/mail//sent"><Send size={20}/>{t("mail.folder.sent")}</a>
@@ -53,6 +65,7 @@ function CommunicationRail({ unread = 0, inbox, folders, meetings, current, sele
   const entries = arrangeNavigation("rail", offered);
   const [open, setOpen] = useState<string>();
   const timer = useRef(0);
+  const hovered = useRef<string>(undefined);
   const trigger = useRef<HTMLAnchorElement | null>(null);
   function show(id?: string, delay = 0) {
     clearTimeout(timer.current);
@@ -76,7 +89,14 @@ function CommunicationRail({ unread = 0, inbox, folders, meetings, current, sele
   }, [open]);
 
   if (current === "chat" && !offered.some(entry => entry.app?.id === "mail")) return null;
-  return <nav className="ml-rail" aria-label={t("mail.rail.apps")}>
+  return <nav className="ml-rail" aria-label={t("mail.rail.apps")} onClick={event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#/chat"]');
+    if (!link) return;
+    event.preventDefault();
+    location.hash = link.hash;
+    rememberRail();
+  }}>
     {entries.map(entry => {
       if (entry === NAVIGATION_SEPARATOR || !entry.app || entry.app.state === "planned") return null;
       const app = entry.app;
@@ -98,10 +118,14 @@ function CommunicationRail({ unread = 0, inbox, folders, meetings, current, sele
       const selected = current === app.id;
       const active = open === app.id;
       return <div key={app.id} className="ml-rail-entry"
-        onPointerEnter={event => {
-          if (event.pointerType !== "touch") show(shortcuts ? app.id : undefined, OPEN_DELAY);
+        onPointerMove={event => {
+          // A new page can mount the same link under a stationary pointer after a click.
+          if (event.pointerType === "touch" || hovered.current === app.id) return;
+          hovered.current = app.id;
+          show(shortcuts ? app.id : undefined, OPEN_DELAY);
         }}
         onPointerLeave={event => {
+          hovered.current = undefined;
           if (!event.currentTarget.querySelector(":focus-visible")) show(undefined, CLOSE_DELAY);
         }}
         onBlur={event => { if (active && !event.currentTarget.contains(event.relatedTarget)) show(); }}>

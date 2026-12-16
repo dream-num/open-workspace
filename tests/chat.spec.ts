@@ -1164,6 +1164,7 @@ test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the 
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Files ${stamp}`, people: [ids.grace, ids.katherine] });
   const notes = await make(ada, "doc", `Notes ${stamp}`);
   const attach = async (name: string) => {
+    await ada.getByRole("button", { name: "Add", exact: true }).click();
     await ada.getByRole("button", { name: "Add from Drive" }).click();
     await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("option", { name }).click();
     await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("button", { name: "Insert" }).click();
@@ -1352,6 +1353,7 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     await katherine.keyboard.press("Escape");
 
     // A member sends a file: the External warning shows before the grant, and the guest gets no more than viewing (CAT-32).
+    await ada.getByRole("button", { name: "Add", exact: true }).click();
     await ada.getByRole("button", { name: "Add from Drive" }).click();
     await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("option", { name: /Rates/ }).click();
     await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("button", { name: "Insert" }).click();

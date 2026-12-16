@@ -39,6 +39,7 @@ test("OD3-AT-01 to OD3-AT-06: Chat chooses from each tab and uploads with the sh
 
   await visit(ada, `#/chat/c/${room.id}`);
   await expect(ada.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  await ada.getByRole("button", { name: "Add", exact: true }).click();
   await ada.getByRole("button", { name: "Add from Drive" }).click();
   const picker = ada.getByRole("dialog", { name: "Add from Drive" });
   // Google's picker's places, with a search over all of them.
@@ -131,6 +132,7 @@ test("OD3-AT-01, OD3-AT-05: by the keyboard alone, a file in a folder is found, 
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Keys ${stamp}`, people: [graceId, hedyId] });
 
   await visit(ada, `#/chat/c/${room.id}`);
+  await ada.getByRole("button", { name: "Add", exact: true }).press("Enter");
   const opener = ada.getByRole("button", { name: "Add from Drive" });
   await expect(opener).toBeVisible();
   await opener.focus();
@@ -218,6 +220,7 @@ test("OD3-AT-02: the limit holds, for uploads too, and the picker says what stay
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Options ${stamp}`, people: [await idOf(grace)] });
   await make(ada, "doc", `Open ${stamp}`);
   await visit(ada, `#/chat/c/${room.id}`);
+  await ada.getByRole("button", { name: "Add", exact: true }).click();
   await ada.getByRole("button", { name: "Add from Drive" }).click();
   const picker = ada.getByRole("dialog", { name: "Add from Drive" });
   // Chat takes at most 20 files with a message: of 21 from the device, the last stays out, and the picker says so.
@@ -252,6 +255,7 @@ test("OD3: a folder found by search opens where it is, a long list is drawn as o
   const many = await make(ada, "folder", `Many ${stamp}`);
   for (let at = 0; at < 130; at += 10) await Promise.all(Array.from({ length: 10 }, (_, each) => make(ada, "doc", `Row ${String(at + each).padStart(3, "0")} ${stamp}`, many)));
   await visit(ada, `#/chat/c/${room.id}`);
+  await ada.getByRole("button", { name: "Add", exact: true }).click();
   await ada.getByRole("button", { name: "Add from Drive" }).click();
   const picker = ada.getByRole("dialog", { name: "Add from Drive" });
   const search = picker.getByRole("searchbox", { name: "Search in Drive" });
@@ -322,6 +326,7 @@ test("OD3 at a phone's width: the picker takes the window, and the dialog of who
   try {
     await ada.setViewportSize({ width: 360, height: 640 });
     await visit(ada, `#/chat/c/${room.id}`);
+    await ada.getByRole("button", { name: "Add", exact: true }).click();
     await ada.getByRole("button", { name: "Add from Drive" }).click();
     const picker = ada.getByRole("dialog", { name: "Add from Drive" });
     expect(await picker.boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 640 });
@@ -351,6 +356,7 @@ test("OD3 at a phone's width: the picker takes the window, and the dialog of who
     // In Chinese, the Upload tab: everything fits, and what is chosen there goes in.
     await speak("zh-CN");
     await ada.reload();
+    await ada.getByRole("button", { name: "添加", exact: true }).click();
     await ada.getByRole("button", { name: "从云端硬盘添加" }).click();
     const inChinese = ada.getByRole("dialog", { name: "从云端硬盘添加" });
     const uploadTab = inChinese.getByRole("tab", { name: "上传", exact: true });

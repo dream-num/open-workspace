@@ -4,9 +4,9 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 /** Both creation dialogs describe the same endpoints. Switching provider clears credentials and provider-specific fields. */
-export function useDataTarget(personal: boolean, write = false) {
+export function useDataTarget(personal: boolean, write = false, sqlOnly = false) {
   const t = useT();
-  const [kind, setKind] = useState<DataConnectionKind>(personal ? "http" : "sqlite");
+  const [kind, setKind] = useState<DataConnectionKind>(sqlOnly ? "postgres" : personal ? "http" : "sqlite");
   const [values, setValues] = useState<Record<string, string>>({});
   const get = (key: string) => values[key]?.trim() ?? "";
   const secret = get("secret");
@@ -46,7 +46,7 @@ export function useDataTarget(personal: boolean, write = false) {
     : kind === "clickhouse" || kind === "postgres" ? "flows.hub.optionalPassword" : "flows.hub.password";
   const picker = <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
     <SelectControl value={kind} onChange={event => { setValues({}); setKind(event.target.value as DataConnectionKind); }}>
-      {dataConnectionKinds.filter(value => (!personal || value !== "sqlite") && (!write || !isSqlService(value))).map(value =>
+      {dataConnectionKinds.filter(value => (!sqlOnly || value !== "http") && (!personal || value !== "sqlite") && (!write || !isSqlService(value))).map(value =>
         <option key={value} value={value}>{t(`flows.datasync.kind.${value}`)}</option>)}
     </SelectControl>
   </label>;

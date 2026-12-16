@@ -443,6 +443,18 @@ export function startDataSync(options: DataSyncOptions) {
     }
   }
 
+  async function requirePersonalAccess(context: ExecutionContext, connection: StoredDataConnection) {
+    if (connection.ownerUserId !== context.actor.id) {
+      throw new WorkspaceError("forbidden", "Personal data connections belong strictly to their owner.");
+    }
+    await assertPersonalOwnerActive(context.workspace, connection.ownerUserId);
+    const policy = await checkPersonalPolicy(context);
+    if (!policy.allowed) {
+      throw new WorkspaceError("forbidden", policy.reason ?? "Your organization does not allow personal data connections.");
+    }
+    return policy;
+  }
+
   /** Resolves server-side caller identity and department attributes for caller-bound node parameters. Fail-closed when missing! */
   async function resolveCallerContextValues(context: ExecutionContext): Promise<Record<CallerBindingTarget, string | undefined>> {
     const [people, chain, depts] = await Promise.all([
@@ -669,6 +681,7 @@ export function startDataSync(options: DataSyncOptions) {
       ...(version.sensitivityLabelId ? { sensitivityLabelId: version.sensitivityLabelId } : {}),
       ...(labelName ? { sensitivityLabelName: labelName } : {}),
       allowAdhocSql,
+      ...(allowAdhocSql ? { adhocConnectionId: node.connectionId } : {}),
     };
   }
 
@@ -1014,21 +1027,7 @@ export function startDataSync(options: DataSyncOptions) {
     if (!connection || connection.layer !== "personal") {
       throw new WorkspaceError("not_found", "Personal data connection not found.");
     }
-    // Strictly owner-only: another member NEVER sees or uses this personal connection!
-    if (connection.ownerUserId !== context.actor.id) {
-      throw new WorkspaceError("forbidden", "Personal data connections belong strictly to their owner and cannot be used by anyone else.");
-    }
-    // Offboarding check: stops immediately when owner leaves or is suspended!
-    await assertPersonalOwnerActive(context.workspace, connection.ownerUserId);
-
-    // Organization / department policy check: stops immediately when personal connections are disallowed!
-    const personalPolicy = await checkPersonalPolicy(context);
-    if (!personalPolicy.allowed) {
-      throw new WorkspaceError(
-        "forbidden",
-        personalPolicy.reason ?? "Your organization or department policy does not allow personal data connections.",
-      );
-    }
+    const personalPolicy = await requirePersonalAccess(context, connection);
     if (input.mode === "write" && personalPolicy.outboundWritePolicy === "forbidden") {
       throw new WorkspaceError(
         "forbidden",
@@ -1821,10 +1820,7 @@ export function startDataSync(options: DataSyncOptions) {
       if (connection.kind === "sqlite") {
         throw new WorkspaceError("forbidden", "Personal data connections cannot use local SQLite files.");
       }
-      if (connection.ownerUserId !== context.actor.id) {
-        throw new WorkspaceError("forbidden", "Personal data connections belong strictly to their owner.");
-      }
-      await assertPersonalOwnerActive(context.workspace, connection.ownerUserId);
+      await requirePersonalAccess(context, connection);
     } else {
       if (!connection.allowAdhocSql) {
         throw new WorkspaceError("forbidden", `Ad-hoc SQL is disabled on connection "${connection.name}" (off by default). Use a published node instead.`);
@@ -1835,7 +1831,7 @@ export function startDataSync(options: DataSyncOptions) {
         let grantedAdhoc = false;
         for (const node of nodes) {
           const matching = await matchingGrantsForCaller(context, node.id);
-          if (matching.some((g) => g.allowAdhocSql)) { grantedAdhoc = true; break; }
+          if (node.enabled && node.kind === "database_query" && matching.some((g) => g.allowAdhocSql)) { grantedAdhoc = true; break; }
         }
         if (!grantedAdhoc) {
           throw new WorkspaceError("forbidden", `You do not hold an explicit ad-hoc SQL grant for connection "${connection.name}".`);
@@ -2501,6 +2497,9 @@ export function startDataSync(options: DataSyncOptions) {
           ? "Use automation.dataconnection.personal.disable to disable or re-enable another member's personal connection."
           : "You cannot modify another person's personal data connection.");
       }
+      if (!current.enabled && current.disabledBy !== context.actor.id && input.enabled) {
+        throw new WorkspaceError("forbidden", "Only an administrator can restore this connection.");
+      }
       if (input.expectedVersion !== undefined && current.version !== input.expectedVersion) {
         throw new WorkspaceError("conflict", "This data connection was changed by someone else. Reload and retry.");
       }
@@ -2528,6 +2527,10 @@ export function startDataSync(options: DataSyncOptions) {
           secret: nextSecretText,
           rules,
         });
+        // A stored credential is bound to the original endpoint, even for a delegated editor.
+        if (current.secretRef && input.secret === undefined && normalized.displayAddress !== current.address) {
+          throw new WorkspaceError("invalid_input", "Provide a replacement credential when changing the connection destination.");
+        }
         address = normalized.displayAddress;
         config = normalized.config;
         if (normalized.secret !== nextSecretText) {
@@ -2695,6 +2698,10 @@ export function startDataSync(options: DataSyncOptions) {
           secret: nextSecretText,
           rules,
         });
+        // A stored credential is bound to the original endpoint, even for a delegated editor.
+        if (current.secretRef && input.secret === undefined && normalized.displayAddress !== current.address) {
+          throw new WorkspaceError("invalid_input", "Provide a replacement credential when changing the connection destination.");
+        }
         address = normalized.displayAddress;
         config = normalized.config;
         if (normalized.secret !== nextSecretText) {
@@ -2882,9 +2889,7 @@ export function startDataSync(options: DataSyncOptions) {
     }, async ({ id }, context) => {
       const conn = await repository.dataConnection(context.workspace, id);
       if (!conn) throw new WorkspaceError("not_found", `Data connection "${id}" does not exist.`);
-      if (conn.layer === "personal" && conn.ownerUserId !== context.actor.id) {
-        throw new WorkspaceError("forbidden", "Only the owner can test a personal data connection.");
-      }
+      if (conn.layer === "personal") await requirePersonalAccess(context, conn);
       if (conn.layer === "department" && !isOrgAdmin(context)) {
         const matched = conn.departmentId
           ? await matchDeptScopePrivilege(context.workspace, context.actor.id, conn.departmentId, "departments.connections")
@@ -3003,7 +3008,11 @@ export function startDataSync(options: DataSyncOptions) {
         if (!permitted) continue;
         const version = await repository.dataNodeVersion(context.workspace, node.id, node.currentVersion);
         if (!version) continue;
-        const allowAdhocSql = admin || grants.some((g) => g.allowAdhocSql);
+        let allowAdhocSql = false;
+        if (node.kind === "database_query" && (admin || grants.some(g => g.allowAdhocSql))) {
+          const connection = await repository.dataConnection(context.workspace, node.connectionId);
+          allowAdhocSql = Boolean(connection?.enabled && connection.allowAdhocSql);
+        }
         usable.push(usableNodeViewOf(node, version, allowAdhocSql, version.sensitivityLabelId ? labels.get(version.sensitivityLabelId) : undefined));
       }
       return { nodes: usable };

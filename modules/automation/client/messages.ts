@@ -1050,6 +1050,7 @@ export default {
   "flows.hub.popup": "Allow pop-ups for this workspace and try signing in again.",
   "flows.hub.signIn": "Finish signing in in the authorization window.",
   "flows.hub.manage": "Add or manage accounts",
+  "flows.hub.database": "Database connection",
   "flows.hub.personal": "Personal connection",
   "flows.hub.useNode": "Use a published data node",
   "flows.hub.sql": "SQL query",

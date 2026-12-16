@@ -438,7 +438,7 @@ function PersonalDataConnectionsSection() {
             {statusById[conn.id] && <div className="fl-conn-sub" role="status">{statusById[conn.id]}</div>}
           </div>
           <div className="cn-actions">
-            {conn.enabled && <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => void test(conn)}>{t("flows.datasync.test")}</button>}
+            {policy?.allowed && conn.enabled && <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => void test(conn)}>{t("flows.datasync.test")}</button>}
             {policy?.allowed && conn.enabled && <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => setEditing(conn)}>{t("flows.connections.edit")}</button>}
             <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => setRemoving(conn)}>{t("flows.datasync.remove")}</button>
           </div>
@@ -479,14 +479,15 @@ function EditPersonalConnection({ connection, onClose, onDone }: {
   </Dialog>;
 }
 
-export function AddPersonalDataConnectionDialog({ onClose, onDone, write = false }: {
+export function AddPersonalDataConnectionDialog({ onClose, onDone, write = false, sqlOnly = false }: {
   write?: boolean;
+  sqlOnly?: boolean;
   onClose(): void;
   onDone(connection: DataConnectionView): void;
 }) {
   const t = useT();
   const [name, setName] = useState("");
-  const { fields, picker, target, valid } = useDataTarget(true, write);
+  const { fields, picker, target, valid } = useDataTarget(true, write, sqlOnly);
   return <Dialog title={t("flows.datasync.personal.add")} action={t("flows.connectors.add")} disabled={!valid || !name.trim()} onClose={onClose}
     onSubmit={async () => {
       const made = await api.createDataConnection({ layer: "personal", name: name.trim(), accessMode: write ? "read_write" : "read_only", ...target });

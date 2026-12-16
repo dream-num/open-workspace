@@ -1139,6 +1139,7 @@ export default {
   "flows.hub.popup": "请允许此工作区打开弹窗后重新登录。",
   "flows.hub.signIn": "请在授权窗口中完成登录。",
   "flows.hub.manage": "添加或管理账号",
+  "flows.hub.database": "数据库连接",
   "flows.hub.personal": "个人连接",
   "flows.hub.useNode": "使用已发布的数据节点",
   "flows.hub.sql": "SQL 查询",

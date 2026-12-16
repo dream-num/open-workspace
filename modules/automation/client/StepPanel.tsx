@@ -10,7 +10,7 @@ import {
 import { connectorCalls } from "@open-workspace/automation-contracts/connectors";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import {
-  DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP,
+  DATA_ADHOC_SQL_STEP, DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP,
   type DataConnectionView,
 } from "@open-workspace/automation-contracts/data-sync";
 import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
@@ -28,7 +28,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { api, useAutomationAdminPrivileges, useLoaded } from "./api";
+import { api, sharedSqlTargets, useAutomationAdminPrivileges, useLoaded } from "./api";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { AddPersonalDataConnectionDialog, FlowAccounts } from "./Connections";
 import { NewFlowConnection } from "./AdminConnections";
@@ -602,6 +602,7 @@ function DataNodeStepForm({
 }) {
   const t = useT();
   const id = useId();
+  const isAdhoc = capabilityId === DATA_ADHOC_SQL_STEP;
   const isSync = capabilityId === DATA_SYNC_STEP;
   const isWrite = capabilityId === DATA_NODE_WRITE_STEP;
   const nodes = useLoaded(() => api.dataNodes().then(r => r.nodes), []);
@@ -609,9 +610,41 @@ function DataNodeStepForm({
   const policy = useLoaded(() => api.personalDataPolicy(), []);
   const [adding, setAdding] = useState(false);
   const mayAdd = policy.value?.allowed && (!isWrite || policy.value.outboundWritePolicy === "ask_first");
-  const sources = (personal.value ?? []).filter(conn => policy.value?.allowed && conn.enabled && (!isWrite || (policy.value?.outboundWritePolicy === "ask_first"
+  const sources = (personal.value ?? []).filter(conn => policy.value?.allowed && conn.enabled && (!isAdhoc || conn.kind !== "http") && (!isWrite || (policy.value?.outboundWritePolicy === "ask_first"
     && (conn.kind === "http" || conn.accessMode === "read_write"))));
   const source = sources.find(conn => conn.id === input.connectionId);
+  if (isAdhoc) {
+    const shared = sharedSqlTargets(nodes.value ?? []);
+    const selected = source ?? shared.find(entry => entry.id === input.connectionId);
+    const select = (connectionId: string) => onChange(withFields(input, { connectionId: connectionId || undefined }));
+    return <div className="fl-field">
+      <label htmlFor={id}>{t("flows.hub.database")} *</label>
+      <SelectControl id={id} value={selected?.id ?? ""} onChange={event => select(event.target.value)}>
+        <option value="">{t(input.connectionId ? "flows.connectors.unavailable" : "flows.panel.choose")}</option>
+        {sources.length > 0 && <optgroup label={t("flows.hub.personal")}>
+          {sources.map(conn => <option key={conn.id} value={conn.id}>{conn.name} · {t(`flows.datasync.kind.${conn.kind}`)}</option>)}
+        </optgroup>}
+        {shared.length > 0 && <optgroup label={t("flows.hub.nodes")}>
+          {shared.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+        </optgroup>}
+      </SelectControl>
+      <div className="fl-drive-actions">
+        {mayAdd && <button type="button" className="fl-text-button" onClick={() => setAdding(true)}>{t("flows.datasync.personal.add")}</button>}
+        {selected && <ConnectionTest key={selected.id} check={async () => {
+          if (source) return (await api.testDataConnection(source.id)).ok;
+          await callCapability(DATA_ADHOC_SQL_STEP, { connectionId: selected.id, query: "SELECT 1", rowLimit: 1 });
+          return true;
+        }}/>}
+      </div>
+      {adding && <AddPersonalDataConnectionDialog sqlOnly onClose={() => setAdding(false)} onDone={conn => {
+        personal.setValue(previous => [...(previous ?? []), conn]);
+        select(conn.id);
+        setAdding(false);
+      }}/>}
+      {Boolean(nodes.error || personal.error || policy.error) && <p role="alert" className="fl-field-problem">{t("flows.hub.loadFailed")}</p>}
+      {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
+    </div>;
+  }
   const clearSource = ["connectionId", "nodeId", "nodeVersion", "queryTemplate", "parameters", "http", "approvalRequestId"];
   const pickSource = (conn: DataConnectionView) => {
     const target = conn.kind === "http" ? { http: { method: isWrite ? "POST" : "GET", path: "/" } } : {};
@@ -707,7 +740,7 @@ function DataNodeStepForm({
     })}
 
     {isSync && <DriveField target="data" label={t("flows.datasync.step.targetFile")} required variables={variables}
-      value={input.targetFileId} onChange={value => onChange(withFields(input, { targetFileId: value }))}/>}
+      value={input.targetFileId} onChange={value => onChange(withDriveValue(capabilityId, input, "targetFileId", value))}/>}
   </div>;
 }
 
@@ -910,6 +943,7 @@ export function StepPanel(props: PanelProps) {
     const until = capId === waitUntilStep.id;
     const outside = connectionStepIds.includes(capId);
     const connector = capId === connectorCalls.read.id || capId === connectorCalls.write.id;
+    const adhoc = capId === DATA_ADHOC_SQL_STEP;
     const dataNodeStep = capId === DATA_NODE_READ_STEP || capId === DATA_NODE_WRITE_STEP || capId === DATA_SYNC_STEP;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
     const chatSend = capId === chatFlowSend;
@@ -942,7 +976,7 @@ export function StepPanel(props: PanelProps) {
         {connector && <ConnectorChoice key={node.pointer} input={input} reads={capId === connectorCalls.read.id} variables={variables} onChange={change}
           problem={problemAt(`${node.pointer}/with/connector`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
         {outside && <ConnectionChoice key={"service:" + node.pointer} input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
-        {dataNodeStep && <DataNodeStepForm key={node.pointer} capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/nodeId`) ?? problemAt(node.pointer)}/>}
+        {(dataNodeStep || adhoc) && <DataNodeStepForm key={node.pointer} capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/${adhoc ? "connectionId" : "nodeId"}`) ?? problemAt(node.pointer)}/>}
         {until && <div className="fl-field">
           <label htmlFor="fl-until">{t("flows.panel.waitUntil")}</label>
           {isExpression(input.at) ? <PiecesInput label={t("flows.panel.waitUntil")} value={input.at} variables={variables} onChange={(at) => change({ at })}/>
@@ -956,6 +990,7 @@ export function StepPanel(props: PanelProps) {
           required={required} input={input} variables={variables} problem={key => problemAt(`${node.pointer}/with/${key}`)} change={change}/>}
         {!chatSend && !until && !dataNodeStep && !connector && capId !== officeJobCapabilities.submit.id && <ActionFields key={node.pointer} action={capId}
           properties={Object.fromEntries(Object.entries(properties)
+            .filter(([key]) => !adhoc || key !== "connectionId")
             .filter(([key]) => !outside || !["connection", "operation", "schema"].includes(key))
             .filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills"))}
           required={required} input={input} variables={variables} problem={key => problemAt(`${node.pointer}/with/${key}`)} change={change}/>}

@@ -336,6 +336,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(eastList.nodes[0].id, ordersNode.id);
     assert.equal("spec" in eastList.nodes[0], false);
     assert.equal("address" in eastList.nodes[0], false);
+    assert.equal(eastList.nodes[0].adhocConnectionId, undefined);
     assert.deepEqual(eastList.nodes[0].callerBoundFields, ["dept"]);
 
     const mcpList = await tool<{ nodes: UsableDataNode[] }>("automation_datanode_list", {}, eastUser);
@@ -539,6 +540,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(eastPersonalHttp.secretSet, true);
     assert.equal(JSON.stringify(eastPersonalHttp).includes("super-secret-personal-token"), false);
 
+    // A grant to manage a connection must not confer the ability to redirect its stored credential.
+    const warehouse = await ok<DataConnectionView>("automation.dataconnection.admin.create", {
+      layer: "organization", name: "Reports", kind: "databricks", address: "https://127.0.0.1",
+      config: { warehouse: "reports" }, secret: "fixture-warehouse-key",
+    }, ada);
+    const move = { id: warehouse.id, address: "https://127.0.0.1:8443" };
+    await fail("automation.dataconnection.admin.update", move, 400, ada);
+    const changed = await ok<DataConnectionView>("automation.dataconnection.admin.update", {
+      ...move, secret: "fixture-replacement-key",
+    }, ada);
+    assert.equal(changed.address, move.address + "/");
+    assert.equal(changed.secretSet, true);
+    await ok("automation.dataconnection.admin.delete", { id: warehouse.id }, ada);
+
+    const personalSql = await ok<DataConnectionView>("automation.dataconnection.create", {
+      layer: "personal", name: "Sales", kind: "mysql", address: "127.0.0.1",
+      config: { host: "127.0.0.1", database: "sales", user: "reader" }, secret: "fixture-reader-key",
+    }, eastUser);
+    await fail("automation.dataconnection.update", { id: personalSql.id, config: { port: 3307 } }, 400, eastUser);
+    await ok("automation.dataconnection.update", { id: personalSql.id, config: { timeoutMs: 5000 } }, eastUser);
+    await setOrgSetting("automation.personalConnections.policy", "nobody");
+    await fail("automation.dataconnection.test", { id: eastPersonalHttp.id }, 403, eastUser);
+    await fail("automation.datasync.adhoc", { connectionId: personalSql.id, query: "SELECT 1" }, 403, eastUser);
+    await ok("automation.dataconnection.delete", { id: personalSql.id }, eastUser);
+
     // Restore everyone so westUser can also create a personal connection for offboarding check
     await setOrgSetting("automation.personalConnections.policy", "everyone");
     const westPersonalHttp = await ok<DataConnectionView>("automation.dataconnection.create", {
@@ -628,6 +654,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       enabled: false,
       reason: "Kill switch activated by security admin",
     }, ada);
+    await fail("automation.dataconnection.update", { id: eastPersonalHttp.id, enabled: true }, 403, eastUser);
     await fail("automation.datanode.read", {
       connectionId: eastPersonalHttp.id,
       http: { method: "GET", path: "/items", rowsPath: "data.rows" },
@@ -839,6 +866,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       subjectId: "eastuser",
       allowAdhocSql: true,
     }, ada);
+    const sqlNodes = await tool<{ nodes: UsableDataNode[] }>("automation_datanode_list", {}, eastUser);
+    assert.equal(sqlNodes.value.nodes.find(node => node.id === ordersNode.id)?.adhocConnectionId, orgConn.id);
     const adhocRes = await ok<DataSyncStepSummary>("automation.datasync.adhoc", {
       connectionId: orgConn.id,
       query: "SELECT id, region FROM orders WHERE region = :region",

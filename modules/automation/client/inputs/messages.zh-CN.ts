@@ -210,7 +210,7 @@ export default {
   "flows.actionInput.automation.datanode.write.nodeVersion.hint": "填写已发布节点的固定版本。",
   "flows.actionInput.automation.datanode.write.parameters.hint": "填写写入操作参数值。",
   "flows.actionInput.automation.datanode.write.queryTemplate.hint": "对可写个人数据库连接使用参数化 SQL 语句。",
-  "flows.actionInput.automation.datasync.adhoc.connectionId.hint": "填写目标数据库连接标识。",
+  "flows.actionInput.automation.datasync.adhoc.connectionId.hint": "选择个人数据库或已获即席查询授权的共享数据库。",
   "flows.actionInput.automation.datasync.adhoc.parameters.hint": "可填写绑定参数值。",
   "flows.actionInput.automation.datasync.adhoc.query.hint": "填写只读的参数化 SELECT 查询。",
   "flows.actionInput.automation.datasync.adhoc.rowLimit.hint": "默认最多返回 1000 行。",

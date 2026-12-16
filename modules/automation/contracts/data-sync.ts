@@ -241,6 +241,8 @@ export interface UsableDataNode {
   sensitivityLabelId?: string;
   sensitivityLabelName?: string;
   allowAdhocSql: boolean;
+  /** Exposed only when both the connection and the caller's grant permit direct queries. */
+  adhocConnectionId?: string;
 }
 
 /** Hierarchical grant on a published data node (BP52 section 4.1). */
@@ -473,6 +475,7 @@ export const usableDataNodeSchema: JsonSchema = {
     sensitivityLabelId: { type: "string" },
     sensitivityLabelName: { type: "string" },
     allowAdhocSql: { type: "boolean" },
+    adhocConnectionId: { type: "string" },
   },
 };
 

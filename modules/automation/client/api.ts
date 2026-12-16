@@ -47,6 +47,15 @@ export interface SchedulePreview {
   occurrences: FlowScheduleOccurrence[];
 }
 
+/** A grant exposes a query target by its published name. Several nodes can share one connection. */
+export function sharedSqlTargets(nodes: UsableDataNode[]) {
+  const names = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.adhocConnectionId && !names.has(node.adhocConnectionId)) names.set(node.adhocConnectionId, node.name);
+  }
+  return Array.from(names, ([id, name]) => ({ id, name }));
+}
+
 export const api = {
   folders: () => callCapability<{ id: string; name: string; kind: string }[]>("drive.file.list", {}),
   calendars: () => callCapability<{ id: string; name: string; access: string }[]>("calendar.calendar.list"),

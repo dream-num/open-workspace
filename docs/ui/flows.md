@@ -124,7 +124,7 @@ The app is compared on the light theme at 1440px, and that is all Workspace Stud
 
 ## Studio navigation measured on 2026-12-15
 
-In the signed-in Google Workspace Studio at 1920 × 889 CSS pixels, the product name stayed Studio across Discover, Flows, Skills, Approvals and Connections. The links began at x = 20, at y = 164, 212, 260 and 308. Each measured 218 × 44 expanded and 44 × 44 collapsed. Collapsing on Approvals and going Back to Skills kept the rail collapsed. Create offered Skill first and Flow second.
+In the signed-in Google Workspace Studio at 1920 × 889 CSS pixels, the product name stayed Studio across Discover, Flows, Skills and Approvals. The links began at x = 20, at y = 164, 212, 260 and 308. Each measured 218 × 44 expanded and 44 × 44 collapsed. Collapsing on Approvals and going Back to Skills kept the rail collapsed. Create offered Skill first and Flow second.
 
 The Flows column measured 800 px across at (688, 88). The heading used 32 px type with a 40 px line height and stayed Flows on Activity. The two tabs started at y = 144. Skills had its own Create button and templates. Approvals opened with Pending and All selected. Their headings started at (680.5, 92) and (680.5, 88) respectively.
 
@@ -318,4 +318,4 @@ Connections is a fifth Studio destination for the carry out stage. It extends th
 
 My connections supports personal account sign-in, testing, credential replacement and removal. Shared with me shows organization accounts, approved service definitions and granted nodes. Available connectors lists offered services. Data nodes shows the public names, versions and parameter labels. Administrators publish and grant nodes from Admin › Connections › Data connections & nodes. A grant exposes the named operation without its SQL, host or credentials.
 
-In a step, adding an available connection selects it in the same editor. OAuth sign-in opens a separate provider window. Test connection checks the selected endpoint or MCP catalog. Check access verifies permissions without sending a business operation. Run a test read executes a published read with concrete input. Writes retain their confirmation and approval requirements.
+In a step, adding an available connection selects it in the same editor. OAuth sign-in opens a separate provider window. Test connection checks the selected endpoint or MCP catalog. Check access verifies permissions without sending a business operation. Run a test read executes a published read with concrete input. Writes retain their confirmation and approval requirements. Ad-hoc SQL offers personal databases and the published names of shared databases with explicit query access. The test issues a single probe, leaving the author’s query untouched. Changing the sync destination clears the previous sheet, cell and table.

@@ -198,3 +198,31 @@ test("BP52: create a writable personal connection in a step and probe without se
     if (connection) await call(request, "automation.dataconnection.delete", { id: connection });
   }
 });
+
+test("BP52: ad-hoc SQL picks only databases, keeps the query and offers a database-only dialog", async ({ request, page }) => {
+  const connection = await call(request, "automation.dataconnection.create", {
+    layer: "personal", name: "Reports", kind: "clickhouse", address: "https://127.0.0.1", config: { user: "reader" },
+  });
+  const flow = await call(request, "automation.flow.create", { definition: {
+    document: { dsl: "1.0.0", namespace: "default", version: "1.0.0", name: "read-stats", title: "Statistics" },
+    do: [{ stats: { call: "automation.datasync.adhoc:1@default", with: { query: "SELECT 42" } } }],
+  } });
+  try {
+    await page.goto("/#/flows/f/" + flow.id);
+    await page.locator('[data-pointer="/do/0/stats"]').click();
+    const panel = page.locator(".fl-panel-form");
+    const picker = panel.getByRole("combobox", { name: "Database connection" });
+    await picker.selectOption(connection.id);
+    await expect(picker.locator("option:checked")).toContainText("Reports");
+    await expect(panel.getByRole("button", { name: "Test connection" })).toBeVisible();
+    const saved = () => call<{ definition: { do: { stats: { with: object } }[] } }>(request, "automation.flow.get", { id: flow.id });
+    await expect.poll(async () => (await saved()).definition.do[0].stats.with).toEqual({ query: "SELECT 42", connectionId: connection.id });
+    await panel.getByRole("button", { name: "Add personal data connection" }).click();
+    const kind = page.getByRole("dialog").getByRole("combobox", { name: "Type" });
+    await expect(kind).toHaveValue("postgres");
+    await expect(kind.locator('option[value="http"], option[value="sqlite"]')).toHaveCount(0);
+  } finally {
+    await call(request, "automation.flow.delete", { id: flow.id });
+    await call(request, "automation.dataconnection.delete", { id: connection.id });
+  }
+});

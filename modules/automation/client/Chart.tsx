@@ -3,7 +3,7 @@ import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
 import { connectionSteps } from "@open-workspace/automation-contracts/connections";
 import { connectorCalls } from "@open-workspace/automation-contracts/connectors";
-import { DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
+import { DATA_ADHOC_SQL_STEP, DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { isExpression, piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
 import { listFilterOf, readFlow, slotOf, walk, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
@@ -19,7 +19,7 @@ import { INCOMING_WEBHOOK_STARTER_KEY, startsOnIncomingWebhook } from "@open-wor
 import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
 import { displayProperties, eventName, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
 import { callMark, MarkIcon, moduleLabel, starterMark } from "./FlowMarks";
-import { api, useLoaded } from "./api";
+import { api, sharedSqlTargets, useLoaded } from "./api";
 import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
 import { sheetFields } from "@open-workspace/automation-contracts/action-inputs";
 import { driveAttachments, driveLabel, driveTarget } from "./drive-fields";
@@ -183,6 +183,7 @@ function cardInputs(node: Extract<FlowNode, { kind: "call" }>) {
 }
 
 function connectionSource(id: string, key: string) {
+  if (id === DATA_ADHOC_SQL_STEP && key === "connectionId") return "sql";
   if (id === DATA_NODE_READ_STEP || id === DATA_NODE_WRITE_STEP || id === DATA_SYNC_STEP) {
     if (key === "connectionId") return "personal";
     if (key === "nodeId") return "node";
@@ -206,6 +207,9 @@ function useConnectionNames(nodes: FlowNode[]) {
           for (const link of connector.organization) names.set(source + link.id, link.name);
           if (connector.connection) names.set(source + connector.connection.id, connector.connection.account || connector.name);
         }
+      } else if (source === "sql") {
+        const [personal, published] = await Promise.all([api.dataConnections("personal"), api.dataNodes()]);
+        for (const entry of [...personal.connections, ...sharedSqlTargets(published.nodes)]) names.set(source + entry.id, entry.name);
       } else {
         const entries = source === "personal" ? (await api.dataConnections("personal")).connections
           : source === "node" ? (await api.dataNodes()).nodes : await api.usableConnections();

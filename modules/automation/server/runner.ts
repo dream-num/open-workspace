@@ -981,7 +981,10 @@ export function startRunner(options: RunnerOptions) {
           const code: ErrorCode = isWorkspaceError(problem) ? problem.code : problem instanceof RetryLater ? "unavailable" : "internal";
           const message = problem instanceof Error ? problem.message : String(problem);
           // A refusal that says what to do next is believed: it knows more than the code does (AGF-019).
-          const error = fail(code, message, undefined, isWorkspaceError(problem) ? problem.toBody().hint : undefined);
+          const guidance = isWorkspaceError(problem) ? problem.toBody() : undefined;
+          // Only keep public skill diagnostics. Other details may contain private provider data.
+          const detail = guidance?.detail;
+          const error = fail(code, message, detail === "skill_off" || detail === "skills_unavailable" ? detail : undefined, guidance?.hint);
           // What trying again may change is tried again, with the queue's backoff, before the run is called failed.
           if (!FINAL.has(code) && !last) {
             await record({ ...fresh(key, pointer, name, iteration), state: "retrying", attempt, startedAt: started, input, error });

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { FlowFunction, FlowRunStep, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
+import type { FlowFunction, FlowRunError, FlowRunStep, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
 import type { DataSyncStepSummary } from "@open-workspace/automation-contracts/data-sync";
 import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -8,6 +8,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Check, Play, RotateCw, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
+import { failureMessage } from "./labels";
 import { Chart, STARTER } from "./Chart";
 import { TraceTimelinePanel } from "./TraceTimelinePanel";
 
@@ -27,7 +28,9 @@ export const stepsByPointer = (run?: FlowRunView) => {
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 /** What a failure means for a person, by its code: the page says it in their language (FLW-032). */
-export function hintText(code: string, actor: string, t: (id: string, params?: Record<string, string>) => string) {
+export function hintText({ code, detail }: FlowRunError, actor: string, t: (id: string, params?: Record<string, string>) => string) {
+  if (detail === "skill_off") return t("flows.skills.reselect");
+  if (detail === "skills_unavailable") return t("flows.skills.remove");
   const known = ["forbidden", "not_found", "not_enabled", "not_configured", "unavailable", "rate_limited", "invalid_input", "precondition_failed", "unauthenticated", "conflict"];
   return t(`flows.hint.${known.includes(code) ? code : "other"}`, { name: actor });
 }
@@ -68,8 +71,8 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
         <span className={`fl-badge ${step.preview ? "preview" : step.confirm ? "confirm" : step.state}`}>{t(`flows.state.${step.preview && step.state === "done" ? "preview" : step.confirm && step.state === "waiting" ? "confirm" : step.state}`)}</span></div>
       <p className="fl-panel-lead">{t("flows.run.attempt", { count: String(step.attempt) })}{step.durationMs !== undefined ? ` · ${t("flows.run.took", { ms: String(step.durationMs) })}` : ""}{step.path ? ` · ${t("flows.run.path", { name: step.path })}` : ""}</p>
       {step.error && <div className="fl-failure" role="alert">
-        <p className="fl-failure-message">{locale === "zh-CN" && step.error.code === "forbidden" ? t("flows.run.forbidden") : step.error.message}</p>
-        <p>{hintText(step.error.code, run.actor?.name ?? "", t)}</p>
+        <p className="fl-failure-message">{failureMessage(step.error, t)}</p>
+        <p>{hintText(step.error, run.actor?.name ?? "", t)}</p>
         {run.state === "failed" && mine && <button type="button" className="fl-button primary" disabled={busy} onClick={() => act(() => api.resume(run.id))}><RotateCw size={18}/>{t("flows.run.resume")}</button>}
       </div>}
       {step.confirm && step.state === "waiting" && mine && <div className="fl-confirm" role="alert">
@@ -155,7 +158,7 @@ export function RunSummary({ run, flow, mine, onChanged }: { run: FlowRunView; f
     <span>{formatWhen(run.at, locale)}</span>
     {run.actor && <span>{t("flows.run.as", { name: run.actor.name })}</span>}
     {flow && <span>{run.revision === flow.activeRevision ? t("flows.run.activeRevision") : t("flows.run.revision", { when: formatWhen(run.revision, locale) })}</span>}
-    {run.error && <span className="fl-run-error">{locale === "zh-CN" && run.error.code === "forbidden" ? t("flows.run.forbidden") : run.error.message}</span>}
+    {run.error && <span className="fl-run-error">{failureMessage(run.error, t)}</span>}
     {run.state === "waiting" && run.reason && <span className="fl-run-note">{run.reason}</span>}
     {!finished(run.state) && (mine || flow?.canEdit) && <button type="button" className="fl-text-button" disabled={busy} onClick={cancel}><X size={16}/>{t("flows.run.cancel")}</button>}
     {failure && <span className="fl-error" role="alert">{failure}</span>}

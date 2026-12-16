@@ -1,10 +1,24 @@
 import { getLocale, translateText } from "@open-workspace/client-core/i18n";
+import { FALLBACK_LANGUAGE } from "@open-workspace/core/localization";
 import { ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatMessageCreated } from "@open-workspace/automation-contracts/chat";
-import type { FlowFunction } from "@open-workspace/automation-contracts";
+import type { FlowFunction, FlowRunError } from "@open-workspace/automation-contracts";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 
 type Translate = (id: string) => string;
+
+/** Keep the server's precise English diagnosis (including the variable or file name) when there is no translation. */
+export function diagnostic(id: string, detail: string | undefined, t: Translate) {
+  return detail && getLocale() === FALLBACK_LANGUAGE ? detail : t(id);
+}
+
+/** A run can be viewed in a different language from the one in which it failed. */
+export function failureMessage(error: FlowRunError, t: Translate) {
+  if (error.detail === "skill_off") return diagnostic("flows.skills.checkMissing", error.message, t);
+  if (error.detail === "skills_unavailable") return diagnostic("flows.skills.unavailable", error.message, t);
+  if (error.code === "forbidden") return diagnostic("flows.run.forbidden", error.message, t);
+  return error.message;
+}
 
 /** A saved flow can refer to an event whose module is no longer installed. */
 export function eventName(type: string, t: Translate, description?: string) {

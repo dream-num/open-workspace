@@ -42,10 +42,11 @@ function setup(answers: unknown[], more: { knowledge?: boolean; web?: boolean } 
   const run = async (id: string, input: object): Promise<unknown> => ai.capabilities.find((capability) => capability.definition.id === id)!.run(input as Record<string, unknown>, ada);
   return { ai, run, asked, calls };
 }
-const refused = (code: string, message: RegExp) => (problem: unknown) => {
+const refused = (code: string, message: RegExp, detail?: string) => (problem: unknown) => {
   assert.ok(problem instanceof WorkspaceError, String(problem));
   assert.equal(problem.code, code);
   assert.match(problem.message, message);
+  if (detail) assert.equal(problem.toBody().detail, detail);
   return true;
 };
 const userOf = (input: GenerateInput) => String(input.messages.find((message) => message.role === "user")!.content);
@@ -222,7 +223,7 @@ test("Ask applies the skills its owner turned on as the owner's words and names 
   const findings = await ai.verifyStep(ada, definition, "/do/0/weeklyStatus", task);
   assert.deepEqual(findings.map((finding) => [finding.severity, finding.code, finding.path]), [["error", "skill_off", "/skills"]]);
   assert.match(findings[0].message, /^The step weeklyStatus applies the skill Weekly status in three bullets, which cannot be used: .* is off/);
-  await assert.rejects(() => Promise.resolve(ask.run({ prompt: "Summarize.", skills: ["weekly"] }, ada)), refused("precondition_failed", /Weekly status in three bullets cannot be applied/));
+  await assert.rejects(() => Promise.resolve(ask.run({ prompt: "Summarize.", skills: ["weekly"] }, ada)), refused("precondition_failed", /Weekly status in three bullets cannot be applied/, "skill_off"));
   assert.equal(asked.length, 1, "no model is asked when a skill cannot be applied");
 
   // Without Copilot a step that names skills fails its checks; one that names none is as before.

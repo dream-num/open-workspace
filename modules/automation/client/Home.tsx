@@ -17,7 +17,7 @@ import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Star,
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { FlowMarks } from "./FlowMarks";
-import { eventName } from "./labels";
+import { eventName, failureMessage } from "./labels";
 import { isTimed, scheduleLine } from "./Chart";
 import { ShareReport } from "./ShareReport";
 
@@ -259,7 +259,7 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
     </div>}
     {failing.map((flow) => <p key={flow.id} className="fl-notice" role="alert">
       {flow.paused ? <CirclePause size={18}/> : <CircleAlert size={18}/>}
-      {flow.paused ? t("flows.mine.paused", { name: flow.name, reason: flow.paused.reason }) : t("flows.mine.failing", { name: flow.name, count: String(flow.failing!.runs), message: flow.failing!.error?.message ?? "" })}
+      {flow.paused ? t("flows.mine.paused", { name: flow.name, reason: flow.paused.reason }) : t("flows.mine.failing", { name: flow.name, count: String(flow.failing!.runs), message: flow.failing!.error ? failureMessage(flow.failing!.error, t) : "" })}
       <a href={`#/flows/f/${flow.id}`}>{t("flows.mine.open")}</a>
     </p>)}
     {problem && <p className="fl-error" role="alert">{problem}</p>}
@@ -435,7 +435,7 @@ export function Activity({ compact, onlyFlow }: { compact?: boolean; onlyFlow?: 
   const names = useMemo(() => new Map((flows.value ?? []).map((entry) => [entry.id, entry.name])), [flows.value]);
   const row = (run: FlowRunSummary) => <tr key={run.id}>
     <td><a href={`#/flows/r/${run.id}`}>{run.name ?? names.get(run.flow) ?? t("flows.activity.deleted")}</a>{run.mode === "test" && <span className="fl-shared">{t("flows.run.test")}</span>}</td>
-    <td><span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>{run.error && !compact && <span className="fl-run-error">{run.error.message}</span>}
+    <td><span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>{run.error && !compact && <span className="fl-run-error">{failureMessage(run.error, t)}</span>}
       {run.state === "waiting" && run.reason && !compact && <span className="fl-run-note">{run.reason}</span>}</td>
     {!compact && <td>{run.actor?.name ?? ""}</td>}
     <td>{formatWhen(run.at, locale)}</td>

@@ -199,6 +199,8 @@ test("FAT-14: Ada chooses her skill in a flow's Ask step; turned off, the checks
   await skills.getByRole("checkbox", { name: skill.name }).check();
   await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
 
+  const saved = await capability<{ draftRevision: number }>(request, "automation.flow.get", { id: flow.id });
+  await capability(request, "automation.flow.turnon", { id: flow.id, revision: saved.draftRevision });
   await capability(request, "copilot.skill.turnoff", { id: skill.id });
   await page.reload();
   await page.getByRole("list", { name: "Steps" }).locator('[data-pointer="/do/0/summarize"]').click();
@@ -208,7 +210,14 @@ test("FAT-14: Ada chooses her skill in a flow's Ask step; turned off, the checks
   try {
     await page.reload();
     await expect(page.locator(".fl-card-finding").filter({ hasText: `技能“${skill.name}”已关闭或不可用` })).toContainText("请在 Studio 的“技能”中开启");
+
+    // A skill can be turned off after activation. Both the run and the step must explain how to fix it.
+    const started = await capability<{ run: string }>(request, "automation.flow.run", { id: flow.id, mode: "live" });
+    await page.goto(`/#/flows/r/${started.run}`);
+    await expect(page.locator(".fl-run-error")).toContainText("此步骤选择的某个技能不可用");
+    await expect(page.locator(".fl-failure")).toContainText("请在 Studio 的“技能”中开启");
   } finally {
     await resetPreferences({ request });
+    await capability(request, "automation.flow.delete", { id: flow.id });
   }
 });

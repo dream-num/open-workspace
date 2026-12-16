@@ -634,7 +634,9 @@ test("only a private task can match Studio skills and a linked flow needs its ex
             assert.ok(tool && tools.some(item => item.capability === "automation.flow.get"));
             for (const revision of [undefined, 12, 37]) {
               const input = { id: flow.id, mode: "live", manualRevision: revision };
-              decisions.push((await hooks.before({ id: `call-${revision}`, tool, input })).allow);
+              const decision = await hooks.before({ id: `call-${revision}`, tool, input });
+              decisions.push(decision.allow);
+              if (!decision.allow) assert.match(decision.reason, /^The flow did not start\. Select the active manual version/);
             }
           }
           return { answer: "Done.", state: "done" };

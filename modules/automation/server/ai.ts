@@ -229,10 +229,10 @@ export function startAi(options: AiOptions) {
     if (value === undefined || (Array.isArray(value) && !value.length)) return [];
     const ids = skillIds(value);
     if (!ids) throw new WorkspaceError("invalid_input", "An Ask step's skills are chosen by their ids, not worked out from a variable.");
-    if (!options.skills) throw new WorkspaceError("not_configured", "Skills need Copilot, which this server has not loaded.", { hint: "Take the skills out of the step, or ask an administrator to install Copilot." });
+    if (!options.skills) throw new WorkspaceError("not_configured", "Skills need Copilot, which this server has not loaded.", { detail: "skills_unavailable", hint: "Take the skills out of the step, or ask an administrator to install Copilot." });
     const { applied, refused } = await options.skills.applicable(context, ids);
     if (refused.length) {
-      throw new WorkspaceError("precondition_failed", `The skill ${refused[0].name ?? "selected for this step"} cannot be applied: ${refused[0].reason}`, { hint: "Turn the skill on in Studio under Skills, or remove it from the step.", retryable: false });
+      throw new WorkspaceError("precondition_failed", `The skill ${refused[0].name ?? "selected for this step"} cannot be applied: ${refused[0].reason}`, { detail: "skill_off", hint: "Turn the skill on in Studio under Skills, or remove it from the step.", retryable: false });
     }
     return applied;
   }

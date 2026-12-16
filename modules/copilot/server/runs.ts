@@ -1381,8 +1381,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (tool.capability === "automation.flow.run" && live.skillFlows?.length) {
       const run = input as { id?: string; manualRevision?: number; mode?: string };
       const links = live.skillFlows.filter(link => link.id === run?.id);
-      if (links.length && (run.mode !== "live" || !links.some(link => link.revision === run.manualRevision)))
-        return { allow: false, outcome: "refused", reason: "Use live mode and the exact manualRevision from the linked flow." };
+      if (links.length && (run.mode !== "live" || !links.some(link => link.revision === run.manualRevision))) {
+        const t = await flowMessages(live.base);
+        return { allow: false, outcome: "refused", reason: t("copilot.flow.version") };
+      }
     }
     await requireKeptRun(live);
     const { base } = live;

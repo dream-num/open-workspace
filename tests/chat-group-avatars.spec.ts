@@ -145,7 +145,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
 
   // Verify Home row renders 40px collage with 4 members.
   await visit(ada, "#/chat");
-  const homeAvatar = ada.getByRole("region", { name: "Home" }).locator(`a[href="${fourHref}"] [data-testid="conversation-avatar"]`);
+  const homeAvatar = ada.getByRole("region", { name: "Home" }).locator(`a[href="${fourHref}?pane=home"] [data-testid="conversation-avatar"]`);
   await expect(homeAvatar).toHaveAttribute("data-mode", "collage");
   await expect(homeAvatar).toHaveAttribute("data-collage-count", "4");
   await expect(homeAvatar).toHaveAttribute("data-avatar-size", "40");

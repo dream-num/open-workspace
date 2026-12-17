@@ -149,6 +149,11 @@ test("CAP-06: scoped availability skips unrelated checks and full catalogs negot
   const compact = await app.inject({ method: "GET", url, headers });
   assert.deepEqual(compact.json(), [{ id, availability: { state: "not_configured", reason: "No provider" } }]);
   assert.equal(compact.headers["cache-control"], "no-store");
+  for (const query of ["ids=" + id, "prefix=" + id.split(".").slice(0, 2).join(".")]) {
+    const selected = await app.inject({ method: "GET", url: routes.capabilities + "?" + query, headers });
+    assert.deepEqual(selected.json().map((entry: CapabilityDefinition) => entry.id), [id]);
+    assert.deepEqual(selected.json()[0].input, subscriptionCapabilities.events.input);
+  }
   assert.equal(checks, 0);
   const operation = (await openapi()).paths[routes.capabilities].get!;
   assert.ok(operation.parameters?.some(p => p.in === "query" && p.name === "availability"));

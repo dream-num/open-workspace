@@ -774,3 +774,22 @@ test("status and whoami reflect an active setup session and logout signs out on 
   assert.equal(signedOut, true);
   assert.equal(out.pop(), `Signed out of ${SERVER}.`);
 });
+
+test("agent calls keep JSON on the CLI channel and never fetch the full catalog", async (context) => {
+  const calls: unknown[] = [];
+  const { used, out } = terminal(context, async (url, init) => {
+    assert.equal(String(url), SERVER + "/workspace-api/capabilities");
+    assert.equal(init?.method, "POST");
+    assert.equal((init?.headers as Record<string, string>)["X-Workspace-Client"], "cli");
+    calls.push(JSON.parse(String(init?.body)));
+    return Response.json({ items: ["row"], next: 1 });
+  });
+  const run = (...args: string[]) => main(["agent", ...args], used, { WORKSPACE_SERVER: SERVER });
+  assert.equal(await run(), 0);
+  used.stdin = async () => '{"source":"skills","limit":1}';
+  assert.equal(await run("read_workspace_context", "-"), 0);
+  assert.deepEqual(calls, [{}, { tool: "read_workspace_context", arguments: { source: "skills", limit: 1 } }]);
+  assert.deepEqual(JSON.parse(out.at(-1)!), { items: ["row"], next: 1 });
+  assert.equal(await run("read_workspace_context", "{"), exitCodes.usage);
+  assert.equal(calls.length, 2);
+});

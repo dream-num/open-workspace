@@ -158,6 +158,8 @@ export function catalogDocumentation(errors: Record<number, JsonSchema>): Operat
   return {
     operationId: "workspace.capability.catalog",
     querystring: { type: "object", properties: {
+      prefix: { type: "string", description: "Limit the catalog to this capability namespace." },
+      ids: { type: "string", description: "Return full definitions only for these 1 to 50 comma-separated capability IDs." },
       availability: { type: "string", description: "Comma-separated list of 1 to 50 capability IDs. Returns only id and availability for visible entries." },
     } },
     response: {

@@ -101,6 +101,8 @@ export function serveLive(context: ServerContext, options: {
     const connection = bind(request, {
       send: (text, broadcast) => { websocket.send(text, broadcast); },
       buffered: () => websocket.buffered,
+      writable: () => websocket.writable(LIVE_PING_SECONDS * 1000),
+      batch: write => websocket.batch(write),
       close: (code, reason) => websocket.close(code, reason),
     }, ready);
     if (!connection) return;

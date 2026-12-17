@@ -925,7 +925,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     loggerInstance: fastifyLogger(log) as unknown as FastifyBaseLogger, disableRequestLogging: true,
   });
   // A process that runs api or collab apart answers only what its role is sent (N5), whoever handles it.
-  keepToRoles(app, config.roles);
+  keepToRoles(app, config.roles, config.liveDedicated);
   // Never leak stack traces, SQL fragments, or internal driver errors to HTTP clients (ASVS V7.4.1).
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown; code?: string }, request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -1345,7 +1345,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
-  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff, transport: machine.liveTransport, localBinding: machine.liveBinding });
+  const serveSockets = config.roles.includes("live") || (config.roles.includes("api") && !config.liveDedicated);
+  const live = serveSockets ? serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff, transport: machine.liveTransport, localBinding: machine.liveBinding }) : undefined;
   // The worker, beside the API unless the deployment runs it apart.
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;
@@ -1413,7 +1414,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
 
   // What the modules count of themselves (N7), by `module.measure`: for Prometheus, and with the heartbeat as load.
   const measures = () => {
-    const counted: Record<string, number> = { "workspace.live": live.hub.size() };
+    const counted: Record<string, number> = { "workspace.live": live?.hub.size() ?? 0 };
     for (const { module, running } of host.started) {
       try {
         for (const [name, value] of Object.entries(running.measures?.() ?? {})) if (Number.isFinite(value)) counted[`${module.manifest.id}.${name}`] = value;
@@ -1435,7 +1436,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // A machine that leaves its cluster hands its kept connections over at once, as a clean stop does.
     if (machineDraining) void keptOpen.stop();
   }, () => ({ ...measures(), ...replicas?.stats() }), replicas?.serving ? replicas.execute : undefined).catch(async (error: unknown) => {
-    await live.close();
+    await live?.close();
     await keptOpen.stop();
     await worker?.stop();
     await host.close();
@@ -1489,7 +1490,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const scraped = config.metrics ? await serveMetrics(config.metrics, metrics).catch(async (error: unknown) => {
     processGauges.stop();
     await member?.close();
-    await live.close();
+    await live?.close();
     await keptOpen.stop();
     await worker?.stop();
     await host.close();
@@ -1518,7 +1519,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await member?.drain();
         await certificates.close();
         // Live connections end first: the server does not close while they are open. Their clients reconnect elsewhere.
-        await live.close();
+        await live?.close();
         await closeHttp(app, left());
       };
       // Stop claiming work now. If HTTP uses up the grace period, a late claim could be handed back while its

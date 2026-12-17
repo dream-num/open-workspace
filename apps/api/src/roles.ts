@@ -17,7 +17,7 @@ import { collaborationOf } from "@open-workspace/server-core/cluster/gateway";
 /** What every process answers whatever its roles: whether it runs, and whether it is ready. */
 const always = /^\/workspace-api\/health\/|^\/(?:healthz|readyz)(?:\?|$)/;
 
-export function keepToRoles(app: FastifyInstance, roles: readonly ProcessRole[]): void {
+export function keepToRoles(app: FastifyInstance, roles: readonly ProcessRole[], liveDedicated = false): void {
   const api = roles.includes("api");
   const collab = roles.includes("collab");
   const refusal = (path: string) => {
@@ -26,12 +26,13 @@ export function keepToRoles(app: FastifyInstance, roles: readonly ProcessRole[])
       if (path.split("?", 1)[0] === LIVE_ROUTE) return undefined;
       return "The live process only accepts the live channel.";
     }
+    if (liveDedicated && path.split("?", 1)[0] === LIVE_ROUTE) return "Use a dedicated live process for this connection.";
     const collaboration = Boolean(collaborationOf(path));
     if (collaboration && !collab) return "This process runs api without collab: collaboration's requests go to a process that runs collab.";
     if (!collaboration && !api) return "This process runs collab without api: the workspace's requests go to a process that runs api.";
     return undefined;
   };
-  if (api && collab) return;
+  if (api && collab && !liveDedicated) return;
   // What Fastify routes, the requests a test injects among them.
   app.addHook("onRequest", async (request, reply) => {
     const why = refusal(request.url);

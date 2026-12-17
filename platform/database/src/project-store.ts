@@ -201,6 +201,7 @@ export const projectsMigrations: Migration[] = [
   },
   {
     id: 862,
+    removes: { since: "0.1.0" },
     dataMigration: {
       strategy: "copy-table",
       description: "Copy every existing binding and its ID before replacing the single-file unique key with a revision-aware key.",

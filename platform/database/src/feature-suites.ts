@@ -60,6 +60,7 @@ export const featureSuitesMigrations: Migration[] = [
   {
     id: 864,
     name: "projects: preserve feature suite overrides",
+    removes: { since: "0.1.0" },
     dataMigration: {
       strategy: "copy-table",
       description: "Rebuild the suite constraint and copy every override, translating both legacy suite identifiers.",

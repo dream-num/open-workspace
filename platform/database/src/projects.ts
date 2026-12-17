@@ -29,7 +29,13 @@ export function sqliteProjectMaterials(database: SqliteDatabase): ProjectMateria
   const release = database.prepare(sql.release);
   return sqliteRepositoryOf<Store>(database, {
     insert: m => { insert.run(...values(m)); },
-    find: (workspace, project, id) => find.get(workspace, project, id) as PreservedMaterial | undefined,
+    find: (workspace, project, id) => {
+      const row = find.get(workspace, project, id) as PreservedMaterial | undefined;
+      if (!row) return undefined;
+      // The SQLite driver also returns query metrics. Expose only the material columns.
+      const { projectId, bindingId, fileId, revision, digest, payload, sourceOwner, sourceDrive } = row;
+      return { workspace, projectId, bindingId, fileId, revision, digest, payload, sourceOwner, sourceDrive };
+    },
     savedIds: (workspace, project) => (saved.all(workspace, project) as { binding_id: string }[]).map(row => String(row.binding_id)),
     release: (workspace, project, id) => { release.run(workspace, project, id); },
   });

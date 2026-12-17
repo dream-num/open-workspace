@@ -21,6 +21,7 @@ import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresDecisionRights, sqliteDecisionRights } from "../authorization-decision-rights.ts";
 import { postgresProjectInitiationPolicy, sqliteProjectInitiationPolicy } from "../authorization-goal-policy.ts";
+import { postgresProjectMaterials, sqliteProjectMaterials } from "../projects.ts";
 import { postgresProjects, sqliteProjects } from "../project-store.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresScim } from "../postgres/scim.ts";
@@ -1679,6 +1680,10 @@ async function seeded() {
       addedAt: now + 8,
     }],
   );
+  await sqliteProjectMaterials(database).insert({
+    workspace: "default", projectId: "goal-move-1", bindingId: "bind-move-1", fileId: "sheet",
+    revision: "v1", sourceOwner: "u-ada", sourceDrive: "shared", digest: "digest", payload: "payload",
+  });
   await goalRepo.insertFinding({
     id: "find-move-1",
     workspaceId: "default",
@@ -1921,6 +1926,7 @@ function expectedTables() {
     { table: "decision_goal_advisor_findings", rows: 1 },
     { table: "decision_goal_watches", rows: 1 },
     { table: "decision_goal_reports", rows: 1 },
+    { table: "project_material_versions", rows: 1 },
     { table: "evidence_extraction_places", rows: 1 },
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
@@ -1987,6 +1993,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresForms(target).getForm("default", "form-move"), await sqliteForms(source).getForm("default", "form-move"));
   assert.deepEqual(await postgresForms(target).listResponses("default", "form-move"), await sqliteForms(source).listResponses("default", "form-move"));
   assert.deepEqual(await postgresProjectInitiationPolicy(target).get("default"), await sqliteProjectInitiationPolicy(source).get("default"));
+  assert.deepEqual(await postgresProjectMaterials(target).find("default", "goal-move-1", "bind-move-1"),
+    await sqliteProjectMaterials(source).find("default", "goal-move-1", "bind-move-1"));
   assert.deepEqual(await postgresProjects(target).getGoal("default", "goal-move-1"), await sqliteProjects(source).getGoal("default", "goal-move-1"));
   assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
   assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));

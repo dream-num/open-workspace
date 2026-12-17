@@ -35,7 +35,7 @@ function simple(index: ResourceIndex) {
   if (index.delta || index.citedFacts || index.extractionRevision !== undefined || index.revision?.endsWith(":protected")) return false;
   if (index.passages.length !== 1 || index.places.length > 8 || (index.facts?.length ?? 0) > 16) return false;
   const { passage, vector } = index.passages[0];
-  return !vector && !passage.people?.length && passage.resource.workspace === index.resource.workspace
+  return !passage.currentOnly && !vector && !passage.people?.length && passage.resource.workspace === index.resource.workspace
     && resourceKey(passage.resource) === resourceKey(index.resource)
     && index.places.every(place => place.workspace === index.resource.workspace);
 }

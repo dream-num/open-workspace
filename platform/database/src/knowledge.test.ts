@@ -9,6 +9,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
 import { nodeRecord } from "@open-workspace/server-core/cluster/testing";
 import { postgresCluster } from "./postgres/cluster.ts";
+import { expandKnowledgeHistory } from "./tools/knowledge-history.ts";
 import { workspaceMigrations } from "./schema/index.ts";
 import { postgresWordsQuery } from "./knowledge.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
@@ -34,7 +35,7 @@ const index = (resource: ResourceRef, id: string, text: string, values: number[]
 });
 
 type LegacyWrite = (sql: string, args: string[]) => Promise<void>;
-async function store(context: TestContext, kind: "sqlite" | "postgres", observeWrites?: (write: LegacyWrite, count: (sql: string) => Promise<number>) => void) {
+async function store(context: TestContext, kind: "sqlite" | "postgres", observeWrites?: (write: LegacyWrite, count: (sql: string) => Promise<number>, target: Parameters<typeof expandKnowledgeHistory>[0]) => void) {
   const organization = "INSERT INTO workspaces(id,name,join_policy,created_at,created_by) VALUES('other','Other','anyone',1,'system')";
   if (kind === "sqlite") {
     const dir = mkdtempSync(join(tmpdir(), "knowledge-index-"));
@@ -46,11 +47,12 @@ async function store(context: TestContext, kind: "sqlite" | "postgres", observeW
     });
     db.exec(organization);
     observeWrites?.(async (sql, args) => { db.prepare(sql.replace(/\$\d+/g, "?")).run(...args); },
-      async sql => Number((db.prepare(sql).get() as { n: number }).n));
+      async sql => Number((db.prepare(sql).get() as { n: number }).n), { directory: dir });
     return sqliteKnowledge(db);
   }
   const server = await startTestPostgres();
-  const db = await openPostgres(await server.database(), workspaceMigrations);
+  const url = await server.database();
+  const db = await openPostgres(url, workspaceMigrations);
   context.after(async () => { try { await db.close(); } finally { await server.stop(); } });
   if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
     await db.pool.query("CREATE EXTENSION IF NOT EXISTS vector");
@@ -58,7 +60,7 @@ async function store(context: TestContext, kind: "sqlite" | "postgres", observeW
   }
   await db.pool.query(organization);
   observeWrites?.(async (sql, args) => { await db.pool.query(sql, args); },
-    async sql => Number((await db.pool.query(sql)).rows[0].n));
+    async sql => Number((await db.pool.query(sql)).rows[0].n), { url });
   if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
     // Observe the real pool without replacing its implementation. A passing extension probe alone
     // would not catch a repository that silently fell back to comparing JSON values in SQL.
@@ -157,6 +159,65 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_document_versions"), 0);
     assert.equal(await count(retired), 0);
     assert.deepEqual((await search("stable", 25)).passages, []);
+  });
+
+  test(kind + ": offline rollback preserves shared values and purged windows and permits later edits", async t => {
+    let target!: Parameters<typeof expandKnowledgeHistory>[0];
+    let count!: (sql: string) => Promise<number>;
+    const repository = await store(t, kind, (_, read, database) => { target = database; count = read; });
+    const first = index(file, "a", "stable");
+    first.passages.push(index(file, "b", "obsolete").passages[0]);
+    await publish(repository, { ...first, revision: "one", checkpoint: "one", updatedAt: 10, recordedAt: 11 });
+    await publish(repository, { ...index(file, "b", "second"), revision: "two", checkpoint: "two", updatedAt: 20,
+      recordedAt: 21, delta: { previous: "one", ids: ["b"] } });
+    await publish(repository, { ...index(file, "b", "third"), revision: "three", checkpoint: "three", updatedAt: 30,
+      recordedAt: 31, delta: { previous: "two", ids: ["b"] } });
+    await repository.purgePassageVersion!(file.workspace, file, "one", 40);
+    const search = (validAt: number) => repository.searchPassageVersions!({
+      workspace: file.workspace, validAt, knownAt: 60, words: ["stable", "second"], limit: 5,
+    });
+    const before = await Promise.all([search(15), search(25), search(35)]);
+    const expected = { versions: 3, retained: 2, purged: 1, excluded: 0 };
+    assert.deepEqual(await expandKnowledgeHistory(target), expected);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_document_versions"), 3);
+    assert.deepEqual(await expandKnowledgeHistory(target, true), expected);
+    assert.deepEqual(await expandKnowledgeHistory(target, true), { versions: 0, retained: 0, purged: 0, excluded: 0 });
+    assert.deepEqual(await Promise.all([search(15), search(25), search(35)]), before);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passages WHERE document_version='three' AND recorded_at=31 AND first_generation IS NULL"), 2);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passage_versions WHERE retained=1 AND document_version='two' AND recorded_at=21 AND first_generation IS NULL"), 2);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passage_versions WHERE passage LIKE '%obsolete%'"), 0);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_resources WHERE history_generation IS NOT NULL"), 0);
+    await publish(repository, { ...index(file, "after", "after"), revision: "four", updatedAt: 50 });
+    assert.equal((await search(35)).passages[0].documentVersion, "three");
+    assert.equal((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 })).length, 1);
+  });
+
+  test(kind + ": offline rollback leaves no current-only text or quotes for older readers", async t => {
+    let target!: Parameters<typeof expandKnowledgeHistory>[0];
+    let count!: (sql: string) => Promise<number>;
+    const repository = await store(t, kind, (_, read, database) => { target = database; count = read; });
+    const first = index(file, "reply", "private");
+    // A legacy comment predates the currentOnly marker, including in the complete archive.
+    first.passages[0].passage.anchor = { kind: "comment", subUnitId: "s", threadId: "t", commentId: "c", quote: { exact: "withdrawn" } };
+    first.passages.push(index(file, "body", "public").passages[0]);
+    await publish(repository, { ...first, revision: "one", updatedAt: 10 });
+    const second = index(file, "ocr", "private");
+    second.passages[0].passage.currentOnly = true;
+    second.passages[0].passage.anchor = { kind: "paragraph", start: 1 };
+    second.passages.push(index(file, "body", "public").passages[0]);
+    await publish(repository, { ...second, revision: "two", checkpoint: "second", updatedAt: 20 });
+    await publish(repository, { ...second, revision: "three", checkpoint: "third", updatedAt: 30 });
+    const plan = await expandKnowledgeHistory(target);
+    assert.equal(plan.excluded, 3);
+    assert.equal(plan.retained, 1);
+    assert.equal(await repository.checkpoint!(file), "third");
+    assert.deepEqual(await expandKnowledgeHistory(target, true), plan);
+    assert.equal(await repository.checkpoint!(file), undefined);
+    for (const table of ["knowledge_passages", "knowledge_passage_versions"]) {
+      assert.equal(await count(`SELECT COUNT(*) AS n FROM ${table} WHERE words LIKE '%private%' OR passage LIKE '%withdrawn%'`), 0);
+      assert.equal(await count(`SELECT COUNT(*) AS n FROM ${table} WHERE words='public'`), table === "knowledge_passages" ? 1 : 2);
+    }
+    assert.equal((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 })).length, 1);
   });
 
   test(kind + ": the first repeated checkpoint after migration preserves the original record time", async t => {
@@ -638,6 +699,10 @@ test("postgres: rolling upgrades wait for older writers and roll back stale full
   await publish(repository, { ...entry, checkpoint: "head1", revision: "version1", updatedAt: 10 });
   await edit(2);
   assert.equal(await heads(), 0, "older draining nodes still use complete archives");
+  const restricted = index({ ...file, id: "private" }, "note", "restricted");
+  restricted.passages[0].passage.currentOnly = true;
+  await assert.rejects(publish(repository, restricted), /require all readers/);
+  assert.equal(await repository.passage(file.workspace, "note"), undefined);
   await roster.setNodeRelease(reader.id, { version: "2.0.0", features: reader.features });
   async function waitingFor(mode: string) {
     const deadline = Date.now() + 5_000;

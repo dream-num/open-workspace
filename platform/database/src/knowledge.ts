@@ -163,18 +163,22 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
       const published = await tick(tx, resource.workspace);
-      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts,passage_updated_at,passage_revision,projection_version,search_version
+      const schema = await checkBitemporalSchema(tx);
+      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts,passage_updated_at,passage_revision,projection_version,search_version${schema.sparse ? ",history_generation" : ""}
         FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
       const removedWords: string[] = [];
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
       if (index?.delta && owner.source_checkpoint !== index.delta.previous) return false;
-      const schema = await checkBitemporalSchema(tx);
       const docVersion = index ? (index.documentVersion ?? index.revision ?? index.passages[0]?.passage.revision ?? null) : null;
       const versionValidFrom = index ? (index.updatedAt ?? index.passages[0]?.passage.updatedAt ?? Date.now()) : Date.now();
       const recordedAt = index?.recordedAt ?? Date.now();
       const isProtected = Boolean(index?.revision?.endsWith(":protected"));
-      const sparse = Boolean(schema.sparse && index?.checkpoint && docVersion && !isProtected)
+      const currentOnly = index?.passages.some(entry => entry.passage.currentOnly);
+      const sparse = Boolean(schema.sparse && (index?.checkpoint || currentOnly) && docVersion && !isProtected)
         && (engine !== "postgres" || await compatibleWriters(tx));
+      // A pre-861 reader may mistake a retained version for permission to read these passages.
+      if (currentOnly && !sparse) throw new WorkspaceError("unavailable",
+        "Current-only passages require all readers to support storage revision 861.", { retryable: true, retryAfter: 30 });
       let previousHead = false;
       if (isProtected && schema.versions) {
         // Protected projections must not inherit even a single historical body passage.
@@ -185,7 +189,7 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
         if (schema.sparse && owner.projection_version !== owner.search_version) {
           await tx.write("DELETE FROM knowledge_document_versions WHERE workspace_id=$1 AND resource_key=$2 AND version_valid_to IS NULL", coordinates);
         }
-        if (schema.sparse && (sparse || owner.source_checkpoint)) {
+        if (schema.sparse && (sparse || owner.source_checkpoint || owner.history_generation)) {
           const repeated = sparse && !!index?.delta && index.delta.previous === index.checkpoint && index.revision === owner.passage_revision &&
             !index.delta.ids.length && !index.passages.length;
           previousHead = await publishDocumentVersion(tx, index, {

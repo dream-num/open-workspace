@@ -88,17 +88,17 @@ export const documentHead = `LEFT JOIN knowledge_document_versions d
 // Legacy snapshots are already self-contained. For a sparse document, resolve content against
 // the requested version before ranking, filtering by person, or limiting the page.
 export const historicalPassages = `(
-  SELECT workspace_id,id,passage_id,resource_key,module,resource_type,document_version,
+  SELECT workspace_id,id,passage_id,resource_key,module,resource_type,document_version,NULL AS generation,
          version_valid_from,version_valid_to,recorded_at,retained,purged_at,passage,words,field
     FROM knowledge_passage_versions WHERE first_generation IS NULL
   UNION ALL
-  SELECT d.workspace_id,p.id,p.id AS passage_id,d.resource_key,d.module,d.resource_type,d.document_version,
+  SELECT d.workspace_id,p.id,p.id AS passage_id,d.resource_key,d.module,d.resource_type,d.document_version,d.generation,
          d.version_valid_from,d.version_valid_to,d.recorded_at,d.retained,d.purged_at,p.passage,p.words,p.field
     FROM knowledge_document_versions d JOIN knowledge_passages p
       ON d.workspace_id=p.workspace_id AND d.resource_key=p.resource_key AND p.first_generation<=d.generation
     WHERE d.version_valid_to IS NOT NULL AND d.retained=1
   UNION ALL
-  SELECT d.workspace_id,p.passage_id AS id,p.passage_id,d.resource_key,d.module,d.resource_type,d.document_version,
+  SELECT d.workspace_id,p.passage_id AS id,p.passage_id,d.resource_key,d.module,d.resource_type,d.document_version,d.generation,
          d.version_valid_from,d.version_valid_to,d.recorded_at,d.retained,d.purged_at,p.passage,p.words,p.field
     FROM knowledge_document_versions d JOIN knowledge_passage_versions p
       ON d.workspace_id=p.workspace_id AND d.resource_key=p.resource_key

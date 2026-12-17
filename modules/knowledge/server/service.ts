@@ -106,8 +106,10 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
           for (const word of stem) if (!words.includes(word)) words.push(word);
         }
       }
+      const currentOnly = resource.type === "drive.file" && (entry.anchor.kind === "comment" ||
+        (entry.anchor.kind === "paragraph" && key === "ocr:paragraph:" + entry.anchor.start));
       passages.push({
-        passage: { ...entry, id: passageId(resource, key), resource, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
+        passage: { ...entry, ...(currentOnly && { currentOnly: true }), id: passageId(resource, key), resource, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
         words: source.original ? productIndexWords(words, entry.language) : words,
       });
     }
@@ -250,7 +252,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
           continue;
         }
         // A retained file version does not grant access to deleted replies or a thread that has since become hidden.
-        if (p.resource.type === "drive.file" && p.anchor.kind === "comment") continue;
+        if (p.currentOnly || (p.resource.type === "drive.file" && p.anchor.kind === "comment")) continue;
         // Retained document versions cannot prove that the current OCR mode still allows a derived excerpt.
         if (p.resource.type === "drive.file" && p.anchor.kind === "page" && p.id === passageId(p.resource, "ocr:" + p.anchor.page)) continue;
         if (p.resource.type === "drive.file" && p.anchor.kind === "paragraph" && p.id === passageId(p.resource, "ocr:paragraph:" + p.anchor.start)) continue;

@@ -606,6 +606,34 @@ test("RT1: a room burst commits one range with one cursor per author and the lat
   assert.equal(commits, 5, "a queued successor can grow until it borrows the writer");
 });
 
+test("RT1: a notification chunk can end inside a second room without shifting its positions", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const chat = postgresChat(database);
+  const workspace = "default";
+  for (const room of ["a", "b"]) await chat.putConversation(space(workspace, room));
+  let commits = 0;
+  const publish = async () => { commits++; };
+  const post = (conversation: string, count: number) => chat.orderedPost!(workspace,
+    { kind: "post", conversation, message: conversation, event: "$" + conversation }, 500, async () => ({
+      entry: { workspace, conversation, id: conversation, eventId: "$" + conversation, thread: "", sender: "ada",
+        sentAt: 1, mentions: [], everyone: false, files: [] },
+      at: 2,
+      alerts: Array.from({ length: count }, (_, i) => ({
+        workspace, conversation, id: conversation + "-" + i, user: "user-" + i, thread: "", message: conversation,
+        reason: "direct" as const, at: 2,
+      })),
+      publications: () => [],
+    }), publish);
+  const pair = await Promise.all([post("a", 99), post("b", 2)]);
+  assert.equal(commits, 1);
+  assert.deepEqual(pair.map(result => result?.message?.position), [1, 2]);
+  for (const user of ["user-0", "user-1"]) {
+    const alerts = await chat.notifications(workspace, user, { limit: 3 });
+    assert.deepEqual(alerts.map(alert => [alert.message, alert.position]), [["b", 2], ["a", 1]]);
+  }
+  assert.equal((await chat.notifications(workspace, "user-98", { limit: 3 }))[0]?.position, 1);
+});
+
 test("RT1: a single room shares a committed range without losing sender reads, alerts or the newest activity", { timeout: LIMIT }, async t => {
   const { database } = await fresh();
   const workspace = "default", conversation = "burst";
@@ -1165,17 +1193,23 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
     await writer.putProviderEvent({ workspace, room, seq: position, eventId: id, type: "message", at: 5, payload: { id } });
   }
   await writer.putRead({ workspace, conversation: room, thread: "", user: "ada", at: 9, position: 1 });
-  const [first, second, absent, outsider] = await Promise.all([
+  await writer.putConversation(space(workspace, "different"));
+  await writer.putMessage({ workspace, conversation: "different", id: "elsewhere", eventId: "elsewhere",
+    position: 3, thread: "", sender: "grace", mentions: [], everyone: false, files: [], sentAt: 5 });
+  const [first, second, absent, outsider, wrongRoom] = await Promise.all([
     chat.conversationMembership(workspace, room, "ada", "post1"),
     chat.conversationMembership(workspace, room, "ada", "post2"),
     chat.conversationMembership(workspace, room, "grace", "missing"),
     chat.conversationMembership(workspace, room, "outsider", "post1"),
+    chat.conversationMembership(workspace, room, "ada", "elsewhere"),
   ]);
   assert.deepEqual(first?.message, await chat.message(workspace, "post1"));
   assert.deepEqual(second?.message, await chat.message(workspace, "post2"));
   assert.equal(absent?.member.user, "grace");
   assert.equal(absent?.message, undefined);
   assert.equal(outsider, undefined);
+  assert.equal(wrongRoom?.member.user, "ada");
+  assert.equal(wrongRoom?.message, undefined);
   const snapshot = (user: string, at = 10) => chat.activitySnapshot!(workspace, user, [room], at);
   const compare = async (user: string, at: number) => {
     const actual = await snapshot(user, at);

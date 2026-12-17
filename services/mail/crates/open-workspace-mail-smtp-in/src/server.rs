@@ -234,6 +234,14 @@ impl SmtpInServer {
         &self,
         input: InboundIngestInput,
     ) -> InboundIngestDetailed {
+        self.ingest_recipient(input, false).await
+    }
+
+    async fn ingest_recipient(
+        &self,
+        input: InboundIngestInput,
+        list_delivery: bool,
+    ) -> InboundIngestDetailed {
         if input.raw_bytes.len() > self.config.max_message_bytes {
             return rejected(
                 552,
@@ -444,6 +452,8 @@ impl SmtpInServer {
 
         // SPF / DKIM / DMARC / ARC verification (`mail-auth`) + Authentication-Results header.
         let mut dmarc_quarantine = false;
+        let mut authentication_failed = false;
+        let mut verified_sender = false;
         let auth_header = if !input.skip_auth_checks {
             if let Some(peer_ip) = input.sender_ip {
                 let helo = input
@@ -460,6 +470,10 @@ impl SmtpInServer {
                         input.mail_from.as_deref().unwrap_or(envelope_from),
                     )
                     .await;
+                authentication_failed = summary.dmarc_fail;
+                // The control plane also compares the envelope and author.
+                verified_sender =
+                    summary.spf_pass || summary.auth_results_header.contains("dmarc=pass");
                 if summary.dmarc_fail {
                     match summary.dmarc_policy {
                         DmarcPolicyAction::Reject => {
@@ -582,6 +596,63 @@ impl SmtpInServer {
             tracing::warn!(error = %e, "DSN bounce correlation failed");
         }
 
+        // Never trust a group or a thread named by an inbound header. Only the
+        // workspace may expand it, after the message has passed content checks.
+        if !list_delivery && input.sender_ip.is_some() {
+            let check = open_workspace_mail_model::gateway::MessageCheck {
+                workspace: workspace_id.clone(),
+                address: target_addr.clone(),
+                sender: input.mail_from.clone().unwrap_or_default(),
+                author: header_from.to_owned(),
+                message_id: parsed.message_id.clone(),
+                in_reply_to: parsed.in_reply_to.clone(),
+                subject: parsed.subject.clone(),
+                text: parsed.body_text.chars().take(20000).collect(),
+                inbox: target_role == FolderRole::Inbox,
+                authentication_failed: authentication_failed || parsed.from.len() != 1,
+                verified_sender,
+                ..Default::default()
+            };
+            let result = match self.gateway.check_message(&check).await {
+                Ok(decision) if decision.allowed => decision,
+                Ok(_) => {
+                    return rejected(
+                        550,
+                        "5.7.1",
+                        "Recipient policy refused this message.".into(),
+                    )
+                }
+                Err(_) => return tempfail(451, "4.3.0", "Recipient policy unavailable.".into()),
+            };
+            if let Some(members) = result.members {
+                for address in members {
+                    let copy = InboundIngestInput {
+                        raw_bytes: input.raw_bytes.clone(),
+                        address,
+                        workspace_id: Some(workspace_id.clone()),
+                        mail_from: input.mail_from.clone(),
+                        sender_ip: input.sender_ip,
+                        helo_domain: input.helo_domain.clone(),
+                        pre_resolved_route: None,
+                        skip_auth_checks: input.skip_auth_checks,
+                    };
+                    let delivery = Box::pin(self.ingest_recipient(copy, true)).await;
+                    if delivery.tempfail {
+                        return delivery;
+                    }
+                }
+                return InboundIngestDetailed {
+                    accepted: true,
+                    tempfail: false,
+                    smtp_code: 250,
+                    enhanced_code: "2.0.0".into(),
+                    status: "accepted".into(),
+                    message_id: Some(parsed.message_id),
+                    folder: None,
+                    reason: None,
+                };
+            }
+        }
         // Resolve target mailbox in MailStore.
         let effective_addr = rule_outcome.route_to.as_deref().unwrap_or(&target_addr);
         let mailbox = match self
@@ -658,7 +729,12 @@ impl SmtpInServer {
                 folder_role: Some(target_role),
                 folder_id: None,
                 raw_bytes: stored_bytes,
-                idempotency_key: None,
+                idempotency_key: list_delivery.then(|| {
+                    format!(
+                        "group:{}:{}:{}",
+                        target_addr, header_from, parsed.message_id
+                    )
+                }),
                 received_at: now_ms,
                 is_seen: false,
                 is_flagged: false,

@@ -831,6 +831,9 @@ async fn same_deployment_local_delivery_and_alias_with_events_and_no_smtp_hop() 
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-local-1".to_string(),
                 message_id: "msg-local-1@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -929,6 +932,9 @@ async fn same_deployment_local_delivery_and_alias_with_events_and_no_smtp_hop() 
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-local-1".to_string(),
                 message_id: "msg-local-1@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -1137,6 +1143,9 @@ async fn transient_451_retry_backoff_and_250_recovery() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-451-1".to_string(),
                 message_id: "msg-451@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -1243,6 +1252,9 @@ async fn permanent_550_bounce_generates_rfc3464_dsn_and_blocks_loops() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "550e8400-e29b-41d4-a716-446655440001".to_string(),
                 message_id: "msg-550@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -1341,6 +1353,9 @@ async fn permanent_550_bounce_generates_rfc3464_dsn_and_blocks_loops() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-554-data".to_string(),
                 message_id: "msg-554@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -1569,6 +1584,9 @@ async fn ssrf_guard_blocks_private_loopback_cgnat_link_local_and_ipv6_ula() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-ssrf-1".to_string(),
                 message_id: "ssrf-1@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -1929,6 +1947,9 @@ async fn worker_run_loop_processes_on_wake_and_exits_on_shutdown() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-run-1".to_string(),
                 message_id: "run-1@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -2060,6 +2081,9 @@ async fn postgres_skip_locked_outbox_delivery_if_available() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-pg-1".to_string(),
                 message_id: "pg-1@example.test".to_string(),
                 from: "alice@example.test".to_string(),
@@ -2149,6 +2173,9 @@ async fn test_mode_refuses_outside_and_invalid_domains_without_queueing() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-test-refused-1".to_string(),
                 message_id: "test-refused-1@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),
@@ -2189,6 +2216,9 @@ async fn test_mode_refuses_outside_and_invalid_domains_without_queueing() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-test-partial-1".to_string(),
                 message_id: "test-partial-1@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),
@@ -2262,6 +2292,9 @@ async fn test_mode_refuses_outside_and_invalid_domains_without_queueing() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-test-invalid-peer".to_string(),
                 message_id: "test-invalid-peer@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),
@@ -2292,6 +2325,9 @@ async fn test_mode_refuses_outside_and_invalid_domains_without_queueing() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-test-allowed-peer".to_string(),
                 message_id: "test-allowed-peer@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),
@@ -2350,6 +2386,9 @@ async fn test_mode_refuses_outside_and_invalid_domains_without_queueing() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-test-invalid-relay".to_string(),
                 message_id: "test-invalid-relay@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),
@@ -2376,6 +2415,9 @@ async fn test_mode_refuses_outside_and_invalid_domains_without_queueing() {
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-test-allowed-relay".to_string(),
                 message_id: "test-allowed-relay@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),
@@ -2482,6 +2524,9 @@ async fn multi_recipient_send_returns_send_id_as_submission_and_tracks_all_recip
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: send_id.to_string(),
                 message_id: "multi-rcpt-1@openworkspace.test".to_string(),
                 from: "alice@openworkspace.test".to_string(),

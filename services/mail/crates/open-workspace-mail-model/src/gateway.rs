@@ -104,8 +104,44 @@ pub struct EventsArrivedRequest {
     pub list_unsubscribe: Option<String>,
 }
 
+/// The authenticated control plane checks references after DATA and before storing a message.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCheck {
+    pub workspace: String,
+    pub address: String,
+    pub sender: String,
+    pub author: String,
+    pub message_id: String,
+    pub in_reply_to: Vec<String>,
+    pub subject: String,
+    pub text: String,
+    pub inbox: bool,
+    pub authentication_failed: bool,
+    pub verified_sender: bool,
+    pub submitted: bool,
+    pub visible: Vec<String>,
+    pub submitting_user: Option<String>,
+    pub recipients: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDecision {
+    pub allowed: bool,
+    pub members: Option<Vec<String>>,
+    pub reply_to: Option<String>,
+}
+
 #[async_trait]
 pub trait GatewayClient: Send + Sync {
+    async fn check_message(&self, _request: &MessageCheck) -> Result<MessageDecision, MailError> {
+        Ok(MessageDecision {
+            allowed: true,
+            members: None,
+            reply_to: None,
+        })
+    }
     async fn route(&self, req: &GatewayRouteRequest) -> Result<GatewayRouteEnvelope, MailError>;
     async fn auth(&self, req: &GatewayAuthRequest) -> Result<GatewayAuthEnvelope, MailError>;
     async fn events_arrived(&self, event: &EventsArrivedRequest) -> Result<(), MailError>;

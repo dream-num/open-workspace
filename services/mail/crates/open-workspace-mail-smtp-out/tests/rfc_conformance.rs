@@ -333,6 +333,9 @@ async fn outbound_dot_stuffing_8bitmime_envid_and_mixed_250_451_550_outcomes() {
     );
 
     let req = SendRequest {
+        visible_to: None,
+        visible_cc: None,
+        reply_to: Vec::new(),
         send: "mix+id=1".to_string(),
         from: "alice@sender.test".to_string(),
         to: vec![

@@ -1,8 +1,9 @@
-import { verifyAppPasswordHash, type MailAliasRecord, type MailAppPasswordRecord, type MailBindingRecord, type MailBlockedSenderRecord, type MailDeliveryRecord, type MailExternalSyncRecord, type MailHold, type MailImportItemRecord, type MailImportJobRecord, type MailImportRecord, type MailOrgRuleRecord, type MailRepository, type MailSendRecord, type MailSignInRecord, type MailStarOperation, type SharedMailboxRecord, type SharedMemberRecord } from "./repository.ts";
+import { verifyAppPasswordHash, type MailAliasRecord, type MailAppPasswordRecord, type MailBindingRecord, type MailBlockedSenderRecord, type MailDeliveryRecord, type MailExternalSyncRecord, type MailGroupRoute, type MailReplyRoute, type MailHold, type MailImportItemRecord, type MailImportJobRecord, type MailImportRecord, type MailOrgRuleRecord, type MailRepository, type MailSendRecord, type MailSignInRecord, type MailStarOperation, type SharedMailboxRecord, type SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
   let state = {
+    groupRoutes: new Map<string, MailGroupRoute>(), replies: new Map<string, MailReplyRoute>(),
     holds: new Map<string, MailHold>(), stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[],
     members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[],
     aliases: [] as MailAliasRecord[], orgRules: [] as MailOrgRuleRecord[], blockedSenders: [] as MailBlockedSenderRecord[],
@@ -12,6 +13,22 @@ export function memoryMail(): MailRepository {
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const store: MailRepository = {
+    async groupRoutes(workspace) { return copy([...state.groupRoutes.values()].filter(route => route.workspace === workspace)); },
+    async groupRoute(address) { return copy([...state.groupRoutes.values()].find(route => route.address === address)); },
+    async putGroupRoute(route, expected) {
+      const key = sendKey(route.workspace, route.groupId);
+      if ((state.groupRoutes.get(key)?.version ?? 0) !== expected) return false;
+      if ([...state.groupRoutes.entries()].some(([other, entry]) => other !== key && entry.address === route.address)) return false;
+      state.groupRoutes.set(key, copy(route));
+      return true;
+    },
+    async replyRoute(workspace, address, messageId) { return copy(state.replies.get(JSON.stringify([workspace, address, messageId]))); },
+    async putReplyRoute(route) {
+      const key = JSON.stringify([route.workspace, route.address, route.messageId]);
+      if (state.replies.has(key)) return false;
+      state.replies.set(key, copy(route));
+      return true;
+    },
     async hold(workspace, send) { return copy(state.holds.get(sendKey(workspace, send))); },
     async holdByTask(workspace, task) { return copy([...state.holds.values()].find(row => row.workspace === workspace && row.task === task)); },
     async heldDraft(workspace, mailbox, draft) {
@@ -129,6 +146,7 @@ export function memoryMail(): MailRepository {
         .sort((left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id)).slice(0, search.limit));
     },
     async pruneSends(workspace, before) {
+      for (const [key, reply] of state.replies) if (reply.workspace === workspace && reply.createdAt < before) state.replies.delete(key);
       for (const [key, hold] of state.holds) if (hold.workspace === workspace && hold.undoUntil < before && (hold.state === "cancelled" || hold.state === "finished")) state.holds.delete(key);
       const gone = [...state.sends.values()].filter((entry) => entry.workspace === workspace && entry.createdAt < before && state.holds.get(sendKey(workspace, entry.id))?.state !== "sending");
       for (const entry of gone) state.sends.delete(sendKey(workspace, entry.id));
@@ -272,6 +290,7 @@ export function memoryMail(): MailRepository {
       const before = {
         holds: new Map(state.holds), stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
         members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries),
+        groupRoutes: copy(state.groupRoutes), replies: copy(state.replies),
         aliases: copy(state.aliases), orgRules: copy(state.orgRules), blockedSenders: copy(state.blockedSenders),
         importJobs: new Map(state.importJobs), importItems: new Map(state.importItems), externalSyncs: copy(state.externalSyncs),
         appPasswords: copy(state.appPasswords),

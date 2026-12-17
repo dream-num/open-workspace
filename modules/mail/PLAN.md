@@ -19,6 +19,8 @@ Proves: MAT-01's local installation and mail exchange.
 
 ## E2: Web Mail and shared mailboxes
 
+- [x] BP25 and MAIL-020, scoped mail controls and list identities. [Real SMTP acceptance](../../apps/api/src/group-mail-native.test.ts) covers SQLite and PostgreSQL. [Browser acceptance](../../tests/mail-native.spec.ts) checks administrator, manager and member views.
+
 Needs: E1.
 
 1. Capture and measure Gmail's screens that [docs/ui/mail.md](../../docs/ui/mail.md) left out, as [docs/ui/references.md](../../docs/ui/references.md) says

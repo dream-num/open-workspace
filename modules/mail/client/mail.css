@@ -124,6 +124,7 @@
 .ml-field > span:first-child:not(.ml-visually-hidden) { flex: none; min-width: 32px; }
 .ml-field input { flex: 1; min-width: 0; height: 38px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: 14px/20px var(--ow-font-family-body); }
 .ml-field.from { flex: none; }
+.ml-field.from .ml-from-select { flex: 1; min-width: 0; max-width: 100%; border-color: transparent; background: transparent; color: var(--ow-color-on-surface); }
 .ml-field output { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ow-color-on-surface); }
 .ml-field > .ml-text-button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; padding-inline: 8px; white-space: nowrap; }
 .ml-copy-triggers { display: inline-flex; align-items: center; gap: 2px; flex: none; }

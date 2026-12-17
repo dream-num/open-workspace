@@ -1,6 +1,12 @@
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
 export default {
+  "mail.external.inbound": {
+    label: "接收外部邮件", description: "选择仅限内部、仅允许回复、允许指定域名或允许所有外部来信。",
+    options: { internal: "仅限内部", replies: "仅允许回复", domains: "指定域名", all: "所有发件人" },
+  },
+  "mail.external.domains": { label: "允许的发件域名", description: "选择指定域名时，来信的发件域名必须与列表中的域名完全匹配。" },
+  "mail.external.outbound": { label: "向外部发信", description: "允许发件人向组织外部发送邮件。" },
   "mail.selfHosted": {
     label: "自托管邮件",
     description: "使用组织自己的原生邮件服务器。关闭后，工作区不连接该服务器，成员仍可按政策连接外部邮箱。",

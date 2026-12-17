@@ -1,4 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { normalizedId, type ExternalPolicy } from "./external.ts";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance } from "fastify";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -110,6 +112,7 @@ export interface GatewayEventsArrivedRequest {
 }
 
 export interface MailInternalGatewayOptions {
+  external?: ExternalPolicy;
   app: FastifyInstance;
   internalSecret: () => string | undefined;
   repository: MailRepository;
@@ -175,6 +178,7 @@ export function registerMailInternalGateway(options: MailInternalGatewayOptions)
     mailboxAddress: string;
     kind: GatewayMailboxKind;
     ownerUser?: string;
+    groupId?: string;
     active: boolean;
   } | undefined> {
     const normalized = address.trim().toLowerCase();
@@ -207,7 +211,13 @@ export function registerMailInternalGateway(options: MailInternalGatewayOptions)
       ? (await options.repository.bindings(workspace)).filter((b) => b.address.toLowerCase() === targetAddress)
       : (await options.repository.bindingsByAddress?.(targetAddress) ?? []);
     const selfHosted = bindings.filter((b) => isSelfHostedProvider(b.provider));
-    if (selfHosted.length === 0) return undefined;
+    if (selfHosted.length === 0) {
+      const route = await options.repository.groupRoute?.(targetAddress);
+      if (!route || (workspace && workspace !== route.workspace)) return undefined;
+      const group = await options.memberships?.()?.mailGroup?.(route.workspace, route.groupId);
+      if (group?.email !== targetAddress) return undefined;
+      return { workspace: route.workspace, mailboxAddress: targetAddress, kind: "shared", active: true, groupId: route.groupId };
+    }
 
     const active = selfHosted.find((b) => b.state === "active") ?? selfHosted[0]!;
     return {
@@ -250,6 +260,116 @@ export function registerMailInternalGateway(options: MailInternalGatewayOptions)
   function requireInternalAuth(request: { headers: Record<string, string | string[] | undefined> }): boolean {
     return verifyBearerSecret(headerValue(request.headers.authorization), options.internalSecret());
   }
+
+  // The SMTP server calls after DATA, when both envelope and message headers
+  // are available. A local fan-out has already passed the list's own policy.
+  options.app.post<{ Body: {
+    workspace: string; address: string; sender: string; author: string; messageId: string;
+    inReplyTo: string[]; subject: string; text: string; inbox: boolean; authenticationFailed: boolean;
+    submittingUser?: string; recipients: string[]; verifiedSender?: boolean; submitted?: boolean; visible?: string[];
+  } }>("/internal/mail-gateway/v1/message", { schema: { hide: true } }, async (request, reply) => {
+    if (!requireInternalAuth(request)) return reply.code(401).send({ error: "unauthorized" });
+    const { external, repository } = options;
+    const denied = { allowed: false };
+    const data = request.body;
+    const { workspace } = data;
+    if (!external || !workspace) return denied;
+    try {
+      if (data.submittingUser) {
+        const user = data.submittingUser;
+        const address = data.address.toLowerCase();
+        const directory = options.memberships?.();
+        const active = (await directory?.of(user))?.find(entry => entry.id === workspace);
+        if (!active || active.role === "guest") return denied;
+        if (data.submitted) {
+          if (data.messageId && data.recipients.length) await repository.putReplyRoute({
+            workspace, address, messageId: normalizedId(data.messageId), peers: data.recipients, createdAt: now(),
+          });
+          return { allowed: true };
+        }
+        // SMTP AUTH grants the envelope mailbox, never an unrelated From group.
+        if (data.author.toLowerCase() !== address && await repository.groupRoute(data.author.toLowerCase())) return denied;
+        const context: ExecutionContext = {
+          workspace, role: active.role, actor: { kind: "person", id: user, name: user },
+          scopes: ["read", "write"], channel: "http", requestId: randomUUID(),
+        };
+        const result = await directory?.expandGroupAddresses?.(context, data.recipients);
+        if (!result?.matchedGroups.length) {
+          await external.checkOutbound(workspace, user, data.recipients);
+          return { allowed: true };
+        }
+        const lists = new Map(result.matchedGroups.map(group => [group.email, group.id]));
+        const addresses = await external.recipientMap(workspace, lists);
+        const members = [...new Set(result.expanded.map(addr => addresses.get(addr) ?? addr))];
+        await external.checkOutbound(workspace, user, members);
+        const { rules } = await buildPolicy(workspace, user);
+        const terminal = evaluateOrgRules(rules, "outbound", { from: address, to: members, subject: data.subject }).terminal;
+        if (terminal?.action.type === "reject" || terminal?.action.type === "quarantine") return denied;
+        const replyTo = await external.replyDestination(workspace, lists, data.visible ?? []);
+        for (const [groupEmail, groupId] of lists) {
+          const parentId = normalizedId(data.inReplyTo[0]);
+          const parent = parentId && await repository.replyRoute(workspace, groupEmail, parentId);
+          const archived = await directory?.deliverToGroup?.(context, {
+            groupEmail, subject: data.subject, body: data.text,
+            ...(parent && parent.groupId === groupId && { topicId: parent.topicId }),
+          });
+          if (!archived) return denied;
+          if (data.messageId) await repository.putReplyRoute({
+            workspace, address: groupEmail, messageId: normalizedId(data.messageId), peers: [], groupId,
+            topicId: archived.topicId, createdAt: now(),
+          });
+        }
+        return { allowed: true, members, replyTo };
+      }
+      const resolved = await resolveRouteTarget(data.address, workspace);
+      if (!resolved?.active || resolved.workspace !== workspace) return denied;
+      const address = resolved.mailboxAddress;
+      const route = resolved.groupId ? await repository.groupRoute(address) : undefined;
+      if (resolved.groupId && (route?.groupId !== resolved.groupId || route.workspace !== workspace)) return denied;
+      const policy = await external.values(workspace, resolved.ownerUser, route);
+      if (policy.inbound === "internal") return denied;
+      const sender = data.sender.trim().toLowerCase();
+      const author = data.author.trim().toLowerCase();
+      const aligned = !data.authenticationFailed && !!sender && author === sender;
+      if (policy.inbound !== "all" && !data.verifiedSender && await options.settings.mode(workspace) !== "test") return denied;
+      if (policy.inbound === "domains" && (!aligned || !policy.domains.includes(sender.split("@")[1]))) return denied;
+      const parent = data.inReplyTo.length === 1 && normalizedId(data.inReplyTo[0]);
+      const previous = parent ? await repository.replyRoute(workspace, address, parent) : undefined;
+      const authenticReply = aligned && previous?.groupId === route?.groupId && previous?.peers.includes(sender);
+      if (policy.inbound === "replies" && !authenticReply) return denied;
+      if (!route) return { allowed: true };
+      if (!data.inbox || data.authenticationFailed || !sender || !author) return denied;
+      const directory = options.memberships?.();
+      const group = await directory?.mailGroup?.(workspace, route.groupId);
+      if (!directory?.deliverToGroup || group?.email !== address || group.recipients.length > 500) return denied;
+      await external.checkAddress(workspace, address);
+      const messageId = normalizedId(data.messageId);
+      const known = messageId && await repository.replyRoute(workspace, address, messageId);
+      if (!known) {
+        const context: ExecutionContext = {
+          workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID(),
+        };
+        const archived = await directory.deliverToGroup(context, {
+          groupEmail: address, subject: data.subject, body: data.text, externalSender: author,
+          ...(authenticReply && previous?.topicId && { topicId: previous.topicId }),
+        });
+        if (!archived || archived.groupId !== route.groupId) return denied;
+        if (messageId) await repository.putReplyRoute({
+          workspace, address, messageId, peers: [], externalSender: author, groupId: archived.groupId,
+          ...(archived.moderationState === "approved" && { topicId: archived.topicId }), createdAt: now(),
+        });
+        if (archived.moderationState !== "approved") return { allowed: true, members: [] };
+      } else if (!known.topicId || known.externalSender !== author || known.groupId !== route.groupId) {
+        return { allowed: true, members: [] };
+      }
+      const mailboxes = await external.localMailboxes(workspace);
+      const members = group.recipients.flatMap(person => mailboxes.get(person.user) ?? []);
+      return { allowed: true, members: [...new Set(members)] };
+    } catch (error) {
+      if (error instanceof WorkspaceError && ["invalid_input", "forbidden", "conflict"].includes(error.code)) return denied;
+      throw error;
+    }
+  });
 
   options.app.post<{ Body: GatewayRouteRequest }>(
     "/internal/mail-gateway/v1/route",

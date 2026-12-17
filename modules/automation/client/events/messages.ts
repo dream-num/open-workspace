@@ -390,6 +390,7 @@ export default {
   "flows.event.localization.catalog.published": "Language pack published",
   "flows.event.localization.glossary.changed": "Glossary changed",
   "flows.event.localization.preferences.changed": "Locale preferences changed",
+  "flows.event.mail.routing.policy.changed": "Mail routing policy changed",
   "flows.event.mail.access.policy.changed": "Mail access policy changed",
   "flows.event.mail.account.changed": "Mail account changed",
   "flows.event.mail.alias.added": "Mail alias added",

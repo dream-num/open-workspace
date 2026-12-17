@@ -1,4 +1,4 @@
-import type { HeldSend } from "@open-workspace/mail-contracts";
+import type { GroupMailIdentity, HeldSend, MailPolicyQuery, MailPolicyUpdate, MailPolicyView } from "@open-workspace/mail-contracts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
@@ -38,6 +38,9 @@ export type RemoteImage = { index: number; type: string; content: string } | { i
 export const PAGE_SIZE = 50;
 
 export const mailApi = {
+  externalRules: (input: MailPolicyQuery) => callCapability<MailPolicyView>("mail.external.get", { ...input }),
+  updateExternalRules: (input: MailPolicyUpdate) => callCapability<MailPolicyView>("mail.external.set", { ...input }),
+  identities: () => callCapability<{ identities: GroupMailIdentity[] }>("mail.group.identities", {}),
   signature: (mailbox: string) => callCapability<SenderSignature>("mail.signature.get", { mailbox }),
   saveSignature: (input: SignatureUpdate) => callCapability<SenderSignature>("mail.signature.update", input),
   vacation: (mailbox: string) => callCapability<VacationReply>("mail.vacation.get", { mailbox }),
@@ -84,7 +87,7 @@ export const mailApi = {
   suggestDraft: (mailbox: string, prompt: string) => callCapability<{ text: string; notices: string[] }>("mail.draft.suggest", { mailbox, prompt }),
   saveDraft: (input: DraftSave) => callCapability<{ draft: MailDraft }>("mail.draft.save", input),
   draft: (mailbox: string, draft: string) => callCapability<{ draft: MailDraft }>("mail.draft.get", { mailbox, draft }),
-  sendDraft: (mailbox: string, draft: string, send: string) => callCapability<HeldSend>("mail.draft.send", { mailbox, draft, send, undo: true }),
+  sendDraft: (mailbox: string, draft: string, send: string, groupFrom?: string) => callCapability<HeldSend>("mail.draft.send", { mailbox, draft, send, groupFrom, undo: true }),
   undo: (mailbox: string, send: string) => callCapability<{ cancelled: boolean }>("mail.outbox.undo", { mailbox, send }),
   retryHeld: (mailbox: string, send: string) => callCapability<HeldSend>("mail.outbox.retry", { mailbox, send }),
   undoPreference: () => callCapability<MailUndoPreference>("mail.undo.preference.get"),

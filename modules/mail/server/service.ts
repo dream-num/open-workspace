@@ -51,6 +51,7 @@ import type { AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AuditMailOperation, AuditRuleExecutionOperation } from "@open-workspace/core/audit-families";
 import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
+import { mailPolicy, normalizedId } from "./external.ts";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { FlowTaskReviewers, OrganizationTaskReview, ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -164,6 +165,7 @@ async function resolveGatewayHost(
 
 /** What a person gives to send: the message without the workspace's ids, and new files as base64. */
 export interface SendInput {
+  groupFrom?: string;
   mailbox: string;
   send?: string;
   to?: string[];
@@ -285,7 +287,7 @@ export function createMail(deps: {
   providers?: Partial<Record<Exclude<MailProviderKind, SelfHostedProviderKind>, MailProvider>>;
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
-  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup">;
+  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup" | "mailGroup" | "listMembersForReview" | "listGroupsForReview" | "listDepartments" | "groupAllowsSelfJoin">;
   adminPrivileges?: AdminPrivilegeService;
   addressBook?: () => AddressBookPort | undefined;
   trustedDomains?: TrustedDomains;
@@ -675,14 +677,15 @@ export function createMail(deps: {
   async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { dispatch?: boolean; hold?: () => Promise<HeldSend>; files?: Set<string> } = {}): Promise<SendOutcome | HeldSend> {
     // A send its person confirmed sends what they approved or nothing (AGP-031, issue #479): the message compared is the
     // one handed to the mail server below, so a draft or a message read again after the approval cannot add anyone.
-    holdToConfirmed(context, confirmedSend(target.mailbox.address, message, target.senderGrant));
+    const route = await sendingRoute(context, target, input.groupFrom);
+    const from = route?.address ?? target.mailbox.address;
+    holdToConfirmed(context, confirmedSend(from, message, target.senderGrant));
     const id = input.send?.trim() || randomUUID();
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new WorkspaceError("invalid_input", "A send's id is 1 to 128 letters, digits, dots, colons, hyphens or underscores.");
     if (!message.to.length && !message.cc?.length && !message.bcc?.length) throw new WorkspaceError("invalid_input", "Name at least one recipient.");
     await deps.trustedDomains?.checkAddresses(context.workspace, [...message.to, ...message.cc ?? [], ...message.bcc ?? []], "message");
     await checkSize(context.workspace, message.attachments, "outbound");
     const policy = await settings.securityPolicy(context.workspace);
-    const from = target.mailbox.address;
     let resolvedAttachments: ReturnType<typeof readAttachmentBytes> | undefined;
     const loadAttachments = () => resolvedAttachments ??= readAttachmentBytes(context, target, message.attachments ?? []);
     // BP22: scan outbound body and attachments (including kept/forwarded blobId attachments) for malware and executables.
@@ -783,14 +786,14 @@ export function createMail(deps: {
     let expandedTo = message.to;
     let expandedCc = message.cc;
     let expandedBcc = effectiveBcc;
-    const matchedGroupEmails: string[] = [];
+    const matchedGroups = new Map<string, string>();
     if (deps.memberships?.expandGroupAddresses) {
       const combinedGroupRecipients = new Set<string>();
       const toRes = await deps.memberships.expandGroupAddresses(context, message.to);
       if (toRes.matchedGroups.length) {
         expandedTo = toRes.expanded;
         for (const g of toRes.matchedGroups) {
-          matchedGroupEmails.push(g.email);
+          matchedGroups.set(g.email, g.id);
           for (const r of g.recipients) combinedGroupRecipients.add(r);
         }
       }
@@ -799,7 +802,7 @@ export function createMail(deps: {
         if (ccRes.matchedGroups.length) {
           expandedCc = ccRes.expanded;
           for (const g of ccRes.matchedGroups) {
-            matchedGroupEmails.push(g.email);
+            matchedGroups.set(g.email, g.id);
             for (const r of g.recipients) combinedGroupRecipients.add(r);
           }
         }
@@ -809,7 +812,7 @@ export function createMail(deps: {
         if (bccRes.matchedGroups.length) {
           expandedBcc = bccRes.expanded;
           for (const g of bccRes.matchedGroups) {
-            matchedGroupEmails.push(g.email);
+            matchedGroups.set(g.email, g.id);
             for (const r of g.recipients) combinedGroupRecipients.add(r);
           }
         }
@@ -818,7 +821,14 @@ export function createMail(deps: {
         throw new WorkspaceError("invalid_input", "Group distribution exceeds the maximum of 500 recipients.");
       }
       // Re-check trusted domains and organization outbound rules against the expanded recipient addresses.
-      if (matchedGroupEmails.length) {
+      if (matchedGroups.size) {
+        // The directory address can differ from the native account. Do not
+        // accidentally forward a list copy to an external sign-in address.
+        const replacements = await external.recipientMap(context.workspace, matchedGroups);
+        const addresses = (list: string[]) => [...new Set(list.map(addr => replacements.get(addr) ?? addr))];
+        expandedTo = addresses(expandedTo);
+        if (expandedCc) expandedCc = addresses(expandedCc);
+        if (expandedBcc) expandedBcc = addresses(expandedBcc);
         const expandedAll = [...new Set([...expandedTo, ...(expandedCc ?? []), ...(expandedBcc ?? [])])];
         if (expandedAll.length) {
           await deps.trustedDomains?.checkAddresses(context.workspace, expandedAll, "message");
@@ -856,6 +866,17 @@ export function createMail(deps: {
         }
       }
     }
+    await external.checkOutbound(context.workspace, context.actor.id, [...expandedTo, ...expandedCc ?? [], ...expandedBcc ?? []], route);
+    const replyAddress = await external.replyDestination(context.workspace, matchedGroups, [...message.to, ...message.cc ?? []], route);
+    // Connected providers construct their envelope from the MIME headers.
+    // Send list members as blind copies there, never as visible To/Cc.
+    const separateEnvelope = isSelfHostedProvider(target.mailbox.provider) || target.mailbox.provider === "imap";
+    if (matchedGroups.size && !separateEnvelope) {
+      const direct = [...message.to, ...message.cc ?? []].filter(to => !matchedGroups.has(to));
+      expandedBcc = [...new Set([...expandedTo, ...expandedCc ?? [], ...expandedBcc ?? []].filter(to => !direct.includes(to)))];
+      expandedTo = message.to.filter(to => !matchedGroups.has(to));
+      expandedCc = message.cc?.filter(to => !matchedGroups.has(to));
+    }
     const agentHeaders = outboundAgentHeaders(context);
     const attribution = auditActorAttribution(context);
     const outboundHeaders = attribution.actedBy === "agent"
@@ -868,18 +889,21 @@ export function createMail(deps: {
       ...(effectiveHtml ? { html: effectiveHtml } : {}),
       ...(expandedBcc ? { bcc: expandedBcc } : {}),
       ...(aiGeneratedHeader ? { aiGenerated: true } : {}),
-      ...(outboundHeaders || Object.keys(links).length ? { headers: { ...outboundHeaders, ...links } } : {}),
+      ...(separateEnvelope && matchedGroups.size > 0 && { visibleRecipients: { to: message.to, cc: message.cc ?? [] } }),
+      ...(outboundHeaders || replyAddress || Object.keys(links).length ? { headers: {
+        ...outboundHeaders, ...links, ...(replyAddress && { "Reply-To": replyAddress }),
+      } } : {}),
     };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
     const at = now();
     const fresh: MailSendRecord = {
-      workspace: context.workspace, id, user: context.actor.id, mailbox: from, from, messageId: `${randomUUID()}@${from.slice(from.lastIndexOf("@") + 1)}`,
+      workspace: context.workspace, id, user: context.actor.id, mailbox: target.mailbox.address, from, messageId: `${randomUUID()}@${from.slice(from.lastIndexOf("@") + 1)}`,
       kind, fingerprint, state: "pending", createdAt: at, updatedAt: at,
     };
     if (options.hold) return options.hold();
     const kept = await repository.atomically(async store => {
-      if (!options.dispatch && (await store.hold(context.workspace, id) || input.draft && await store.heldDraft(context.workspace, from, input.draft)))
+      if (!options.dispatch && (await store.hold(context.workspace, id) || input.draft && await store.heldDraft(context.workspace, target.mailbox.address, input.draft)))
         throw new WorkspaceError("conflict", "This message has already been queued for sending.");
       return await store.addSend(fresh) ? undefined : store.send(context.workspace, id);
     });
@@ -888,15 +912,28 @@ export function createMail(deps: {
     }
     if (kept?.outcome) return kept.outcome;
     const record = kept ?? fresh;
+    const archive = async (groupEmail: string, sentAsGroup: boolean) => {
+      const parent = message.inReplyTo && await repository.replyRoute(context.workspace, groupEmail, normalizedId(message.inReplyTo));
+      return deps.memberships?.deliverToGroup?.(context, {
+        groupEmail, subject: effectiveSubject, body: effectiveText, sentAsGroup,
+        ...(parent && parent.groupId === (sentAsGroup ? route?.groupId : matchedGroups.get(groupEmail)) && { topicId: parent.topicId }),
+      });
+    };
+    const discussions = new Map<string, { groupId: string; topicId: string }>();
+    let wireId = record.messageId;
     let outcome: SendOutcome;
     try {
       // A copy of what is sent is kept at the provider: its region must be one the organization's policy allows (GLB-054).
       await deps.regions?.check(context, target.mailbox.provider);
       // BP25: archive email-to-group messages ONLY after the send idempotency check (never duplicate on retries).
-      const uniqueMatchedGroups = [...new Set(matchedGroupEmails)];
+      const uniqueMatchedGroups = [...matchedGroups.keys()];
       if (!kept && uniqueMatchedGroups.length && deps.memberships?.deliverToGroup) {
         for (const groupEmail of uniqueMatchedGroups) {
-          await deps.memberships.deliverToGroup(context, { groupEmail, subject: effectiveSubject, body: effectiveText });
+          if (groupEmail === route?.address) continue;
+          const archived = await archive(groupEmail, false);
+          if (archived?.moderationState === "approved") {
+            discussions.set(groupEmail, { groupId: archived.groupId, topicId: archived.topicId });
+          }
         }
       }
       // Mail may have lost its grant while the message or its attachments were being prepared.
@@ -922,6 +959,7 @@ export function createMail(deps: {
         if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length === 0) {
           const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
           const env = gatewayEnvelope(gateway, from, record.messageId, effectiveMessage.headers);
+          wireId = env.messageId;
           const loaded = await loadAttachments();
           const raw = writeMessage({ ...effectiveMessage, ...(env.headers ? { headers: env.headers } : {}), messageId: env.messageId, from: env.headerFrom }, loaded);
           const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
@@ -966,6 +1004,7 @@ export function createMail(deps: {
             { retry: Boolean(kept), authorize },
           );
           const env = gatewayEnvelope(gateway, from, record.messageId, effectiveMessage.headers);
+          wireId = env.messageId;
           const raw = writeMessage({ ...effectiveMessage, ...(env.headers ? { headers: env.headers } : {}), messageId: env.messageId, from: env.headerFrom }, await loadAttachments());
           const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
           const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, env.envelopeFrom, routedExternal, raw, beforeSmtpData);
@@ -989,6 +1028,28 @@ export function createMail(deps: {
       throw error;
     }
     await repository.updateSend({ ...record, state: outcome.state, outcome, updatedAt: now() });
+    if (outcome.state !== "refused" && isSelfHostedProvider(target.mailbox.provider)) {
+      const peers = outcome.recipients.filter(recipient => recipient.state === "accepted").map(recipient => recipient.address.toLowerCase());
+      const archived = route && await archive(from, true);
+      // Only a visible list explicitly named as Reply-To may accept responses
+      // from direct recipients. Bcc lists must remain undiscoverable.
+      const visible = new Set([...message.to, ...message.cc ?? []]);
+      const invited = new Set([...visible, ...message.bcc ?? []]);
+      for (const [address, discussion] of discussions) {
+        const allowed = address === replyAddress && visible.has(address) ? peers.filter(peer => invited.has(peer)) : [];
+        for (const messageId of new Set([wireId, record.messageId].map(normalizedId).filter(Boolean))) {
+          await repository.putReplyRoute({
+            workspace: context.workspace, address, messageId, peers: allowed, ...discussion, createdAt: now(),
+          });
+        }
+      }
+      for (const messageId of new Set([wireId, outcome.messageId].map(normalizedId).filter(Boolean))) {
+        await repository.putReplyRoute({
+          workspace: context.workspace, address: from, messageId, peers, createdAt: now(),
+          ...(route && { groupId: route.groupId, topicId: archived?.topicId }),
+        });
+      }
+    }
     if (outcome.state !== "refused" && deps.storageQuota) {
       const sentBytes = Buffer.byteLength(effectiveMessage.subject ?? "", "utf8")
         + Buffer.byteLength(effectiveMessage.text ?? "", "utf8")
@@ -1000,7 +1061,7 @@ export function createMail(deps: {
         if (isPersonal) {
           const personalOwner = target.access.owner
             ?? (await repository.bindings(context.workspace))
-              .find((binding) => binding.address === from && binding.state === "active" && (!binding.kind || binding.kind === "personal"))?.user
+              .find((binding) => binding.address === target.mailbox.address && binding.state === "active" && (!binding.kind || binding.kind === "personal"))?.user
             ?? context.actor.id;
           subjectId = personalOwner;
         }
@@ -1011,10 +1072,10 @@ export function createMail(deps: {
     const draft = input.draft && outcome.state !== "refused" ? input.draft : undefined;
     if (draft) await providerFor(target.mailbox.provider).discardDraft?.(context.workspace, target.access, draft).catch(() => undefined);
     await deps.events?.publish(context, "mail.message.sent", {
-      mailbox: from, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind !== "personal",
+      mailbox: target.mailbox.address, send: id, messageId: record.messageId, kind, state: outcome.state, recipients: outcome.recipients.length, shared: target.mailbox.kind !== "personal",
       ...(draft ? { draft } : {}),
-    }, { subject: from });
-    if (draft) await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft, state: "sent" }, { subject: from });
+    }, { subject: target.mailbox.address });
+    if (draft) await deps.events?.publish(context, "mail.draft.changed", { mailbox: target.mailbox.address, draft, state: "sent" }, { subject: target.mailbox.address });
     // E4: what the mail server said of each recipient, where it says anything (MAIL-030, MAIL-032).
     if (providerFor(target.mailbox.provider).abilities.deliveryStatus) {
       const reported = reportedOf(outcome);
@@ -1495,6 +1556,21 @@ export function createMail(deps: {
     if (!isAdministrator(context)) throw new WorkspaceError("forbidden", `Only the organization's administrators ${what}.`);
   }
 
+  const external = mailPolicy({
+    ...deps, administrator,
+    domains: async workspace => (await (await provider.client(workspace)).domains()).map(d => d.name.toLowerCase()),
+    testing: async workspace => await settings.mode(workspace) === "test",
+  });
+
+  async function sendingRoute(context: ExecutionContext, target: Target, groupFrom: unknown) {
+    if (groupFrom === undefined) return;
+    if (typeof groupFrom !== "string" || context.actor.kind !== "person" || context.role === "guest" ||
+        !isSelfHostedProvider(target.mailbox.provider) || target.mailbox.kind !== "personal") {
+      throw new WorkspaceError("forbidden", "Choose a personal workspace mailbox to send as a group.");
+    }
+    return external.sender(context.workspace, context.actor.id, groupFrom);
+  }
+
   const writingAvailable = async (context: ExecutionContext): Promise<Availability> => deps.models
     ? deps.models.available(MAIL_WRITING_USE, context)
     : { state: "not_configured", reason: "Install AI models and enable writing in Mail." };
@@ -1509,7 +1585,7 @@ export function createMail(deps: {
   }
   async function outgoing(context: ExecutionContext, capability: SendCapability, input: Record<string, unknown>) {
     const { target, message } = await prepared(context, capability, input);
-    return { from: target.mailbox.address, message, senderGrant: target.senderGrant };
+    return { from: (await sendingRoute(context, target, input.groupFrom))?.address ?? target.mailbox.address, message, senderGrant: target.senderGrant };
   }
   async function assertDraftAvailable(context: ExecutionContext, mailbox: string, draft: string) {
     if (await repository.heldDraft(context.workspace, mailbox, draft)) throw new WorkspaceError("not_found", "This draft is already queued for sending.");
@@ -1526,7 +1602,7 @@ export function createMail(deps: {
       return again;
     }
     const { target, message, kind } = await prepared(context, call.capability, call.input);
-    if (sendVersion(confirmedSend(target.mailbox.address, message, target.senderGrant)) !== call.version)
+    if (sendVersion(confirmedSend((await sendingRoute(context, target, call.input.groupFrom))?.address ?? target.mailbox.address, message, target.senderGrant)) !== call.version)
       throw new WorkspaceError("conflict", "The outgoing message changed. Open the draft and send it again.");
     return deliver(context, call.capability, kind, target, call.input as unknown as SendInput, message, { dispatch: true });
   });
@@ -1536,6 +1612,7 @@ export function createMail(deps: {
   }
   return {
     status,
+    external,
     writingAvailable,
     async suggestDraft(context: ExecutionContext, input: MailWritingInput, signal?: AbortSignal) {
       const proofread = "body" in input;
@@ -1700,7 +1777,28 @@ export function createMail(deps: {
       const thread = await providerFor(mailbox.provider).thread(context.workspace, access, input.message);
       if (!thread) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${input.message}.`);
       const messages = [];
-      for (const message of thread.messages) messages.push(await shownMessage(context, message, mailbox, access));
+      const lists = new Map((await repository.groupRoutes(context.workspace)).map(route => [route.address, route.groupId]));
+      let identities: Awaited<ReturnType<typeof external.identities>> | undefined;
+      for (const message of thread.messages) {
+        const shown = await shownMessage(context, message, mailbox, access);
+        const groupAddresses = [...new Set([...message.to, ...message.cc, ...message.replyTo, message.from]
+          .filter(address => lists.has(address.toLowerCase())))];
+        if (!groupAddresses.length) {
+          messages.push(shown);
+          continue;
+        }
+        // Reply under the list identity only when the inbound gateway recorded
+        // the message for this list. A forged To header cannot select a sender.
+        const address = groupAddresses.length === 1 && groupAddresses[0];
+        const entry = address && message.messageId && await repository.replyRoute(context.workspace, address, normalizedId(message.messageId));
+        let replyFrom: string | undefined;
+        if (address && entry && entry.externalSender === message.from.toLowerCase() && entry.groupId === lists.get(address) &&
+            mailbox.kind === "personal" && isSelfHostedProvider(mailbox.provider)) {
+          identities ??= await external.identities(context.workspace, context.actor.id);
+          replyFrom = identities.find(item => item.id === entry.groupId)?.id;
+        }
+        messages.push({ ...shown, groupAddresses, ...(replyFrom && { replyFrom }) });
+      }
       return { mailbox: mailbox.address, ...thread, messages };
     },
 
@@ -1877,7 +1975,7 @@ export function createMail(deps: {
       const prior = await queue.replay(context, mailbox, send, request);
       if (prior) { await use(context, mailbox, "sendAs"); return prior; }
       const { target, message, kind } = await prepared(context, capability, input);
-      const version = sendVersion(confirmedSend(mailbox, message, target.senderGrant));
+      const version = sendVersion(confirmedSend((await sendingRoute(context, target, input.groupFrom))?.address ?? mailbox, message, target.senderGrant));
       return deliver(context, capability, kind, target, input as unknown as SendInput, message,
         { hold: async () => queue.schedule(context, mailbox, send, { capability, input, version }, 1000 * await undoPreference.seconds(context)) });
     },
@@ -1980,13 +2078,13 @@ export function createMail(deps: {
     },
 
     /** Sends a draft as it is, once (MAIL-021), and it leaves the Drafts. A reply draft keeps its conversation. */
-    async draftSend(context: ExecutionContext, input: { mailbox: string; draft: string; send?: string }): Promise<SendOutcome> {
+    async draftSend(context: ExecutionContext, input: { mailbox: string; draft: string; send?: string; groupFrom?: string }): Promise<SendOutcome> {
       const target = await use(context, input.mailbox, "sendAs");
       able(target.mailbox, "drafts", "discardDraft");
       const again = await sentAlready(context, input.send);
       if (again) return again;
       const { draft, message } = await composedDraft(context, target, input.draft);
-      return deliver(context, "mail.draft.send", draft.inReplyTo ? "reply" : "new", target, { mailbox: input.mailbox, ...(input.send ? { send: input.send } : {}), draft: draft.id }, message);
+      return deliver(context, "mail.draft.send", draft.inReplyTo ? "reply" : "new", target, { ...input, draft: draft.id }, message);
     },
 
     async draftDiscard(context: ExecutionContext, input: { mailbox: string; draft: string }) {
@@ -2137,6 +2235,7 @@ export function createMail(deps: {
       await configured(context);
       const address = input.address.trim().toLowerCase();
       if (!ADDRESS.test(address)) throw new WorkspaceError("invalid_input", `${input.address} is not an address.`);
+      if (await repository.groupRoute(address)) throw new WorkspaceError("conflict", "A group already receives mail at this address.");
       if (await repository.sharedMailbox(context.workspace, address)) throw new WorkspaceError("conflict", `The organization has the shared mailbox ${address} already.`);
       if ((await repository.bindings(context.workspace)).some((binding) => binding.address === address)) throw new WorkspaceError("conflict", `${address} is a person's mailbox.`);
       const name = input.name?.trim() || address.slice(0, address.indexOf("@"));
@@ -2237,6 +2336,7 @@ export function createMail(deps: {
       await configured(context);
       const address = input.address.trim().toLowerCase();
       if (input.bound) {
+        if (await repository.groupRoute(address)) throw new WorkspaceError("conflict", "This address belongs to a group.");
         if (!await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
         if (!await provider.hasMailbox(context.workspace, address)) throw new WorkspaceError("not_found", `The mail server has no mailbox ${address}. Its accounts are counted in Admin › Apps › Mail.`);
       }
@@ -2396,6 +2496,7 @@ export function createMail(deps: {
       const mailbox = input.mailbox.trim().toLowerCase();
       if (!ADDRESS.test(alias)) throw new WorkspaceError("invalid_input", `${input.alias} is not a valid email address.`);
       if (!ADDRESS.test(mailbox)) throw new WorkspaceError("invalid_input", `${input.mailbox} is not a valid email address.`);
+      if (await repository.groupRoute(alias)) throw new WorkspaceError("conflict", "A group already receives mail at this address.");
       if (alias === mailbox) throw new WorkspaceError("invalid_input", "An alias address must differ from the primary mailbox address.");
       const client = await provider.client(context.workspace);
       const heldDomains = (await client.domains()).map((d) => d.name);

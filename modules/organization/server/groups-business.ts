@@ -529,36 +529,49 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
   }
 
   /** Port helper for Mail: archives an email sent to a group address into the group's discussion / collaborative inbox. */
-  async function deliverToGroup(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string }) {
+  async function deliverToGroup(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string; topicId?: string; externalSender?: string; sentAsGroup?: boolean }) {
     const found = await repository.groupByEmail(context.workspace, input.groupEmail);
-    if (!found) return undefined;
+    if (!found || found.policyOnly) return undefined;
+    // Only the authenticated mail gateway may supply an external author. Its address
+    // policy is independent of the policy for members posting in the web client.
+    if (input.externalSender && context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Invalid mail gateway.");
+    const authorId = input.externalSender ? "external:" + input.externalSender : context.actor.id;
     const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, found.id));
     if (context.role === "guest" && settings.postPolicy !== "anyone") {
       throw new WorkspaceError("forbidden", `Guests are not permitted to post to ${found.name} (${found.email}).`);
     }
     const standing = await callerGroupStanding(repository, context, found.id);
-    if (!canPostToGroup(settings.postPolicy, standing)) {
+    if (!input.externalSender && !input.sentAsGroup && !canPostToGroup(settings.postPolicy, standing)) {
       throw new WorkspaceError("forbidden", `You are not permitted to post to ${found.name} (${found.email}).`);
     }
     const now = Date.now();
-    const moderationState: GroupModerationState = standing.manages ? "approved"
+    const moderationState: GroupModerationState = input.sentAsGroup || (!input.externalSender && standing.manages) ? "approved"
       : settings.moderationPolicy === "all_messages" ? "pending"
-      : settings.moderationPolicy === "new_members" && !(await repository.hasApprovedGroupPost(context.workspace, found.id, context.actor.id)) ? "pending"
+      : settings.moderationPolicy === "new_members" && !(await repository.hasApprovedGroupPost(context.workspace, found.id, authorId)) ? "pending"
       : "approved";
-    const topicId = randomUUID();
+    const topicId = input.topicId ?? randomUUID();
     const postId = randomUUID();
     await repository.atomically(async (store) => {
-      await store.putGroupTopic({
+      const existing = input.topicId ? await store.groupTopic(context.workspace, found.id, topicId) : undefined;
+      if (input.topicId && (!existing || existing.groupId !== found.id || existing.moderationState !== "approved")) {
+        throw new WorkspaceError("conflict", "The original discussion is unavailable.");
+      }
+      if (existing) {
+        if (moderationState === "approved") await store.putGroupTopic({ ...existing, lastPostAt: now, updatedAt: now, status: "open" });
+      } else await store.putGroupTopic({
         id: topicId, workspace: context.workspace, groupId: found.id,
-        subject: input.subject.trim() || "(no subject)", authorId: context.actor.id,
+        subject: input.subject.trim() || "(no subject)", authorId,
         moderationState, status: "open", createdAt: now, updatedAt: now, lastPostAt: now,
       });
       await store.putGroupPost({
         id: postId, workspace: context.workspace, groupId: found.id, topicId,
-        authorId: context.actor.id, body: input.body.trim() || "(empty message)", source: "email",
-        moderationState, createdAt: now,
+        authorId, body: input.body.trim() || "(empty message)", source: "email",
+        moderationState, createdAt: now, distribute: settings.distributionEnabled && !input.sentAsGroup,
       });
-      await events?.publish(context, groupBusinessEvents.groupTopicCreated.type, {
+      if (existing) await events?.publish(context, groupBusinessEvents.groupPostCreated.type, {
+        groupId: found.id, topicId, postId, moderationState, source: "email",
+      }, { subject: found.id });
+      else await events?.publish(context, groupBusinessEvents.groupTopicCreated.type, {
         groupId: found.id, topicId, subject: input.subject.trim() || "(no subject)", moderationState, source: "email",
       }, { subject: found.id });
     });
@@ -1885,6 +1898,25 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     },
     expandGroupAddresses,
     deliverToGroup,
+    async mailGroup(workspace: string, groupId: string, user?: string) {
+      const group = await repository.group(workspace, groupId);
+      if (!group?.email || group.policyOnly) return;
+      const [members, preferences, groups] = await Promise.all([
+        expandGroupMembers(repository, workspace, groupId),
+        repository.groupPreferences(workspace, groupId),
+        repository.groups(workspace),
+      ]);
+      const lists = new Set(groups.map(g => g.email?.toLowerCase()));
+      const managers = members.filter(m => m.direct && (m.role === "owner" || m.role === "manager"));
+      const recipients = effectiveSettingsOf(await repository.groupSettings(workspace, groupId)).distributionEnabled
+        ? members.flatMap(m => m.email && !lists.has(m.email.toLowerCase()) && (preferences.get(m.userId)?.subscription ?? "each") === "each"
+          ? [{ user: m.userId, email: m.email.toLowerCase() }] : []) : [];
+      return {
+        email: group.email.toLowerCase(), name: group.name, member: members.some(m => m.userId === user),
+        manager: managers.some(m => m.userId === user),
+        managers: managers.flatMap(m => m.email ? [{ user: m.userId, email: m.email.toLowerCase() }] : []), recipients,
+      };
+    },
     groupMemberUsers: async (workspace: string, groupId: string) => (await expandGroupMembers(repository, workspace, groupId)).map((m) => m.userId),
     canManageGroup: async (context: ExecutionContext, groupId: string) =>
       context.role !== "guest" && (await callerGroupStanding(repository, context, groupId)).manages,

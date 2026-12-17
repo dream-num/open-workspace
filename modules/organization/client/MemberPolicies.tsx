@@ -39,6 +39,50 @@ function usePolicyLabels() {
   return { label, value, source };
 }
 
+function mailRule(key: string) {
+  const [module, section, rule] = key.split(".");
+  return module === "mail" && section === "external" ? rule : undefined;
+}
+
+interface MemberMailRules {
+  effective: { inbound: string; outbound: boolean; domains: string[] };
+  sources: Record<string, { layer: string; names: string[] }>;
+  identities: { id: string; address: string; name: string; outbound: boolean; authority: string; groupOutbound: boolean }[];
+}
+
+function MemberMail({ userId }: { userId: string }) {
+  const t = useT();
+  const { answer, failure } = useAnswer<MemberMailRules>("mail.external.get", { scope: "user", id: userId });
+  if (!answer) return failure ? <Failure text={failure}/> : null;
+  const { effective, sources, identities } = answer;
+  const origin = (key: string) => sources[key].names.join(", ") || t(`organization.groups.${sources[key].layer}`);
+  const allowed = (value: boolean) => t(value ? "organization.mail.allowed" : "organization.mail.denied");
+  return <section className="og-section og-mail-rules" aria-label={t("organization.mail.title")}>
+    <h3>{t("organization.mail.title")}</h3>
+    <div className="og-table-wrap">
+      <table className="ad-table og-table og-effective">
+        <thead><tr>
+          <th>{t("organization.mail.permission")}</th><th>{t("organization.mail.effect")}</th><th>{t("organization.mail.source")}</th>
+        </tr></thead>
+        <tbody>
+          <tr><td>{t("organization.mail.inbound")}</td><td>{t(`organization.mail.${effective.inbound}`)}</td><td>{origin("inbound")}</td></tr>
+          {effective.inbound === "domains" && <tr><td>{t("organization.mail.domains")}</td><td>{effective.domains.join(", ")}</td><td>{origin("domains")}</td></tr>}
+          <tr><td>{t("organization.mail.outbound")}</td><td>{allowed(effective.outbound)}</td><td>{origin("outbound")}</td></tr>
+          {identities.map(item => <tr key={item.id}>
+            <td>{t("organization.mail.sendAs", { address: item.address })}</td>
+            <td>{t(item.outbound ? "organization.mail.everywhere" : "organization.mail.internal")}</td>
+            <td><a className="og-link" href={"#/admin/p/organization.groups/" + encodeURIComponent(item.id)}>{item.name}</a>
+              {" · "}{t(`organization.mail.${item.authority}`)}
+              {!item.groupOutbound && <> · {t("organization.mail.groupBlock")}</>}
+              {!effective.outbound && <> · {t("organization.mail.personBlock", { source: origin("outbound") })}</>}
+            </td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+  </section>;
+}
+
 export function MemberPolicies({ userId }: { userId: string }) {
   const t = useT();
   const { label, value, source } = usePolicyLabels();
@@ -51,6 +95,7 @@ export function MemberPolicies({ userId }: { userId: string }) {
     .sort((a, b) => Number(b.trace.length > 1) - Number(a.trace.length > 1));
   return <section className="og-card og-section og-policy-list">
     <h2>{t("organization.groups.policies")}</h2>
+    {settings.some(item => mailRule(item.key)) && <MemberMail userId={userId}/>}
     {groups.length > 0 && <p className="og-chip-list">{groups.map(id => <a key={id} className="og-dept-badge" href={`#/admin/p/organization.groups/${encodeURIComponent(id)}`}>{names[id] ?? id}</a>)}</p>}
     <input type="search" className="ad-input" aria-label={t("organization.groups.findPolicy")} placeholder={t("organization.groups.findPolicy")}
       value={search} onChange={event => setSearch(event.target.value)}/>
@@ -58,17 +103,19 @@ export function MemberPolicies({ userId }: { userId: string }) {
       <summary>{t("organization.groups.policies")} ({rows.length})</summary>
       {rows.map(policy => {
         const result = policy.effective;
+        const settingValue = (item?: ConfigValue) => mailRule(policy.key) === "inbound" && typeof item === "string"
+          ? t(`organization.mail.${item}`) : value(item);
         return <details className="og-card" key={policy.key}>
-          <summary>{label(policy)} · <strong>{value(result.value)}</strong> · {source(names, result.source, result.sourceDepartment, result.sourceGroups)}
+          <summary>{label(policy)} · <strong>{settingValue(result.value)}</strong> · {source(names, result.source, result.sourceDepartment, result.sourceGroups)}
             {result.sourceGroupRank && <> · {t("organization.groups.rank", { rank: result.sourceGroupRank })}</>}
             {policy.floor && <> · {t("organization.groups.floor")}</>}
             {result.locked && <> · {result.locked.reason}</>}
           </summary>
           <small>{policy.key}</small>
           <ol>{policy.trace.map((step, index) => <li key={index}>
-            {source(names, step.layer, step.departmentId, step.groups)} · {value(step.value)} {step.lock}
+            {source(names, step.layer, step.departmentId, step.groups)} · {settingValue(step.value)} {step.lock}
             {step.candidates && step.candidates.length > 1 && <ul>{step.candidates.map(candidate => <li key={candidate.id}>
-              {names[candidate.id] ?? candidate.id} · {value(candidate.value)} {candidate.lock}
+              {names[candidate.id] ?? candidate.id} · {settingValue(candidate.value)} {candidate.lock}
               {candidate.rank && <> · {t("organization.groups.rank", { rank: candidate.rank })}</>}
             </li>)}</ul>}
           </li>)}</ol>

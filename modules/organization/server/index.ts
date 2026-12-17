@@ -1562,6 +1562,7 @@ export const organization: ServerModule = {
         .flatMap(dept => dept.chatSpaceId ? [dept.chatSpaceId] : [])),
       groupMemberUsers: groupsBusiness.groupMemberUsers,
       canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,
+      mailGroup: groupsBusiness.mailGroup,
       expandGroupAddresses: groupsBusiness.expandGroupAddresses,
       deliverToGroup: groupsBusiness.deliverToGroup,
       audiencesOf: groupsBusiness.audiencesOf,
@@ -1622,6 +1623,7 @@ export const organization: ServerModule = {
           ...(g.departmentId ? { departmentId: g.departmentId } : {}),
           ...(g.includeDescendants !== undefined ? { includeDescendants: g.includeDescendants } : {}),
           ...(g.ruleExpression ? { ruleExpression: g.ruleExpression } : {}),
+          email: g.email, policyOnly: g.policyOnly,
           directUserIds: usersByGroup.get(g.id) ?? [],
           directChildGroupIds: childrenByGroup.get(g.id) ?? [],
         }));

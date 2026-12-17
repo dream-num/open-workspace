@@ -37,6 +37,8 @@ Clean-room Apache-2.0 implementation. No code may be copied or ported from AGPL-
 
 ## Environment Variables
 
+For workspace-managed delivery set `WORKSPACE_MAIL_GATEWAY_URL` to the API origin and configure a matching internal secret. Upgrade both processes together. The authenticated `POST /internal/mail-gateway/v1/message` callback checks public SMTP after DATA and SMTP submission before queueing. The reply carries the list envelope when distribution is needed. A missing callback defers delivery on managed installations. Standalone operation without the gateway cannot resolve workspace list addresses or apply workspace policy.
+
 | Variable | Description |
 | --- | --- |
 | `WORKSPACE_MAIL_ENGINE` | Self-hosted mail backend selector (`native` — `open-workspace-mail`, the sole self-hosted mail engine per [decision 0105](../../docs/decisions/0105-native-rust-mail-engine.md)). |

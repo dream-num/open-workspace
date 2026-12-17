@@ -10,6 +10,7 @@ import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace
 import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
 import { DeliverabilityAdmin } from "./AdminDeliverability";
+import { ExternalMailPolicy } from "./ExternalMailPolicy";
 import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityPolicyAdmin } from "./AdminMailPolicies";
 import { MailImports } from "./MailImports";
 import { MailImportWizard } from "./MailImportWizard";
@@ -466,6 +467,9 @@ export default function AdminMail() {
           </Row>
           <Row id="aliases" title={t("mail.admin.aliases.title")} hint={t("mail.admin.aliases.hint")}>
             <AliasesAdmin overview={overview}/>
+          </Row>
+          <Row id="routing" title={t("mail.routing.title")} hint={t("mail.routing.hint")}>
+            <ExternalMailPolicy/>
           </Row>
           <Row id="access" title={t("mail.admin.access.title")} hint={t("mail.admin.access.hint")}>
             <AccessPolicyAdmin/>

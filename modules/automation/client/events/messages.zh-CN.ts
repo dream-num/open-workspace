@@ -390,6 +390,7 @@ export default {
   "flows.event.localization.catalog.published": "语言包已发布",
   "flows.event.localization.glossary.changed": "术语表已更改",
   "flows.event.localization.preferences.changed": "语言和地区偏好已更改",
+  "flows.event.mail.routing.policy.changed": "邮件收发策略已更改",
   "flows.event.mail.access.policy.changed": "邮件访问策略已更改",
   "flows.event.mail.account.changed": "邮箱账号已更改",
   "flows.event.mail.alias.added": "邮箱别名已添加",

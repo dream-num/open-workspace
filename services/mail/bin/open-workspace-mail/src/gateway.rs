@@ -3,7 +3,8 @@
 
 use async_trait::async_trait;
 use open_workspace_mail_model::gateway::{
-    EventsArrivedRequest, GatewayAuthEnvelope, GatewayClient, GatewayRouteEnvelope,
+    EventsArrivedRequest, GatewayAuthEnvelope, GatewayClient, GatewayRouteEnvelope, MessageCheck,
+    MessageDecision,
 };
 use open_workspace_mail_model::{
     ErrorCode, GatewayAuthRequest, GatewayAuthResponse, GatewayRouteRequest, GatewayRouteResponse,
@@ -98,6 +99,11 @@ impl HttpGatewayClient {
 
 #[async_trait]
 impl GatewayClient for HttpGatewayClient {
+    async fn check_message(&self, request: &MessageCheck) -> Result<MessageDecision, MailError> {
+        self.post_json("/internal/mail-gateway/v1/message", request)
+            .await
+    }
+
     async fn route(&self, req: &GatewayRouteRequest) -> Result<GatewayRouteEnvelope, MailError> {
         let mut env: GatewayRouteEnvelope = self
             .post_json("/internal/mail-gateway/v1/route", req)

@@ -22,6 +22,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+For mail distribution the directory returns active recipients, subscriptions and manager standing through the memberships port. It also owns discussion moderation and thread continuity for accepted mail. See [decision 0121](../../docs/decisions/0121-group-mail.md).
+
 - `MEMBERSHIPS` (platform/server-core): which organizations a person belongs to, admitting them at sign-in, invitations; `membersByAddress`, which mail addresses belong to an active member and with which role, from the accounts module's `ACCOUNT_ADDRESSES`, for a grant limited to the organization
 - `organization.organization.*`, `organization.member.*`, `organization.invitation.*`, `organization.domain.*`, `organization.trusteddomain.*`, `organization.group.*`, `organization.starterpack.{list,preview,apply,remove}` capabilities; the directory ones over MCP too
 - `TRUSTED_DOMAINS` (platform/server-core): enforces the organization's trusted partner domains policy (`organization.trustedDomainsOnly` + `workspace_trusted_domains`, migration 345) across guest invitations, external file sharing, shared drive guest additions, external Chat and outgoing Mail

@@ -10,7 +10,7 @@ import { SENDING_ROLES } from "@open-workspace/core/file-sending";
 import { passageAnchorQuoteSchema, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { resourceRefSchema, type ResourceRef } from "@open-workspace/core/resource";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
-import { MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
+import { externalMailModes, groupMailSenders, groupReplyModes, MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
 import type { MailImportJobsService } from "./import-jobs.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -192,6 +192,8 @@ const messageSchema: JsonSchema = {
   properties: {
     ...(summarySchema.properties as Record<string, JsonSchema>),
     cc: { type: "array", items: { type: "string" } }, bcc: { type: "array", items: { type: "string" }, description: "Only on a message the mailbox sent." },
+    replyFrom: { type: "string" },
+    groupAddresses: { type: "array", items: { type: "string" } },
     replyTo: { type: "array", items: { type: "string" } }, text: { type: "string", description: "The message's text; one with HTML only has its text taken out, without markup." },
     attachments: { type: "array", items: attachmentSchema }, inReplyTo: { type: "array", items: { type: "string" } }, references: { type: "array", items: { type: "string" } },
     draft: { type: "boolean" }, folders: { type: "array", items: { type: "string", enum: [...mailFolders] } },
@@ -231,7 +233,21 @@ const undoPreferenceView: JsonSchema = { type: "object", required: ["workspace",
 const heldReceipt: JsonSchema = { type: "object", required: ["send", "task", "undoUntil", "remainingMs"],
   properties: { send: { type: "string" }, task: { type: "string" }, undoUntil: { type: "integer" }, remainingMs: { type: "integer" } } };
 const heldOutcome: JsonSchema = { anyOf: [outcomeSchema, heldReceipt] };
+const policyTarget: Record<string, JsonSchema> = {
+  scope: { type: "string", enum: ["organization", "department", "group", "user", "address"] },
+  id: { type: "string", minLength: 1, maxLength: 256 },
+};
+const policyView: JsonSchema = {
+  type: "object", required: ["version", "own", "effective", "sources"],
+  properties: {
+    version: { type: "string" }, own: { type: "object" }, effective: { type: "object" }, sources: { type: "object" },
+    targets: { type: "array", items: { type: "object" } }, identities: { type: "array", items: { type: "object" } },
+    address: { type: "string" }, options: { type: "object" },
+  },
+};
+
 const writing: Record<string, JsonSchema> = {
+  groupFrom: { type: "string", minLength: 1, maxLength: 128 },
   send: { type: "string", pattern: "^[A-Za-z0-9._:-]{1,128}$", description: "The send's id, chosen by the caller. Tried again with the same id after a timeout, the message is looked for first and never sent twice (MAIL-021). Left out, the workspace makes one." },
   cc: addresses("Copies."), bcc: addresses("Hidden copies."),
   text: { type: "string", maxLength: 1_000_000, description: "The message's text." },
@@ -833,7 +849,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.send",
         acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }],
         description: "Sends a draft of one of the caller's mailboxes as it is, from that mailbox, with its files; a reply draft keeps its conversation. It then leaves the Drafts. Sent once (MAIL-021): give send, an id of the caller's, and the same id again after a timeout looks for the message before sending, so it never goes twice. Answers each recipient as the mail server took them, and publishes mail.message.sent and mail.draft.changed.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { undo: undoField, mailbox: mailboxField, draft: draftField, send: writing.send } },
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { undo: undoField, mailbox: mailboxField, draft: draftField, send: writing.send, groupFrom: writing.groupFrom } },
         output: heldOutcome,
       },
       confirmation: sending(mail, "mail.draft.send"),
@@ -1104,6 +1120,48 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         },
       },
       run: (input: Input, context: ExecutionContext) => mail.accessPolicyGet(context, input as never),
+    },
+    administrative({
+      id: "mail.external.get", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.server" }],
+      description: "Review effective external mail rules, their sources and the addresses a person can send from.",
+      input: { type: "object", additionalProperties: false, required: ["scope"], properties: policyTarget },
+      output: policyView,
+    }, (input, context) => mail.external.inspect(context, input as never)),
+    administrative({
+      id: "mail.external.set", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      acts: [{ act: "set_policy", resource: "mail.server" }],
+      description: "Replace local external mail rules. Omitted values inherit. Group addresses have separate posting and reply settings.",
+      input: {
+        type: "object", required: ["scope", "version"], additionalProperties: false,
+        properties: {
+          ...policyTarget, version: { type: "string", maxLength: 128 },
+          inbound: { type: "string", enum: [...externalMailModes] }, outbound: { type: "boolean" },
+          domains: { type: "array", maxItems: 250, items: { type: "string", maxLength: 253 } },
+          options: { type: "object", additionalProperties: false, required: ["sendAs", "reply"], properties: {
+            sendAs: { type: "string", enum: [...groupMailSenders] }, reply: { type: "string", enum: [...groupReplyModes] },
+            replyAddress: { type: "string", maxLength: 254 },
+          } },
+        },
+      },
+      output: policyView,
+    }, (input, context) => mail.external.change(context, input as never)),
+    {
+      definition: {
+        ...base, id: "mail.group.identities", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.account" }],
+        description: "List the group email addresses the signed-in member may send from and whether each may reach external recipients.",
+        input: empty,
+        output: { type: "object", required: ["identities"], properties: { identities: { type: "array", items: {
+          type: "object", required: ["id", "address", "name", "outbound"], properties: {
+            id: { type: "string" }, address: { type: "string" }, name: { type: "string" }, outbound: { type: "boolean" },
+            authority: { type: "string", enum: ["managers", "members"] }, groupOutbound: { type: "boolean" },
+          },
+        } } } },
+      },
+      run: async (_input: Input, context: ExecutionContext) => ({
+        identities: context.actor.kind === "person" && context.role !== "guest" ? await mail.external.identities(context.workspace, context.actor.id) : [],
+      }),
     },
     administrative({
       id: "mail.access.policy.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },

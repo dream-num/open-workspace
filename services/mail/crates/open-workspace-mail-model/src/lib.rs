@@ -275,6 +275,12 @@ pub struct OutgoingDraft {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendRequest {
+    #[serde(default)]
+    pub visible_to: Option<Vec<String>>,
+    #[serde(default)]
+    pub visible_cc: Option<Vec<String>>,
+    #[serde(default)]
+    pub reply_to: Vec<String>,
     pub send: String,
     pub message_id: String,
     pub from: String,

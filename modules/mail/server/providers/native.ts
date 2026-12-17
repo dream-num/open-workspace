@@ -1152,6 +1152,8 @@ export function nativeClient(connection: NativeMailConnection, options: NativeCl
           send: message.send,
           messageId: message.messageId,
           from: message.from,
+          ...(message.visibleRecipients && { visibleTo: message.visibleRecipients.to, visibleCc: message.visibleRecipients.cc }),
+          replyTo: message.headers?.["Reply-To"]?.split(",").map(value => value.trim()) ?? [],
           to: message.to,
           cc: message.cc ?? [],
           bcc: message.bcc ?? [],

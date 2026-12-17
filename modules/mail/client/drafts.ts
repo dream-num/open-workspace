@@ -15,6 +15,7 @@ export const attachmentSize = (bytes: number, locale: string) => bytes < 1024 ? 
   ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
 
 export interface Draft {
+  groupFrom?: string;
   inReplyTo?: string;
   /** The send's id, the same for every attempt to send this message (MAIL-021). */
   send: string;

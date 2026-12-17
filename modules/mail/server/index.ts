@@ -466,6 +466,7 @@ export const mail = {
       }
     });
     registerMailInternalGateway({
+      external: service.external,
       app: context.app,
       internalSecret: () => context.config.nativeMail.internalSecret,
       repository,

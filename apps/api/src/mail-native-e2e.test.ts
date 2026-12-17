@@ -294,6 +294,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
       10_000,
     );
 
+    // A signed-in mail client uses the same list and reply policy as Web Mail.
+    const list = "dispatch@openworkspace.test";
+    const dispatch = await ok<{ id: string }>("organization.group.create", {
+      name: "Dispatch", email: list, settings: { joinPolicy: "invited_only", postPolicy: "members", distributionEnabled: true },
+    });
+    for (const member of ["ada", "grace"]) {
+      await ok("organization.group.member.add", { id: dispatch.id, kind: "user", member, role: "member" });
+    }
+    await ok("mail.external.set", { scope: "address", id: dispatch.id, inbound: "internal", version: "0",
+      options: { sendAs: "off", reply: "group" } });
+    await submitViaStarttls(subPort, ALICE, adaAp.secret, ALICE, list, "Dispatch schedule", "Group mail over TLS");
+    const grouped = await until(
+      () => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, subject: "Dispatch schedule" }, grace),
+      result => result.messages.length > 0,
+    );
+    const groupThread = await ok<{ messages: { to: string[]; replyTo: string[] }[] }>(
+      "mail.thread.get", { mailbox: BOB, message: grouped.messages[0].id }, grace);
+    assert.deepEqual(groupThread.messages[0].to, [list]);
+    assert.deepEqual(groupThread.messages[0].replyTo, [list]);
+
     // Revoke Ada's App Password -> IMAPS login immediately rejected
     const revRes = await ok<{ revoked: boolean }>("mail.app.password.revoke", { id: adaAp.appPassword.id }, ada);
     assert.equal(revRes.revoked, true);

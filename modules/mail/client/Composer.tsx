@@ -22,7 +22,7 @@ import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import {
-  isTestAddress, MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate,
+  type GroupMailIdentity, isSelfHostedProvider, isTestAddress, MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate,
   type HeldSend, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck,
 } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
@@ -227,6 +227,15 @@ export function Composer({
   const [asking, setAsking] = useState<FileAccessCheck>();
   const [checks, setChecks] = useState<Record<string, MailCardCheck | string>>({});
   const [sharing, setSharing] = useState<{ file: WorkspaceFile; files: WorkspaceFile[] }>();
+  const [identities, setIdentities] = useState<GroupMailIdentity[]>([]);
+  useEffect(() => {
+    let current = true;
+    setIdentities([]);
+    if (mailbox.kind === "personal" && isSelfHostedProvider(mailbox.provider)) {
+      void mailApi.identities().then(result => { if (current) setIdentities(result.identities); }, () => {});
+    }
+    return () => { current = false; };
+  }, [mailbox.address, mailbox.kind, mailbox.provider]);
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeRows, setMergeRows] = useState<{ address: string; name: string; company: string }[]>([{ address: "", name: "", company: "" }]);
   const [mergePreview, setMergePreview] = useState(0);
@@ -691,12 +700,12 @@ export function Composer({
     done.current = true;
     const html = draftHtml(ready, window.location.origin);
     const message = {
-      mailbox: ready.from, send: ready.send, to: recipients(ready.to), cc: recipients(ready.cc), bcc: recipients(ready.bcc), subject: ready.subject,
+      mailbox: ready.from, groupFrom: ready.groupFrom, send: ready.send, to: recipients(ready.to), cc: recipients(ready.cc), bcc: recipients(ready.bcc), subject: ready.subject,
       text: draftText(ready, window.location.origin), ...(html ? { html } : {}), ...files,
     };
     try {
       const outcome = ready.mode === "draft" && kept?.id && (!html || Boolean(kept.html) || Boolean(ready.inReplyTo))
-        ? await mailApi.sendDraft(ready.from, kept.id, ready.send)
+        ? await mailApi.sendDraft(ready.from, kept.id, ready.send, ready.groupFrom)
         : ready.mode === "new" || ready.mode === "draft" ? await mailApi.send(message)
         : ready.mode === "forward" ? await mailApi.forward({ ...message, message: ready.message! })
         : await mailApi.reply({ ...message, message: ready.message!, all: ready.mode === "replyAll" });
@@ -726,8 +735,17 @@ export function Composer({
         <IconButton size="sm" icon={X} label={t("mail.compose.saveClose")} onClick={() => void finish(true)}/>
       </header>
       {!small && <div className="ml-compose-fields">
-        <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
-          {(draft.mode === "new" || (draft.mode === "draft" && !draft.inReplyTo)) && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
+        <div className="ml-field from"><span>{t("mail.compose.from")}</span>{!mergeMode && (identities.length || draft.groupFrom) ?
+          <SelectControl className="ml-from-select" aria-label={t("mail.compose.from")} value={draft.groupFrom ?? ""}
+            onChange={event => set({ groupFrom: event.target.value || undefined })}>
+            <option value="">{mailbox.address}</option>
+            {draft.groupFrom && !identities.some(identity => identity.id === draft.groupFrom) &&
+              <option value={draft.groupFrom} disabled>{t("mail.routing.unset")}</option>}
+            {identities.map(identity => <option key={identity.id} value={identity.id}>
+              {identity.name} &lt;{identity.address}&gt;{!identity.outbound && " · " + t("mail.routing.internalBadge")}
+            </option>)}
+          </SelectControl> : <output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>}
+          {!draft.groupFrom && (draft.mode === "new" || (draft.mode === "draft" && !draft.inReplyTo)) && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
             <Users size={16} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
           </button>}
         </div>

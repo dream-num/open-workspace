@@ -638,7 +638,7 @@ impl SubmissionServer {
                         }
                     };
 
-                    let final_raw = match apply_outbound_policy(
+                    let mut final_raw = match apply_outbound_policy(
                         &raw,
                         from_addr,
                         &rcpt_to,
@@ -660,6 +660,70 @@ impl SubmissionServer {
                         }
                     };
 
+                    let limits = MimeLimits {
+                        max_message_bytes: self.config.max_message_bytes,
+                        ..MimeLimits::default()
+                    };
+                    let parsed = match parse_rfc5322(&final_raw, &limits) {
+                        Ok(parsed) if parsed.from.len() == 1 => parsed,
+                        _ => {
+                            mail_from = None;
+                            rcpt_to.clear();
+                            write_smtp(&mut reader, "554 5.7.1 A single author is required\r\n")
+                                .await?;
+                            continue;
+                        }
+                    };
+                    let mut check = open_workspace_mail_model::gateway::MessageCheck {
+                        message_id: parsed.message_id,
+                        in_reply_to: parsed.in_reply_to,
+                        author: parsed.from[0].email.clone(),
+                        visible: parsed
+                            .to
+                            .iter()
+                            .chain(parsed.cc.iter())
+                            .map(|a| a.email.to_ascii_lowercase())
+                            .collect(),
+                        subject: parsed.subject,
+                        text: parsed.body_text.chars().take(20000).collect(),
+                        workspace: auth.workspace_id.clone(),
+                        address: from_addr.to_string(),
+                        submitting_user: Some(auth.user_id.clone()),
+                        recipients: rcpt_to.clone(),
+                        ..Default::default()
+                    };
+                    match self.gateway.check_message(&check).await {
+                        Ok(result) if result.allowed => {
+                            if let Some(address) = result.reply_to {
+                                if !address.contains(['\r', '\n']) {
+                                    let mut edited =
+                                        format!("Reply-To: {address}\r\n").into_bytes();
+                                    edited.extend(strip_header(&final_raw, b"reply-to:"));
+                                    final_raw = edited;
+                                }
+                            }
+                            if let Some(members) = result.members {
+                                rcpt_to = members;
+                                if rcpt_to.is_empty() {
+                                    mail_from = None;
+                                    write_smtp(&mut reader, "250 2.0.0 Accepted by group\r\n")
+                                        .await?;
+                                    continue;
+                                }
+                            }
+                        }
+                        decision => {
+                            mail_from = None;
+                            rcpt_to.clear();
+                            let status = if decision.is_err() {
+                                "451 4.3.0 Mail policy unavailable\r\n"
+                            } else {
+                                "550 5.7.1 Outbound mail policy refused this message\r\n"
+                            };
+                            write_smtp(&mut reader, status).await?;
+                            continue;
+                        }
+                    }
                     let submit_res = self
                         .sink
                         .submit_raw_submission(
@@ -676,6 +740,18 @@ impl SubmissionServer {
 
                     match submit_res {
                         Ok(outcome) => {
+                            // A refused submission must never enable replies.
+                            check.submitted = true;
+                            check.message_id = outcome.message_id.clone();
+                            check.recipients = outcome
+                                .recipients
+                                .iter()
+                                .filter(|recipient| recipient.state == "accepted")
+                                .map(|recipient| recipient.address.clone())
+                                .collect();
+                            if self.gateway.check_message(&check).await.is_err() {
+                                tracing::warn!("Could not record SMTP reply recipients");
+                            }
                             write_smtp(
                                 &mut reader,
                                 &format!("250 2.0.0 Ok: queued as {}\r\n", outcome.send),
@@ -1025,10 +1101,14 @@ fn append_legal_signature_html(html: &str, signature: &str) -> String {
 
 /// Strips top-level `Bcc:` header (including folded continuation lines) from raw RFC 5322 bytes.
 fn strip_bcc_header(raw: &[u8]) -> Vec<u8> {
+    strip_header(raw, b"bcc:")
+}
+
+fn strip_header(raw: &[u8], name: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len());
     let mut pos = 0usize;
     let mut in_headers = true;
-    let mut skipping_bcc = false;
+    let mut skipping = false;
 
     while pos < raw.len() {
         let line_end = raw[pos..]
@@ -1045,16 +1125,18 @@ fn strip_bcc_header(raw: &[u8]) -> Vec<u8> {
                 .unwrap_or(line);
             if trimmed.is_empty() {
                 in_headers = false;
-                skipping_bcc = false;
+                skipping = false;
                 out.extend_from_slice(line);
             } else if line.starts_with(b" ") || line.starts_with(b"\t") {
-                if !skipping_bcc {
+                if !skipping {
                     out.extend_from_slice(line);
                 }
-            } else if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case(b"bcc:") {
-                skipping_bcc = true;
+            } else if trimmed.len() >= name.len()
+                && trimmed[..name.len()].eq_ignore_ascii_case(name)
+            {
+                skipping = true;
             } else {
-                skipping_bcc = false;
+                skipping = false;
                 out.extend_from_slice(line);
             }
         } else {

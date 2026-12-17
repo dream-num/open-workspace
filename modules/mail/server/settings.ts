@@ -1,4 +1,5 @@
-import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
+import type { ServerConfigDefinition as ConfigDefinition } from "@open-workspace/server-core/config/values";
+import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   MAIL_INBOUND_ATTACHMENT_LIMIT, MAIL_OUTBOUND_ATTACHMENT_LIMIT, mailConnectKinds, mailSpamActions,
@@ -19,6 +20,14 @@ const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effe
 
 export const mailSettings: ConfigDefinition[] = [
   undoPreferenceSetting,
+  setting({ key: "mail.external.inbound", type: "enum", options: ["internal", "replies", "domains", "all"], default: "all",
+    scopes: ["organization", "department", "group", "user"], retainResetVersion: true,
+    optionLabels: { internal: "Internal only", replies: "Replies only", domains: "Selected domains", all: "All senders" },
+    label: "Incoming external mail", description: "Allow external senders, selected domains, replies to sent messages, or internal mail only." }),
+  setting({ key: "mail.external.domains", type: "list", default: [], scopes: ["organization", "department", "group", "user"], retainResetVersion: true,
+    label: "Allowed sender domains", description: "Exact sender domains for incoming mail when selected domains are allowed." }),
+  setting({ key: "mail.external.outbound", type: "boolean", default: true, scopes: ["organization", "department", "group", "user"], retainResetVersion: true,
+    label: "Send external mail", description: "Allow this sender to send messages outside the organization." }),
   setting({ key: "mail.selfHosted", type: "boolean", default: true, scopes: [], label: "Self-hosted mail",
     description: "Whether this deployment offers mail on the organization's native mail server (decision 0105). Turned off, Mail connects no instance and says so; external mailboxes people already have elsewhere come with E3." }),
   setting({ key: "mail.native.mode", type: "enum", options: ["off", "test", "connected"], default: "off", label: "Mail server",

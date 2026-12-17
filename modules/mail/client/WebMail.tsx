@@ -518,7 +518,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
   assistant?: Availability; timeZone: string; aiPanelOpen: boolean; onToggleAiPanel: () => void;
   labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
-  onReply: (message: MailMessage, all: boolean) => void; onReplyWithText: (message: MailMessage, text: string) => void; onDraftSaved: (notice: string) => void;
+  onReply: (message: MailMessage, all: boolean, initialText?: string, destination?: string) => void; onReplyWithText: (message: MailMessage, text: string) => void; onDraftSaved: (notice: string) => void;
   onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
   onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
   onBlockSender: (sender: string) => void;
@@ -527,6 +527,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
 }) {
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
+  const groups = last?.groupAddresses ?? [];
   const canSend = mailbox.rights.sendAs;
   const retained = isSelfHostedProvider(mailbox.provider) && mailbox.kind === "delegated";
   // E4: an attached message opened in place, and a message's original.
@@ -597,7 +598,16 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
     {opened && <MessagePreview mailbox={mailbox.address} message={opened.message} attachment={opened.attachment} name={opened.name} onClose={() => setOpened(undefined)}/>}
     {original && <Original mailbox={mailbox.address} message={original} onClose={() => setOriginal(undefined)}/>}
     <div className="ml-answers">
-      <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, false)}><Reply size={20}/>{t("mail.web.reply")}</button>
+      {groups.length > 0 && last.from !== mailbox.address && !groups.includes(last.from) &&
+        <button type="button" className="ml-outlined" disabled={!canSend} onClick={() => onReply(last, false, undefined, last.from)}>
+          <Reply size={20}/>{t("mail.routing.replySender")}
+        </button>}
+      {groups.map(address => <button key={address} type="button" className="ml-outlined" disabled={!canSend} title={address}
+        onClick={() => onReply(last, false, undefined, address)}>
+        <Reply size={20}/>{t("mail.routing.replyGroup")}{groups.length > 1 && " · " + address}
+      </button>)}
+      {(!groups.length || last.replyTo.some(address => !groups.includes(address) && address !== last.from)) &&
+      <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, false)}><Reply size={20}/>{t("mail.web.reply")}</button>}
       <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onReply(last, true)}><Reply size={20}/>{t("mail.web.replyAll")}</button>
       <button type="button" className="ml-outlined" disabled={!canSend} title={canSend ? undefined : t("mail.web.readOnly")} onClick={() => onForward(last)}><ArrowRight size={20}/>{t("mail.web.forward")}</button>
     </div>
@@ -1027,13 +1037,14 @@ export default function WebMail({ app, route }: AppPageProps) {
       }
     }
   }, [composeTo, current?.address, current?.rights.sendAs]);
-  const reply = (message: MailMessage, all: boolean, initialText?: string) => {
+  const reply = (message: MailMessage, all: boolean, initialText?: string, destination?: string) => {
     if (!current) return;
     const self = current.address;
     const mine = message.from === self;
-    const to = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
-    const cc = all ? [...(mine ? [] : message.to), ...message.cc].filter((entry) => entry !== self && !to.includes(entry)) : [];
+    const to = destination ? [destination] : mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
+    const cc = all ? [...new Set([...(mine ? [] : [...(message.groupAddresses?.length ? [message.from] : []), ...message.to]), ...message.cc])].filter(entry => entry !== self && !to.includes(entry)) : [];
     compose({
+      ...(message.replyFrom && !message.groupAddresses?.includes(to[0]) && { groupFrom: message.replyFrom }),
       mode: all ? "replyAll" : "reply", message: message.id, to: to.join(", "), cc: cc.join(", "),
       subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`,
       ...(initialText !== undefined ? { text: initialText } : {}),
@@ -1121,7 +1132,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       const local = drafts.get(current.address);
       const cached = local?.id === kept.id ? local : undefined;
       setDraft({
-        send: cached?.send ?? newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject,
+        groupFrom: cached?.groupFrom, send: cached?.send ?? newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject,
         ...reopenDraftBody(kept.text, window.location.origin, cached, kept.html), inReplyTo: kept.inReplyTo,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });

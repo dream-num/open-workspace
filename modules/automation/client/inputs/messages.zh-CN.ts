@@ -3134,6 +3134,10 @@ export default {
   "flows.actionInput.localization.preferences.update.deviceTimeZone.hint": "填写 IANA 时区，如 UTC 或 Asia/Tokyo。",
   "flows.actionInput.localization.resolution.explain.deviceTimeZone.hint": "填写 IANA 时区，如 UTC 或 Asia/Tokyo。",
 
+  "flows.actionInput.mail.message.send.groupFrom.label": "群组发信身份",
+  "flows.actionInput.mail.message.forward.groupFrom.label": "群组发信身份",
+  "flows.actionInput.mail.message.reply.groupFrom.label": "群组发信身份",
+  "flows.actionInput.mail.draft.send.groupFrom.label": "群组发信身份",
   "flows.actionInput.mail.access.policy.get.enforce.hint": "开启后若管理员禁用所选协议将返回禁止访问。",
   "flows.actionInput.mail.access.policy.get.mailbox.hint": "可根据邮箱地址填入连接用户名。",
   "flows.actionInput.mail.access.policy.get.protocol.hint": "可指定要检查访问权限的协议。",

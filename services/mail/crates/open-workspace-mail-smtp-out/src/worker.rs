@@ -313,10 +313,21 @@ impl OutboxWorker {
         let sent_input = BuildMessageInput {
             message_id: rfc_message_id.clone(),
             from: from_addr.clone(),
-            to: to_addrs.clone(),
-            cc: cc_addrs.clone(),
+            // Envelope delivery must not expose an expanded group roster in the message.
+            to: req
+                .visible_to
+                .as_ref()
+                .map(|list| parse_email_address_list(list))
+                .transpose()?
+                .unwrap_or(to_addrs),
+            cc: req
+                .visible_cc
+                .as_ref()
+                .map(|list| parse_email_address_list(list))
+                .transpose()?
+                .unwrap_or(cc_addrs),
             bcc: bcc_addrs.clone(),
-            reply_to: Vec::new(),
+            reply_to: parse_email_address_list(&req.reply_to)?,
             subject: req.subject.clone(),
             text: req.text.clone(),
             html: req.html.clone(),

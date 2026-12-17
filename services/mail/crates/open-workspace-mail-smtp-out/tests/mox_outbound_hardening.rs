@@ -359,6 +359,9 @@ async fn outbound_primary_mx_421_failover_to_secondary_mx_and_long_line_safety()
             "ws-1",
             &alice.id,
             &SendRequest {
+                visible_to: None,
+                visible_cc: None,
+                reply_to: Vec::new(),
                 send: "send-failover-1".to_string(),
                 message_id: "<failover-long-1@local.test>".to_string(),
                 from: "alice@local.test".to_string(),

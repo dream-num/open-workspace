@@ -601,6 +601,8 @@ button.og-link:focus-visible { outline: 2px solid var(--ow-color-primary); outli
 .og-policy-list .ad-input { width: min(100%, 440px); margin-block: 8px; }
 .og-policy-list details details { padding: 4px 12px; border-inline-start: 2px solid var(--ow-color-outline-variant); }
 .og-policy-list { overflow-wrap: anywhere; }
+.og-mail-rules { margin-block: 16px 20px; }
+.og-mail-rules h3 { margin-block: 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 @container admin-content (max-width: 760px) {
   .og-review-summary, .og-action-panel { padding: 12px; }
   .og-review-tabs .ow-ui-tab { padding-inline: 8px; }

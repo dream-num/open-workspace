@@ -625,6 +625,7 @@ export default {
   "flows.actionDescription.localization.preferences.reset": "清除选中的个人设置，恢复使用组织或系统提供的默认值。",
   "flows.actionDescription.localization.preferences.update": "保存本人在当前组织使用的语言和地区偏好。",
   "flows.actionDescription.localization.resolution.explain": "查看各层设置的优先顺序，了解当前语言、格式和时区如何确定。",
+  "flows.actionDescription.mail.group.identities": "列出当前成员可使用的群邮箱及其外发权限。",
   "flows.actionDescription.mail.access.policy.get": "查看组织是否允许外部客户端通过 POP 或 IMAP 收信。",
   "flows.actionDescription.mail.account.imap.add": "使用 IMAP 收信和 SMTP 发信设置连接邮箱。",
   "flows.actionDescription.mail.account.list": "查看本人已连接的邮箱和连接状态。",

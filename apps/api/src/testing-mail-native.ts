@@ -256,5 +256,5 @@ export async function nativeMailServer(t: TestContext, mode: "sqlite" | "postgre
   // Start the second process after provisioning, so it subscribes to the test
   // mailboxes on its initial bus sync. Both share the fixture's blob directory.
   const secondary = cluster ? await startNode() : undefined;
-  return { srv, ok, ada, grace, nativeAdmin, internalSecret, peer, ...primary, secondary };
+  return { srv, ok, hedy, ada, grace, nativeAdmin, internalSecret, peer, ...primary, secondary };
 }

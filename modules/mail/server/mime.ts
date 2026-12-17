@@ -47,6 +47,7 @@ const RESERVED_MIME_HEADERS = new Set([
  * deliver and takes it off (Gmail); a message given to SMTP never carries it.
  */
 export function writeMessage(message: OutgoingDraft, files: { name: string; type: string; bytes: Uint8Array }[], options: { bcc?: boolean; date?: Date; sender?: string } = {}): Buffer {
+  const visible = message.visibleRecipients ?? message;
   const extraHeaders: string[] = [];
   if (message.headers) {
     for (const [name, value] of Object.entries(message.headers)) {
@@ -61,8 +62,8 @@ export function writeMessage(message: OutgoingDraft, files: { name: string; type
     `From: ${message.from}`,
     // Who really sent it, where it is not the From's owner: a delegate in Gmail (RFC 5322, 3.6.2).
     ...(options.sender && options.sender !== message.from ? [`Sender: ${options.sender}`] : []),
-    ...(message.to.length ? [`To: ${message.to.join(", ")}`] : []),
-    ...(message.cc?.length ? [`Cc: ${message.cc.join(", ")}`] : []),
+    ...(visible.to.length ? [`To: ${visible.to.join(", ")}`] : []),
+    ...(visible.cc?.length ? [`Cc: ${visible.cc.join(", ")}`] : []),
     ...(options.bcc && message.bcc?.length ? [`Bcc: ${message.bcc.join(", ")}`] : []),
     `Subject: ${encodeWord(message.subject)}`,
     `Date: ${(options.date ?? new Date()).toUTCString().replace("GMT", "+0000")}`,

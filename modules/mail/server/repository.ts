@@ -384,7 +384,26 @@ export async function verifyAppPasswordHash(secret: string, phc: string): Promis
   return timingSafeEqual(Buffer.from(actual), expected);
 }
 
+export type MailGroupRoute = import("@open-workspace/mail-contracts").MailPolicyValues & import("@open-workspace/mail-contracts").GroupMailOptions & {
+  workspace: string; groupId: string; address: string; version: number;
+};
+export interface MailReplyRoute {
+  workspace: string;
+  address: string;
+  messageId: string;
+  peers: string[];
+  externalSender?: string;
+  groupId?: string;
+  topicId?: string;
+  createdAt: number;
+}
+
 export interface MailRepository {
+  groupRoutes(workspace: string): Promise<MailGroupRoute[]>;
+  groupRoute(address: string): Promise<MailGroupRoute | undefined>;
+  putGroupRoute(route: MailGroupRoute, expected: number): Promise<boolean>;
+  replyRoute(workspace: string, address: string, messageId: string): Promise<MailReplyRoute | undefined>;
+  putReplyRoute(route: MailReplyRoute): Promise<boolean>;
   hold(workspace: string, send: string): Promise<MailHold | undefined>;
   holdByTask(workspace: string, task: string): Promise<MailHold | undefined>;
   heldDraft(workspace: string, mailbox: string, draft: string): Promise<boolean>;

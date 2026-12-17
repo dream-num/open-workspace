@@ -202,7 +202,21 @@ export function groupSpaces(options: Options) {
   async function reconcile(context: ExecutionContext, space: StoredConversation) {
     const { workspace } = context;
     const state = await read(workspace, space.id);
-    const { revision } = state;
+    try {
+      await deliver(context, space, state);
+    } catch (cause) {
+      // Another process may have finished the same removals and advanced the revision.
+      // Only accept that exact completion. A different plan still requires a new preview.
+      if (!state.removing.length || !(cause instanceof WorkspaceError) || cause.code !== "conflict") throw cause;
+      const saved = await read(workspace, space.id);
+      if (!state.links.length && !saved.revision) return;
+      const completed = { ...state, removing: [], revision: state.revision + 1 };
+      if (JSON.stringify(saved) !== JSON.stringify(completed)) throw cause;
+    }
+  }
+
+  async function deliver(context: ExecutionContext, space: StoredConversation, state: StoredSpaceGroups) {
+    const { workspace, revision } = state;
     if (state.removing.length) {
       const removing = new Set(state.removing);
       await repository.atomically(workspace, async store => {

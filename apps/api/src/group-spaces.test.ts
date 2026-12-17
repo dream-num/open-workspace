@@ -9,7 +9,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { homeserver, MATRIX_KEY } from "./chat-space-agent.testing.ts";
-import { installed } from "./server.ts";
+import { compose, installed } from "./server.ts";
 import { accountsServer } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -44,7 +44,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(answer.status, 200, id + " " + JSON.stringify(answer.body));
       return answer.body as T;
     }
-    const dispatch = async () => { for (let pass = 0; pass < 5; pass++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); } };
+    const dispatch = async (bus = events, queue = tasks) => { for (let pass = 0; pass < 5; pass++) { await bus.dispatch(); await queue.tick(); await queue.idle(); } };
     const create = (name: string) => call<{ id: string }>("organization.group.create", { name });
     const { id: groupId } = await create("Design");
     const { id: child } = await create("Research");
@@ -195,6 +195,56 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await change(importing.id, "extra", true);
     await dispatch();
     assert.equal((await ws.capability("chat.member.list", { conversation: pendingRoom.id }, extra)).status, 404);
+
+    // Let a second server deliver the durable link event after the API has planned each
+    // change, but before it can commit. Both services must retain the first delivery.
+    let peerEvents!: Events;
+    let peerTasks!: Tasks;
+    const peer = await compose(ws.config, [...installed, {
+      manifest: fixture.manifest,
+      start(_context, services) {
+        peerEvents = services.get(EVENTS);
+        peerTasks = services.get(TASKS);
+        return {};
+      },
+    }]);
+    try {
+      const shared = await create("Announcements");
+      await change(shared.id, "reader", true);
+      async function race(room: string, mode: GroupSpacePlan["mode"], type: string) {
+        await dispatch();
+        const deliveries = async () => (await events.list({ workspace: "default", type, limit: 20 })).filter(entry => {
+          const data = entry.data as { conversation: string; user: string };
+          return data.conversation === room && data.user === "reader";
+        });
+        const state = async () => ({
+          member: await ws.database.chat.member("default", room, "reader"),
+          invitations: await ws.database.chat.invitationsForConversation("default", room, "pending"),
+        });
+        let delivered: Awaited<ReturnType<typeof state>> | undefined;
+        const interleaved = t.mock.method(chat, "atomically", async <T>(workspace: string | readonly string[], commit: (store: typeof chat) => Promise<T>) => {
+          const [link] = await ws.database.chat.spaceGroups("default", room);
+          if (!delivered && link && (mode !== "unlink" || link.removing.length)) {
+            await dispatch(peerEvents, peerTasks);
+            delivered = await state();
+            assert.equal((await deliveries()).length, 1);
+          }
+          return atomically(workspace, commit);
+        });
+        try {
+          await apply({ ...plan, conversation: room, groupId: shared.id, mode }, mode === "unlink");
+        } finally { interleaved.mock.restore(); }
+        assert.ok(delivered);
+        assert.deepEqual(await state(), delivered);
+        assert.equal((await deliveries()).length, 1);
+      }
+      for (const autoAcceptInvitations of [false, true]) {
+        await call("chat.policy.update", { autoAcceptInvitations });
+        const room = await call<{ id: string }>("chat.conversation.create", { kind: "space", name: "News", people: [] });
+        await race(room.id, "incremental", autoAcceptInvitations ? "chat.member.added" : "chat.invitation.created");
+        if (autoAcceptInvitations) await race(room.id, "unlink", "chat.member.removed");
+      }
+    } finally { await peer.close(); }
 
     const rotation = await create("Rotation");
     const exclusive = await apply({ ...strict, groupId: rotation.id, name: "On call", conversation: undefined });

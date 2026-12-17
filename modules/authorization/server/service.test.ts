@@ -475,6 +475,7 @@ test("team Drive membership controls content management and applies copy ceiling
   await authorization.grant(as("ada"), budget, { kind: "user", id: "grace" }, "editor");
   assert.equal((await authorization.check(as("grace"), budget, "edit")).role, "editor");
   removed = true;
+  assert.deepEqual(await authorization.grantCandidates!(as("grace"), "drive.file"), ["budget"]);
   assert.equal((await refused(authorization.check(as("grace"), budget, "read"))).code, "not_found");
   assert.deepEqual(await authorization.sharedWith(as("grace"), "drive.file"), []);
 });

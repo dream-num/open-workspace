@@ -19,9 +19,10 @@ test("delegated search narrows the catalog but still checks each candidate with 
   acting.actor = { ...acting.actor, agent: { id: "assistant", name: "Assistant" } };
   await store.put("studio", "ben", { id: "shared", name: "Proposal", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 1 });
   let checks = 0;
-  const authorization: Pick<Authorization, "register" | "registerSearchTokens" | "registerSearchMemberships" | "sharedWith" | "reach"> = {
+  const authorization: Pick<Authorization, "register" | "registerSearchTokens" | "registerSearchMemberships" | "sharedWith" | "grantCandidates" | "reach"> = {
     register() {}, registerSearchTokens() {}, registerSearchMemberships() {},
-    async sharedWith(ctx) {
+    async sharedWith() { return assert.fail("The catalog already resolves placements for candidates."); },
+    async grantCandidates(ctx) {
       assert.equal(ctx, acting);
       return ["shared"];
     },

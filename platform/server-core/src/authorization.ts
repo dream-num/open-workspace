@@ -224,6 +224,9 @@ export interface Authorization {
   grantedTo?(context: ExecutionContext, subject: Subject): Promise<{ type: string; id: string; role: Role }[]>;
   /** The resources of a type granted to the caller directly, by name, by a group or as a member: what is shared with them. */
   sharedWith(context: ExecutionContext, type: string): Promise<string[]>;
+  /** Internal catalog input only. May include hidden or missing resources. Never return these ids to a caller.
+   * Resolve placements and check reach with the original context before using any entry. */
+  grantCandidates?(context: ExecutionContext, type: string): Promise<string[]>;
   /** Forgets the grants and settings of resources that are gone. */
   forget(workspace: string, type: string, ids: string[]): Promise<void>;
   /**

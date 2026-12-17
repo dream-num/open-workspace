@@ -8,7 +8,7 @@ import { contextRecords, pageBudget, READ_CONTEXT, readPage, skillRecords, type 
 import { textCost } from "./model-context.ts";
 import { CONVERSATION_TOOLS, FIND_TOOLS, rankTools } from "./tool-search.ts";
 
-const paging = {
+export const paging = {
   offset: { type: "integer", minimum: 0 },
   limit: { type: "integer", minimum: 1, maximum: 20 },
 };
@@ -39,15 +39,15 @@ const invoke = "call_workspace_tool";
 const name = { type: "string", minLength: 1, maxLength: 200 };
 export const agentTools = [
   {
-    name: FIND_TOOLS, description: "Find authorized APIs by keyword or name. Use * for the directory. Pass next as offset. Describe a match before calling it.",
-    inputSchema: findParameters,
+    name: FIND_TOOLS, description: "Find an API by operation, e.g. drive file list. This directory cannot search user data. Use * to list APIs, next as offset.",
+    inputSchema: { ...findParameters, properties: { ...paging, query: { ...findParameters.properties.query, description: "API keywords (noun and verb), not a filename, record value or wildcard pattern." } } },
   },
   {
     name: describe, description: "Get the input schema and effects of one API by its exact name.",
     inputSchema: { type: "object", required: ["name"], additionalProperties: false, properties: { name, ...paging } },
   },
   {
-    name: invoke, description: "Execute one API with its exact input. Changes may require approval. Reuse the same idempotencyKey on retry. Optional page filters records by keyword or UTC milliseconds [from, until).",
+    name: invoke, description: "Read records or perform an action with an API returned by find_workspace_tools. Use input {} for no arguments. Changes may require approval. Reuse the same idempotencyKey on retry. Optional page filters records by keyword or UTC milliseconds [from, until).",
     inputSchema: {
       type: "object", required: ["name", "input"], additionalProperties: false, properties: {
         name, input: { type: "object" }, idempotencyKey: { type: "string", pattern: "^[A-Za-z0-9._:/-]{1,200}$" },
@@ -106,7 +106,7 @@ export async function agentRequest(
     const next = (request.offset ?? 0) + items.length;
     return {
       tools: items,
-      ...(items.length && { nextAction: "Describe the API using describe_workspace_tool. No business data has been read." }),
+      ...(items.length && { nextAction: "No records read yet. Use call_workspace_tool with name and input to read data. For unknown parameters use describe_workspace_tool first." }),
       ...(next < names.length && { next }),
     };
   }
@@ -140,7 +140,7 @@ export async function agentRequest(
   if (!entry || !offered(entry)) throw new WorkspaceError("not_found", "No such tool is currently available. Search again.");
   if (!("input" in request)) {
     const schema = {
-      name: toolName(entry.id), nextAction: "Use call_workspace_tool with name and input to execute this API.",
+      name: toolName(entry.id), nextAction: "Only call_workspace_tool can execute this API. Pass this name and an input object matching inputSchema.",
       description: entry.description, effect: entry.effect, inputSchema: entry.input,
     };
     const text = JSON.stringify(schema);

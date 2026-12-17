@@ -47,7 +47,7 @@ export function contextRecords(value: unknown): ContextRecord[] {
   if (Array.isArray(value)) return value.map(record);
   if (value && typeof value === "object") {
     const fields = value as Record<string, unknown>;
-    for (const name of ["messages", "results", "rows", "items", "events", "segments", ...(typeof fields.range === "string" ? ["values"] : [])]) {
+    for (const name of ["messages", "results", "rows", "sampleRows", "items", "events", "segments", ...(typeof fields.range === "string" ? ["values"] : [])]) {
       const rows = fields[name];
       if (!Array.isArray(rows)) continue;
       const header = { ...fields, [name]: { count: rows.length } };

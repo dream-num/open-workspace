@@ -41,6 +41,56 @@ test("the Google Chat header keeps its settings symbol centered at the header si
   }
 });
 
+for (const route of ["chat", "files", "mail", "calendar", "doc"]) {
+  test(`U6: the Google assistant docks below the full-width ${route} header`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?pack=google#/${route}`);
+    const trigger = page.locator('header button[data-panel="copilot"]');
+    const header = page.locator("header").filter({ has: page.locator('button[data-panel="copilot"]') });
+    const panel = page.locator('aside[data-panel="copilot"]');
+    await expect(trigger).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const original = await box(header);
+    expect(original.width).toBe(1440);
+    const button = await box(trigger);
+    const expectDocked = async () => {
+      await expect.poll(async () => (await box(panel)).y).toBe(original.y + original.height);
+      expect(await box(header)).toEqual(original);
+      expect(await box(trigger)).toEqual(button);
+    };
+    await trigger.click();
+    await expectDocked();
+
+    if (route === "chat") {
+      const width = (await box(panel)).width;
+      const handle = await box(panel.getByRole("separator", { name: "Resize side panel" }));
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + 80);
+      await page.mouse.down();
+      await page.mouse.move(handle.x - 80, handle.y + 80);
+      await page.mouse.up();
+      expect((await box(panel)).width).toBeGreaterThan(width);
+      await expectDocked();
+    }
+
+    // A visible account menu can still be underneath the assistant. Exercise its close button.
+    await header.getByRole("button", { name: /^Account/ }).click();
+    await header.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(panel).toBeVisible();
+    if (route === "doc") {
+      const sort = await box(page.getByLabel("Sort options"));
+      expect(sort.x + sort.width).toBeLessThanOrEqual((await box(panel)).x);
+    }
+    if (route === "calendar" || route === "mail") {
+      await page.setViewportSize({ width: 950, height: 844 });
+      const wrapped = await box(header);
+      expect(wrapped.height).toBeGreaterThan(original.height);
+      await expect.poll(async () => (await box(panel)).y).toBe(wrapped.y + wrapped.height);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await box(panel)).toMatchObject({ x: 0, y: 0, width: 390 });
+    }
+  });
+}
+
 test("resizing keeps the person card on screen and dismisses Drive menus anchored to a point", async ({ page }) => {
   await page.goto("/#/files");
   const modified = page.getByRole("button", { name: "Modified", exact: true });

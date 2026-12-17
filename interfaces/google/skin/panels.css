@@ -37,6 +37,21 @@ body.side-panel-resizing .ow-app-body, body.side-panel-resizing .side-panel { tr
 .side-panel-error > div { display: flex; align-items: center; gap: 8px; }
 /* An editor on a phone keeps one row above its own controls: the panels wait for the desktop frame there. */
 .editor-mobile .editor-header-actions .panel-button { display: none; }
+@media screen and (min-width: 600px) {
+  /* Reserve space inside the page so even a grid with clipped overflow can stretch its bar over the panel. */
+  body.panel-open:not(.panel-expanded) .ow-app-body:has(.ow-app-bar) {
+    margin-inline-end: 0;
+    & :has(> .ow-app-bar) { padding-inline-end: var(--side-panel-width); }
+    & .ow-app-bar { margin-inline-end: calc(-1 * var(--side-panel-width)); }
+    & ~ .side-panel {
+      /* The sticky product bar and its menus occupy layer 20. */
+      z-index: 19;
+      top: var(--ph-bar-height, var(--ow-control-height-64));
+      border-top: 1px solid var(--ow-color-outline-variant);
+    }
+    & .ph-file-home :is(.ph-templates-inner, .ph-width) { max-width: calc(100% - 32px); }
+  }
+}
 @media (min-width: 600px) {
   /* In a desktop editor the header spans the full window above the side panel (Google Docs, Sheets, Slides).
    * Only the toolbar and document area below the header narrow beside the panel. */

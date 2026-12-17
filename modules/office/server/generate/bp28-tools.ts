@@ -955,10 +955,13 @@ export function bp28Tools(options: Bp28Options): Capability[] {
         modelNotices = answer.notices ?? modelNotices;
         const parsed = parsedProofread(answer.output, part);
         for (const item of parsed.suggestions) suggestions.push({ ...item, id: "s-" + (suggestions.length + 1) });
-        corrections.push(part.trim() ? part.replace(part.trim(), () => parsed.correctedText) : part);
+        corrections.push(parsed.correctedText);
+        if (suggestions.length > MAX_SUGGESTIONS) {
+          throw new WorkspaceError("invalid_input", "Too many corrections. Select a shorter passage.");
+        }
       }
       correctedText = corrections.join("");
-      changed = suggestions.length > 0 || correctedText !== originalText;
+      changed = correctedText !== originalText;
     }
 
     if (!apply || !changed) {

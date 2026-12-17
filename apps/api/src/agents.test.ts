@@ -87,6 +87,42 @@ scenario("an app that signed in once at the copied address lists the core tools 
   assert.ok(!flowsListed.isError, flowsListed.content[0]?.text);
 });
 
+scenario("the compact MCP and CLI adapters discover one schema and read one skill through the same grants", async (context, variables) => {
+  const { call, mcp, person, app } = await accountsServer(context, variables);
+  const member = await person("ada", "member");
+  const { headers } = await app("Agent directory", member, "read");
+  const compact = ADDRESS + "/agent";
+  const cli = async (payload: object) => call("POST", "/workspace-api/capabilities", payload, { ...headers, "x-workspace-client": "cli" });
+  const listed = (await mcp("tools/list", {}, headers, compact)).body.result;
+  assert.deepEqual(listed.tools, (await cli({})).body);
+  assert.deepEqual(listed.tools.map((tool: Tool) => tool.name), [
+    "find_workspace_tools", "describe_workspace_tool", "call_workspace_tool", "read_workspace_context",
+  ]);
+  const both = async (tool: string, args: object) => {
+    const remote = (await mcp("tools/call", { name: tool, arguments: args }, headers, compact)).body.result;
+    assert.ok(!remote.isError, remote.content[0].text);
+    const response = await cli({ tool, arguments: args });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(remote.content[0].text), response.body);
+    return response.body;
+  };
+  const found = await both("find_workspace_tools", { query: "drive_file_list" });
+  assert.equal(found.tools[0].name, "drive_file_list");
+  assert.equal(found.tools[0].inputSchema, undefined);
+  assert.equal((await both("describe_workspace_tool", { name: "drive_file_list" })).inputSchema.type, "object");
+  await both("call_workspace_tool", { name: "drive_file_list", input: {} });
+  const skills = await both("read_workspace_context", { source: "skills", limit: 1 });
+  assert.equal(skills.next, 1);
+  assert.equal(JSON.parse(skills.items[0]).source, "skill/core");
+  const hidden = { name: "drive_folder_create", input: { name: "Denied" } };
+  assert.equal((await cli({ tool: "call_workspace_tool", arguments: hidden })).status, 404);
+  const denied = (await mcp("tools/call", { name: "call_workspace_tool", arguments: hidden }, headers, compact)).body.result;
+  assert.equal(denied.structuredContent.code, "not_found");
+  const skill = (await cli({ tool: "read_workspace_context", arguments: { source: "skill/core" } })).body;
+  assert.match(skill.items[0], /name: core/);
+  assert.equal((await call("POST", "/workspace-api/capabilities", {}, { "x-workspace-client": "cli" })).status, 401);
+});
+
 const memberSkills = ["core", "decision-brief", "decision-goals", "documents", "host-a-meeting", "manage-a-space", "sheets", "studio-flows"];
 
 scenario("the skills come with the server's version, by the skills extension, as resources and as a tool reading the same bytes (AGF-018)", async (context, variables) => {

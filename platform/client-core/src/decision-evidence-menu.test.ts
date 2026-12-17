@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  hasDecisionEvidencePicker,
-  openDecisionEvidencePicker,
-  registerDecisionEvidencePicker,
-  subscribeDecisionEvidencePicker,
-  type DecisionEvidenceMenuTarget,
-} from "./decision-evidence-menu.ts";
+import { createEvidencePicker, type DecisionEvidenceMenuTarget } from "./decision-evidence-menu.ts";
 
 test("decision-evidence-menu registers, avoids spurious notifications, guards stale disposers and async rejections", async () => {
+  let active = false;
+  const { hasDecisionEvidencePicker, openDecisionEvidencePicker, registerDecisionEvidencePicker, subscribeDecisionEvidencePicker } = createEvidencePicker(() => active);
   assert.equal(hasDecisionEvidencePicker(), false);
 
   const target: DecisionEvidenceMenuTarget = {
@@ -34,6 +30,9 @@ test("decision-evidence-menu registers, avoids spurious notifications, guards st
   const received: DecisionEvidenceMenuTarget[] = [];
   const disposeA = registerDecisionEvidencePicker((t) => { received.push(t); });
 
+  assert.equal(hasDecisionEvidencePicker(), false);
+  assert.equal(openDecisionEvidencePicker(target), false);
+  active = true;
   assert.equal(hasDecisionEvidencePicker(), true);
   assert.equal(notifications, 1);
   assert.equal(openDecisionEvidencePicker(target), true);

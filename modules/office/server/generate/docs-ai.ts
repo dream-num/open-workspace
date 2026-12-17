@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { preservesFigures, proofreadingSample, type Message } from "@open-workspace/server-core/models";
+import { modelBatches, preservesFigures, proofreadingSample, textParts, type Message } from "@open-workspace/server-core/models";
 import { docBlockSchema, docBlocksText, MAX_BLOCK_TEXT, MAX_BLOCKS, type DocBlock } from "./doc-draft.ts";
 
 /*
@@ -143,6 +143,47 @@ export function parsedProofread(answer: unknown, originalText: string): {
     correctedText,
     changed: correctedText !== originalText,
   };
+}
+
+/** Keep review calls sequential so every pass goes through the caller's authorization check. */
+export async function proofreadDocument(text: string, review: (part: string) => Promise<unknown>) {
+  const parts = textParts(text, 2800);
+  const checked = new Map<string, ReturnType<typeof parsedProofread>>();
+  const unchecked = new Map<string, string[]>();
+  for (const part of new Set(parts)) {
+    const result = parsedProofread(await review(part), part);
+    checked.set(part, result);
+    if (parts.length === 1 || result.changed) continue;
+    const sample = proofreadingSample(part);
+    const originals = unchecked.get(sample) ?? [];
+    originals.push(part);
+    unchecked.set(sample, originals);
+  }
+
+  // An empty or rejected result can hide a miss. Give untouched passages one
+  // independent look in a different grouping, retaining their source boundaries.
+  for (const group of modelBatches([...unchecked.keys()].reverse(), 2800, sample => sample)) {
+    const answer = await review(group.join("\n"));
+    for (const sample of group) {
+      const { suggestions } = parsedProofread(answer, sample);
+      // A short phrase shared by multiple passages cannot identify which one to change.
+      const local = suggestions.filter(edit => !group.some(other => other !== sample && other.includes(edit.original)));
+      for (const part of unchecked.get(sample)!) checked.set(part, parsedProofread({ suggestions: local }, part));
+    }
+  }
+
+  const suggestions: ProofreadSuggestion[] = [];
+  const corrections: string[] = [];
+  for (const part of parts) {
+    const parsed = checked.get(part)!;
+    for (const item of parsed.suggestions) suggestions.push({ ...item, id: "s-" + (suggestions.length + 1) });
+    corrections.push(parsed.correctedText);
+    if (suggestions.length > MAX_SUGGESTIONS) {
+      throw new WorkspaceError("invalid_input", "Too many corrections. Select a shorter passage.");
+    }
+  }
+  const correctedText = corrections.join("");
+  return { suggestions, correctedText, changed: correctedText !== text };
 }
 
 /** Applies a set of accepted `{ original, replacement }` suggestions sequentially to document text. */

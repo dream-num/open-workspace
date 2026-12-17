@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyProofreadEdits, parsedCondense, parsedProofread, proofreadMessages, wordCount } from "./docs-ai.ts";
+import { applyProofreadEdits, parsedCondense, parsedProofread, proofreadDocument, proofreadMessages, wordCount } from "./docs-ai.ts";
+
+test("long reviews recheck empty results and apply only local, figure-preserving edits in source order", async () => {
+  const text = "The shiping fee is 25. " + "A complete sentence. ".repeat(800) + "Keep the ordr.";
+  let reads = 0;
+  const result = await proofreadDocument(text, async part => {
+    if (!part.includes("shiping") || ++reads === 1) return { suggestions: [] };
+    return { suggestions: [
+      { original: "ordr", replacement: "order" },
+      { original: "shiping", replacement: "shipping" },
+      { original: "25", replacement: "35" },
+      { original: "absent", replacement: "present" },
+    ] };
+  });
+  assert.equal(reads, 2);
+  assert.equal(result.correctedText, text.replace("shiping", "shipping").replace("ordr", "order"));
+  assert.deepEqual(result.suggestions.map(s => [s.id, s.original]), [["s-1", "shiping"], ["s-2", "ordr"]]);
+});
+
+test("short reviews and accepted passages need no retry", async () => {
+  let reads = 0;
+  await proofreadDocument("Already correct.", async () => { reads++; return { suggestions: [] }; });
+  assert.equal(reads, 1);
+});
 
 test("proofreading rejects invented figures and paragraph rewrites while retaining a local correction", () => {
   const original = "The shiping rate is 2.5%. The team is meeting on Friday.";

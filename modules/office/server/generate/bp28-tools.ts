@@ -27,7 +27,7 @@ import { readPresentation } from "../tools/slides.ts";
 import { checkedDocBlocks, docBlocksText, docBlockSchema, MAX_BLOCKS, type DocBlock } from "./doc-draft.ts";
 import {
   applyProofreadEdits, checkedAcceptedEdits, condenseMessages, condenseModelSchema, condenseStyles,
-  MAX_CONDENSE_CHARS, MAX_EXTRA_INSTRUCTIONS, MAX_PROOFREAD_CHARS, MAX_SUGGESTIONS, parsedCondense, parsedProofread,
+  MAX_CONDENSE_CHARS, MAX_EXTRA_INSTRUCTIONS, MAX_PROOFREAD_CHARS, MAX_SUGGESTIONS, parsedCondense, proofreadDocument,
   proofreadMessages, proofreadModelSchema, proofreadSuggestionSchema, wordCount, type CondenseStyle, type ProofreadSuggestion,
 } from "./docs-ai.ts";
 import {
@@ -934,13 +934,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       }
       changed = correctedText !== originalText;
     } else {
-      const parts = textParts(originalText, 2800);
-      const corrections: string[] = [];
-      suggestions = [];
-      // A repeated chunk has identical spelling, focus and permissions in this request.
-      // Reuse the parsed corrections, preserving the order of all occurrences.
-      const checked = new Map<string, ReturnType<typeof parsedProofread>>();
-      for (const part of new Set(parts)) {
+      ({ suggestions, correctedText, changed } = await proofreadDocument(originalText, async part => {
         const answer = await models.generate({
           use: DRAFT_USE,
           output: proofreadModelSchema,
@@ -956,18 +950,8 @@ export function bp28Tools(options: Bp28Options): Capability[] {
           messages: proofreadMessages({ name: file.name, text: part, focus }),
         }, context);
         modelNotices = answer.notices ?? modelNotices;
-        checked.set(part, parsedProofread(answer.output, part));
-      }
-      for (const part of parts) {
-        const parsed = checked.get(part)!;
-        for (const item of parsed.suggestions) suggestions.push({ ...item, id: "s-" + (suggestions.length + 1) });
-        corrections.push(parsed.correctedText);
-        if (suggestions.length > MAX_SUGGESTIONS) {
-          throw new WorkspaceError("invalid_input", "Too many corrections. Select a shorter passage.");
-        }
-      }
-      correctedText = corrections.join("");
-      changed = correctedText !== originalText;
+        return answer.output;
+      }));
     }
 
     if (!preservesFigures(originalText, correctedText)) {

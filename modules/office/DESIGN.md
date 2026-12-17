@@ -199,7 +199,7 @@ The approved plan is kept as it is: its slides, its order, its titles. The model
 
 ## AI in Sheets and Docs (BP28)
 
-A batch of AI cells can share an identical prompt suffix at a complete sentence boundary. Each address keeps its own instruction prefix and data. The output reserve limits batch size. Proofreading reuses identical passages within one review and checks that a proposed local correction preserves the ordered numeric values, including the surrounding passage. The same numeric check applies before an accepted review is saved. Changing a quantity requires a regular document edit.
+A batch of AI cells can share an identical prompt suffix at a complete sentence boundary. Each address keeps its own instruction prefix and data. The output reserve limits batch size. Proofreading reuses identical passages within one review and checks that a proposed local correction preserves the ordered numeric values, including the surrounding passage. For multi-part reviews, passages without a validated edit receive one more bounded check. The service groups identical samples, rejects ambiguous matches between samples and validates the edits against each original before reassembly. The same numeric check applies before an accepted review is saved. Changing a quantity requires a regular document edit.
 
 When drafting narration, identical title and body pairs can share a result. A purely positional title can vary when there is body text. The service restores each slide id locally and reads a single repeated statement verbatim unless translation was requested.
 

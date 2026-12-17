@@ -627,6 +627,15 @@ export function createBitemporalKnowledge({
     const principalId = explicitPrincipal || subjectPrincipal || objectPrincipal;
     const createdBy = context.actor.kind === "person" ? context.actor.id : undefined;
     const origin: "module" | "model" = input.extracted ? "model" : "module";
+    // Search the name supplied with this version, never a current label from a
+    // different source. Principal and resource names stay with their own directories.
+    const subjectName = !principalId && !input.subject.resource && input.subject.type !== "Person"
+      ? input.subject.name?.trim() : undefined;
+    const evidence: StoredBitemporalFact["evidence"] = {
+      ...(subjectName && { subjectName }),
+      ...(input.quote && { quote: input.quote }),
+      ...(input.confidence !== undefined && { confidence: input.confidence }),
+    };
     const newFactId = randomUUID();
     const ownerInfo = await resolveConflictOwnerAndRecipients(context.workspace, input.subject.type);
 
@@ -700,7 +709,7 @@ export function createBitemporalKnowledge({
           sourceResource: input.source,
           sourceModule,
           origin,
-          ...(input.quote || input.confidence !== undefined ? { evidence: { ...(input.quote ? { quote: input.quote } : {}), ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) } } : {}),
+          ...(Object.keys(evidence).length && { evidence }),
           sourceTime: sourceTime ?? effectiveValidFrom,
           validFrom: effectiveValidFrom,
           validTo,
@@ -744,7 +753,7 @@ export function createBitemporalKnowledge({
           sourceResource: input.source,
           sourceModule,
           origin,
-          ...(input.quote || input.confidence !== undefined ? { evidence: { ...(input.quote ? { quote: input.quote } : {}), ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) } } : {}),
+          ...(Object.keys(evidence).length && { evidence }),
           sourceTime: sourceTime ?? validFrom,
           validFrom,
           validTo,
@@ -775,7 +784,7 @@ export function createBitemporalKnowledge({
         sourceResource: input.source,
         sourceModule,
         origin,
-        ...(input.quote || input.confidence !== undefined ? { evidence: { ...(input.quote ? { quote: input.quote } : {}), ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) } } : {}),
+        ...(Object.keys(evidence).length && { evidence }),
         sourceTime: sourceTime ?? validFrom,
         validFrom,
         validTo,

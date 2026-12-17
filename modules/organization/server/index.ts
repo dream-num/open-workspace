@@ -705,12 +705,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       input: none, output: { type: "array", items: memberSchema },
     }, async (_input, context) => {
       check.member(context);
-      const [list, departmentsByMember, allDepartments] = await Promise.all([
+      const [list, departmentsByMember, visible] = await Promise.all([
         repository.members(context.workspace),
         repository.allMemberDepartments(context.workspace),
-        repository.departments(context.workspace, { includeArchived: true }),
+        visibleDepartmentIdsFor(repository, options.configuration, context),
       ]);
-      const visible = await visibleDepartmentIdsFor(repository, options.configuration, context, allDepartments);
       return list.filter((member) => member.state !== "departed").map((member) => {
         const assigned = departmentsByMember.get(member.userId);
         const primary = assigned?.primaryDepartmentId && (!visible || visible.has(assigned.primaryDepartmentId)) ? assigned.primaryDepartmentId : undefined;

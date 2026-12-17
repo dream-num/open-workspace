@@ -671,8 +671,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       [workspace, departmentId],
     )).rows[0].count,
     async departmentMembers(on, workspace, departmentId, includeDescendants) {
-      const [target] = (await on.query<DepartmentRow>("SELECT * FROM workspace_departments WHERE workspace_id = $1 AND id = $2", [workspace, departmentId])).rows;
-      if (!target) return [];
       if (!includeDescendants) {
         return (await on.query<DepartmentMemberRow>(
           `SELECT dm.department_id, d.name AS department_name, length(d.path) AS department_path_len, dm.member_id, dm.is_primary, dm.added_at,
@@ -693,9 +691,11 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
          JOIN workspace_departments AS d ON d.workspace_id = dm.workspace_id AND d.id = dm.department_id
          JOIN memberships AS m ON m.workspace_id = dm.workspace_id AND m.user_id = dm.member_id
          JOIN users AS u ON u.id = dm.member_id
-         WHERE dm.workspace_id = $1 AND (d.path = $2 OR (d.path COLLATE "C" >= $3 AND d.path COLLATE "C" < $4))
+         JOIN workspace_departments AS root ON root.workspace_id = dm.workspace_id AND root.id = $2
+         WHERE dm.workspace_id = $1 AND (d.path = root.path
+           OR (d.path COLLATE "C" >= root.path || '/' AND d.path COLLATE "C" < root.path || '0'))
          ORDER BY dm.is_primary DESC, length(d.path), lower(u.name), u.id`,
-        [workspace, target.path, `${target.path}/`, `${target.path}0`],
+        [workspace, departmentId],
       )).rows.map(departmentMemberRow);
       const seen = new Set<string>();
       const deduped = [];

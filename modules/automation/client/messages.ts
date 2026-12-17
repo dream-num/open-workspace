@@ -166,6 +166,8 @@ export default {
   "flows.checks.expression": "The expression in this step is invalid.",
   "flows.checks.unavailableVariable": "The referenced value is unavailable on this path.",
   "flows.checks.reselectVariable": "Check the expression or pick a variable from an earlier step.",
+  "flows.checks.businessScope": "The business scope no longer matches its source or conditions.",
+  "flows.checks.restoreScope": "Check the published mapping, access and filters before enabling this flow.",
   "flows.checks.noSteps": "The flow has no steps.",
   "flows.checks.addStep": "Add a step after the starter.",
   "flows.checks.missingInput": "{action} needs {field}.",

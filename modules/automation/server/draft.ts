@@ -3,7 +3,7 @@ import { DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
 import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { englishStarterWords } from "./starter-words.ts";
-import { allRequired, automaticStart, chineseStarterWords, deferredChat, draftActionNames, draftKeywords, manualStart, meetingStart, numericCondition, recurringStart, requiredInput } from "./starter-words.zh-CN.ts";
+import { allRequired, automaticStart, chineseStarterWords, deferredChat, draftActionNames, draftKeywords, manualStart, meetingStart, numericCondition, outsideChange, recurringStart, requiredInput } from "./starter-words.zh-CN.ts";
 import { secretaryTemplates } from "./secretary-templates.ts";
 import { knowledgeGraphCapabilities, type GraphContext } from "@open-workspace/core/knowledge";
 import { Ajv } from "ajv";
@@ -19,6 +19,8 @@ import { chatFlowSend } from "@open-workspace/core/recipient";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { bindDraft, calendarDay, conditionText, dayInputs, meetingRequest } from "./draft-bindings.ts";
 import { draftFunctionLimit, draftIntent } from "./draft-intent.ts";
+import { businessIntent, compileBusinessScope } from "./business-constraints.ts";
+import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import { validateDraft } from "./draft-validation.ts";
 import { rankGraph, rankBusinessContext, type Proactive } from "./draft-context.ts";
 import { repairInputs } from "./draft-repair.ts";
@@ -380,6 +382,15 @@ export function startDrafts(options: DraftOptions) {
     } else if (!catalog.functions.has(knowledgeGraphCapabilities.context.id)) {
       await rankBusinessContext(registry, options.proactive, context, entries, description, intent.priority);
     }
+    const business = await businessIntent(registry, context, description, graph, catalog.functions);
+    const observation = TRACE_REFS_DRIVERS_EVENTS.externalRefObserved;
+    const trigger = intent.trigger ?? "";
+    const externalTrigger = outsideChange.test(trigger) || /\b(?:external|outside|observation)\b/i.test(trigger) ||
+      business?.term?.aliases?.some(alias => trigger.toLowerCase().includes(alias.toLowerCase()));
+    const observes = externalTrigger && !manual && !recurring && intent.triggered && business?.term?.outside &&
+      business.term.lifecycle?.includes(observation) && catalog.events.has(observation);
+    if (observes) intent.priority.set(observation, 800);
+    if (business?.lookup && !observes) intent.priority.set(knowledgeGraphCapabilities.context.id, 800);
     const resolveResources = draftResources(registry, context, catalog.functions);
     const expected = manual ? "manual" : recurring ? "schedule" : intent.triggered ? "event" : undefined;
     // Some providers always choose the first branch of anyOf. Narrow only for explicit triggers.
@@ -413,8 +424,11 @@ export function startDrafts(options: DraftOptions) {
       }), draftFunctionLimit, 8500),
     };
     const offered = new Set(listed.functions.map(entry => entry.id));
-    const exactEvent = expected === "event" && !meeting && !incomingMail ? intent.expectedEvent : undefined;
+    const exactEvent = observes ? observation : expected === "event" && !meeting && !incomingMail ? intent.expectedEvent : undefined;
     const guidance = [
+      observes && "Start with the external observation. The server binds the authorized connection, record type and explicit status equality in the starter. Leave those filters to the server. Read the event fields directly for subsequent steps.",
+      business?.lookup && !observes && "Use one knowledge.graph.context as the first step. This is the complete scoped read including relations, linked decisions and risks. Do not append an independent keyword search. Use its output directly for summarization.",
+      business?.risk && "An action requires current risk. Use the risks from the first graph step. Use empty graph inputs for the person's work and a query for a named object.",
       intent.approvalRequired && "A human decision is required. Use automation.decision.ask with requirePerson true, then branch on the actual answer if requested.",
       "- Separate discovery from mutation. For optional properties with no supplied value omit the key. Choose filters from the declared enum. When a step consumes an earlier result, bind its actual output, never ask for it again.",
       offered.has(knowledgeGraphCapabilities.context.id) && "- For a related-object lookup, prefer one scoped graph read that returns entities, relations and risks together. Use only the user-provided lookup phrase. Leave unknown IDs and types out. Pass structured results to a text field via | tostring.",
@@ -512,6 +526,8 @@ export function startDrafts(options: DraftOptions) {
       if (!built.definition) { problems = built.problems; continue; }
       problems = validateDraft(built.definition, intent, catalog.functions, catalog.events, offered);
       if (problems.length) continue;
+      problems = compileBusinessScope(built.definition, business, catalog.functions);
+      if (problems.length) continue;
       problems = await resolveResources(built.definition, description);
       if (problems.length) continue;
       // The checks of every flow, as the person: the proposal says what is still to fill in before it may be turned on.
@@ -519,7 +535,7 @@ export function startDrafts(options: DraftOptions) {
       const { findings } = await options.verify(context, definition);
       // Missing user input is editable. A reference to a nonexistent result needs a corrected plan.
       const invalid = findings.filter(finding => finding.severity === "error" && (
-        finding.code === "variable_unavailable" || finding.code === "expression_invalid" ||
+        finding.code === "business_scope" || finding.code === "variable_unavailable" || finding.code === "expression_invalid" ||
         ["input_unknown", "input_invalid", "type_mismatch", "schedule_cron", "field_name"].includes(finding.code)
       ));
       if (invalid.length) {

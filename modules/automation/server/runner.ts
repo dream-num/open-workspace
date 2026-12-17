@@ -1,3 +1,4 @@
+import { businessScopeValid, currentRisk } from "./business-constraints.ts";
 import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { AUTOMATION_EXTERNAL_REF_CAPABILITIES, TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
@@ -210,15 +211,16 @@ export function startRunner(options: RunnerOptions) {
   const folders = folderSubscriptions(options.documents);
   const observation = TRACE_REFS_DRIVERS_EVENTS.externalRefObserved;
   const scopedSource = (type: string) => type === observation || isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || Boolean(events.definition(type)?.flowSubjectRead);
-  const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
+  const readableEvent = async (context: ExecutionContext, event: EventEnvelope, scoped = false) => {
     const definition = events.definition(event.type);
     if (event.type === observation) {
       // The subject is a reference, not a connection. Its reader checks both the connection
       // and the linked decision, including on resume after a grant has changed.
-      const data = event.data as { id?: string; connectionId?: string; decisionId?: string } | undefined;
+      const data = event.data as { id?: string; connectionId?: string; decisionId?: string; recordType?: string; recordId?: string; lastSeenStatus?: string } | undefined;
       if (event.workspace !== context.workspace || event.module !== "automation" || !event.subject || data?.id !== event.subject) return false;
       try {
         const live = await registry.execute(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: event.subject }, context) as typeof data;
+        if (scoped && (live.recordType !== data.recordType || live.recordId !== data.recordId || live.lastSeenStatus !== data.lastSeenStatus)) return false;
         return Boolean(live.connectionId && live.connectionId === data.connectionId && live.decisionId === data.decisionId);
       } catch (error) {
         if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(error.code)) return false;
@@ -506,6 +508,7 @@ export function startRunner(options: RunnerOptions) {
       const occurrence = run.mode === "live" && run.event?.startsWith("schedule:") ? (run.input as { schedule?: { at?: string } } | undefined)?.schedule?.at : undefined;
       const flowStep = { file: run.flow, ...(occurrence && { scheduled: { revision: run.revision, at: occurrence } }), ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const offset = trigger?.type === calendarOccurrenceDue.type ? calendarOffsetOf(definition) : undefined;
+      const scoped = definition.document.metadata?.businessScope !== undefined ? definition : undefined;
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const scopedSources = trigger && scopedSource(trigger.type) ? [trigger]
         : startsOnAgent(definition) && run.event?.startsWith("judgment:") && Array.isArray(workflowInput)
@@ -626,7 +629,7 @@ export function startRunner(options: RunnerOptions) {
             }
           }
           for (const source of scopedSources) {
-            if (!await readableEvent(runContext(run), source)) throw new Stop("failed", fail("forbidden", "The source item is no longer available to this flow."));
+            if (!await readableEvent(runContext(run), source, Boolean(scoped))) throw new Stop("failed", fail("forbidden", "The source item is no longer available to this flow."));
           }
           if (offset && trigger) {
             const data = trigger.data as { event: string; recurrenceId: string; at: string };
@@ -865,6 +868,9 @@ export function startRunner(options: RunnerOptions) {
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: (known?.attempt ?? 0) + 1, startedAt: now(), error });
           throw new Stop("failed", error);
         }
+        if (scoped && definition.effect !== "none" && !await currentRisk(registry, runContext(run), scoped).catch(() => false)) {
+          throw new Stop("failed", fail("precondition_failed", "The risk could no longer be confirmed before the action."));
+        }
         if (parsed.id.startsWith("automation.ai.") && ++ai > limits.aiSteps) throw new Stop("failed", fail("precondition_failed", `The run reached ${limits.aiSteps} AI steps, the most your organization allows in one run.`));
         let input: unknown;
         try {
@@ -1024,6 +1030,12 @@ export function startRunner(options: RunnerOptions) {
       }
 
       try {
+        if (scoped) {
+          if ((await options.blocked(run.workspace)).includes("knowledge") ||
+            !await businessScopeValid(registry, runContext(run), definition).catch(() => false)) {
+            throw new Stop("failed", fail("precondition_failed", "The business scope or its access has changed."));
+          }
+        }
         await sequence(definition.do, "/do", {}, []);
       } catch (problem) {
         if (problem instanceof Stop) {
@@ -1078,7 +1090,10 @@ export function startRunner(options: RunnerOptions) {
       if (scopedSource(event.type)) {
         if (sheet && !matchesSheet(sheet, event.data as SheetChange)) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
-        if (!await readableEvent(reader, event)) continue;
+        const scoped = revision.definition.document.metadata?.businessScope !== undefined;
+        if (!await readableEvent(reader, event, scoped)) continue;
+        if (scoped && ((await options.blocked(event.workspace)).includes("knowledge") ||
+          !await businessScopeValid(registry, reader, revision.definition).catch(() => false))) continue;
       }
       if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message" || event.type === ownMentionReceived) {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;

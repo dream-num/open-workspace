@@ -193,6 +193,10 @@ The longest a step waits is `automation.waitDays`, 30 days unless an administrat
 
 ## Words and AI
 
+At the **prepare** stage [business constraints](server/business-constraints.ts) resolve user terms against the published ontology visible to the author. The compiler binds the connection, record type and declared equality to an outside observation. For a named relationship query it can bind an exact entity from a complete sample. Risk-dependent effects get a condition on that read, including inside branches. Ambiguous outside mappings and conflicting bindings go back through the normal bounded drafting repair. The model receives the catalog and the request, without the resolved IDs.
+
+At **carry out**, verification and the runner check the saved `document.metadata.businessScope` with the current actor. The runner compares a scoped observation with its live record at admission and dispatch. A risk guarding a write must still exist after a wait. Scope describes a generated constraint, grants no permission and cannot replace per-capability authorization. Documents without that metadata retain their existing execution rules.
+
 Built with F2 ([FLW-010, FLW-013, FLW-016](../../docs/requirements-flows.md); FAT-02, FAT-07, FAT-09, FAT-13, FAT-15). The contracts are in [`contracts/ai.ts`](contracts/ai.ts), the steps in `server/ai.ts`, drafting and the templates in `server/draft.ts`. Nothing is stored for any of it.
 
 **Uses.** The module declares where it asks a model, in its manifest, and calls nothing but the models module ([design/models.md](../../docs/design/models.md)): `automation.step` for the six steps that answer, `automation.document` and `automation.research` for the two that make a file, `automation.draft` for a flow from words. Each is an administrator's to turn off on its own; a step whose use is off or has no model says so as its availability, so the function list shows it not ready, the picker leaves out one that was turned off, the checks fail a flow that has it, and a draft never names it. When features come (A6, [decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.md)) these four are what they group.

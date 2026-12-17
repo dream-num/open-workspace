@@ -571,3 +571,49 @@ test("a proactive review checks the same entity and reason again before adding a
   assert.equal(needed([]), false);
   assert.deepEqual(asked, []);
 });
+
+const observed = "automation.externalRef.observed";
+const shipment = {
+  id: "org.Dispatch", aliases: ["shipment"], states: ["Held", "Released"], lifecycle: [observed],
+  outside: { connectionId: "approved-source", recordType: "dispatch" },
+};
+const note = { kind: "step", name: "note", function: "notes.note.create", input: { text: "Inspect" } };
+
+function shipmentDraft(steps: object[], terms = [shipment], truncated = false) {
+  const plan = { name: "Gate", starter: steps.length === 1 ? { kind: "event", event: observed } : { kind: "manual" }, steps };
+  return drafts([plan, plan], {
+    entries: [entry("knowledge.graph.context", { effect: "none" }), entry("knowledge.ontology.describe", { effect: "none" }), entry("notes.note.create")],
+    events: [{ ...events[0], type: observed }],
+    graph: () => ({ types: terms.map(term => term.id), entities: [{ id: "opaque", name: "Bay", type: shipment.id }], sample: { truncated }, events: [observed], reads: [], actions: [] }),
+    lookup: () => ({ types: terms }),
+  });
+}
+
+test("drafts bind one accessible mapping and declared state without exposing identifiers to the model", async () => {
+  const request = 'When an outside shipment is updated, if status is "Held", create a note';
+  const { draft, verified, asked } = shipmentDraft([note]);
+  await draft(request, ada);
+  assert.deepEqual(verified[0].schedule?.on?.one?.with.data, { ...shipment.outside, lastSeenStatus: "Held" });
+  assert.deepEqual(verified[0].document.metadata?.businessScope, { kind: "observation", type: shipment.id, state: "Held" });
+  assert.doesNotMatch(JSON.stringify(asked), /approved-source|opaque/);
+  assert.equal(workflowSchemaError(verified[0]), undefined);
+  await assert.rejects(shipmentDraft([note], []).draft(request, ada));
+  await assert.rejects(shipmentDraft([note], [shipment, { ...shipment, id: "org.Second" }]).draft(request, ada));
+  await assert.rejects(shipmentDraft([note]).draft(request.replace("Held", "Unknown"), ada));
+});
+
+test("a risk condition binds a unique visible target and gates writes on that same entity", async () => {
+  const request = 'Manually inspect related records for shipment "Bay", only if there are risks create a note';
+  const steps = [{ kind: "step", name: "review", function: "knowledge.graph.context", input: { query: "Bay" } }, note];
+  const { draft, verified, asked } = shipmentDraft(steps);
+  await draft(request, ada);
+  const [read, write] = readFlow(verified[0]);
+  assert.ok(read.kind === "call" && "with" in read.task && write.kind === "call" && write.task.if);
+  assert.deepEqual(read.task.with, { entity: "opaque" });
+  assert.doesNotMatch(JSON.stringify(asked), /approved-source|opaque/);
+  assert.equal(workflowSchemaError(verified[0]), undefined);
+  for (const entity of ["other", "opaque"]) {
+    assert.equal(resolve(write.task.if, { input: null, variables: { context: { review: { risks: [{ entity, reason: "due" }] } } } }), entity === "opaque");
+  }
+  await assert.rejects(shipmentDraft(steps, [shipment], true).draft(request, ada));
+});

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { flowDslVersion } from "@open-workspace/automation-server/flows";
 import type { EntitySearchResult, GraphContext, OntologyDescription } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { installed } from "./modules.ts";
@@ -107,10 +108,27 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": governed 
   assert.deepEqual((await context({ starter: "automation.externalRef.observed" })).types, ["org.Deal"]);
   assert.deepEqual((await context({ query: "Evergreen" }, bob)).entities, []);
   assert.equal((await api.capability("knowledge.entity.get", { id: found[0].id }, bob)).status, 404);
+  const observed = async (lastSeenStatus: string) => {
+    const scope = { kind: "observation", type: mapping.id, state: "Blocked" };
+    const saved = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
+      document: { dsl: flowDslVersion, namespace: "default", name: "check-observation", version: "1.0.0", metadata: { businessScope: scope } },
+      schedule: { on: { one: { with: { type: "automation.externalRef.observed", data: { ...outside, lastSeenStatus } } } } },
+      do: [{ review: { call: "knowledge.graph.context:1@default", with: { entity: found[0].id } } }],
+    } });
+    return async () => {
+      const report = await ok<{ findings: { code: string; severity: string }[] }>("automation.flow.verify", { id: saved.id, revision: saved.draftRevision });
+      return report.findings.filter(finding => finding.severity === "error").map(finding => finding.code);
+    };
+  };
+  const checkMapping = await observed("Blocked");
+  assert.deepEqual(await checkMapping(), []);
+  const changedFilter = await observed("Signed");
+  assert.ok((await changedFilter()).includes("business_scope"));
   await ok("automation.externalRef.upsert", { ...reference, lastSeenStatus: "Signed" });
   assert.deepEqual((await context({ entity: found[0].id })).risks, []);
   await ok("automation.admin.connection.update", { id: connection.id, enabled: false, expectedVersion: connection.version });
   assert.equal((await describe()).types.some(type => type.id === mapping.id), false);
+  assert.ok((await checkMapping()).includes("business_scope"));
   assert.equal((await api.capability("knowledge.entity.get", { id: found[0].id }, ada)).status, 404);
   assert.deepEqual((await search()).entities, []);
 });

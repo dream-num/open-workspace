@@ -115,3 +115,9 @@ export function chineseSchedule(text: string) {
 }
 
 export const extractLiteral = /从\s*[“"]([^”"]+)[”"]\s*(?:中)?提取/u;
+
+// Only an explicit equality can become an event filter. A mention in a title is not a predicate.
+export const stateEquality = /状态\s*(?:等于|变成|变为|为|是)\s*["“「『]?([^"”」』，。；\s]+?)(?=["”」』，。；\s]|时|才|$)/gu;
+export const relatedRead = /关联|相关|关系|风险|图谱/u;
+export const riskRequired = /(?:仅|只|当|若|如果|在|存在|有)[^，。；]{0,14}风险[^，。；]{0,6}(?:才|就|则)/u;
+export const outsideChange = /外部|外接|第三方|观测/u;

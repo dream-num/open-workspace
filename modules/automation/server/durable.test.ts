@@ -586,7 +586,7 @@ test("scheduled steps use the planned local day on late delivery across both day
   }
 });
 
-test("an external observation needs a live grant at admission and again at dispatch", async () => {
+for (const scoped of [false, true]) test((scoped ? "Scoped" : "Ordinary") + " external observations need live grants at admission and dispatch", async () => {
   const at = world(), on = at.server();
   const type = "automation.externalRef.observed";
   const definition: FlowDocument = {
@@ -594,7 +594,18 @@ test("an external observation needs a live grant at admission and again at dispa
     schedule: { on: { one: { with: { type } } } }, do: [{ changed: note("review") }],
   };
   let readable = false;
-  const reference = { id: "ref", connectionId: "erp", decisionId: "decision" };
+  const reference = { id: "ref", connectionId: "erp", decisionId: "decision", recordType: "dispatch", recordId: "order", lastSeenStatus: "Held" };
+  if (scoped) {
+    const outside = { connectionId: reference.connectionId, recordType: reference.recordType };
+    const term = { id: "org.Dispatch", lifecycle: [type], states: ["Held", "Released"], outside };
+    definition.document.metadata = { businessScope: { kind: "observation", type: term.id, state: "Held" } };
+    definition.schedule = { on: { one: { with: { type, data: { ...outside, lastSeenStatus: "Held" } } } } };
+    on.registry.register([{ definition: {
+      id: "knowledge.ontology.describe", module: "knowledge", version: 1, description: "Read the vocabulary.", kind: "query",
+      input: { type: "object" }, output: { type: "object" }, channels: ["automation"], requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "knowledge.ontology" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+    }, run: async () => ({ types: [term] }) }]);
+  }
   on.registry.register([{ definition: {
     id: "automation.externalRef.get", module: "automation", version: 1, description: "Read an outside record.", kind: "query",
     input: { type: "object" }, output: { type: "object" }, channels: ["automation"], requires: { scopes: ["read"] },
@@ -626,7 +637,42 @@ test("an external observation needs a live grant at admission and again at dispa
   assert.equal((await runs())[0].state, "failed");
   assert.deepEqual(at.calls, []);
   readable = true;
+  if (scoped) {
+    await on.runner.starting(await observe());
+    reference.lastSeenStatus = "Released";
+    await on.work();
+    assert.deepEqual(at.calls, [], "a superseded observation cannot authorize a write");
+    reference.lastSeenStatus = "Held";
+  }
   await on.runner.starting(await observe());
   await on.work();
   assert.deepEqual(at.calls, ["review"]);
+});
+
+test("a resumed flow rechecks the current business risk before a write and rejects a missing guard", async () => {
+  const at = world(), on = at.server();
+  let active = true;
+  on.registry.register([{ definition: {
+    id: "knowledge.graph.context", module: "knowledge", version: 1, description: "Read risks.", kind: "query",
+    input: { type: "object" }, output: { type: "object" }, channels: ["automation"], requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "knowledge.entity" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+  }, run: async () => ({ entities: [{ id: "bay" }], risks: [{ entity: active ? "bay" : "another" }] }) }]);
+  const metadata = { businessScope: { kind: "lookup", entity: "bay", risk: true } };
+  const review = { review: { call: "knowledge.graph.context:1@default", with: { entity: "bay" }, export: exportAs("review") } };
+  const record = { record: { ...note("pending"), if: '${ $context.review.risks | contains([{"entity":"bay"}]) }' } };
+  const stale = await at.start(on, [review, { pause: { wait: "PT1H" } }, record], { metadata });
+  const unsafe = await at.start(on, [review, { record: note("unguarded") }], { metadata });
+  await on.work();
+  assert.equal((await at.run(unsafe)).state, "failed");
+  assert.equal((await at.run(stale)).state, "waiting");
+  active = false;
+  at.clock.advance(3_600_000);
+  await on.work();
+  assert.equal((await at.run(stale)).state, "failed");
+  assert.deepEqual(at.calls, []);
+  active = true;
+  const current = await at.start(on, [review, record], { metadata });
+  await on.work();
+  assert.equal((await at.run(current)).state, "done");
+  assert.deepEqual(at.calls, ["pending"]);
 });

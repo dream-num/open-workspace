@@ -154,6 +154,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const node = all.find((each) => each.pointer === selected);
   const organizationReview = requiresOrganizationReview(definition);
   const findings = reported?.map((finding) => {
+    if (finding.code === "business_scope") return { ...finding, message: t("flows.checks.businessScope"), fix: t("flows.checks.restoreScope") };
     if (finding.code === "no_steps") return { ...finding, message: t("flows.checks.noSteps"), fix: t("flows.checks.addStep") };
     if (finding.code === "expression_invalid" || finding.code === "variable_unavailable") {
       const message = diagnostic(finding.code === "expression_invalid" ? "flows.checks.expression" : "flows.checks.unavailableVariable", finding.message, t);

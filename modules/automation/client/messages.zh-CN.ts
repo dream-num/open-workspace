@@ -155,6 +155,8 @@ export default {
   "flows.checks.expression": "此步骤中的表达式无效。",
   "flows.checks.unavailableVariable": "此执行路径上无法获取引用的值。",
   "flows.checks.reselectVariable": "请检查表达式，或重新选择前面步骤提供的变量。",
+  "flows.checks.businessScope": "业务对象的来源或筛选条件已发生变化。",
+  "flows.checks.restoreScope": "请核对已发布的映射、访问权限和筛选条件，再开启流程。",
   "flows.checks.noSteps": "流程中还没有步骤。",
   "flows.checks.addStep": "请在触发条件后添加步骤。",
   "flows.checks.missingInput": "“{action}”缺少必填项“{field}”。",

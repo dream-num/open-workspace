@@ -551,7 +551,7 @@ export function createChat(deps: ChatDeps) {
     if (!entry || entry.conversation.deletedAt || entry.member.state !== "active") throw notFound();
     const { conversation, member } = entry;
     if (role === "guest" && !admitsGuests(conversation)) throw notFound();
-    return { conversation, member, role, prefetched: entry.message };
+    return { conversation, member, role, ...(entry.message && { prefetched: entry.message }) };
   }
   function must(permission: Permission) {
     if (!permission.allowed) throw new WorkspaceError("forbidden", permission.reason);

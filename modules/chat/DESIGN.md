@@ -93,7 +93,7 @@ Only opening the roster asks for names and optional pictures. This follows the o
 
 ## Live delivery at scale
 
-The optional `open-workspace.chat.send` diagnostics channel reports wall milliseconds for a completed new send through the person send path. It separates membership, checks, draft preparation, provider append including authorization, projection, recording and response hydration. The service total excludes gateway admission, delivery to sockets and client time. Retries that return an existing message, agent sends through their own path and failures are outside this sample. Only durations are published.
+The optional `open-workspace.chat.send` diagnostics channel reports wall milliseconds for a completed new send through the person send path. It separates membership, checks, draft preparation, provider append including authorization, projection, recording and response hydration. The service total excludes gateway admission, delivery to sockets and client time. Retries that return an existing message, agent sends through their own path and failures are outside this sample. Only durations are published. A single-message read can retrieve current membership and the requested projection in one primary snapshot. Chat still checks membership, history and expiry before asking the provider for bodies. Delegated access and the final check for agent reads retain their separate checks.
 
 A conversation has direct reader rules. The authorization service can read them while Chat resolves current membership. During embedded dispatch, read a room's agent appointment and forwarding eligibility on demand once per page. An unrelated page or a retry consults the repository again. These lookups select work and never confer permission.
 

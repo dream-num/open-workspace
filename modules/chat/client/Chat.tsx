@@ -17,6 +17,7 @@ import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import "./chat.css";
+import { DirectActions, DirectConfirmation, type DirectAction, type DirectRequest } from "./DirectActions";
 import { DrawerSection } from "./DrawerSection";
 import { ChatLoading } from "./ChatLoading";
 import { DoNotDisturbDialog, DoNotDisturbEntry } from "./DoNotDisturb";
@@ -77,6 +78,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [navError, setNavError] = useState("");
   const [builtinCollapsed, setBuiltinCollapsed] = useState<BuiltinCollapsed>(OPEN_SECTIONS);
   const [agentHome, setAgentHome] = useState<{ scope: string; spaces: AgentHomeSpace[] }>();
+  const [directRequest, setDirectRequest] = useState<DirectRequest>();
   const [sectionDialog, setSectionDialog] = useState<{ section?: ChatSectionView; assignConversation?: string }>();
   const [dragging, setDragging] = useState(false);
   const [groups, setGroups] = useState(storage?.sections.overrides);
@@ -162,6 +164,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const feed = useRef<ReturnType<typeof conversationRefresh<ConversationView>>>(undefined);
   const load = useCallback(() => feed.current?.reload(), []);
   useEffect(() => {
+    setDirectRequest(undefined);
     setConversations(undefined);
     setThreadBrowser(undefined);
     if (!ready) return;
@@ -323,7 +326,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       return;
     }
     const message = await chatApi.message(data.conversation, data.message).catch(() => undefined);
-    if (!message) return;
+    if (!message || view.blockedSenders?.includes(message.sender.id)) return;
     const sender = message.sender.kind === "app" && !message.sender.platform && !message.sender.personalAgent ? `${message.sender.name} (${t(message.sender.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")})` : message.sender.name;
     const firstCard = message.files[0]?.card ?? message.links?.[0];
     const hasCard = message.files.length > 0 || (message.links?.length ?? 0) > 0;
@@ -471,6 +474,28 @@ export default function Chat({ app, route, files }: AppPageProps) {
     setNavError("");
     void work.then(load, failure => setNavError(errorText(failure)));
   }
+  function directChanged(id: string, action: DirectAction) {
+    if (action === "hide" || action === "delete") {
+      if (action === "delete") storage?.timelines.forget(id);
+      if (currentRef.current === id) location.hash = "#/chat";
+      setPopup(previous => previous?.id === id ? undefined : previous);
+      setThreadBrowser(previous => previous?.room === id ? undefined : previous);
+    } else {
+      // A block also changes shared spaces that are already open.
+      setMembershipVersion(version => version + 1);
+    }
+    load();
+  }
+  function directAction(view: ConversationView, action: DirectAction) {
+    if (action === "block" || action === "delete") {
+      setDirectRequest({ view, action });
+      return;
+    }
+    setNavError("");
+    const change = action === "hide" ? { hidden: true } : { blocked: false };
+    void chatApi.preference({ conversation: view.id, ...change })
+      .then(() => directChanged(view.id, action), failure => setNavError(errorText(failure)));
+  }
   function markUnread(id: string, message: string, thread?: string) {
     if (current === id && (!thread || (place.view === "conversation" && place.thread === thread))) location.hash = "#/chat";
     if (popup?.id === id && !thread) setPopup(undefined);
@@ -554,6 +579,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           <Plus size={16}/><span>{t("chat.sections.moveToNew")}</span>
         </button>
       </details>
+      {view.kind === "direct" && <><hr/><DirectActions view={view} home={home} onAction={directAction}/></>}
     </>;
   }
   const conversationLink = (view: ConversationView) => {
@@ -631,7 +657,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const floating = headerAction && narrow;
   const renderConversation = (id: string, floating: boolean) => {
     const target = !floating && place.view === "conversation" ? place : undefined;
-    return <Conversation calls={calls} narrow={narrow} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+    return <Conversation onDirectAction={directAction} calls={calls} narrow={narrow} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           requestedTool={target && !inHome && !target.thread && pendingTool?.scope === storage.scope && pendingTool.id === id ? pendingTool.tool : undefined}
           onExpandTool={tool => {
             setPendingTool({ id, scope: storage.scope, tool });
@@ -759,9 +785,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
         </div> : renderConversation(floatingRoom.id, true)}
       </section>}
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
-      {browse && <ThreadBrowser unreadFollowed={threadBrowser?.unreadFollowed} inHome={inHome && !browsingFromDrawer} key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
+      {browse && <ThreadBrowser blocked={browse.blockedSenders} unreadFollowed={threadBrowser?.unreadFollowed} inHome={inHome && !browsingFromDrawer} key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
       {settingsOpen && ready && <ChatSettings splitPane={splitPane} onSplitPane={changeSplitPane} automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
+      {directRequest && <DirectConfirmation request={directRequest} me={me} onClose={() => setDirectRequest(undefined)}
+        onDone={() => { directChanged(directRequest.view.id, directRequest.action); setDirectRequest(undefined); }}/>}
       {dialog === "quiet" && "configured" in status && <DoNotDisturbDialog until={paused ? pausedUntil : null}
         durations={status.notificationPauseMinutes} onClose={() => setDialog(undefined)}
         onSaved={until => { setPausedUntil(until); setDialog(undefined); }}/>}

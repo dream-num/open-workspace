@@ -121,6 +121,9 @@ export function chatCalls(deps: {
       if (conversation.kind === "ephemeral") {
         throw new WorkspaceError("forbidden", "Calls aren't available in ephemeral conversations.");
       }
+      if (conversation.kind === "direct" && (await repository.members(context.workspace, id)).some(member => member.blockedPeer)) {
+        throw new WorkspaceError("forbidden", "Direct messaging is unavailable.");
+      }
       // One call at a time in a conversation: starting again answers the one that runs.
       const running = await calls.running(context.workspace, origin(conversation.id));
       if (running) return { call: running, message: callCard(running.id) };

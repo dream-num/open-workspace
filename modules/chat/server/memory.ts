@@ -652,11 +652,16 @@ export function memoryChat(): ChatRepository {
       },
       async conversationDetails(workspace, user, ids, now, includeMembers = true) {
         const result = new Map<string, ConversationDetails>();
+        const blocks = includeMembers ? (await repository.directBlocks(workspace, user)).filter(row => row.user === user) : [];
         for (const id of ids) {
           const member = await repository.member(workspace, id, user);
           if (member?.state !== "active") continue;
           const page = await repository.timeline(workspace, id, { thread: "", from: readableFloor(member), order: "desc", limit: 3, now });
           const detail: ConversationDetails = { members: includeMembers ? await repository.activeMemberIds(workspace, id, true) : [] };
+          for (const { peer } of blocks) {
+            const other = t().members.get(key(workspace, id, peer));
+            if (other && other.state !== "active") (detail.formerBlocked ??= []).push(peer);
+          }
           if ((await repository.threadRoots(workspace, user, id, readableFloor(member), now, {}, 1)).length) detail.hasThreads = true;
           const read = readEntryOf(workspace, user, id, "");
           if (read) detail.read = copy(read);
@@ -1025,6 +1030,25 @@ export function memoryChat(): ChatRepository {
       },
       async putProviderMedia(entry) { t().providerMedia.set(key(entry.workspace, entry.id), copy(entry)); },
       providerMedia: async (workspace, id) => copy(t().providerMedia.get(key(workspace, id))),
+      async setHidden(workspace, conversation, user, through, at) {
+        const member = t().members.get(key(workspace, conversation, user));
+        if (!member) return;
+        if (through === null) delete member.hiddenThrough;
+        else member.hiddenThrough = through;
+        member.changedAt = at;
+      },
+      async setBlockedPeer(workspace, conversation, user, peer, at) {
+        const member = t().members.get(key(workspace, conversation, user));
+        if (!member) return;
+        if (peer === null) delete member.blockedPeer;
+        else member.blockedPeer = peer;
+        member.changedAt = at;
+      },
+      async directBlocks(workspace, user) {
+        return [...t().members.values()].flatMap(entry =>
+          entry.workspace === workspace && entry.blockedPeer && (entry.user === user || entry.blockedPeer === user)
+            ? [{ user: entry.user, peer: entry.blockedPeer }] : []);
+      },
       async setPin(workspace, conversation, user, pinnedAt, at) {
         const member = t().members.get(key(workspace, conversation, user));
         if (!member) return;

@@ -132,7 +132,7 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
         const message = await repository.message(workspace, id);
         if (!message || message.removedAt || message.notice) { placements.set(id, hidden(id)); continue; }
         const entry = await repository.conversationMembership(workspace, message.conversation, user);
-        if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || message.position < entry.member.firstPosition) {
+        if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || message.position < readableFloor(entry.member)) {
           placements.set(id, hidden(id));
           continue;
         }

@@ -60,6 +60,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a convers
   // A direct message says a call can be started, rings only the other person, and shows one card to both (RTC-007).
   const direct = await call("chat.conversation.create", { kind: "direct", people: ["grace"] }, bob);
   assert.deepEqual((await call("chat.conversation.get", { conversation: direct.id }, bob)).may.call, { allowed: true });
+  await call("chat.preference.update", { conversation: direct.id, blocked: true }, grace);
+  assert.equal(await status("chat.call.start", { conversation: direct.id }, bob), 403);
+  assert.equal(await status("chat.call.start", { conversation: direct.id, huddle: true }, grace), 403);
+  assert.deepEqual(await cards(direct.id, grace), []);
+  await call("chat.preference.update", { conversation: direct.id, blocked: false }, grace);
   const first = await call("chat.call.start", { conversation: direct.id }, bob);
   assert.equal(first.call.mode, "direct");
   assert.deepEqual(first.call.origin, { type: "chat.conversation", id: direct.id });

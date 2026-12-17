@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 859,
-  "migrationCount": 357,
+  "lastMigrationId": 860,
+  "migrationCount": 358,
   "migrations": {
     "1": {
       "name": "files",
@@ -1430,9 +1430,13 @@
     "859": {
       "name": "chat: source-aware group membership in spaces",
       "sha256": "6056ef592060473183facfe59acf01602f919e943fdccdebde022c9efd2f864e"
+    },
+    "860": {
+      "name": "chat: private direct conversation visibility and blocks",
+      "sha256": "60848b4251421457497abe70df5d8ffc6ce80a734547588f439f319a01455785"
     }
   },
-  "migrationsHash": "5af4132cd466d9faf4675f1ba89c73f941ba6896286c70ce9d62caf66ee41614",
+  "migrationsHash": "681bb789947759756741286ecccd5ef3f8bb0b75ba02d8c964133afae42b1784",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11988,6 +11992,13 @@
           "primaryKey": 0,
           "type": "TEXT"
         },
+        "blocked_peer": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "changed_at": {
           "default": null,
           "generated": false,
@@ -12015,6 +12026,13 @@
           "notNull": true,
           "primaryKey": 0,
           "type": "INTEGER"
+        },
+        "hidden_through": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "BIGINT"
         },
         "history": {
           "default": null,
@@ -12103,6 +12121,10 @@
         }
       ],
       "indexes": {
+        "chat_blocked_peer": {
+          "definition": "CREATE INDEX chat_blocked_peer ON chat_members (workspace_id, blocked_peer) WHERE blocked_peer IS NOT NULL",
+          "unique": false
+        },
         "chat_members_user": {
           "definition": "CREATE INDEX chat_members_user ON chat_members (workspace_id, user_id, state)",
           "unique": false

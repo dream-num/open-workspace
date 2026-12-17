@@ -971,6 +971,77 @@ test("CHAT-031: the drawer and Home mark a direct conversation or one Home threa
   await expect(grace).toHaveURL(/#\/chat$/);
 });
 
+test("CHAT-155: private direct controls hide, block, unblock and delete only my history", async ({}, info) => {
+  const [, ada, grace] = accounts;
+  const { id: conversation } = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const original = `Before hiding ${Date.now()}`;
+  const post = (text: string) => call(ada, "chat.message.send", { conversation, text });
+  await post(original);
+  await visit(grace, "#/chat");
+  const row = chatNav(grace).locator(".ch-nav-row").filter({ has: grace.locator(`a[href="#/chat/c/${conversation}"]`) });
+  const options = async (item: Locator) => {
+    await item.hover();
+    await item.getByRole("button", { name: /Conversation options/ }).click();
+  };
+  const home = grace.getByRole("region", { name: "Home", exact: true });
+  const main = home.getByRole("link").filter({ hasText: original });
+  await options(main.locator(".."));
+  await main.locator("..").getByRole("button", { name: "Hide conversation" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(main).toHaveCount(0);
+  await post("Welcome back");
+  await expect(row).toBeVisible();
+  await openConversation(grace, conversation);
+  await expect(message(timeline(grace), original)).toBeVisible();
+  const dialog = grace.getByRole("dialog", { name: /^(Block Ada|Delete this conversation)/ });
+  const action = (name: string) => row.getByRole("button", { name, exact: true });
+  await options(row);
+  await info.attach("Home DM menu", { body: await row.locator(".popover-items").screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await action("Block").click();
+  await expect(dialog).toContainText("direct messages");
+  await info.attach("Home DM block", { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  await options(row);
+  await action("Block").click();
+  try {
+    await dialog.getByRole("button", { name: "Block", exact: true }).click();
+    await expect(grace.getByText(/You blocked Ada/)).toBeVisible();
+    const shared = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Shared ${Date.now()}`, people: [ids.grace] });
+    const hiddenPost = `Hidden in the space ${Date.now()}`;
+    const sharedPost = await call<Message>(ada, "chat.message.send", { conversation: shared.id, text: hiddenPost });
+    await openConversation(grace, shared.id);
+    const hidden = timeline(grace).locator(`[data-message="${sharedPost.id}"]`);
+    await expect(hidden).toContainText("Message from a blocked person");
+    await expect(timeline(grace).getByRole("button", { name: "Show message" })).toHaveCount(1);
+    await expect(timeline(grace)).not.toContainText(hiddenPost);
+    await hidden.getByRole("button", { name: "Show message" }).click();
+    await expect(message(timeline(grace), hiddenPost)).toBeVisible();
+    await row.getByRole("link").click();
+    await grace.getByRole("button", { name: "Unblock", exact: true }).click();
+    await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  } finally {
+    await call(grace, "chat.preference.update", { conversation, blocked: false });
+  }
+  await options(row);
+  await action("Delete conversation").click();
+  await expect(dialog).toContainText("permanently");
+  await info.attach("Home DM delete", { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(message(timeline(grace), original)).toBeVisible();
+  await options(row);
+  await action("Delete conversation").click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await post("New history");
+  await expect(row).toBeVisible();
+  await row.getByRole("link").click();
+  await expect(message(timeline(grace), "New history")).toBeVisible();
+  await expect(message(timeline(grace), original)).toHaveCount(0);
+  await openConversation(ada, conversation);
+  await expect(message(timeline(ada), original)).toBeVisible();
+});
+
 test("CHAT-032: direct notifications offer On and Off, and ignoring preserves the choice", async ({ page }) => {
   const [, ada, grace] = accounts;
   const { id } = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });

@@ -47,15 +47,16 @@ function PreviewAuthor({ author, me }: { author: ChatAuthor; me: string }) {
   return author.state === "erased" ? t("chat.deletedUser") : author.name.split(" ")[0];
 }
 
-function ThreadPreview({ thread, me }: { thread: ChatMessage; me: string }) {
+function ThreadPreview({ thread, me, blocked }: { thread: ChatMessage; me: string; blocked?: string[] }) {
   const t = useT();
   const reply = thread.replies?.latestReply;
   return <>
     <span className="ch-row-last">
-      <PreviewAuthor author={thread.sender} me={me}/>: {thread.unavailable ? t("chat.messageUnavailable") : threadTitle(thread, t)}
+      <PreviewAuthor author={thread.sender} me={me}/>: {thread.unavailable ? t("chat.messageUnavailable") : threadTitle(thread, t, blocked)}
     </span>
     <span className="ch-row-last ch-row-reply">{reply?.state === "available"
-      ? <><PreviewAuthor author={reply.sender} me={me}/>: {reply.text || (reply.kind === "voice" ? t("chat.voice.message")
+      ? blocked?.includes(reply.sender.id) ? t("chat.dm.hiddenPost")
+        : <><PreviewAuthor author={reply.sender} me={me}/>: {reply.text || (reply.kind === "voice" ? t("chat.voice.message")
         : reply.kind === "meeting" ? t("chat.meeting") : t("chat.attachment"))}</>
       : t("chat.messageUnavailable")}</span>
   </>;
@@ -101,7 +102,7 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
           {view.kind === "direct" && view.peerDeparted && <span className="ch-chip ch-former-badge">{t(view.peerState === "erased" ? "chat.deletedUser" : "chat.formerMember")}</span>}
           {view.external && <External/>}
         </span>
-        {thread ? <ThreadPreview thread={thread} me={me}/> : <span className="ch-row-last">{view.kind === "ephemeral"
+        {thread ? <ThreadPreview thread={thread} me={me} blocked={view.blockedSenders}/> : <span className="ch-row-last">{view.kind === "ephemeral"
           ? (view.ephemeral?.endedAt ? t("chat.ephemeral.endedPreview") : last ? t("chat.ephemeral.preview") : "")
           : last && <><PreviewAuthor author={last.sender} me={me}/>: {last.card
             ? (last.card.state === "ok"
@@ -244,7 +245,8 @@ function Found({ message, conversations, me, inHome }: { message: ChatMessage; c
   const locale = useLocale();
   const view = conversations.find((entry) => entry.id === message.conversation);
   const fileNames = message.files.filter((card) => card.state === "ok" && card.name).map((card) => card.name).join(", ");
-  const preview = snippet(message.text, 240) || fileNames || (message.files.length ? t("chat.attachment") : "");
+  const preview = view?.blockedSenders?.includes(message.sender.id) ? t("chat.dm.hiddenPost")
+    : snippet(message.text, 240) || fileNames || (message.files.length ? t("chat.attachment") : "");
   return <li>
     <a className="ch-found" href={conversationHref({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id }, inHome)}>
       <Avatar person={message.sender} size={32}/>
@@ -270,6 +272,7 @@ export function StarredView({ conversations, me, refreshKey }: { conversations: 
     );
     return () => { live = false; };
   }, [refreshKey, conversations?.length]);
+  const blocked = new Map(conversations?.map(view => [view.id, view.blockedSenders]));
   const starredConversations = (conversations ?? []).filter((view) => view.starred);
   function unstar(entry: StarredMessageView) {
     setStarredMessages((current) => current?.filter((item) => item.message.id !== entry.message.id));
@@ -289,7 +292,8 @@ export function StarredView({ conversations, me, refreshKey }: { conversations: 
               <span>
                 <span className="ch-found-where">{entry.conversationName}{entry.message.thread ? ` · ${t("chat.inThread")}` : ""}</span>
                 <strong><AuthorName author={entry.message.sender}/></strong> <time>{formatActivity(entry.message.sentAt, locale)}</time>
-                <span className="ch-found-text">{snippet(entry.message.text, 240)}</span>
+                <span className="ch-found-text">{blocked.get(entry.conversation)?.includes(entry.message.sender.id)
+                  ? t("chat.dm.hiddenPost") : snippet(entry.message.text, 240)}</span>
               </span>
             </a>
             <button type="button" className="ch-icon-button ch-unstar-btn" aria-label={t("chat.message.unstar")} title={t("chat.message.unstar")}

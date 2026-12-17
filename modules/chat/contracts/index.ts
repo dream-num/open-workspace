@@ -633,7 +633,7 @@ export interface ChatMessage {
   /** For a message of the main timeline: its thread. */
   replies?: ThreadState;
   /** The matching reply when search groups messages by thread. */
-  threadMatch?: { id: string; text: string };
+  threadMatch?: { id: string; text: string; sender?: string };
   notice?: Notice;
   /** The provider could not give its text just now. */
   unavailable?: boolean;
@@ -1004,6 +1004,9 @@ export interface ConversationView {
   peerState?: DirectoryMemberState;
   /** For a 1v1 direct conversation: true when the other participant has departed or been erased (OFF2). */
   peerDeparted?: boolean;
+  blockedByMe?: boolean;
+  /** Authors collapsed by the reader in a group or space. */
+  blockedSenders?: string[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1374,7 +1377,7 @@ export const chatEvents: EventDefinition[] = [
     { conversation, message, starred: { type: "boolean", description: "Whether the message is now starred by the caller." } }),
   inboxEvent("chat.notification.created", "Something in Chat should reach the person: a direct message, a mention, a reply in a thread they follow, or any message where they chose All. K3 delivers it to their phone. Where the organization holds mentions, the one with the reason `mention` comes when the delay ends, or never when the mention was undone or edited out first; a notification of the same message with its plain reason may come before it.",
     { notification: id("The notification, as chat.notification.list gives it."), conversation, thread, message, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] } }),
-  inboxEvent("chat.preference.changed", "The person starred, muted or chose what notifies them in a conversation, followed or unfollowed a thread, or paused notifications.",
+  inboxEvent("chat.preference.changed", "The person hid a direct conversation, changed a block, starred, muted or chose what notifies them in a conversation, followed or unfollowed a thread, or paused notifications.",
     { conversation: { type: ["string", "null"] }, thread: { type: ["string", "null"] } }),
   inboxEvent("chat.section.changed", "The person created, updated, deleted, reordered or assigned a conversation to a personal Chat sidebar section.",
     {

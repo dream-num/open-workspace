@@ -213,7 +213,7 @@ export const chatApi = {
   pendingRequests: () => callCapability<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"], limit: 50 }),
   decideRequest: (id: string, decision: "approve" | "decline", reason?: string) => callCapability<WorkspaceRequest>("workspace.request.decide", { id, decision, ...(reason ? { reason } : {}) }),
   leave: (conversation: string) => callCapability("chat.conversation.leave", { conversation }),
-  clearHistory: (conversation: string) => callCapability<{ conversation: string; clearedBeforePosition: number }>("chat.conversation.clear", { conversation }),
+  clearHistory: (conversation: string, hide?: boolean) => callCapability<{ conversation: string; clearedBeforePosition: number }>("chat.conversation.clear", { conversation, hide }),
   members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
   removeMember: (conversation: string, user: string) => callCapability("chat.member.remove", { conversation, user }),
@@ -224,7 +224,7 @@ export const chatApi = {
   receipts: (conversation: string, messages: string[], options: { after?: string; summary?: boolean } = {}) =>
     callCapability<{ readers: Pick<ChatPerson, "id" | "name" | "picture">[]; next?: string; seen: string[]; disabled: boolean; counts?: { message: string; count: number }[] }>(
       "chat.receipt.list", { conversation, messages, ...options }),
-  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
+  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; hidden?: boolean; blocked?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
     callCapability<{ pausedUntil: number | null; readReceipts: boolean; receiptPolicy: ChatPolicyView["readReceipts"]; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
   previewLink: (url: string, conversation?: string) =>
     callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),

@@ -124,6 +124,9 @@ export interface StoredMember {
   notify: NotifyLevel;
   muted: boolean;
   conversationPausedUntil?: number;
+  /** Private list preference. A later post restores the direct conversation. */
+  hiddenThrough?: number;
+  blockedPeer?: string;
   starred: boolean;
   /** Epoch ms when the member pinned this conversation, independent of starring (CHAT-154). */
   pinnedAt?: number;
@@ -215,7 +218,7 @@ export type ChatWriteScope =
   | { kind: "checkpoint" }
   | { kind: "stream"; transaction: string }
   | { kind: "read"; conversation: string; user: string }
-  | { kind: "post"; conversation: string; message: string; event: string };
+  | { kind: "post"; conversation: string; message: string; event: string; sender?: string };
 
 export type PostScope = Extract<ChatWriteScope, { kind: "post" }>;
 export type PublishPosts = NonNullable<Events["publishOrdered"]>;
@@ -252,7 +255,7 @@ export interface StoredNotification {
   reason: NotificationReason; at: number; readAt?: number;
 }
 export interface ThreadStats { root: string; replies: number; lastAt: number; lastPosition: number; repliers: string[] }
-export interface ConversationDetails { hasThreads?: boolean; members: string[]; last?: StoredMessage; read?: ReadPosition }
+export interface ConversationDetails { hasThreads?: boolean; members: string[]; formerBlocked?: string[]; last?: StoredMessage; read?: ReadPosition }
 export interface UnreadCounts { conversation: string; unread: number; mentions: number; threadUnread: number }
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
@@ -1017,6 +1020,9 @@ export interface ChatRepository {
   providerMedia(workspace: string, id: string): Promise<StoredProviderMedia | undefined>;
 
   /** Lifecycle, conversation controls, type-filtered search and ephemeral helpers (CL1; migration 800). */
+  setHidden(workspace: string, conversation: string, user: string, through: number | null, at: number): Promise<void>;
+  setBlockedPeer(workspace: string, conversation: string, user: string, peer: string | null, at: number): Promise<void>;
+  directBlocks(workspace: string, user: string): Promise<{ user: string; peer: string }[]>;
   setPin(workspace: string, conversation: string, user: string, pinnedAt: number | null, at: number): Promise<void>;
   clearHistory(workspace: string, conversation: string, user: string, position: number, at: number): Promise<number>;
   dueForExpiry(workspace: string, now: number, limit: number): Promise<StoredMessage[]>;

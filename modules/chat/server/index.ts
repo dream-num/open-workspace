@@ -441,6 +441,7 @@ export const chat: ServerModule = {
             requestId: randomUUID(),
           };
           const direct = await service.create(requesterCtx, { kind: "direct", people: [recipient] });
+          if (!direct.may.post.allowed) continue;
           const conv = await repository.conversation(input.workspace, direct.id);
           if (!conv?.room) continue;
           const messageId = `approval-card:${input.requestId}:${input.stepId}:${recipient}`;

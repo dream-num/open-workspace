@@ -217,7 +217,7 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
       : scope.kind === "read" ? {
         receiptPreference: statements.receiptPreference, putRead: statements.putRead, readNotifications: statements.readNotifications, acknowledgeRead,
       } : {
-        conversation: statements.conversation, hasMessage: statements.hasMessage, projectionMembers: statements.projectionMembers,
+        directBlocks: statements.directBlocks, conversation: statements.conversation, hasMessage: statements.hasMessage, projectionMembers: statements.projectionMembers,
         nextPosition: statements.nextPosition, activeMemberIds: statements.activeMemberIds, appendPlainMessage, appendWithNotifications,
         addNotifications: statements.addNotifications,
       };
@@ -246,6 +246,7 @@ function inScope(scope: ChatWriteScope, method: string, input: readonly unknown[
   }
   switch (method) {
     case "conversation": case "projectionMembers": case "activeMemberIds": return second === scope.conversation;
+    case "directBlocks": return !!scope.sender && second === scope.sender;
     case "hasMessage": return second === scope.message && third === scope.event;
     // The counter's row lock is kept through commit. A reader can never step past a pending lower position.
     case "nextPosition": return true;

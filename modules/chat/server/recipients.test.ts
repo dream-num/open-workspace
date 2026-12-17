@@ -276,6 +276,12 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
     { recipient: { kind: "conversation", id: direct.id } }, { recipient: { kind: "target", id: target.id } },
   ] };
   const preview = () => call<ForwardPreview>("chat.forward.preview", picks, as("ada"));
+  await call("chat.preference.update", { conversation: direct.id, blocked: true }, as("grace"));
+  for (const recipient of [picks.recipients[2], picks.recipients[3]]) {
+    const blocked = await call<ForwardPreview>("chat.forward.preview", { ...picks, recipients: [recipient] }, as("ada"));
+    assert.equal(blocked.destinations[0].refusal, "unavailable");
+  }
+  await call("chat.preference.update", { conversation: direct.id, blocked: false }, as("grace"));
   const first = await preview();
   assert.equal(first.destinations.length, 3);
   assert.deepEqual(first.destinations.map(result => result.files[0].allCanOpen), [true, false, false]);

@@ -807,6 +807,12 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .app-dialog.ch-dialog, .ch-dialog { width: min(560px, calc(100vw - 32px)); }
 .app-dialog.ch-forward-rules .rp-box > input { height: 32px; padding: 0 4px; border: 0; background: transparent; }
 .app-dialog.ch-dialog.wide, .ch-dialog.wide { width: min(680px, calc(100vw - 32px)); }
+.ch-dialog.ch-delete-direct { border-radius: var(--ow-radius-28); }
+.ch-dialog.ch-block-direct { width: min(1167px, calc(100vw - 32px)); max-width: 100%; border-radius: var(--ow-radius-8); }
+.ch-dialog.ch-delete-direct, .ch-dialog.ch-block-direct { gap: 8px; }
+.ch-dialog.ch-delete-direct > h2, .ch-dialog.ch-block-direct > h2 { margin-bottom: 4px; }
+.ch-block-direct .dialog-actions button { min-height: 36px; }
+.ch-delete-direct .dialog-actions button { min-height: 40px; }
 .ch-dialog form, .ch-dialog { display: flex; flex-direction: column; gap: 12px; }
 .ch-label { display: flex; flex-direction: column; gap: 4px; font-weight: var(--ow-font-weight-medium); }
 .ch-check, .ch-radio { display: flex; align-items: flex-start; gap: 10px; color: var(--ow-color-on-surface); cursor: pointer; }

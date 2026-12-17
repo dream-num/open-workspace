@@ -76,7 +76,7 @@ export function chatForwarding(deps: ForwardDeps) {
         const role = (await chat.rolesOf(context.workspace, [ref.id])).get(ref.id);
         if (!role || role === "guest" && !rules.allowed || context.role === "guest" && (!rules.directMessages || role === "guest")) return blocked("unavailable");
       } else {
-        await chat.within(context, direct.id);
+        if (!(await chat.conversation(context, direct.id)).may.post.allowed) return blocked("unavailable");
       }
       const person = (await chat.people(context.workspace, [ref.id])).get(ref.id);
       return { key: directKey(me, ref.id), ref, name: person?.name ?? ref.id, ...(direct && !direct.deletedAt ? { conversationId: direct.id } : {}), members: [me, ref.id] };

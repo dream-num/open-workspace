@@ -20,6 +20,7 @@ import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, ListChecks, MarkChatUnread, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -638,6 +639,14 @@ function EphemeralCountdown({ expiresAt, readTriggeredAt }: { expiresAt: number;
 export function MessageView(props: MessageProps) {
   const locale = useLocale();
   const { message, me } = props;
+  const t = useT();
+  const [revealed, setRevealed] = useState<string>();
+  if (!message.notice && !message.removed && message.sender.kind === "person"
+      && props.conversation.blockedSenders?.includes(message.sender.id) && revealed !== message.id) {
+    return <article className="ch-readonly-banner" id={`message-${message.id}`} data-message={message.id}>
+      {t("chat.dm.hiddenPost")} <Button size="sm" onClick={() => setRevealed(message.id)}>{t("chat.dm.showPost")}</Button>
+    </article>;
+  }
   // Matrix can deliver different edit events in the same millisecond.
   // A voice message keeps its player while its transcript arrives: what is playing goes on playing.
   const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.voice ? "" : message.text, message.unavailable, message.removed, locale]);
@@ -1033,7 +1042,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       }
       return undefined;
     })()}>
-      {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me}/>}
+      {message.quote && (message.quote.state === "available" && conversation.blockedSenders?.includes(message.quote.sender.id)
+        ? <span className="ch-note">{t("chat.dm.hiddenPost")}</span>
+        : <Quote quote={message.quote} conversation={conversation.id} me={me}/>)}
       {message.forwarded && <p className="ch-forward-origin">
         {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
           time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}

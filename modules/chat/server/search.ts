@@ -219,7 +219,7 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
         if (input.resolution && Boolean(view.replies.resolved) !== (input.resolution === "resolved")) return;
         if (input.followedOnly && !view.replies.following || input.unreadOnly && !view.replies.unread) return;
         if (!hit.thread) return { ...candidate, view };
-        return { message: root, after: candidate.after, reply: candidate.message, view: { ...view, threadMatch: { id: hit.id, text: hit.text } } };
+        return { message: root, after: candidate.after, reply: candidate.message, view: { ...view, threadMatch: { id: hit.id, text: hit.text, sender: hit.sender.id } } };
       };
     }
 

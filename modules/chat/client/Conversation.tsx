@@ -53,6 +53,7 @@ import { PersonalTaskPanel, SpaceTasksPanel } from "./SpaceTasks";
 import { ArrangeMeetingDialog } from "./SpaceMeeting";
 import { CreatePollDialog } from "./SpacePolls";
 import { CreateSurveyDialog } from "./SpaceSurveys";
+import { DirectActions, type DirectAction } from "./DirectActions";
 import { nameOf } from "./conversation-name";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type DisplayMessage, type MessageActions, type Translation } from "./Message";
@@ -215,7 +216,7 @@ interface RecalledDraft extends RecalledText {
 
 export type ComposerTool = "tasks" | "poll" | "survey";
 
-export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onExpandTool, storage, initialView, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, requestedTool, onExpandTool, storage, initialView, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
   calls: ReturnType<typeof useChatCalls>;
   popup?: { minimize(): void; close(): void }; onPopup?(): void;
   requestedTool?: ComposerTool; onExpandTool(tool: ComposerTool): void;
@@ -223,6 +224,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
   quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; onQuickReactionUnavailable?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
+  onDirectAction(view: ConversationView, action: DirectAction): void;
   onLeft(): void; onChanged(): void; onBrowseThreads(conversation: string): void;
 }) {
   const t = useT();
@@ -1285,6 +1287,11 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
   const name = nameOf(view, me, t);
   const memberList = view.people;
   const huddle = initialView ? initialView.huddle : view.huddle;
+  const directUnavailable = !view.may.post.allowed && view.may.post.why === "directUnavailable";
+  const unavailableBanner = <div className="ch-readonly-banner" role="status">
+    {view.blockedByMe ? <>{t("chat.dm.blocked", { name })} <Button onClick={() => onDirectAction(view, "unblock")}>{t("chat.dm.unblock")}</Button></>
+      : t("chat.why.directUnavailable")}
+  </div>;
   const canSendLink = view.may.post.allowed && (openThread ? !!root && !threadEditing : !editing && !mainCovered);
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
 
@@ -1376,7 +1383,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
                 {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
                   <button type="button" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
                 {view.kind !== "ephemeral" && view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={{ ...agent, kind: "app", organizationAgent: true, owner: { kind: "organization" } }} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
-                {view.kind === "direct" && !peerDeparted && ephemeralPolicy?.enabled && onStartEphemeral && (() => {
+                {view.kind === "direct" && !peerDeparted && !directUnavailable && ephemeralPolicy?.enabled && onStartEphemeral && (() => {
                   const other = view.people.find((person) => person.id !== me);
                   return other ? <button type="button" onClick={() => onStartEphemeral(other)}>{t("chat.ephemeral.start")}</button> : null;
                 })()}
@@ -1388,6 +1395,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
                 {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
               </ConversationMenuGroup>
               <ConversationMenuGroup label={t("chat.menu.exit")}>
+                {view.kind === "direct" && <DirectActions view={view} onAction={onDirectAction}/>}
                 {view.kind === "space" && <button type="button" disabled={!view.may.deleteSpace.allowed} title={refused(view.may.deleteSpace)} onClick={() => setDialog("delete")}><Trash2 size={18}/>{t("chat.deleteSpace")}</button>}
                 {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}><LogOut size={18}/>{t(view.kind === "group" ? "chat.leaveGroup" : "chat.leave")}</button>}
               </ConversationMenuGroup>
@@ -1503,7 +1511,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
               unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets}/>
           </div>
         </div>
-        {peerDeparted
+        {directUnavailable ? unavailableBanner : peerDeparted
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
@@ -1549,7 +1557,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
             </div>
           </Fragment>)}
         </div>
-        {peerDeparted
+        {directUnavailable ? unavailableBanner : peerDeparted
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>

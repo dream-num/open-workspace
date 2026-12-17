@@ -589,6 +589,23 @@ export function createChat(deps: ChatDeps) {
     return undefined;
   }
 
+  // Only the caller's own choices are returned to the client. Either direction stops a direct exchange.
+  async function blocksFor(workspace: string, user: string) {
+    const mine = new Set<string>();
+    const unavailable = new Set<string>();
+    for (const block of await repository.directBlocks(workspace, user)) {
+      if (block.user === user) mine.add(block.peer);
+      unavailable.add(block.user === user ? block.peer : block.user);
+    }
+    return { mine, unavailable };
+  }
+  async function exchangeBlocked(context: ExecutionContext, conversation: StoredConversation) {
+    if (conversation.kind !== "direct" && conversation.kind !== "ephemeral") return false;
+    const { unavailable } = await blocksFor(context.workspace, context.actor.id);
+    if (!unavailable.size) return false;
+    return (await repository.activeMemberIds(context.workspace, conversation.id)).some(id => unavailable.has(id));
+  }
+
   async function directPeerState(workspace: string, conversation: StoredConversation, actorId: string): Promise<DirectoryMemberState | undefined> {
     if (conversation.kind !== "direct" && conversation.kind !== "ephemeral") return undefined;
     const activeIds = await repository.activeMemberIds(workspace, conversation.id);
@@ -616,7 +633,10 @@ export function createChat(deps: ChatDeps) {
       }
     }
     if (kind === "direct" || kind === "ephemeral") {
-      const peerState = await directPeerState(context.workspace, conversation, context.actor.id);
+      const [blocked, peerState] = await Promise.all([
+        exchangeBlocked(context, conversation), directPeerState(context.workspace, conversation, context.actor.id),
+      ]);
+      if (blocked) throw new WorkspaceError("forbidden", "Direct messaging is unavailable.");
       if (peerState === "departed" || peerState === "erased") {
         throw new WorkspaceError("forbidden", "Cannot send messages to a departed member.");
       }
@@ -642,7 +662,7 @@ export function createChat(deps: ChatDeps) {
       ((conversation.kind === "direct" || conversation.kind === "group" || conversation.kind === "ephemeral") && policies.externalMessaging === "off")
       || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
     );
-    const [guests, calls, voice, agentsAvailable, hasExternal, peerState, isGroupManager] = await Promise.all([
+    const [guests, calls, voice, agentsAvailable, hasExternal, peerState, isGroupManager, directBlocked] = await Promise.all([
       guestRules(context.workspace),
       callsFor(context),
       settings.voice(context.workspace),
@@ -652,6 +672,7 @@ export function createChat(deps: ChatDeps) {
         : Promise.resolve(false),
       conversation.kind === "direct" ? directPeerState(context.workspace, conversation, context.actor.id) : Promise.resolve(undefined),
       conversation.kind === "group" ? isGroupManagerFor(context.workspace, conversation, member.user) : Promise.resolve(false),
+      exchangeBlocked(context, conversation),
     ]);
     const policy: PolicyRules = {
       externalMessaging: policies.externalMessaging,
@@ -665,6 +686,7 @@ export function createChat(deps: ChatDeps) {
       hasExternal,
       ephemeralEnabled: policies.ephemeralEnabled,
       peerDeparted: peerState === "departed" || peerState === "erased",
+      directBlocked,
       isGroupManager,
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
@@ -719,7 +741,8 @@ export function createChat(deps: ChatDeps) {
   async function visibleMemberships(context: ExecutionContext, ids?: readonly string[]) {
     const role = await callerRole(context);
     const rows = await repository.activeConversationMemberships(context.workspace, context.actor.id, ids);
-    return rows.filter(({ conversation }) => (conversation.kind !== "self" || conversation.lastPosition > 0)
+    return rows.filter(({ conversation, member }) => (member.hiddenThrough === undefined || conversation.lastPosition > member.hiddenThrough)
+      && (conversation.kind !== "self" || conversation.lastPosition > 0)
       && (role !== "guest" || admitsGuests(conversation)));
   }
 
@@ -745,7 +768,8 @@ export function createChat(deps: ChatDeps) {
     const { workspace } = context;
     const at = now();
     const ids = rows.map(row => row.conversation.id);
-    const [unread, details, guests, history, voice, calls, policies, capture] = await Promise.all([
+    const [blocks, unread, details, guests, history, voice, calls, policies, capture] = await Promise.all([
+      blocksFor(workspace, context.actor.id),
       repository.unread(workspace, context.actor.id, at, ids.length <= 500 ? ids : undefined),
       repository.conversationDetails(workspace, context.actor.id, ids, at),
       guestRules(workspace),
@@ -792,7 +816,8 @@ export function createChat(deps: ChatDeps) {
       for (const user of shown) profileIds.add(user);
       // The open timeline already reads its last message. Resolving a list preview here would block on Drive again.
       const latest = omitPreview ? undefined : details.get(conversation.id)?.last;
-      const last = conversation.lastPosition && latest && latest.position >= readableFloor(member) ? latest : undefined;
+      const last = conversation.lastPosition && latest && latest.position >= readableFloor(member)
+        && (conversation.kind === "direct" || !blocks.mine.has(latest.sender)) ? latest : undefined;
       previews.push({ conversation, member, members, shown, avatarPeople: [] as ChatPerson[], last, peerState, peerDeparted });
     }
     const { people, latest } = await previewViews(context, previews, profileIds, memberDisplays);
@@ -806,6 +831,9 @@ export function createChat(deps: ChatDeps) {
       const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
       const lastView = latest.get(conversation.id);
       const external = members.some(user => roles.get(user) === "guest");
+      const blockedSenders = conversation.kind === "space" || conversation.kind === "group"
+        ? members.filter(user => blocks.mine.has(user)).concat(details.get(conversation.id)?.formerBlocked ?? []) : [];
+      const directBlocked = (conversation.kind === "direct" || isEphemeral) && members.some(user => blocks.unavailable.has(user));
       const policy: PolicyRules = {
         externalMessaging: policies.externalMessaging,
         externalSpaces: policies.externalSpaces,
@@ -817,7 +845,7 @@ export function createChat(deps: ChatDeps) {
         isAdmin: administers(context.role) || context.scopes.includes("admin"),
         hasExternal: external,
         ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
-        peerDeparted,
+        peerDeparted, directBlocked,
         isGroupManager: conversation.kind === "group" && groupManagerOf(conversation, members, roles) === member.user,
       };
       const ephemeralView: EphemeralConversationView | undefined = isEphemeral && conversation.ephemeralConfig ? {
@@ -861,6 +889,8 @@ export function createChat(deps: ChatDeps) {
         messageWindows,
         ...(ephemeralView ? { ephemeral: ephemeralView } : {}),
         ...(peerDeparted ? { peerDeparted: true, peerState } : {}),
+        ...(member.blockedPeer && { blockedByMe: true }),
+        ...(blockedSenders.length && { blockedSenders }),
       });
     }
     return views;
@@ -1567,7 +1597,7 @@ export function createChat(deps: ChatDeps) {
       if (event.type === "message" && ["direct", "group", "space"].includes(conversation.kind)
         && event.sender && !event.message.app && !event.message.root && !event.message.audience
         && !event.message.everyone && !event.message.mentions.length && !event.message.files.length) {
-        const scope = { kind: "post" as const, conversation: conversation.id, message: event.message.id, event: event.eventId };
+        const scope = { kind: "post" as const, conversation: conversation.id, message: event.message.id, event: event.eventId, sender: event.sender };
         if (repository.orderedPost && events?.publishOrdered) {
           const committed = await repository.orderedPost(workspace, scope, MAX_LIVE_MEMBERS, async snapshot => {
             let prepared: PreparedPost | undefined;
@@ -2082,11 +2112,14 @@ export function createChat(deps: ChatDeps) {
       if (!rows.length) return [];
       const at = now();
       const visible = rows.map(row => row.conversation.id);
-      const { details, unread } = await activitySnapshot(context.workspace, context.actor.id, visible, at);
+      const [{ details, unread }, blocks] = await Promise.all([
+        activitySnapshot(context.workspace, context.actor.id, visible, at), blocksFor(context.workspace, context.actor.id),
+      ]);
       const counts = new Map(unread.map(entry => [entry.conversation, entry]));
       const previews = rows.map(({ conversation, member }) => {
         const message = details.get(conversation.id)?.last;
-        const last = conversation.lastPosition && message && message.position >= readableFloor(member) ? message : undefined;
+        const last = conversation.lastPosition && message && message.position >= readableFloor(member)
+          && (conversation.kind === "direct" || !blocks.mine.has(message.sender)) ? message : undefined;
         return { conversation, last };
       });
       const { latest } = await previewViews(context, previews, new Set(), new Map());
@@ -2305,6 +2338,9 @@ export function createChat(deps: ChatDeps) {
               }
             });
             return service.conversation(context, existing.id);
+          }
+          if (mine.hiddenThrough !== undefined && existing.lastPosition <= mine.hiddenThrough) {
+            await service.preference(context, { conversation: existing.id, hidden: false });
           }
           // Caller is already active on this DM; if the other person previously declined and is neither active nor pending, re-add or re-invite them cleanly.
           const otherUser = others[0];
@@ -2863,6 +2899,7 @@ export function createChat(deps: ChatDeps) {
       const audience = [context.actor.id, input.recipient];
       const check = async () => {
         await authorize();
+        await checkPostPermission(context, conversation);
         const members = await service.members(context, direct.id);
         if (conversation.kind !== "direct" || conversation.encrypted || members.length !== 2 || !audience.every(id => members.some(member => member.id === id && !member.external)))
           throw new WorkspaceError("forbidden", "The report must reach only its confirmed internal direct conversation.");
@@ -2958,9 +2995,12 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; hidden?: boolean; blocked?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
       await callerRole(context);
       const at = now();
+      const directChange = input.hidden !== undefined || input.blocked !== undefined;
+      const conversation = input.conversation ? (await within(context, input.conversation)).conversation : undefined;
+      if (directChange && conversation?.kind !== "direct") throw new WorkspaceError("invalid_input", "Choose a direct conversation.");
       if (input.conversationPausedUntil !== undefined && !input.conversation) throw new WorkspaceError("invalid_input", "Choose a conversation to pause or resume.");
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
@@ -2993,8 +3033,7 @@ export function createChat(deps: ChatDeps) {
         await saveQuickReactions(context, next);
         await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
       }
-      if (input.conversation) {
-        const { conversation } = await within(context, input.conversation);
+      if (conversation) {
         const hasMemberFields = input.starred !== undefined || input.muted !== undefined || input.notify !== undefined || input.conversationPausedUntil !== undefined;
         await repository.atomically(context.workspace, async (store) => {
           const member = await store.member(context.workspace, conversation.id, context.actor.id);
@@ -3014,7 +3053,15 @@ export function createChat(deps: ChatDeps) {
             const pinnedAt = input.pinned ? (member.pinnedAt ?? at) : null;
             await store.setPin(context.workspace, member.conversation, context.actor.id, pinnedAt, at);
           }
-          if (hasMemberFields || input.pinned !== undefined) {
+          if (input.blocked !== undefined) {
+            const peer = input.blocked ? (await store.activeMemberIds(context.workspace, conversation.id)).find(user => user !== member.user) : null;
+            if (peer === undefined) throw new WorkspaceError("invalid_input", "Choose an active direct conversation.");
+            await store.setBlockedPeer(context.workspace, conversation.id, member.user, peer, at);
+          }
+          if (input.hidden !== undefined) {
+            await store.setHidden(context.workspace, conversation.id, member.user, input.hidden ? conversation.lastPosition : null, at);
+          }
+          if (directChange || hasMemberFields || input.pinned !== undefined) {
             await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
           }
         });
@@ -3201,8 +3248,9 @@ export function createChat(deps: ChatDeps) {
     },
 
     /** Server-side personal history clear for the caller alone (CHAT-155): monotonic position floor + live inbox sync. */
-    async clearHistory(context: ExecutionContext, conversationId: string) {
+    async clearHistory(context: ExecutionContext, conversationId: string, hide = false) {
       const { conversation } = await within(context, conversationId);
+      if (hide && conversation.kind !== "direct") throw new WorkspaceError("invalid_input", "Choose a direct conversation.");
       const at = now();
       const clearedBeforePosition = await repository.atomically(context.workspace, async (store) => {
         // Capture the highest position across both the main timeline and any thread replies.
@@ -3214,6 +3262,7 @@ export function createChat(deps: ChatDeps) {
           if (after.length < 500) break;
         }
         const floor = await store.clearHistory(context.workspace, conversation.id, context.actor.id, latest, at);
+        if (hide) await store.setHidden(context.workspace, conversation.id, context.actor.id, floor, at);
         // Mark the caller's pending notifications at or before the cleared floor as read across timeline and threads.
         const threads = new Set<string>([""]);
         const pending = await store.notifications(context.workspace, context.actor.id, { limit: 500 });
@@ -3248,9 +3297,10 @@ export function createChat(deps: ChatDeps) {
             row.voice || row.clip || row.notice || row.meeting || row.files.length || row.links?.length || row.linkPreview ||
             row.mentions.length || row.everyone || row.editEvent || row.unreadExpiresAt !== undefined)) return;
       const at = now();
-      const [bodies, { details, unread: [counts] }] = await Promise.all([
+      const [bodies, { details, unread: [counts] }, blocks] = await Promise.all([
         messageViews(context, conversation, member, rows),
         activitySnapshot(context.workspace, context.actor.id, [id], at),
+        conversation.kind === "direct" ? undefined : blocksFor(context.workspace, context.actor.id),
       ]);
       const detail = details.get(id);
       const body = bodies.at(-1);
@@ -3270,7 +3320,7 @@ export function createChat(deps: ChatDeps) {
         id, activity: true, ...(current.conversation.huddle && { huddle: current.conversation.huddle }), lastActivityAt: current.conversation.lastActivityAt, hasThreads: Boolean(detail.hasThreads),
         unread: counts?.unread ?? 0, mentions: counts?.mentions ?? 0, threadUnread: counts?.threadUnread ?? 0,
         readPosition: detail.read?.position ?? 0, markedUnread: Boolean(detail.read?.markedUnread),
-        last: { id: body.id, sender: body.sender, sentAt: body.sentAt, snippet: snippet(body.text) },
+        last: blocks?.mine.has(body.sender.id) ? undefined : { id: body.id, sender: body.sender, sentAt: body.sentAt, snippet: snippet(body.text) },
       };
       // Older clients only accept one item at their exact cursor. Name
       // the immediate predecessor so those clients fetch the missing page.
@@ -3987,6 +4037,7 @@ export function createChat(deps: ChatDeps) {
       if (!emoji || ([...emoji].length > 8 && !imageEmojiUrl(emoji))) throw new WorkspaceError("invalid_input", "A reaction is one emoji.");
       const mine = (await repository.reactions(context.workspace, [stored.id])).find((entry) => entry.user === context.actor.id && entry.emoji === emoji);
       if (input.on && !mine) {
+        if (conversation.kind === "direct") await checkPostPermission(context, conversation);
         await emojiService.check(context.workspace, emoji);
         const sent = await provider.react(context.workspace, room(conversation), context.actor.id, stored.eventId, emoji, `react-${stored.id}-${randomUUID()}`);
         await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "reaction", target: stored.eventId, emoji });
@@ -4854,6 +4905,9 @@ export function createChat(deps: ChatDeps) {
       const person = input.person.trim();
       if (!person || person === context.actor.id) {
         throw new WorkspaceError("invalid_input", "Choose another person to start an ephemeral conversation with.");
+      }
+      if ((await blocksFor(workspace, context.actor.id)).unavailable.has(person)) {
+        throw new WorkspaceError("forbidden", "Direct messaging is unavailable.");
       }
       const roles = await rolesOf(workspace, [person]);
       const otherRole = roles.get(person);

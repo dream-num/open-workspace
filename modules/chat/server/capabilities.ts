@@ -178,6 +178,8 @@ const conversation = {
       },
     },
     peerState: { type: "string", enum: [...directoryMemberStates], description: "For a direct conversation: lifecycle standing of the other participant when not active." },
+    blockedByMe: { type: "boolean", description: "The caller blocked the other direct participant." },
+    blockedSenders: { type: "array", items: { type: "string" }, description: "Members whose posts are collapsed for this reader." },
     peerDeparted: { type: "boolean", description: "For a direct conversation: true when the other participant has departed or been erased." },
   },
 };
@@ -311,7 +313,7 @@ const message = {
       },
     },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
-    threadMatch: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } } },
+    threadMatch: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, sender: { type: "string" } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, lastPosition: { type: "integer" }, latestReply: messagePreview, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
     assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
@@ -809,9 +811,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.conversation.clear", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],
       description: "Clears the caller's own visible history in a conversation up to its latest message position across all of their devices, without affecting other members. Subsequent new messages appear normally.",
-      input: object({ conversation: conversationId }, ["conversation"]),
+      input: object({ conversation: conversationId, hide: { type: "boolean", description: "Also remove this one-to-one conversation from the caller's lists until the next exchange." } }, ["conversation"]),
       output: { type: "object", required: ["conversation", "clearedBeforePosition"], properties: { conversation: { type: "string" }, clearedBeforePosition: { type: "integer", minimum: 0 } } },
-    }, (input, context) => chat.clearHistory(context, id(input))),
+    }, (input, context) => chat.clearHistory(context, id(input), input.hide === true)),
     query({
       id: "chat.spacegroup.list",
       acts: [{ act: "read", resource: "chat.conversation" }],
@@ -882,6 +884,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         pinned: { type: "boolean", description: "Pin or unpin this conversation at the top of your list, independently of starring." },
         muted: { type: "boolean", description: "Mute or unmute notifications for the conversation." },
         notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
+        hidden: { type: "boolean", description: "Hide or restore a one-to-one conversation in the caller's lists without clearing its history." },
+        blocked: { type: "boolean", description: "Block or unblock the other person in a one-to-one conversation. Blocking stops direct messages and collapses their posts in shared spaces." },
         conversationPausedUntil: { type: ["integer", "null"], minimum: 0, maximum: 8_640_000_000_000_000, description: "Pause this conversation until this Unix timestamp in milliseconds. Null resumes its chosen level." },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
         readReceipts: { type: "boolean", description: "Share read receipts with people who can see the message. Defaults to true when the organization lets you choose." },
@@ -889,7 +893,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         quickReactions: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 3, description: "Up to three recent quick-reaction emoji stored per person across devices." },
       }),
       output: { type: "object", required: ["pausedUntil"], properties: { readReceipts: { type: "boolean" }, receiptPolicy, pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" }, quickReactions: { type: "array", items: { type: "string" } } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; hidden?: boolean; blocked?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; readReceipts?: boolean; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).

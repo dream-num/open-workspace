@@ -5,6 +5,7 @@ import { CONVERSATION, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, hasLin
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
+import { readableFloor } from "./lifecycle.ts";
 import { classifyMessageContent, type FileClassificationMeta } from "./classification.ts";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
 import type { ChatRepository, PostSnapshot, PreparedPost, StoredConversation, StoredMember, StoredMessage, StoredNotification } from "./repository.ts";
@@ -159,6 +160,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     async function alertCandidates() {
       // Who is told (CHAT-032), checked against who belongs now (CHAT-034).
       const notifications: Omit<StoredNotification, "position">[] = [];
+      let blockedBy: Set<string> | undefined;
       for (const member of members) {
         if ((!app && member.user === sender) || !roles.has(member.user)) continue;
         if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;
@@ -179,6 +181,11 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
           await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: draft.id, person: member.user }, conversation.id);
         }
         if (!reason) continue;
+        // Only read blocks once per shared post, and only if somebody would be alerted.
+        if (!app && (conversation.kind === "group" || conversation.kind === "space")) {
+          blockedBy ??= new Set((await store.directBlocks(workspace, sender)).filter(row => row.peer === sender).map(row => row.user));
+          if (blockedBy.has(member.user)) continue;
+        }
         const at = deps.now();
         if ((member.conversationPausedUntil ?? 0) > at) continue;
         notifications.push({ workspace, id: randomUUID(), user: member.user, conversation: conversation.id, thread, message: draft.id, reason, at });
@@ -217,6 +224,14 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putConversation({
         ...conversation, ...(thread ? {} : { lastPosition: position }), lastActivityAt: Math.max(conversation.lastActivityAt, event.at), changedAt: deps.now(),
       });
+    }
+    // Replies do not advance the main timeline position, but they also bring back a hidden DM.
+    if (rootMessage && conversation.kind === "direct") {
+      for (const member of await store.members(workspace, conversation.id)) {
+        if (member.hiddenThrough !== undefined && position > member.hiddenThrough && rootMessage.position >= readableFloor(member)) {
+          await store.setHidden(workspace, conversation.id, member.user, null, deps.now());
+        }
+      }
     }
     if (audience) {
       // Someone added between the approval and this message, given none of the earlier history, would read it: they
@@ -414,6 +429,7 @@ export async function raiseMentionAlert(store: ChatRepository, deps: Pick<Projec
 /** Whether a mention alerts this member now: not where they muted the conversation, chose None there or paused notifications. */
 async function alerts(store: ChatRepository, now: () => number, message: StoredMessage, member: Pick<StoredMember, "user" | "notify" | "muted" | "conversationPausedUntil">) {
   const conversation = await store.conversation(message.workspace, message.conversation);
+  if (!message.app && (await store.directBlocks(message.workspace, member.user)).some(row => row.user === member.user && row.peer === message.sender)) return false;
   return Boolean(conversation && notificationReason({ kind: conversation.kind, notify: member.notify, muted: member.muted, mentioned: true, reply: Boolean(message.thread), following: true }))
     && (member.conversationPausedUntil ?? 0) <= now() && ((await store.pausedUntil(message.workspace, member.user)) ?? 0) <= now();
 }

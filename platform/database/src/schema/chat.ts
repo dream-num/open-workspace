@@ -765,6 +765,12 @@ const readReceipts = (big: string) => `
 // Unread counts probe one member's mentions separately for every visible conversation.
 const conversationMentions = "CREATE INDEX chat_mentions_conversation ON chat_mentions (workspace_id, user_id, conversation_id, position);";
 
+const directControls = `
+  ALTER TABLE chat_members ADD COLUMN hidden_through BIGINT;
+  ALTER TABLE chat_members ADD COLUMN blocked_peer TEXT;
+  CREATE INDEX chat_blocked_peer ON chat_members (workspace_id, blocked_peer) WHERE blocked_peer IS NOT NULL;
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -802,6 +808,7 @@ export const chatMigrations: Migration[] = [
   { id: 851, name: "chat: bound unread mention probes to one conversation", sqlite: conversationMentions, postgres: conversationMentions },
   { id: 857, name: "chat: active huddle on a conversation", sqlite: chatHuddle, postgres: chatHuddle },
   { id: 859, name: "chat: source-aware group membership in spaces", sqlite: spaceGroups, postgres: spaceGroups },
+  { id: 860, name: "chat: private direct conversation visibility and blocks", sqlite: directControls, postgres: directControls },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -841,6 +848,8 @@ const memberRow = (row: Row): StoredMember => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id), role: row.role as StoredMember["role"],
   state: row.state as StoredMember["state"], firstPosition: Number(row.first_position), history: JSON.parse(String(row.history)) as HistoryGrant,
   ...(row.added_by !== null ? { addedBy: String(row.added_by) } : {}), addedAt: Number(row.added_at), notify: row.notify as StoredMember["notify"],
+  ...(row.hidden_through != null ? { hiddenThrough: Number(row.hidden_through) } : {}),
+  ...(row.blocked_peer != null ? { blockedPeer: String(row.blocked_peer) } : {}),
   ...(row.paused_until != null ? { conversationPausedUntil: Number(row.paused_until) } : {}),
   muted: Boolean(Number(row.muted)), starred: Boolean(Number(row.starred)),
   ...(row.pinned_at !== undefined && row.pinned_at !== null ? { pinnedAt: Number(row.pinned_at) } : {}),
@@ -848,7 +857,7 @@ const memberRow = (row: Row): StoredMember => ({
   changedAt: Number(row.changed_at),
 });
 export const conversationMemberSelect = `SELECT c.*, m.conversation_id, m.user_id, m.role, m.state, m.first_position, m.history,
-    m.added_by, m.added_at, m.notify, m.muted, m.paused_until, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
+    m.added_by, m.added_at, m.notify, m.muted, m.paused_until, m.hidden_through, m.blocked_peer, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
   FROM chat_conversations c JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id`;
 export const conversationMemberRow = (row: Row) => ({ conversation: conversationRow(row), member: memberRow({ ...row, changed_at: row.member_changed_at }) });
 const parseStringArray = (raw: unknown): string[] => {
@@ -2092,10 +2101,17 @@ export const chatStatements: ChatStatements = {
       const selection = list(batch);
       for (const id of batch) details.set(id, { members: [] });
       if (includeMembers) {
-        const members = yield q(`SELECT conversation_id, user_id FROM chat_members
-          WHERE workspace_id = ? AND state = 'active' AND conversation_id IN (${selection})
-          ORDER BY conversation_id, added_at, user_id`, workspace, ...batch);
-        for (const row of members) details.get(String(row.conversation_id))!.members.push(String(row.user_id));
+        // Former members' posts stay collapsed without adding them back to the current roster.
+        const members = yield q(`SELECT conversation_id, user_id, state FROM chat_members
+          WHERE workspace_id = ? AND conversation_id IN (${selection})
+            AND (state = 'active' OR user_id IN (SELECT blocked_peer FROM chat_members
+              WHERE workspace_id = ? AND user_id = ? AND blocked_peer IS NOT NULL))
+          ORDER BY conversation_id, added_at, user_id`, workspace, ...batch, workspace, user);
+        for (const row of members) {
+          const detail = details.get(String(row.conversation_id))!;
+          if (row.state === "active") detail.members.push(String(row.user_id));
+          else (detail.formerBlocked ??= []).push(String(row.user_id));
+        }
       }
       const reads = yield q(`SELECT * FROM chat_reads WHERE workspace_id = ? AND user_id = ? AND thread_id = ''
         AND conversation_id IN (${selection})`, workspace, user, ...batch);
@@ -2520,6 +2536,19 @@ export const chatStatements: ChatStatements = {
   *providerMedia(workspace, id) {
     const [row] = yield q("SELECT * FROM chat_provider_media WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && providerMediaRow(row);
+  },
+  *setHidden(workspace, conversation, user, through, at) {
+    yield q("UPDATE chat_members SET hidden_through = ?, changed_at = ? WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?",
+      through, at, workspace, conversation, user);
+  },
+  *setBlockedPeer(workspace, conversation, user, peer, at) {
+    yield q("UPDATE chat_members SET blocked_peer = ?, changed_at = ? WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?",
+      peer, at, workspace, conversation, user);
+  },
+  *directBlocks(workspace, user) {
+    const rows = yield q(`SELECT user_id, blocked_peer FROM chat_members WHERE workspace_id = ? AND blocked_peer IS NOT NULL
+      AND (user_id = ? OR blocked_peer = ?)`, workspace, user, user);
+    return rows.map(row => ({ user: String(row.user_id), peer: String(row.blocked_peer) }));
   },
   *setPin(workspace, conversation, user, pinnedAt, at) {
     yield q("UPDATE chat_members SET pinned_at = ?, changed_at = ? WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?",

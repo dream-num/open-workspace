@@ -27,6 +27,7 @@ export interface PolicyRules {
   ephemeralEnabled?: boolean;
   /** True for a 1v1 direct conversation whose other participant is departed or erased (OFF2). */
   peerDeparted?: boolean;
+  directBlocked?: boolean;
   /** True when the caller is the effective manager of a group conversation (creator, or earliest active non-guest member after creator leaves). */
   isGroupManager?: boolean;
 }
@@ -58,6 +59,7 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
   const toggleRole = policy.historyToggleAllowedBy ?? "participants";
   const externalConversation = Boolean(policy.hasExternal || conversation.allowsGuests);
   const onlyManagers = (why: string, reason: string) => manager ? allowed : refused(why, reason);
+  const blocked = policy.directBlocked ? refused("directUnavailable", "Direct messaging is unavailable.") : undefined;
   const shareFiles = ephemeral ? refused("ephemeral", "Files and attachments aren't available in ephemeral conversations.")
     : policy.fileSharing === "off"
     ? refused("fileSharingOff", "Your organization has turned off file sharing in Chat.")
@@ -82,7 +84,7 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
     ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
     : allowed;
   return {
-    post,
+    post: blocked ?? post,
     addMembers: ephemeral ? refused("ephemeral", "People can't be added to an ephemeral conversation.")
       : own ? refused("self", "Nobody else can be added to your conversation with yourself.")
       : direct ? refused("direct", "People can't be added to a direct message. Start a group conversation instead.")
@@ -125,17 +127,17 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : own ? refused("self", "Your conversation with yourself can't be left.")
       : direct ? refused("direct", "A direct message can't be left.") : allowed,
     // Not installed, calls are not offered at all; turned off by the organization, they are offered and refused with the reason (R8).
-    call: ephemeral ? refused("ephemeral", "Calls aren't available in ephemeral conversations.")
+    call: blocked ?? (ephemeral ? refused("ephemeral", "Calls aren't available in ephemeral conversations.")
       : !calls ? refused("noCalls", "Calls are not installed here.")
       : own ? refused("self", "There is nobody else to call in your conversation with yourself.")
       : direct && policy.peerDeparted ? refused("departed", "Cannot start a call with a departed member.")
-      : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
-    voiceMessage: ephemeral ? refused("ephemeral", "Voice messages aren't available in ephemeral conversations.")
+      : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off.")),
+    voiceMessage: blocked ?? (ephemeral ? refused("ephemeral", "Voice messages aren't available in ephemeral conversations.")
       : direct && policy.peerDeparted
         ? refused("departed", "Cannot send messages to a departed member.")
-      : voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
+      : voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat.")),
     appointAgent: appointPermission(conversation, member, role, agents),
-    shareFiles,
+    shareFiles: blocked ?? shareFiles,
     toggleHistory,
     endEphemeral: ephemeral
       ? (ephemeralEnded ? refused("ephemeralEnded", "This ephemeral conversation has already ended.") : allowed)

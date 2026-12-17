@@ -14,8 +14,9 @@ import { chatApi } from "./api";
 import { Dialog } from "./Dialogs";
 import { AuthorName, Avatar } from "./Message";
 
-export const threadTitle = (root: ChatMessage, t: ReturnType<typeof useT>) =>
-  root.removed ? t("chat.messageRemoved") : snippet(root.text, 120) || root.files[0]?.name || t("chat.thread");
+export const threadTitle = (root: ChatMessage, t: ReturnType<typeof useT>, blocked?: string[]) =>
+  blocked?.includes(root.sender.id) ? t("chat.dm.hiddenPost")
+    : root.removed ? t("chat.messageRemoved") : snippet(root.text, 120) || root.files[0]?.name || t("chat.thread");
 
 const visibilityEvents = ["message.removed", "message.edited", "conversation.cleared", "membership.changed", "thread.resolved"].map(type => "chat." + type);
 
@@ -66,9 +67,9 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
     {expanded && <div className="ch-thread-tree" id={id}>
       {error ? <span role="alert">{error}</span> : !preview ? <span role="status">{t("chat.loading")}</span>
         : !preview.length ? <span>{t("chat.thread.noOpen")}</span> : preview.map(root =>
-          <a key={root.id} href={threadLink(root)} onClick={onNavigate} aria-current={active === root.id ? "page" : undefined} title={threadTitle(root, t)}>
+          <a key={root.id} href={threadLink(root)} onClick={onNavigate} aria-current={active === root.id ? "page" : undefined} title={threadTitle(root, t, view.blockedSenders)}>
             {root.replies?.following ? <FollowedStar/> : <MessageSquare size={14}/>}
-            <span className="ch-nav-name">{threadTitle(root, t)}</span>
+            <span className="ch-nav-name">{threadTitle(root, t, view.blockedSenders)}</span>
             {!!root.replies?.unread && <span className="ch-badge" aria-label={t("chat.unreadCount", { count: root.replies.unread })}>{root.replies.unread}</span>}
           </a>)}
       <Button size="sm" icon={Search} onClick={onBrowse}>{t("chat.thread.viewAll")}</Button>
@@ -76,8 +77,8 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
   </div>;
 }
 
-export function ThreadBrowser({ conversation, name, onClose, onNavigate, inHome, unreadFollowed = false }: {
-  unreadFollowed?: boolean; inHome: boolean; conversation: string; name: string; onClose(): void; onNavigate?(): void;
+export function ThreadBrowser({ conversation, blocked, name, onClose, onNavigate, inHome, unreadFollowed = false }: {
+  blocked?: string[]; unreadFollowed?: boolean; inHome: boolean; conversation: string; name: string; onClose(): void; onNavigate?(): void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -101,15 +102,15 @@ export function ThreadBrowser({ conversation, name, onClose, onNavigate, inHome,
       </Button>
       <Button size="sm" className="ch-search-chip" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}>{t("chat.unreadOnly")}</Button>
     </div>
-    <ThreadResults inHome={inHome} key={JSON.stringify([filters, revision])} {...filters} onClose={() => { onClose(); onNavigate?.(); }}/>
+    <ThreadResults blocked={blocked} inHome={inHome} key={JSON.stringify([filters, revision])} {...filters} onClose={() => { onClose(); onNavigate?.(); }}/>
   </Dialog>;
 }
 
 // The search service pages matches, while the room list pages roots. A reply on another
 // page can belong to a thread already shown. Keep the first match and its destination.
 const PAGE = 30;
-function ThreadResults({ conversation, query, resolution, followedOnly, unreadOnly, onClose, inHome }: ThreadFilters & {
-  inHome: boolean; conversation: string; query: string; onClose(): void;
+function ThreadResults({ conversation, blocked, query, resolution, followedOnly, unreadOnly, onClose, inHome }: ThreadFilters & {
+  blocked?: string[]; inHome: boolean; conversation: string; query: string; onClose(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -151,8 +152,9 @@ function ThreadResults({ conversation, query, resolution, followedOnly, unreadOn
     {results.map(root => <a key={root.id} href={threadLink(root, inHome)} onClick={onClose}>
       <Avatar person={root.sender} size={32}/>
       <span className="ch-thread-info">
-        <strong>{root.replies?.following && <FollowedStar/>}<span className="ch-nav-name">{threadTitle(root, t)}</span></strong>
-        {root.threadMatch && <span className="ch-nav-name">{snippet(root.threadMatch.text, 160)}</span>}
+        <strong>{root.replies?.following && <FollowedStar/>}<span className="ch-nav-name">{threadTitle(root, t, blocked)}</span></strong>
+        {root.threadMatch && <span className="ch-nav-name">{root.threadMatch.sender && blocked?.includes(root.threadMatch.sender)
+          ? t("chat.dm.hiddenPost") : snippet(root.threadMatch.text, 160)}</span>}
         <small><AuthorName author={root.sender}/> · {t("chat.replies", { count: root.replies?.replies ?? 0 })}
           {root.replies?.resolved && <span className="ch-chip ch-resolved">{t("chat.thread.resolved")}</span>}
         </small>

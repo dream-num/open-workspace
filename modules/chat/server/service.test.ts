@@ -592,6 +592,76 @@ test("assistant reads respect conversation membership, visible history and encry
   assert.ok((await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.length);
 });
 
+test("CHAT-155: hiding restores history on contact, deleting keeps a private floor across replies", async () => {
+  const { call } = chatFor(homeserver.url);
+  const create = () => call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, as("grace"));
+  const { id: conversation } = await create();
+  const list = async (user: string) => (await call<ConversationView[]>("chat.conversation.list", {}, as(user))).some(row => row.id === conversation);
+  const send = (text: string, thread?: string) => call<ChatMessage>("chat.message.send", { conversation, text, thread }, as("ada"));
+  const read = (user: string) => call<Page>("chat.message.list", { conversation }, as(user));
+  const hide = () => call("chat.preference.update", { conversation, hidden: true }, as("grace"));
+  const root = await send("Original");
+  await hide();
+  assert.equal(await list("grace"), false);
+  assert.equal(await list("ada"), true);
+  assert.equal((await create()).id, conversation);
+  assert.equal(await list("grace"), true);
+  assert.equal((await read("grace")).messages[0].text, "Original");
+  await hide();
+  const reply = await send("Reply", root.id);
+  assert.equal(await list("grace"), true);
+  const deletion = { conversation, hide: true };
+  assert.equal(await refusal(call("chat.conversation.clear", deletion, as("hedy"))), "not_found");
+  const cleared = await call<{ clearedBeforePosition: number }>("chat.conversation.clear", deletion, as("grace"));
+  assert.equal(cleared.clearedBeforePosition, reply.position);
+  assert.equal(await list("grace"), false);
+  assert.equal((await read("ada")).messages[0].text, "Original");
+  await send("Reply to a deleted topic", root.id);
+  assert.equal(await list("grace"), false);
+  await send("New");
+  assert.equal(await list("grace"), true);
+  assert.deepEqual((await read("grace")).messages.map(m => m.text), ["New"]);
+});
+
+test("CHAT-031: direct blocks are private, reject sends and edits both ways and collapse shared posts only for the blocker", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call } = setup;
+  const { id: conversation } = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, as("grace"));
+  const shared = await space(setup, ["grace", "bob"]);
+  const get = (user: string, id = conversation) => call<ConversationView>("chat.conversation.get", { conversation: id }, as(user));
+  const send = (user: string) => call<ChatMessage>("chat.message.send", { conversation, text: "Hello" }, as(user));
+  const block = (blocked: boolean, user = "grace", id = conversation) => call("chat.preference.update", { conversation: id, blocked }, as(user));
+  const before = await send("ada");
+  assert.equal(await refusal(block(true, "grace", shared.id)), "invalid_input");
+  assert.equal(await refusal(block(true, "hedy")), "not_found");
+  await block(true);
+  assert.equal((await get("grace")).blockedByMe, true);
+  assert.equal((await get("ada")).blockedByMe, undefined);
+  assert.equal((await get("ada")).may.post.allowed, false);
+  assert.equal(await refusal(send("ada")), "forbidden");
+  assert.equal(await refusal(send("grace")), "forbidden");
+  assert.equal(await refusal(call("chat.message.edit", { conversation, message: before.id, text: "Changed" }, as("ada"))), "forbidden");
+  await call("chat.preference.update", { conversation: shared.id, notify: "all" }, as("grace"));
+  await call("chat.preference.update", { conversation: shared.id, notify: "all" }, as("bob"));
+  const notices = setup.of("chat.notification.created").length;
+  await call("chat.message.send", { conversation: shared.id, text: "Shared" }, as("ada"));
+  assert.deepEqual(setup.of("chat.notification.created").slice(notices).map(event => event.subject), ["bob"]);
+  assert.deepEqual((await get("grace", shared.id)).blockedSenders, ["ada"]);
+  assert.equal((await get("grace", shared.id)).last, undefined);
+  assert.equal((await get("bob", shared.id)).last?.snippet, "Shared");
+  const otherSpace = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Project", people: ["ada", "grace"] }, as("bob"));
+  await call("chat.message.send", { conversation: otherSpace.id, text: "Before leaving" }, as("ada"));
+  await call("chat.conversation.leave", { conversation: otherSpace.id }, as("ada"));
+  const afterLeave = await get("grace", otherSpace.id);
+  assert.deepEqual(afterLeave.blockedSenders, ["ada"]);
+  assert.equal(afterLeave.memberCount, 2);
+  await block(true, "ada");
+  await block(false);
+  assert.equal(await refusal(send("ada")), "forbidden");
+  await block(false, "ada");
+  assert.equal((await send("ada")).text, "Hello");
+});
+
 test("CHAT-031: marking all read covers this conversation's threads privately and leaves later replies unread", async () => {
   const setup = chatFor(homeserver.url);
   const { id: conversation } = await space(setup, ["grace", "bob"]);
@@ -918,6 +988,20 @@ test("MN1: an edit that no longer names someone publishes the mention's removal,
   // An edit that changes no name publishes nothing more.
   await setup.call("chat.message.edit", { conversation: room.id, message: sent.id, text: "@Grace hello again", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }] }, as("ada"));
   assert.equal(setup.of("chat.mention.removed").length, 1);
+});
+
+test("MN1: a block leaves the public mention delay unchanged and suppresses only the private alert", async () => {
+  const setup = chatFor(homeserver.url, {}, { mentionDelaySeconds: 5 });
+  const room = await space(setup, ["grace", "bob"]);
+  const direct = await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, as("grace"));
+  await setup.call("chat.preference.update", { conversation: direct.id, blocked: true }, as("grace"));
+  const sent = await setup.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, text: "@Grace hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }],
+  }, as("ada"));
+  assert.deepEqual(setup.of("chat.alert.requested").map(event => (event.data as { person: string }).person), ["grace"]);
+  assert.deepEqual(await setup.call("chat.mention.list", {}, as("grace")), []);
+  await setup.repository.atomically("acme", store => raiseMentionAlert(store, { events: setup.events, now: Date.now }, systemContext("acme"), sent.id, "grace"));
+  assert.equal(setup.of("chat.notification.created").length, 0);
 });
 
 test("MN1: where mentions are held, the message is delivered at once and only the mention's own alert waits, for a name and for everyone", async () => {

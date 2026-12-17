@@ -1,4 +1,5 @@
 import { fileCard } from "./capabilities.ts";
+import { readableFloor } from "./lifecycle.ts";
 import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -398,7 +399,7 @@ export function spaceManagement(deps: ManagementDeps) {
       if (conversation.kind === "self") throw new WorkspaceError("forbidden", "Messages cannot be pinned in your conversation with yourself.");
       if (conversation.kind === "ephemeral") throw new WorkspaceError("forbidden", "Messages cannot be pinned in an ephemeral conversation.");
       if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't pin messages (CHAT-064).");
-      if (stored.position < member.firstPosition) throw new WorkspaceError("not_found", "There is no such message to pin.");
+      if (stored.position < readableFloor(member)) throw new WorkspaceError("not_found", "There is no such message to pin.");
     }
     const at = now();
     const entry: StoredPin = {
@@ -434,7 +435,7 @@ export function spaceManagement(deps: ManagementDeps) {
       const { member, role } = await chat.within(context, conversationId);
       if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't unpin messages (CHAT-064).");
       // CHAT-004: members added without earlier history cannot inspect or unpin messages before their firstPosition.
-      if (stored && stored.conversation === conversationId && stored.position < member.firstPosition) {
+      if (stored && stored.conversation === conversationId && stored.position < readableFloor(member)) {
         throw new WorkspaceError("not_found", "There is no such pinned message.");
       }
       const existing = await repository.pin(workspace, conversationId, messageId);
@@ -465,7 +466,7 @@ export function spaceManagement(deps: ManagementDeps) {
     for (const pin of storedPins) {
       const msg = storedMessages.get(pin.message);
       // CHAT-004: members added without earlier history never see pins from before their firstPosition.
-      if (!msg || msg.conversation !== conversation.id || msg.removedAt || msg.notice || msg.position < member.firstPosition) continue;
+      if (!msg || msg.conversation !== conversation.id || msg.removedAt || msg.notice || msg.position < readableFloor(member)) continue;
       const shown = await chat.message(context, { conversation: conversation.id, message: msg.id }).catch(() => undefined);
       visible.push(toPinView(pin, msg, shown));
     }

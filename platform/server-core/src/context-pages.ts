@@ -47,10 +47,14 @@ export function contextRecords(value: unknown): ContextRecord[] {
   if (Array.isArray(value)) return value.map(record);
   if (value && typeof value === "object") {
     const fields = value as Record<string, unknown>;
-    for (const name of ["messages", "results", "rows", "items", "events", "segments"]) {
+    for (const name of ["messages", "results", "rows", "items", "events", "segments", ...(typeof fields.range === "string" ? ["values"] : [])]) {
       const rows = fields[name];
       if (!Array.isArray(rows)) continue;
       const header = { ...fields, [name]: { count: rows.length } };
+      if (name === "values" && typeof fields.range === "string") {
+        const start = /^[A-Z]+([1-9]\d*)/i.exec(fields.range);
+        if (start) return [record(header), ...rows.map((values, index) => record({ row: Number(start[1]) + index, values }))];
+      }
       return [record(header), ...rows.map(record)];
     }
   }

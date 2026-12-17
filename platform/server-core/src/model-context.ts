@@ -76,6 +76,43 @@ export function textParts(text: string, limit = materialBudget): string[] {
   return parts;
 }
 
+/**
+ * Fold consecutive, byte-identical complete sentences for summaries. Keep the multiplicity
+ * and the exact tail. Never use this representation for edits or verbatim reads.
+ */
+export function compactEvidence(text: string): string {
+  if (text.length < 80) return text;
+  const pieces: string[] = [];
+  let start = 0;
+  let prior = "";
+  let copies = 0;
+  function flush() {
+    const folded = prior + " [" + copies + " identical occurrences]";
+    pieces.push(copies > 1 && folded.length < prior.length * copies ? folded : prior.repeat(copies));
+  }
+  for (const boundary of text.matchAll(/[.!?](?:\s+|$)|[\n\u3002\uff01\uff1f]\s*/gu)) {
+    const end = boundary.index + boundary[0].length;
+    const sentence = text.slice(start, end);
+    if (prior !== sentence) {
+      flush();
+      prior = sentence;
+      copies = 0;
+    }
+    copies++;
+    start = end;
+  }
+  flush();
+  return pieces.join("") + text.slice(start);
+}
+
+/** Copy editing must not silently introduce, remove, reorder or change quantities. */
+export function preservesFigures(before: string, after: string) {
+  const figures = (text: string) => text.normalize("NFKC").match(/[+\-\u2212]?\p{Nd}+(?:[.,:/-]\p{Nd}+)*(?:%|\u2030|\u4e07|\u4ebf)?/gu) ?? [];
+  const original = figures(before);
+  const edited = figures(after);
+  return original.length === edited.length && original.every((value, index) => value === edited[index]);
+}
+
 /** For evidence-only uses, allocate space across sources before serializing. Preserve the source index. */
 export function excerpts(values: readonly string[], query = "", limit = materialBudget) {
   if (values.reduce((total, value) => total + textCost(value), 0) <= limit) return values;

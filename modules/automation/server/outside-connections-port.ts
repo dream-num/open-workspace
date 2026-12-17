@@ -154,7 +154,7 @@ function searchArguments(preset: string | undefined, operation: string, query: s
   return { query, limit };
 }
 
-function normalizeSearchItems(presetId: string | undefined, payload: unknown, limit: number): OutsideSearchItem[] {
+export function normalizeSearchItems(payload: unknown, limit: number): OutsideSearchItem[] {
   const rec = asRecord(payload);
   let candidates: unknown[] = [];
   if (Array.isArray(payload)) {
@@ -174,10 +174,10 @@ function normalizeSearchItems(presetId: string | undefined, payload: unknown, li
       ?? (Array.isArray(rec.data) ? rec.data : undefined),
     );
     if (!candidates.length && typeof rec.text === "string") {
-      candidates = [{ title: presetId ?? "Result", snippet: rec.text }];
+      candidates = [{ snippet: rec.text }];
     }
   } else if (typeof payload === "string" && payload.trim()) {
-    candidates = [{ title: presetId ?? "Result", snippet: payload.trim() }];
+    candidates = [{ snippet: payload.trim() }];
   }
 
   const items: OutsideSearchItem[] = [];
@@ -188,14 +188,15 @@ function normalizeSearchItems(presetId: string | undefined, payload: unknown, li
       if (typeof rawItem === "string" && rawItem.trim()) {
         const scan = scanOutsideContent(rawItem);
         items.push({
-          title: "Search result",
+          title: "",
           snippet: rawItem.trim().slice(0, 1200),
           ...(scan.flagged ? { injectionFlagged: true, matchedInjectionRules: scan.matchedRules } : {}),
         });
       }
       continue;
     }
-    const title = str(item.title) ?? str(item.name) ?? str(item.hostname) ?? str(item.url) ?? "Untitled result";
+    // A URL, hostname or UI placeholder is never a title supplied by the provider.
+    const title = str(item.title) ?? str(item.name) ?? "";
     const url = str(item.url) ?? str(item.link) ?? str(item.displayUrl);
     const snippet = str(item.mainText)
       ?? str(item.content)
@@ -203,7 +204,7 @@ function normalizeSearchItems(presetId: string | undefined, payload: unknown, li
       ?? str(item.description)
       ?? str(item.summary)
       ?? str(item.text)
-      ?? title;
+      ?? (title || url || str(item.hostname) || "");
     const publishedAt = str(item.publishedDate) ?? str(item.publishedTime) ?? str(item.dateLastCrawled) ?? str(item.age);
     const scan = scanOutsideContent(`${title}\n${snippet}`);
     items.push({
@@ -500,7 +501,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
         arguments: searchArguments(connector.presetId, readOp.name, input.query.trim(), limit),
         ...(link ? { connection: link.id } : {}),
       }, input);
-      const items = normalizeSearchItems(connector.presetId, res.data, limit);
+      const items = normalizeSearchItems(res.data, limit);
       const citation = buildCitation(connector, readOp.name, res.sentArguments, res.data);
       return { citation, items, raw: res.data };
     }
@@ -581,7 +582,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
       throw error;
     }
 
-    const items = normalizeSearchItems(connector.presetId, payload, limit);
+    const items = normalizeSearchItems(payload, limit);
     const citation = buildCitation(connector, readOp.name, sentArguments, payload);
     await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
     return { citation, items, raw: payload };
@@ -648,6 +649,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
           body: JSON.stringify(sentArguments),
           ...(authHeaderOverride ? { authHeaderOverride } : {}),
         });
+      }
+      const records = asRecord(payload);
+      if (!records || ![records.contacts, records.accounts, records.opportunities, records.deals, records.activities].some(Array.isArray)) {
+        throw new WorkspaceError("unavailable", "The CRM service returned an unrecognized result.");
       }
     } catch (error) {
       const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
@@ -836,7 +841,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
         const repo = connector.code?.repository;
         const base = (connector.code?.baseUrl || connector.address).replace(/\/+$/, "");
         const url = repo ? base + "/repos/" + repo.split("/").map(encodeURIComponent).join("/") : base;
-        await httpJsonRequest(context, connector, link, url, { method: "GET" });
+        const metadata = asRecord(await httpJsonRequest(context, connector, link, url, { method: "GET" }));
+        if (repo ? str(metadata?.full_name)?.toLowerCase() !== repo.toLowerCase() : !str(metadata?.repository_url)) {
+          throw new WorkspaceError("unavailable", "The repository service returned unexpected metadata.");
+        }
       }
     },
     async list(context, filter = {}) {

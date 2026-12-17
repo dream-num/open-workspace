@@ -88,6 +88,14 @@ before(async () => {
       res.end(JSON.stringify({ rows: [{ accepted: true, orderId: "ORD-99", echoed: body }] }));
       return;
     }
+    if (["/login", "/broken", "/missing", "/nested", "/empty"].includes(url.pathname)) {
+      res.writeHead(200, { "Content-Type": url.pathname === "/login" ? "text/html" : "application/json" });
+      if (url.pathname === "/login") res.end("<html>Sign in</html>");
+      else if (url.pathname === "/broken") res.end("{");
+      else if (url.pathname === "/missing") res.end("{}");
+      else res.end(JSON.stringify({ data: { rows: [], pagination: { has_more: url.pathname === "/nested" } } }));
+      return;
+    }
     if (["/inventory", "/failure", "/partial"].includes(url.pathname)) {
       res.writeHead(200, { "Content-Type": "application/json" });
       const rows = Array.from({ length: 27 }, (_, index) => ({ units: index + 1 }));
@@ -626,6 +634,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await fail("automation.datanode.read", { ...inventory, aggregate, rowLimit: 10 }, 412, eastUser);
     await fail("automation.datanode.read", { ...inventory, aggregate, http: { method: "GET", path: "/partial" } }, 412, eastUser);
     await fail("automation.datanode.read", { ...inventory, http: { method: "GET", path: "/failure" } }, 503, eastUser);
+
+    const countRows = (path: string) => ({
+      ...inventory, http: { method: "GET", path, rowsPath: "data.rows" }, aggregate: { operation: "count" },
+    });
+    for (const path of ["/login", "/broken", "/missing"]) {
+      await fail("automation.datanode.read", countRows(path), 503, eastUser);
+    }
+    await fail("automation.datanode.read", countRows("/nested"), 412, eastUser);
+    assert.equal((await ok<DataSyncStepSummary>("automation.datanode.read", countRows("/empty"), eastUser)).aggregate?.value, 0);
 
     // Decision 0042 safety floor (Finding 3): outbound write via personal HTTP connection REQUIRES payload-bound explicit approval!
     const blockedWrite = await fail("automation.datanode.write", {

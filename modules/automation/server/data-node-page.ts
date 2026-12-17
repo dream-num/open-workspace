@@ -32,7 +32,8 @@ function reduceRows(rows: Record<string, unknown>[], columns: string[], { operat
   if (!columns.includes(column)) throw new WorkspaceError("invalid_input", "Choose a visible result column.");
   let count = 0;
   let value = 0;
-  let correction = 0;
+  let coefficient = 0n;
+  let places = 0;
   for (const row of rows) {
     if (!Object.hasOwn(row, column) || row[column] == null) continue;
     const cell = row[column];
@@ -45,13 +46,19 @@ function reduceRows(rows: Record<string, unknown>[], columns: string[], { operat
     if (operation === "min") value = count === 1 ? n : Math.min(value, n);
     else if (operation === "max") value = count === 1 ? n : Math.max(value, n);
     else {
-      // Compensate for rounding across many batches of small values.
-      const term = n - correction;
-      const sum = value + term;
-      correction = sum - value - term;
-      value = sum;
-      if (Math.abs(value) > Number.MAX_SAFE_INTEGER) throw new WorkspaceError("invalid_input", "The total exceeds the supported range.");
+      // Accumulate the decimal representations at a shared scale. Convert to the wire number only once.
+      const [mantissa, exponent] = String(n).split("e");
+      const scale = (mantissa.split(".")[1]?.length ?? 0) - Number(exponent ?? 0);
+      if (scale > places) {
+        coefficient *= 10n ** BigInt(scale - places);
+        places = scale;
+      }
+      coefficient += BigInt(mantissa.replace(".", "")) * 10n ** BigInt(places - scale);
     }
+  }
+  if (operation === "sum" || operation === "average") {
+    value = Number(String(coefficient) + "e-" + places);
+    if (Math.abs(value) > Number.MAX_SAFE_INTEGER) throw new WorkspaceError("invalid_input", "The total exceeds the supported range.");
   }
   if (operation === "count") return { operation, column, count, value: count };
   return { operation, column, count, value: count === 0 ? null : operation === "average" ? value / count : value };

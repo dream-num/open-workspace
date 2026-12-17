@@ -1587,13 +1587,14 @@ function extractRowsFromHttpBody(body: unknown, rowsPath?: string): Record<strin
   if (rowsPath?.trim()) {
     for (const segment of rowsPath.trim().split(".")) {
       if (target && typeof target === "object" && !Array.isArray(target)) {
-        target = (target as Record<string, unknown>)[segment];
+        target = Object.hasOwn(target, segment) ? (target as Record<string, unknown>)[segment] : undefined;
       } else {
         target = undefined;
         break;
       }
     }
   }
+  if (rowsPath?.trim() && target == null) throw new WorkspaceError("unavailable", "The data service did not return the configured rows.");
   if (Array.isArray(target)) {
     return target.map((entry) =>
       entry && typeof entry === "object" && !Array.isArray(entry)
@@ -1620,11 +1621,12 @@ function incompletePage(body: unknown, rowsPath: string | undefined, received: n
     if (!current || typeof current !== "object" || Array.isArray(current)) break;
     const result = current as Record<string, unknown>;
     if (failedResponse(result)) throw new WorkspaceError("unavailable", "The data service reported an error.");
-    for (const page of [result, result.pagination, result.pageInfo]) {
+    for (const page of [result, result.pagination, result.pageInfo, result.page_info, result.meta]) {
       if (!page || typeof page !== "object" || Array.isArray(page)) continue;
       const info = page as Record<string, unknown>;
-      if (info.truncated === true || info.hasMore === true || info.hasNextPage === true
-        || info.nextCursor || info.nextPageToken || info.next || Number(info.total) > received) partial = true;
+      if (info.truncated === true || info.hasMore === true || info.has_more === true || info.hasNextPage === true || info.has_next_page === true
+        || info.nextCursor || info.next_cursor || info.nextPageToken || info.next_page_token || info.next || info.next_page
+        || Number(info.total ?? info.total_count ?? info.totalCount) > received) partial = true;
     }
     current = result[segment];
   }
@@ -1710,8 +1712,17 @@ export async function executeHttpOperation(options: {
       `HTTP connection "${connection.name}" returned status ${answer.status}.`,
     );
   }
-  const parsed = answerBody(answer);
-  if (answer.truncated || failedResponse(parsed)) {
+  const contentType = String(answer.headers["content-type"] ?? "");
+  if (/html/i.test(contentType) || /^\s*<(?:!doctype\s+html|html|form|body)\b/i.test(answer.text)) {
+    throw new WorkspaceError("unavailable", "The data service returned a web page.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = /json/i.test(contentType) || /^\s*[[{]/.test(answer.text) ? JSON.parse(answer.text) : answerBody(answer);
+  } catch {
+    throw new WorkspaceError("unavailable", "The data service returned invalid JSON.");
+  }
+  if (answer.truncated || failedResponse(parsed) || (parsed == null && spec.method === "GET")) {
     throw new WorkspaceError("unavailable", "The data service returned an error or an incomplete response.");
   }
   const rawRows = extractRowsFromHttpBody(parsed, spec.rowsPath);

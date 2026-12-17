@@ -17,7 +17,7 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { memoryCluster } from "@open-workspace/server-core/cluster/repository";
 import { nodeRecord } from "@open-workspace/server-core/cluster/testing";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { TASKS } from "@open-workspace/server-core/tasks";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { joinCluster, runCluster, upgradeMember } from "./cluster-cli.ts";
 import { startGatewayProcess } from "./gateway.ts";
 import { installed, version } from "./server.ts";
@@ -299,6 +299,34 @@ async function untilAnswered(send: () => Promise<{ status: number; body: any }>,
   }
   return { attempts: tries, last };
 }
+
+test("a worker leaves tasks queued by a finishing request for the next worker while HTTP drains", async (t) => {
+  let tasks!: Tasks;
+  const observed: ServerModule = {
+    ...fixture,
+    start(context, services) {
+      tasks = services.get(TASKS);
+      return fixture.start(context, services);
+    },
+  };
+  const { server, person, database } = await accountsServer(t, {
+    WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "", WORKSPACE_DRAIN_SECONDS: "0",
+  }, [...installed, observed]);
+  await person("olga", "admin");
+  let taskId = "";
+  server.app.addHook("preClose", async () => {
+    // The last request commits its work while HTTP is still closing. Force a poll before the next process starts.
+    taskId = (await tasks.enqueue("upgradefixture.work.run", { n: -1 }, {
+      workspace: "default", actor: { kind: "person", id: "olga", name: "olga" }, scopes: ["write"], channel: "http", requestId: "last",
+    })).id;
+    await tasks.tick();
+  });
+  await server.app.ready();
+  await server.close();
+  const task = await database.work.tasks.get(taskId);
+  assert.equal(task?.state, "queued");
+  assert.equal(task.attempts, 0);
+});
 
 test("postgres: CL-05: every machine upgraded one at a time while people send commands and tasks run: no request fails that a retry does not fix, nothing is lost or done twice", async (t) => {
   runs.clear();

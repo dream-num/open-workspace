@@ -80,8 +80,9 @@ export function startWorker(options: {
     async drain(graceMs) {
       stopped = true;
       clearInterval(timer);
-      await running.catch(() => undefined);
-      return await tasks.drain(graceMs);
+      // Tasks poll on their own timer, even while an outbox dispatch is still pending.
+      const [, released] = await Promise.all([running.catch(() => undefined), tasks.drain(graceMs)]);
+      return released;
     },
   };
 }

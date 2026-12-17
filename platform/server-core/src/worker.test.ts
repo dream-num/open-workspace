@@ -41,6 +41,22 @@ test("W14: a slow outbox poll does not accumulate overdue rounds and recovers af
   }
 });
 
+test("W14: draining stops independent task polls while the outbox is still dispatching", async () => {
+  const tasks = createTasks({ repository: memoryTasks() });
+  tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 1 });
+  tasks.define({ kind: "test.thing.do", queue: "work", description: "Does a thing.", async run() {} });
+  const events = createEvents({ tasks, outbox: memoryOutbox() });
+  const worker = startWorker({ tasks, intervalMs: 1000, events: { ...events, async dispatch() { await flush(); return 0; } } });
+  const round = worker.round();
+  const draining = worker.drain(1000);
+  const task = await tasks.enqueue("test.thing.do", {}, {
+    workspace: "acme", actor: { kind: "person", id: "ada", name: "Ada" }, scopes: ["write"], channel: "http", requestId: "last",
+  });
+  await tasks.tick();
+  await Promise.all([round, draining]);
+  assert.equal((await tasks.get(task.id))?.attempts, 0);
+});
+
 test("W14: a busy pool still hands off one page and catches up once pressure clears", async t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const tasks = createTasks({ repository: memoryTasks() });

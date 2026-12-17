@@ -64,6 +64,8 @@ The installation capabilities and events use the lowercase `identity.platform` n
 
 ## Live role (RT1)
 
+An authenticated client may send an application ping with a non-negative safe integer sequence. The peer echoes it in a pong. A pong proves the application path is responsive at that instant. It has no event id, never advances a replay cursor and does not acknowledge delivery. The WebSocket control heartbeat runs independently. Clients that do not send a ping receive no new message.
+
 The optional `focus` client frame of `open-workspace.live.v1` names one event type, one subject and the last position loaded by the timeline, or clears the hint with a null view. This frame neither subscribes to events nor marks anything read. An event frame may carry a private `view` next to its unchanged event envelope. Older servers can reject the separate hint without affecting existing subscriptions. An absent or unusable view always leaves the original authorized read path available.
 
 The cluster role `live` identifies a trusted server process accepting the existing live protocol. Its session and authorization checks require the shared stores. The optional Matrix service retains the role `chat`.

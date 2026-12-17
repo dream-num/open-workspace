@@ -34,6 +34,7 @@ export default {
   "office.mention.withoutNotifying": "Mention without notifying",
   "office.imageInsertFailed": "The picture could not be inserted.",
   "office.menu.insert.image.drive": "Image from Drive",
+  "office.mention.located": "Opened the location of the mention.",
   "office.passageMoved": "This passage moved.",
   "office.passageChangedSince": "This passage has changed since.",
   "office.sourceLocationUnavailable": "The source location is unavailable.",

@@ -184,7 +184,24 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
       return row ? [messageRow(row)] : [];
     }).sort((a, b) => a.position - b.position);
   }
-  async function conversationMembership(on: Queryable, workspace: string, id: string, user: string) {
+  // After a send, recheck access and the current projection in one primary
+  // snapshot. Keep different callers, rooms and messages distinct in a batch.
+  const memberMessages = credentialReads(database.primary, async (on, workspace, keys) => {
+    const requests = keys.map(key => JSON.parse(key) as [string, string, string]);
+    const { rows } = await on.query(`SELECT asked.ordinal, membership.*, row_to_json(post) AS post
+      FROM unnest($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS asked(room, person, message, ordinal)
+      JOIN (${conversationMemberSelect} WHERE c.workspace_id = $1) AS membership
+        ON membership.id = asked.room AND membership.user_id = asked.person
+      LEFT JOIN chat_messages post ON post.workspace_id = $1 AND post.id = asked.message
+        AND post.conversation_id = asked.room AND membership.state = 'active'`,
+    [workspace, requests.map(r => r[0]), requests.map(r => r[1]), requests.map(r => r[2])]);
+    return new Map(rows.map(row => [keys[Number(row.ordinal) - 1], row]));
+  });
+  async function conversationMembership(on: Queryable, workspace: string, id: string, user: string, requested?: string) {
+    if (requested !== undefined) {
+      const row = await memberMessages(on, workspace, JSON.stringify([id, user, requested]));
+      return row && { ...conversationMemberRow(row), ...(row.post ? { message: messageRow(row.post) } : {}) };
+    }
     const row = await memberships(on, workspace, JSON.stringify([id, user]));
     return row && conversationMemberRow(row);
   }

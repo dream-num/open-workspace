@@ -1165,6 +1165,17 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
     await writer.putProviderEvent({ workspace, room, seq: position, eventId: id, type: "message", at: 5, payload: { id } });
   }
   await writer.putRead({ workspace, conversation: room, thread: "", user: "ada", at: 9, position: 1 });
+  const [first, second, absent, outsider] = await Promise.all([
+    chat.conversationMembership(workspace, room, "ada", "post1"),
+    chat.conversationMembership(workspace, room, "ada", "post2"),
+    chat.conversationMembership(workspace, room, "grace", "missing"),
+    chat.conversationMembership(workspace, room, "outsider", "post1"),
+  ]);
+  assert.deepEqual(first?.message, await chat.message(workspace, "post1"));
+  assert.deepEqual(second?.message, await chat.message(workspace, "post2"));
+  assert.equal(absent?.member.user, "grace");
+  assert.equal(absent?.message, undefined);
+  assert.equal(outsider, undefined);
   const snapshot = (user: string, at = 10) => chat.activitySnapshot!(workspace, user, [room], at);
   const compare = async (user: string, at: number) => {
     const actual = await snapshot(user, at);
@@ -1196,6 +1207,7 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   assert.deepEqual(await preview(), []);
   assert.deepEqual(await fetch(), [page[0]]);
   await writer.clearHistory(workspace, room, "ada", 2, 12);
+  assert.equal((await chat.conversationMembership(workspace, room, "ada", "post2"))?.member.clearedBeforePosition, 2);
   await compare("ada", 13);
   assert.equal((await snapshot("ada", 13)).details.get(room)?.last, undefined);
   await writer.putMessage({ workspace, conversation: room, id: "reply", eventId: "reply", position: 3,

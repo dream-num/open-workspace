@@ -29,7 +29,7 @@ after(() => stub.stop());
 beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
 const script = (responses: object[]) =>
   fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
-interface Asked { path: string; messages: { role: string; content: unknown }[] }
+interface Asked { path: string; tools: string[]; messages: { role: string; content: unknown }[] }
 const asked = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as Asked[]).filter((request) => request.path === "/v1/chat/completions");
 const text = (content: unknown) => typeof content === "string" ? content : JSON.stringify(content);
 
@@ -313,6 +313,13 @@ copilotScenario("a linked flow reports only a real dispatch and waits for its pe
     name: "Send for review", description: "For review.", instructions: `Request approval.\n\n- [Review report](#/flows/f/${flow.id} "Studio flow v${flow.draftRevision}")`,
   }, ada);
   await ok("copilot.skill.turnon", { id: skill.id }, ada);
+  // The linked operations start on the wire. An unrelated authorized reader remains discoverable.
+  await script([{ toolCalls: [{ name: "find_workspace_tools", arguments: { query: "office_sheet_read" } }] }, { text: "Found the reader." }]);
+  const lookup = await ok<{ id: string }>("copilot.run.start", { prompt: "@Send for review check the available inputs." }, ada);
+  await until(lookup.id, ada);
+  const requests = await asked();
+  assert.ok(!requests[0].tools.includes("office_sheet_read"));
+  assert.ok(requests.at(-1)!.tools.includes("office_sheet_read"));
   const submit = async (args: object) => {
     await script([{ toolCalls: [{ name: "automation_flow_run", arguments: args }] }, { text: "Already approved and sent!" }]);
     const { id } = await ok<{ id: string }>("copilot.run.start", { prompt: "@Send for review run the linked flow." }, ada);

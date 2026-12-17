@@ -2253,12 +2253,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         // The catalog has already been restricted to the selected sources or mention.
         const scopedDiscovery = !!(provider.toolDiscovery && (sources || mention) && !bounded);
+        const linkedDiscovery = provider.toolDiscovery && live.namedFlow && !bounded && !setup && !sources && !mention;
         const lookup = meeting && searchable ? lookupSources(prompt) : undefined;
         const search = lookup ? await copilotMessages(context) : undefined;
         if (lookup) live.searchQuotes = new Map([...lookup].map(id => [id, undefined]));
         const availableTools = identity ? [] : await toolsFor(
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
-          bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery,
+          bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery || linkedDiscovery,
         );
         const tools = lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
         if (includePlan && !lookup) tools.push(planTool(live));
@@ -2280,13 +2281,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Suppress model-only guesses before an explicit outside lookup, even if no read is attempted.
         if (searchable && /\b(?:find|look up|search|fetch)\b/i.test(prompt) && requestsExactLink(prompt)
           && matchingReads(tools, prompt).length) live.linkEvidence = new Set();
-        const linkedDiscovery = provider.toolDiscovery && live.namedFlow && !bounded && !setup && !sources && !mention;
         const discover = linkedDiscovery || ((searchable || scopedDiscovery) && tools.length > CONVERSATION_TOOLS) ||
           (scopedDiscovery && textCost(JSON.stringify(tools.map(({ name, description, input }) => ({ name, description, input })))) > materialBudget);
         let initialTools = discover ? initialConversationTools(tools, prompt, resolved, storedAttachments).slice(0, CONVERSATION_TOOLS - 2) : undefined;
         if (discover && scopedDiscovery && tools.length < CONVERSATION_TOOLS) initialTools = tools.map(tool => tool.name);
         // Even twelve schemas can exhaust the next turn after reading a skill and its flow definition.
-        // Keep the existing catalog and gates. Other inputs can be discovered if the skill needs them.
+        // Discover other inputs from the full authorized catalog only when the skill needs them.
         if (linkedDiscovery) initialTools = tools.filter(tool =>
           tool.capability === "automation.flow.get" || tool.capability === "automation.flow.run").map(tool => tool.name);
         const serverSkills = sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, provider.toolDiscovery ? "" : prompt);

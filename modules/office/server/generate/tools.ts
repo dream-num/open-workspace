@@ -1,4 +1,3 @@
-import { modelBatches } from "@open-workspace/server-core/models";
 import { createHash, randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -39,8 +38,8 @@ import {
 import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 import {
   detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, MAX_NARRATION_SLIDES, MAX_SLIDE_SCRIPT_CHARS,
-  MAX_SPOKEN_AUDIO_BYTES, MAX_SPOKEN_CHARACTERS, MAX_SPOKEN_SECTIONS, MAX_TTS_CHUNK_CHARS, parsedSlideNarrations,
-  slideNarrationMessages, slideNarrationSchema, slideTitleOf, SPEECH_USE, splitDocumentSections, splitIntoChunks, SPOKEN_FEATURE,
+  MAX_SPOKEN_AUDIO_BYTES, MAX_SPOKEN_CHARACTERS, MAX_SPOKEN_SECTIONS, MAX_TTS_CHUNK_CHARS,
+  narrationBatches, parsedSlideNarrations, slideNarrationMessages, slideNarrationSchema, slideTitleOf, SPEECH_USE, splitDocumentSections, splitIntoChunks, SPOKEN_FEATURE,
 } from "./spoken.ts";
 
 /*
@@ -786,7 +785,8 @@ export function generationTools(options: GenerationOptions): Capability[] {
     if (missingNotes.length) {
       const draftReady = await models.available(DRAFT_USE, context);
       if (draftReady.state === "ready") {
-        for (const slides of modelBatches(missingNotes, 8000, slide => JSON.stringify(slideNarrationMessages({ deckName: file.name, slides: [slide], language })))) {
+        for (const groups of narrationBatches(file.name, missingNotes, language)) {
+          const slides = groups.map(([slide]) => slide);
           const answer = await models.generate({
             use: DRAFT_USE,
             output: slideNarrationSchema,
@@ -794,7 +794,11 @@ export function generationTools(options: GenerationOptions): Capability[] {
             authorize,
             messages: slideNarrationMessages({ deckName: file.name, slides, language }),
           }, context);
-          for (const [id, script] of parsedSlideNarrations(answer.output, slides)) generatedScripts.set(id, script);
+          const scripts = parsedSlideNarrations(answer.output, slides, language);
+          for (const group of groups) {
+            const script = scripts.get(group[0].id)!;
+            for (const slide of group) generatedScripts.set(slide.id, script);
+          }
           modelNotices = answer.notices;
         }
       } else {

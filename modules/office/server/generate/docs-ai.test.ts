@@ -2,6 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyProofreadEdits, parsedCondense, parsedProofread, wordCount } from "./docs-ai.ts";
 
+test("proofreading rejects invented figures and paragraph rewrites while retaining a local correction", () => {
+  const original = "The shiping rate is 2.5%. The team is meeting on Friday.";
+  const result = parsedProofread({ suggestions: [
+    { original: "shiping", replacement: "shipping" },
+    { original: "2.5%", replacement: "3.5%" },
+    { original: "Friday", replacement: "Friday at 4" },
+    { original: "The team is meeting on Friday.", replacement: "Sold." },
+    { original: "rate", replacement: "rate including an additional charge" },
+  ] }, original);
+  assert.equal(result.correctedText, original.replace("shiping", "shipping"));
+  assert.equal(result.suggestions.length, 1);
+});
+
 test("wordCount counts English words and CJK characters", () => {
   assert.equal(wordCount("The bridge opened on June 12."), 6);
   assert.equal(wordCount("东桥通车计划"), 6);

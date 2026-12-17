@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { Message } from "@open-workspace/server-core/models";
+import { compactEvidence, modelBatches, type Message } from "@open-workspace/server-core/models";
 import type { SlideView } from "../tools/slides.ts";
 
 /*
@@ -301,6 +301,21 @@ export const slideNarrationSchema: JsonSchema = {
   },
 };
 
+// Present identical content once. Only a position-only title can be ignored.
+export function narrationBatches(deckName: string, slides: readonly SlideView[], language?: string) {
+  const groups = new Map<string, SlideView[]>();
+  for (const slide of slides) {
+    const title = slideTitleOf(slide);
+    const body = slideBodyOf(slide);
+    const key = JSON.stringify([body.length && /^slide\s+\d+$/i.test(title) ? "" : title, body]);
+    const group = groups.get(key);
+    if (group) group.push(slide);
+    else groups.set(key, [slide]);
+  }
+  return modelBatches([...groups.values()], 8000, ([slide]) =>
+    JSON.stringify(slideNarrationMessages({ deckName, slides: [slide], language })));
+}
+
 export function slideNarrationMessages(input: {
   deckName: string;
   slides: readonly SlideView[];
@@ -313,14 +328,17 @@ export function slideNarrationMessages(input: {
       slideId: slide.id,
       number: slide.number,
       title: slideTitleOf(slide).slice(0, 300),
-      body: bodyText ? bodyText.split("\n") : [],
+      body: bodyText ? compactEvidence(bodyText).split("\n") : [],
     };
   });
+  const body = input.slides.flatMap(slide => slideBodyOf(slide)).join("");
+  const chinese = !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(body) && (body.match(/\p{Script=Han}/gu)?.length ?? 0) > body.length / 3;
+  const language = input.language || (chinese ? "Chinese" : undefined);
   const system = [
     "You write concise, natural spoken narration scripts for presentation slides that have no speaker notes.",
-    "Return JSON {\"scripts\":[{\"slideId\":\"...\",\"script\":\"...\"}]} with one entry per provided slideId, in order. Summarize each in one or two short sentences. Never repeat a sentence.",
+    "Return JSON {\"scripts\":[{\"slideId\":\"...\",\"script\":\"...\"}]} with one entry per provided slideId, in order. Summarize each in one or two short sentences. Never repeat a sentence. Do not infer any new facts. Use the exact sentence if there is only one distinct statement. Do not say the slide number.",
     "Write plain spoken prose suitable for text-to-speech: no Markdown, no bullet characters, no stage directions.",
-    input.language ? `Write the narration scripts in ${input.language}.` : "Match the language of each slide.",
+    language ? `Write every script in ${language}, even if titles are in another language. Use the body for the spoken content.` : "Match the language of each slide.",
   ].join(" ");
   const user = [
     `Write a spoken narration script for each slide below from the presentation ${JSON.stringify(input.deckName)}.`,
@@ -331,7 +349,7 @@ export function slideNarrationMessages(input: {
 }
 
 /** Extracts per-slide narration scripts from the model's structured output, falling back to slide text if any slide is missing. */
-export function parsedSlideNarrations(output: unknown, slides: readonly SlideView[]): Map<string, string> {
+export function parsedSlideNarrations(output: unknown, slides: readonly SlideView[], language?: string): Map<string, string> {
   const map = new Map<string, string>();
   const list = (output as { scripts?: unknown } | undefined)?.scripts;
   if (Array.isArray(list)) {
@@ -339,11 +357,22 @@ export function parsedSlideNarrations(output: unknown, slides: readonly SlideVie
       if (!entry || typeof entry !== "object") continue;
       const slideId = typeof (entry as { slideId?: unknown }).slideId === "string" ? (entry as { slideId: string }).slideId.trim() : "";
       const script = typeof (entry as { script?: unknown }).script === "string" ? (entry as { script: string }).script.trim() : "";
-      if (slideId && script) map.set(slideId, script.slice(0, MAX_SLIDE_SCRIPT_CHARS));
+      if (script && slides.some(slide => slide.id === slideId)) map.set(slideId, script.slice(0, MAX_SLIDE_SCRIPT_CHARS));
     }
   }
   for (const slide of slides) {
-    if (!map.has(slide.id)) map.set(slide.id, fallbackSlideScript(slide));
+    // A repeated single statement carries no additional facts to narrate.
+    // Preserve it verbatim unless a translation was requested.
+    const body = slideBodyOf(slide).join("\n").trim();
+    const first = /^.*?(?:[.!?](?=\s+|$)|[\u3002\uff01\uff1f])/u.exec(body)?.[0];
+    if (!language && first && body.length > first.length && body.split(first).join("").trim() === "") {
+      map.set(slide.id, first.trim().slice(0, MAX_SLIDE_SCRIPT_CHARS));
+      continue;
+    }
+    const script = map.get(slide.id);
+    const numbers = (text: string) => text.normalize("NFKC").match(/[+\-]?\p{Nd}+(?:[.,]\p{Nd}+)*/gu) ?? [];
+    const known = new Set(numbers(slideTitleOf(slide) + "\n" + body));
+    if (!script || numbers(script).some(value => !known.has(value))) map.set(slide.id, fallbackSlideScript(slide));
   }
   return map;
 }

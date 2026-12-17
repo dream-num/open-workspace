@@ -109,7 +109,7 @@ export function docDraftMessages(input: {
   const system = [
     "You draft a document for the Docs editor of a workspace as ordered blocks of headings and paragraphs. Return a JSON object with a blocks array. Each block has kind (heading or paragraph) and text.",
     "Use clear headings (levels 1 to 3 unless the sample uses deeper levels) and well-formed prose paragraphs.",
-    "Write in the language of the instructions. Invent no facts: where sources are given, take facts from them.",
+    "Write in the language of the instructions. Invent no facts: where sources are given, take facts from them. In a summary name the source topics as well as any identifiers requested.",
     input.style ? "Follow the writing tone and style the person asked for." : "",
     input.sample
       ? input.sample.headings.length

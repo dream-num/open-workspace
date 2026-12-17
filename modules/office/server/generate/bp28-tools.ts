@@ -7,7 +7,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
-import { imageShapes, modelBatches, textParts, type ImageShape, type ModelService } from "@open-workspace/server-core/models";
+import { imageShapes, preservesFigures, textParts, type ImageShape, type ModelService } from "@open-workspace/server-core/models";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { OfficeRepository } from "../locale/repository.ts";
@@ -38,7 +38,7 @@ import {
 } from "./image-isolate.ts";
 import { DRAFT_USE } from "./presentation.ts";
 import {
-  aiCellEvalSchema, aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells,
+  aiCellBatches, aiCellEvalSchema, aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells,
   formatCell, formatRange, layoutSheetCanvas, MAX_AI_CELLS, MAX_CELL_PROMPT, MAX_SHEET_INSTRUCTIONS,
   parseAiFormula, parseCellCoord, parsedAiCellAnswers, parseRangeBounds, SHEET_AI_USE, sheetCanvasMessages,
   sheetCanvasSchema, sheetEditBlockSchema, sheetGenerateMessages, sheetPlanSchema, sheetReviseMessages, sheetReviseSchema,
@@ -298,7 +298,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
 
     const mapped = new Map<string, string>();
     const notices = new Set<string>();
-    for (const tasks of modelBatches(collected.tasks, 8000)) {
+    for (const tasks of aiCellBatches(collected.tasks)) {
       const answer = await models.generate({
         use: SHEET_AI_USE,
         output: aiCellEvalSchema(tasks),
@@ -937,7 +937,10 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       const parts = textParts(originalText, 2800);
       const corrections: string[] = [];
       suggestions = [];
-      for (const part of parts) {
+      // A repeated chunk has identical spelling, focus and permissions in this request.
+      // Reuse the parsed corrections, preserving the order of all occurrences.
+      const checked = new Map<string, ReturnType<typeof parsedProofread>>();
+      for (const part of new Set(parts)) {
         const answer = await models.generate({
           use: DRAFT_USE,
           output: proofreadModelSchema,
@@ -953,7 +956,10 @@ export function bp28Tools(options: Bp28Options): Capability[] {
           messages: proofreadMessages({ name: file.name, text: part, focus }),
         }, context);
         modelNotices = answer.notices ?? modelNotices;
-        const parsed = parsedProofread(answer.output, part);
+        checked.set(part, parsedProofread(answer.output, part));
+      }
+      for (const part of parts) {
+        const parsed = checked.get(part)!;
         for (const item of parsed.suggestions) suggestions.push({ ...item, id: "s-" + (suggestions.length + 1) });
         corrections.push(parsed.correctedText);
         if (suggestions.length > MAX_SUGGESTIONS) {
@@ -964,6 +970,9 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       changed = correctedText !== originalText;
     }
 
+    if (!preservesFigures(originalText, correctedText)) {
+      throw new WorkspaceError("invalid_input", "Proofreading cannot change quantities. Review the source and use a document edit instead.");
+    }
     if (!apply || !changed) {
       return {
         applied: false,

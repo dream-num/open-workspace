@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modelBatches } from "@open-workspace/server-core/models";
 import {
-  aiCellEvalSchema, aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
+  aiCellBatches, aiCellEvalSchema, aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
   parseAiFormula, parsedAiCellAnswers, parseRangeBounds, sanitizeAiCellValue,
 } from "./sheets-ai.ts";
 
@@ -66,16 +65,17 @@ test("checkedSheetPlan, checkedSheetEdits and layoutSheetCanvas validate structu
 });
 
 test("all fifty long cell prompts survive as complete JSON and answers must match the requested cells", () => {
-  const tasks = Array.from({ length: 50 }, (_, index) => ({ cell: "A" + (index + 1), prompt: "\u5b63".repeat(2000) }));
-  const groups = modelBatches(tasks, 8000);
-  assert.ok(groups.length > 1);
+  const tasks = Array.from({ length: 50 }, (_, index) => ({ cell: "A" + (index + 1), prompt: index + ". " + "\u5b63".repeat(1990) }));
+  const groups = aiCellBatches(tasks);
+  assert.equal(groups.length, 2);
   const sent = groups.flatMap(batch => {
     const results = aiCellEvalSchema(batch).properties.results;
     assert.equal(results.minItems, batch.length);
     assert.equal(results.maxItems, batch.length);
     assert.deepEqual(results.items.properties.cell.enum, batch.map(task => task.cell));
     const message = aiCellMessages("Sheet1", batch, "check")[1];
-    return JSON.parse(String(message.content).split("\n")[2]).tasks;
+    const payload = JSON.parse(String(message.content).split("\n")[2]);
+    return payload.tasks.map((task: typeof tasks[number]) => ({ ...task, prompt: task.prompt + payload.promptSuffix }));
   });
   assert.deepEqual(sent, tasks);
   const one = { cell: "A1", value: "yes" };

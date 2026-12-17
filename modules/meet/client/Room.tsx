@@ -18,7 +18,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, Maximize, MessageSquare, Mic, MicOff, Minus, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Bell, BellOff, BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, Maximize, MessageSquare, Mic, MicOff, Minus, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { actionOfSource, hosts, supportsPersonalAgent, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
@@ -29,6 +29,8 @@ import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaSta
 import { createRosterRefresh, participantCount, stageTiles } from "./call/roster";
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { CALL_SLOT, keptCall } from "./call/kept";
+import { isSoundChannelEnabled, playWorkspaceSound, setSoundChannelEnabled, startWorkspaceSoundLoop, subscribeSoundChannel } from "@open-workspace/client-core/sound";
+import { diffCallSoundEvents, shouldPlayRingback } from "./call/sound-effects";
 import { MiniCall } from "./MiniCall";
 import { FloatingCall, type FloatingTile } from "./FloatingCall";
 import { floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
@@ -272,6 +274,42 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   }, [call, endpointId, kind, id, phone]);
   // Captions this person reads for themselves (MA2), ephemeral reactions & breakouts (MA7), plus live listening and agent state notices.
   const activeCall = joined?.admission.outcome === "admit" && !ended ? call : undefined;
+  const sounds = useSyncExternalStore(subscribeMeetingSounds, meetingSounds);
+  const previousCall = useRef<string | undefined>(undefined);
+  const previousSnapshot = useRef<CallSnapshot | undefined>(undefined);
+  useEffect(() => {
+    if (activeCall === previousCall.current) return;
+    previousCall.current = activeCall;
+    previousSnapshot.current = undefined;
+    playWorkspaceSound(activeCall ? "call-join" : "call-leave");
+  }, [activeCall]);
+
+  const ringback = shouldPlayRingback(kind, snapshot, Boolean(activeCall));
+  useEffect(() => {
+    if (ringback) return startWorkspaceSoundLoop("call-ringback");
+  }, [ringback]);
+  useEffect(() => {
+    if (!snapshot || !activeCall) return;
+    const cues = diffCallSoundEvents(previousSnapshot.current, snapshot, snapshot.you.participant, snapshot.you.actions.includes("call.admit"));
+    previousSnapshot.current = snapshot;
+    for (const cue of cues) playWorkspaceSound(cue);
+  }, [snapshot, activeCall]);
+
+  const myUserId = account?.principal?.user.id;
+  useLiveEvents([MEET_EVENTS.messagePosted], useCallback((event: EventEnvelope) => {
+    if (activeCall && event.subject === activeCall && panel !== "chat" && event.actorid !== myUserId) playWorkspaceSound("call-chat");
+  }, [activeCall, panel, myUserId]));
+
+  const recordingState = recording.status?.recording?.state;
+  const wasRecording = useRef<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (!activeCall || !recording.status) { wasRecording.current = undefined; return; }
+    const active = recordingState === "starting" || recordingState === "recording";
+    if (wasRecording.current !== undefined && active !== wasRecording.current) {
+      playWorkspaceSound(active ? "call-record-start" : "call-record-stop");
+    }
+    wasRecording.current = active;
+  }, [activeCall, recording.status, recordingState]);
   // The workspace knows this person is in a call while they are: their own screen recording waits (CHAT-168).
   useEffect(() => {
     if (!activeCall) return;
@@ -359,6 +397,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
     });
     const change = started ?? prev.find(entry => !nextBy.has(entry.participant));
     if (!change) return;
+    playWorkspaceSound(started ? "call-record-start" : "call-record-stop");
     // The localized host identity may arrive after the listening event. Resolve it at render time.
     setListeningChange({ entry: change, stopped: !started });
     if (listeningTimer.current !== undefined) window.clearTimeout(listeningTimer.current);
@@ -458,6 +497,11 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   const missingSpeaker = own.chosen.speaker && devices.loaded && !devices.speakers.some(device => device.deviceId === own.chosen.speaker);
 
   const refreshAll = useCallback(() => { refreshHosting(); agendaState.refresh(); void refresh(); }, [refreshHosting, agendaState.refresh, refresh]);
+  const soundLabel = t(sounds ? "meet.sound.mute" : "meet.sound.unmute");
+  const soundButton = <button type="button" aria-label={soundLabel} title={soundLabel}
+    onClick={() => setSoundChannelEnabled("meet", !sounds)}>
+    {sounds ? <Bell size={20}/> : <BellOff size={20}/>}{!compact && soundLabel}
+  </button>;
   const leave = async (everyone = false) => {
     try {
       if (everyone) await callCapability("rtc.call.end", { call });
@@ -651,6 +695,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
     {compact ? <header className="mc-window-head">
       <span>{snapshot.call.title || t("meet.call.title")}</span>
       {agentSlot}
+      {soundButton}
       <button type="button" aria-label={t("meet.float.open")} title={t(canFloat() ? "meet.float.open" : "meet.float.unsupported")}
         disabled={!canFloat() || !!floating} onClick={() => void openFloat()}><PictureInPicture size={20}/></button>
       <button type="button" aria-label={t("meet.window.minimize")} title={t("meet.window.minimize")} onClick={dismiss}><Minus size={20}/></button>
@@ -864,6 +909,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
           <button type="button" disabled={!canFloat() || Boolean(floating)} title={canFloat() ? undefined : t("meet.float.unsupported")} onClick={() => void openFloat()}>
             <PictureInPicture size={20}/>{t("meet.float.open")}
           </button>
+          {soundButton}
           <button type="button" onClick={() => setSettingsOpen(true)}><Settings size={20}/>{t("meet.settings.title")}</button>
         </Popover>
         <HangUp key={String(mayEnd)} mayEnd={mayEnd} leave={leave}/>
@@ -1764,3 +1810,6 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
   </div>;
 }
+
+const subscribeMeetingSounds = (listener: () => void) => subscribeSoundChannel("meet", listener);
+const meetingSounds = () => isSoundChannelEnabled("meet");

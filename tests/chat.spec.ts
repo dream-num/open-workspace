@@ -1913,6 +1913,8 @@ test("RTC-014, RTC-063, RTC-064: Chat keeps one call across picture-in-picture, 
     await floating.close();
     const window = ada.getByRole("region", { name: "Your call" });
     await expect(window.getByRole("button", { name: "Minimize call" })).toBeVisible();
+    await window.getByRole("button", { name: "Mute meeting sounds" }).click();
+    await expect(window.getByRole("button", { name: "Turn on meeting sounds" })).toBeVisible();
     await expect(ada).toHaveURL(address);
     const home = await ada.getByRole("region", { name: "Home", exact: true }).boundingBox();
     const box = await window.boundingBox();
@@ -1938,6 +1940,9 @@ test("RTC-014, RTC-063, RTC-064: Chat keeps one call across picture-in-picture, 
     await window.getByRole("link", { name: "Open full call" }).click();
     await expect(ada).toHaveURL(new RegExp(`#/meet/call/${id}$`));
     await expect(ada.getByRole("button", { name: "More options", exact: true })).toBeVisible();
+    await ada.getByRole("button", { name: "More options", exact: true }).click();
+    await ada.getByRole("button", { name: "Turn on meeting sounds" }).click();
+    await expect(ada.getByRole("button", { name: "Mute meeting sounds" })).toBeVisible();
     expect(joins).toHaveLength(1);
     await other.getByRole("button", { name: "Leave call" }).click();
     await expect(other).toHaveCount(0);

@@ -38,6 +38,7 @@
 .ad-brand-file:focus-within { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .ad-brand-link { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: center; }
 .ad-brand-link .ad-input { max-width: none; min-width: 0; }
+.ad-brand-sound-preview { flex-wrap: wrap; }
 .ad-brand-result { margin-top: 16px; }
 .ad-brand-save { margin-top: 16px; justify-content: flex-end; }
 @media (max-width: 960px) {

@@ -7,6 +7,7 @@ import { applyBrand, useBrand, type Brand, type BrandLink } from "@open-workspac
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { DEFAULT_SOUND_PACK, normalizeSoundPack, playWorkspaceSound, SOUND_PACKS, type SoundPackId } from "@open-workspace/client-core/sound";
 import { UserText } from "@open-workspace/client-core/text";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./brand.css";
@@ -25,7 +26,7 @@ import "./brand.css";
 
 const overrides = ["favicon", "signInLogo", "signInLogoDark", "logo", "logoDark", "mark", "markDark"] as const;
 type PictureSlot = "sharedLogo" | "sharedLogoDark" | (typeof overrides)[number];
-type Part = "name" | "productName" | PictureSlot | "color" | "font" | "shape" | "navigation";
+type Part = "name" | "productName" | PictureSlot | "color" | "font" | "shape" | "sound" | "navigation";
 interface PartState { value: unknown; source: ConfigLayer; own: unknown; version: number }
 interface ServerBrand extends Brand { color: string | null }
 interface Settings {
@@ -34,7 +35,7 @@ interface Settings {
   limits: { imageKilobytes: number; imageWidth: number; imageHeight: number; links: number; linkLabel: number; name: number };
 }
 interface ColorCheck { color: string; readable: boolean; onTint: number; underWhite: number; needed: number; nearest?: string; ramp: Record<string, string> }
-interface Draft { name: string; productName: string; color: string; font: string; shape: string; navigation: BrandLink[] }
+interface Draft { name: string; productName: string; color: string; font: string; shape: string; sound: SoundPackId; navigation: BrandLink[] }
 
 const fonts = ["default", "system", "serif"] as const;
 const shapes = ["default", "soft", "square"] as const;
@@ -48,7 +49,9 @@ const draftOf = (settings: Settings): Draft => ({
   productName: settings.brand.productName ?? "",
   name: typeof settings.parts.name.value === "string" ? settings.parts.name.value : "",
   color: typeof settings.parts.color.value === "string" ? settings.parts.color.value : "",
-  font: String(settings.parts.font.value ?? "default"), shape: String(settings.parts.shape.value ?? "default"),
+  font: String(settings.parts.font.value ?? "default"),
+  shape: String(settings.parts.shape.value ?? "default"),
+  sound: normalizeSoundPack(settings.parts.sound?.value),
   navigation: Array.isArray(settings.parts.navigation.value) ? (settings.parts.navigation.value as BrandLink[]).map((link) => ({ ...link })) : [],
 });
 const sameLinks = (left: BrandLink[], right: BrandLink[]) => left.length === right.length && left.every((link, index) => link.label === right[index].label && link.href === right[index].href);
@@ -109,7 +112,7 @@ export default function BrandPage(_props: AdminPageProps) {
 
   // The page wears the draft: what is typed is what is seen, in the preview and in the header above it.
   const wearing = useMemo((): Brand | undefined => settings && draft && {
-    ...settings.brand, productName: draft.productName.trim() || null, name: draft.name.trim() || null, font: draft.font, shape: draft.shape, navigation: draft.navigation.filter((link) => link.label.trim() && link.href.trim()),
+    ...settings.brand, productName: draft.productName.trim() || null, name: draft.name.trim() || null, font: draft.font, shape: draft.shape, sound: draft.sound, navigation: draft.navigation.filter((link) => link.label.trim() && link.href.trim()),
     ramp: color === "" ? null : measured?.readable ? measured.ramp : color === settings.brand.color ? settings.brand.ramp : null,
   }, [settings, draft, color, measured]);
   useEffect(() => { if (wearing) applyBrand(wearing); }, [wearing]);
@@ -128,6 +131,9 @@ export default function BrandPage(_props: AdminPageProps) {
   }
   for (const part of ["font", "shape"] as const) {
     if (draft[part] !== String(parts[part].value ?? "default")) changes[part] = { value: draft[part], expectedVersion: parts[part].version };
+  }
+  if (parts.sound && draft.sound !== String(parts.sound.value ?? DEFAULT_SOUND_PACK)) {
+    changes.sound = { value: draft.sound, expectedVersion: parts.sound.version };
   }
   const links = draft.navigation.map((link) => ({ label: link.label.trim(), href: link.href.trim() }));
   const incomplete = links.some((link) => !link.label || !link.href);
@@ -292,6 +298,30 @@ export default function BrandPage(_props: AdminPageProps) {
         {source("shape")}
       </div>
     </section>
+    {parts.sound && <section className="ad-setting" aria-labelledby="brand-sound">
+      <div className="ad-setting-head"><h3 id="brand-sound">{t("admin.brand.sound")}</h3><p>{t("admin.brand.soundHint")}</p></div>
+      <div className="ad-setting-body">
+        <SelectControl
+          className="ad-input"
+          aria-labelledby="brand-sound"
+          value={draft.sound}
+          disabled={busy}
+          onChange={(event) => {
+            const next = event.target.value as SoundPackId;
+            edit({ sound: next });
+            playWorkspaceSound("call-join", next);
+          }}
+        >
+          {SOUND_PACKS.map((pack) => <option key={pack} value={pack}>{t(`admin.brand.sound.${pack}`)}</option>)}
+        </SelectControl>
+        <div className="ad-actions ad-brand-sound-preview" role="group" aria-label={t("admin.brand.soundPreview")}>
+          <button type="button" className="ad-button" onClick={() => playWorkspaceSound("call-ring", draft.sound)}>{t("admin.brand.soundPreviewRing")}</button>
+          <button type="button" className="ad-button" onClick={() => playWorkspaceSound("call-join", draft.sound)}>{t("admin.brand.soundPreviewJoin")}</button>
+          <button type="button" className="ad-button" onClick={() => playWorkspaceSound("voice-start", draft.sound)}>{t("admin.brand.soundPreviewVoice")}</button>
+        </div>
+        {source("sound")}
+      </div>
+    </section>}
     <section className="ad-setting" aria-labelledby="brand-navigation">
       <div className="ad-setting-head"><h3 id="brand-navigation">{t("admin.brand.navigation")}</h3><p>{t("admin.brand.navigationHint", { count: limits.links })}</p></div>
       <div className="ad-setting-body" role="group" aria-labelledby="brand-navigation">

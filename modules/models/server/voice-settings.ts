@@ -2,7 +2,7 @@ import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { OGG_OPUS_MAX_DURATION_MS } from "@open-workspace/core/ogg-opus";
-import { voiceEngines, type VoiceEnding, type VoiceEngine } from "@open-workspace/core/voice";
+import { DEFAULT_VOICE_SHORTCUT, normalizeVoiceShortcut, voiceEngines, type VoiceEnding, type VoiceEngine } from "@open-workspace/core/voice";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { MODEL_USE_ID } from "@open-workspace/server-core/models";
@@ -23,6 +23,7 @@ import type { ModelsRepository } from "./repository.ts";
 export const voiceKeys = {
   engines: "models.voice.engines", engine: "models.voice.engine", ending: "models.voice.ending", silence: "models.voice.silence",
   maxSeconds: "models.voice.maxSeconds", messageMaxSeconds: "models.voice.messageMaxSeconds", language: "models.voice.language",
+  shortcut: "models.voice.shortcut",
   companyOnly: "models.voice.companyOnly", monthlySeconds: "models.voice.monthlySeconds",
   onDevice: "models.voice.onDevice", vendorService: "models.voice.vendorService", tidy: "models.voice.tidy",
   speechVoice: "models.speech.voice", speechMaxCharacters: "models.speech.maxCharacters", liveMaxSeconds: "models.live.maxSeconds",
@@ -93,6 +94,15 @@ export const voiceSettings: ServerConfigDefinition[] = [{
     return value;
   },
 }, {
+  key: voiceKeys.shortcut, version: 1, type: "string", label: "Voice input: push-to-talk shortcut",
+  description: "The keyboard key or combination a person holds to speak directly to their workspace secretary (for example AltRight, ShiftRight, Alt+Space, or off).",
+  default: DEFAULT_VOICE_SHORTCUT, scopes: ["user"], effect: "live",
+  normalize(value: ConfigValue) {
+    const normalized = typeof value === "string" ? normalizeVoiceShortcut(value) : undefined;
+    if (!normalized) throw new WorkspaceError("invalid_input", `${voiceKeys.shortcut} must be a supported modifier key (such as AltRight or ShiftRight), a modifier combination (such as Alt+Space), or off.`);
+    return normalized;
+  },
+}, {
   key: voiceKeys.companyOnly, version: 1, type: "boolean", label: "Voice input: keep speech in the company",
   description: "Speech goes only to connections marked private, which run on the company's own machines, or stays on the device. A cloud speech model is never called, and the vendor's service is not offered.",
   default: false, scopes: ["organization"], effect: "live",
@@ -142,6 +152,7 @@ export interface VoiceChoices {
   silenceSeconds: number;
   maxSeconds: number;
   language?: string;
+  shortcut: string;
   companyOnly: boolean;
   /** The voice uses whose transcripts are tidied before they are sent. */
   tidy: string[];
@@ -152,9 +163,9 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   const at = placesOf(context.workspace, context.actor.id);
   const reader = await configuration.snapshot(at);
   const read = async <T extends ConfigValue>(key: string) => (await reader.resolve(key, at)) as { value?: T; locked?: object };
-  const [allowed, preferred, ending, silence, max, language, companyOnly, onDevice, vendorService, tidy] = await Promise.all([
+  const [allowed, preferred, ending, silence, max, language, shortcut, companyOnly, onDevice, vendorService, tidy] = await Promise.all([
     read<string[]>(voiceKeys.engines), read<VoiceEngine>(voiceKeys.engine), read<VoiceEnding>(voiceKeys.ending), read<number>(voiceKeys.silence),
-    read<number>(purpose === "message" ? voiceKeys.messageMaxSeconds : voiceKeys.maxSeconds), read<string>(voiceKeys.language), read<boolean>(voiceKeys.companyOnly),
+    read<number>(purpose === "message" ? voiceKeys.messageMaxSeconds : voiceKeys.maxSeconds), read<string>(voiceKeys.language), read<string>(voiceKeys.shortcut), read<boolean>(voiceKeys.companyOnly),
     read<boolean>(voiceKeys.onDevice), read<boolean>(voiceKeys.vendorService), read<string[]>(voiceKeys.tidy),
   ]);
   // What the deployment offers and the organization kept, then the organization's two switches: the device unless
@@ -165,7 +176,8 @@ export async function voiceChoices(configuration: ConfigurationService, context:
   return {
     engines: [...engines.filter((engine) => engine === first), ...engines.filter((engine) => engine !== first)],
     ending: ending.value ?? "send", silenceSeconds: silence.value ?? 0, maxSeconds: max.value ?? 120,
-    ...(language.value ? { language: language.value } : {}), companyOnly: companyOnly.value ?? false, tidy: tidy.value ?? [],
+    ...(language.value ? { language: language.value } : {}), shortcut: shortcut.value ?? DEFAULT_VOICE_SHORTCUT,
+    companyOnly: companyOnly.value ?? false, tidy: tidy.value ?? [],
     may: { ending: !ending.locked, silence: !silence.locked },
   };
 }

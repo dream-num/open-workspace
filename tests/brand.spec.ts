@@ -85,6 +85,14 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     await expect(sample).toHaveCSS("background-color", "rgb(11, 92, 74)");
     await hedy.getByRole("combobox", { name: "Font", exact: true }).selectOption("serif");
     await hedy.getByRole("combobox", { name: "Corner shape", exact: true }).selectOption("square");
+    const pack = hedy.getByRole("combobox", { name: "Sound pack", exact: true });
+    await expect(pack).toHaveValue("crystal");
+    await pack.selectOption("rhodes");
+    for (const name of ["Preview ringtone", "Preview join", "Preview voice"]) {
+      await hedy.getByRole("button", { name, exact: true }).click();
+    }
+    await expect(hedy.locator("html")).toHaveAttribute("data-sound", "rhodes");
+    await pack.selectOption("marimba");
     await expect(sample).toHaveCSS("border-top-left-radius", "0px");
     await expect(sample).toHaveCSS("font-family", /ui-serif/);
     // Nobody else sees a draft.
@@ -196,6 +204,7 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     expect(await token(grace, "--ow-palette-primary-600")).toBe("#0b5c4a");
     await expect(grace.locator("html")).toHaveAttribute("data-shape", "square");
     await expect(grace.locator("html")).toHaveAttribute("data-font", "serif");
+    await expect(grace.locator("html")).toHaveAttribute("data-sound", "marimba");
     // The picture is an image and nothing a browser would run, for the organization's people alone.
     const served = await grace.request.get(new URL((await logo.getAttribute("src"))!, grace.url()).toString());
     expect(served.headers()["content-type"]).toBe("image/png");
@@ -232,6 +241,7 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
     await expect(grace.getByRole("img", { name: "Northstar Freight" })).toHaveCount(0);
     expect(await token(grace, "--ow-palette-primary-600")).toBe("#0b57d0");
     await expect(grace.locator("html")).not.toHaveAttribute("data-shape", "square");
+    await expect(grace.locator("html")).toHaveAttribute("data-sound", "crystal");
   } finally {
     await unbrand(hedy).catch(() => undefined);
     await closeAccounts([...pages, visitor]);

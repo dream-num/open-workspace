@@ -10,7 +10,7 @@ import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import {
   BRAND_IMAGE, BRAND_IMAGE_TYPES, BRAND_LINKS, BRAND_LINK_LABEL, BRAND_NAME, BRAND_STEPS, TEXT_CONTRAST, brandFields, brandFonts, brandImages, brandKeys,
-  brandLinkText, brandLinks, brandRamp, brandShapes, checkBrandColor, isBrandKey, ratioText, signInImages,
+  brandLinkText, brandLinks, brandRamp, brandShapes, brandSounds, checkBrandColor, isBrandKey, ratioText, signInImages,
   type BrandField, type BrandImageExtension, type BrandLink, type BrandRamp,
 } from "@open-workspace/server-core/config/brand";
 import type { ConfigReader, ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -54,6 +54,7 @@ export interface Brand extends Partial<Record<BrandSlot, BrandPicture | null>> {
   ramp: BrandRamp | null;
   font: (typeof brandFonts)[number];
   shape: (typeof brandShapes)[number];
+  sound: (typeof brandSounds)[number];
   navigation: BrandLink[];
 }
 /** One part of the brand as its administrators see it. */
@@ -66,7 +67,7 @@ export interface BrandSettings {
 
 export const brandChanged: EventDefinition = {
   type: "admin.brand.changed", version: 1,
-  description: "An organization's brand changed: its names, images, color, font, corner shape, navigation links or image limits. The event names the parts and their new versions, and admin.brand.get reads the brand.",
+  description: "An organization's brand changed: its names, images, color, font, corner shape, sound pack, navigation links or image limits. The event names the parts and their new versions, and admin.brand.get reads the brand.",
   data: {
     type: "object", required: ["parts", "versions"], additionalProperties: false,
     properties: {
@@ -95,7 +96,7 @@ const link: JsonSchema = {
   },
 };
 const brandSchema: JsonSchema = {
-  type: "object", required: ["name", "logo", "mark", "color", "ramp", "font", "shape", "navigation"],
+  type: "object", required: ["name", "logo", "mark", "color", "ramp", "font", "shape", "sound", "navigation"],
   properties: {
     name: { type: ["string", "null"], description: "The organization's name as the workspace shows it; null when none is set." },
     productName: { type: "string", description: "Product name on entry pages and browser tabs." },
@@ -104,7 +105,7 @@ const brandSchema: JsonSchema = {
     mark: { ...picture, description: "The small mark shown where the logo does not fit; null when there is none." },
     color: { anyOf: [{ type: "null" }, color], description: "The brand color; null when the interface keeps its own." },
     ramp: { anyOf: [{ type: "null" }, rampSchema] },
-    font: { enum: [...brandFonts] }, shape: { enum: [...brandShapes] },
+    font: { enum: [...brandFonts] }, shape: { enum: [...brandShapes] }, sound: { enum: [...brandSounds] },
     navigation: { type: "array", items: link, description: "The links the organization adds to the apps launcher, in order." },
   },
 };
@@ -173,7 +174,7 @@ const definitions = {
   },
   update: {
     ...command, id: "admin.brand.update", acts: [{ act: "edit", resource: "admin.brand", reaches: ["people"] }],
-    description: "Changes parts of the organization's brand together, all or none: its name, color, font, corner shape and navigation links, each from the version it was read at, and removes its images. The default organization’s product name appears on the public sign-in page. A color text cannot be read in is refused with the contrast measured and the nearest shade that can. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
+    description: "Changes parts of the organization's brand together, all or none: its name, color, font, corner shape, sound pack and navigation links, each from the version it was read at, and removes its images. The default organization’s product name appears on the public sign-in page. A color text cannot be read in is refused with the contrast measured and the nearest shade that can. Answers with the brand's settings afterwards and publishes admin.brand.changed. For the organization's owners and administrators.",
     input: {
       type: "object", required: ["changes"], additionalProperties: false,
       properties: {
@@ -184,6 +185,7 @@ const definitions = {
             productName: changeOf({ type: "string", minLength: 1, maxLength: BRAND_NAME }),
             name: changeOf({ type: "string", minLength: 1, maxLength: BRAND_NAME }), color: changeOf(color),
             font: changeOf({ enum: [...brandFonts] }), shape: changeOf({ enum: [...brandShapes] }),
+            sound: changeOf({ enum: [...brandSounds] }),
             navigation: changeOf({ type: "array", maxItems: BRAND_LINKS, items: link }),
             ...Object.fromEntries(brandImages.map(slot => [slot, {
               type: "object", required: ["expectedVersion"], additionalProperties: false,
@@ -272,8 +274,8 @@ export function brandService(options: BrandOptions) {
   async function read(workspace: string, snapshot?: ConfigReader): Promise<Brand> {
     const reader = snapshot ?? await configuration.snapshot(at(workspace), brandFields.map(field => brandKeys[field]));
     const value = async (field: BrandField) => (await reader.resolve(brandKeys[field], at(workspace))).value;
-    const [name, productName, own, font, shape, navigation] = await Promise.all([
-      value("name"), value("productName"), value("color"), value("font"), value("shape"), value("navigation"),
+    const [name, productName, own, font, shape, sound, navigation] = await Promise.all([
+      value("name"), value("productName"), value("color"), value("font"), value("shape"), value("sound"), value("navigation"),
     ]);
     const images = await Promise.all(brandImages.map(async slot => [slot, await pictureOf(workspace, await value(slot))] as const));
     // A color kept before the rule changed is shown only while it still passes.
@@ -283,7 +285,7 @@ export function brandService(options: BrandOptions) {
       ...(typeof productName === "string" && { productName }),
       ...Object.fromEntries(images.filter(([, image]) => image)),
       color: checked?.readable ? checked.color : null, ramp: checked?.readable ? checked.ramp : null,
-      font: (font ?? "default") as Brand["font"], shape: (shape ?? "default") as Brand["shape"], navigation: brandLinks(navigation),
+      font: (font ?? "default") as Brand["font"], shape: (shape ?? "default") as Brand["shape"], sound: (sound ?? "crystal") as Brand["sound"], navigation: brandLinks(navigation),
     };
   }
 

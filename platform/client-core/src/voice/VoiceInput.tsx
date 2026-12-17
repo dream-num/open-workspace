@@ -329,7 +329,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
 }
 
 // A live conversation uses the same microphone, provider grants and device recognition as the composer.
-export { listen, type ListeningSession } from "./session";
+export { listen, type ListeningSession, type VoicePhase, type VoiceProblem } from "./session";
 export { deviceRecognizers } from "./device";
 
 export default VoiceInput;

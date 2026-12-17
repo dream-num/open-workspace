@@ -34,6 +34,7 @@ export const copilot: AppManifest = {
     SkillsStep: lazy(() => import("./SetupAgent").then((m) => ({ default: m.AgentWorkAndSkillsStep }))),
   },
   header: lazy(() => import("./AgentCallHeader")),
+  sessionOverlay: lazy(() => import("./VoiceSummon")),
   sidePanel: { label: "Ask Copilot", icon: AgentEntryMark, Identity: PanelIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),
   // A person's skill is a Drive file of its own kind (WA6): opened from Drive, it is Copilot's skill editor.

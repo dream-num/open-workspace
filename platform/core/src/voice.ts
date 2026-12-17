@@ -48,6 +48,50 @@ export const VOICE_VERSION = 1;
 export const COPILOT_VOICE_USE = "copilot.voice";
 export const VOICE_PROTOCOL = "open-workspace.voice.v1";
 
+/** Default global push-to-talk shortcut for summoning the workspace secretary with voice. */
+export const DEFAULT_VOICE_SHORTCUT = "AltRight";
+/** Sentinel value disabling the keyboard push-to-talk shortcut. */
+export const VOICE_SHORTCUT_OFF = "off";
+
+const SINGLE_MODIFIER_CODES = new Set([
+  "AltRight", "AltLeft", "ShiftRight", "ShiftLeft", "ControlRight", "ControlLeft", "MetaRight", "MetaLeft",
+]);
+const SINGLE_FUNCTION_CODES = new Set([
+  "Backquote", "Pause", "Insert", "ScrollLock",
+  "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+]);
+const COMBO_MODIFIERS = ["Control", "Alt", "Shift", "Meta"] as const;
+const COMBO_KEYS = new Set([
+  "Space", "Period", "Comma", "Slash", "Semicolon", "Quote", "BracketLeft", "BracketRight", "Backslash", "Minus", "Equal", "Backquote",
+  "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+]);
+const isComboKey = (code: string) => /^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code) || COMBO_KEYS.has(code);
+
+/**
+ * Normalizes and validates a push-to-talk voice shortcut descriptor, or returns `undefined` when invalid.
+ * Accepts `"off"`, a single modifier key code (`AltRight`, `ShiftRight`, etc.), a non-typing function key,
+ * or 1–3 canonical modifiers plus a key code (`Alt+Space`, `Control+Period`). Rejects bare typing keys.
+ */
+export function normalizeVoiceShortcut(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 48) return undefined;
+  if (trimmed === VOICE_SHORTCUT_OFF) return VOICE_SHORTCUT_OFF;
+  if (!trimmed.includes("+")) {
+    return SINGLE_MODIFIER_CODES.has(trimmed) || SINGLE_FUNCTION_CODES.has(trimmed) ? trimmed : undefined;
+  }
+  const parts = trimmed.split("+");
+  if (parts.length < 2 || parts.length > 4) return undefined;
+  const key = parts[parts.length - 1];
+  if (!isComboKey(key)) return undefined;
+  const mods = new Set<string>();
+  for (const part of parts.slice(0, -1)) {
+    if (!(COMBO_MODIFIERS as readonly string[]).includes(part) || mods.has(part)) return undefined;
+    mods.add(part);
+  }
+  const ordered = COMBO_MODIFIERS.filter((mod) => mods.has(mod));
+  return `${ordered.join("+")}+${key}`;
+}
+
 /** The audio a client sends: 16-bit PCM, little-endian, mono, 16 kHz, which is 32 KB a second. */
 export const VOICE_AUDIO = { format: "pcm16", sampleRate: 16_000, channels: 1, bytesPerSecond: 32_000 } as const;
 
@@ -167,6 +211,8 @@ export interface VoiceState {
   ending: VoiceEnding;
   silenceSeconds: number;
   maxSeconds: number;
+  /** The person's push-to-talk shortcut for quick voice summon (e.g. `AltRight`, `Alt+Space`, or `off`). */
+  shortcut?: string;
   /** What the person may change for themselves. */
   may: { ending: boolean; silence: boolean };
   /**
@@ -367,6 +413,7 @@ export const voiceStateSchema: JsonSchema = {
     use: { type: "string" }, state: { enum: ["ready", "unavailable"] }, refusal: { enum: [...voiceRefusals] }, reason: { type: "string" },
     engine: { enum: [...voiceEngines] }, engines: { type: "array", items: { enum: [...voiceEngines] } }, language: { type: "string" },
     ending: { enum: [...voiceEndings] }, silenceSeconds: { type: "number" }, maxSeconds: { type: "integer" },
+    shortcut: { type: "string", maxLength: 48, description: "Push-to-talk keyboard shortcut descriptor (e.g. AltRight, Alt+Space, or off)." },
     may: { type: "object", required: ["ending", "silence"], properties: { ending: { type: "boolean" }, silence: { type: "boolean" } } },
     tidy: { type: "boolean", description: "Whether what is said in this use is tidied before it is sent, as a proposal the person may undo." },
   },

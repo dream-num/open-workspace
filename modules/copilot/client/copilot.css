@@ -974,6 +974,10 @@ button.cp-skill-flow:hover { background: var(--ow-color-secondary-container); }
 .cp-settings-note { margin: 0; padding-block: 10px; padding-inline: 12px; border-radius: var(--ow-radius-8);
   background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-shortcut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 6px; }
+.cp-shortcut-kbd { display: inline-flex; align-items: center; min-height: var(--ow-control-height-28); padding-block: 2px; padding-inline: 10px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); }
 .cp-settings-toggle-row { display: flex; align-items: flex-start; gap: 10px; padding-block: 12px; padding-inline: 14px; border: 1px solid var(--ow-color-outline-variant);
   border-radius: var(--ow-radius-12); background: var(--ow-color-surface); cursor: pointer;
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }

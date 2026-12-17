@@ -279,7 +279,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
   const visible = (roles.answer?.roles ?? []).filter((entry) => !entry.hidden);
   const enabledConnections = connections.answer ? new Set(connections.answer.filter((connection) => connection.enabled).map((connection) => connection.id)) : undefined;
   const hasUsableModels = (models.answer ?? []).some((model) => model.enabled && (!enabledConnections || enabledConnections.has(model.connection)));
-  const reloadAll = () => { roles.reload(); models.reload(); connections.reload(); };
+  const reloadAll = () => { roles.reload(); models.reload(); connections.reload(); void refreshSession(); };
   return <section aria-labelledby="md-roles">
     <div className="md-heading">
       <p id="md-roles" className="ad-message">{t("models.roles.lead")}</p>
@@ -888,9 +888,10 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
   const enabledConnections = connections.answer ? new Set(connections.answer.filter((connection) => connection.enabled).map((connection) => connection.id)) : undefined;
   const usable = (kind: string, needs: string[] = []) => usableModels(models.answer, kind, needs, enabledConnections);
   const label = (ref: Ref) => modelLabel(models.answer, ref);
+  const reloadFeatures = () => { features.reload(); void refreshSession(); };
   const act = (work: Promise<unknown>) => {
     setFailure("");
-    work.then(features.reload).catch((error: unknown) => { setFailure(refusal(error)); setTurning({}); features.reload(); });
+    work.then(reloadFeatures).catch((error: unknown) => { setFailure(refusal(error)); setTurning({}); features.reload(); });
   };
   const changeUse = (use: FeatureUse, fields: object) => act(capability("models.use.update", { use: use.id, expectedVersion: use.version, ...fields }));
   const list = features.answer?.features ?? [];
@@ -1042,8 +1043,8 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
           })}</tbody>
         </table></div>
       </div>)}
-      {opening && <TurnOn feature={opening} usable={usable} label={label} onClose={() => setOpening(undefined)} onDone={features.reload}/>}
-      {modelsConfigured && setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={features.reload}/>}
+      {opening && <TurnOn feature={opening} usable={usable} label={label} onClose={() => setOpening(undefined)} onDone={reloadFeatures}/>}
+      {modelsConfigured && setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={reloadFeatures}/>}
     </>}
   </section>;
 }

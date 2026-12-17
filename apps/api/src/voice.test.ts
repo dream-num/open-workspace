@@ -470,7 +470,7 @@ test("a person's choices are capabilities over HTTP and MCP, and nothing offered
 
   // The settings are the organization's like every setting, with where each value comes from.
   const listed = ((await capability("admin.setting.list", { scope: "organization" })).body as { key: string; effective: { value: unknown; source: string } }[]).filter((entry) => entry.key.startsWith("models.voice."));
-  assert.deepEqual(listed.map((entry) => entry.key).sort(), ["models.voice.companyOnly", "models.voice.ending", "models.voice.engine", "models.voice.engines", "models.voice.language", "models.voice.maxSeconds", "models.voice.messageMaxSeconds", "models.voice.monthlySeconds", "models.voice.onDevice", "models.voice.silence", "models.voice.tidy", "models.voice.vendorService"]);
+  assert.deepEqual(listed.map((entry) => entry.key).sort(), ["models.voice.companyOnly", "models.voice.ending", "models.voice.engine", "models.voice.engines", "models.voice.language", "models.voice.maxSeconds", "models.voice.messageMaxSeconds", "models.voice.monthlySeconds", "models.voice.onDevice", "models.voice.shortcut", "models.voice.silence", "models.voice.tidy", "models.voice.vendorService"]);
   await setting("models.voice.silence", 2);
   assert.deepEqual(listed.find((entry) => entry.key === "models.voice.engines")!.effective, { key: "models.voice.engines", value: ["server", "device"], source: "default" });
 });
@@ -645,4 +645,32 @@ test("a queued microphone accepts five seconds while opening; a further PCM fram
   await exact.ended;
   assert.equal((await usage()).filter(row => row.audioSeconds === 5).length, 1);
   assert.deepEqual((await asked()).filter(row => row.path === "/v1/audio/transcriptions").map(row => row.seconds), [5]);
+});
+
+test("a person's push-to-talk shortcut defaults to AltRight, can be customized or disabled over HTTP and MCP, and refuses bare typing keys", async context => {
+  const { capability, mcp } = await localServer(context);
+  const initial = (await capability("models.voice.get", { use: USE })).body;
+  assert.equal(initial.shortcut, "AltRight");
+
+  // Customize via HTTP (order of combo modifiers is canonicalized).
+  const updated = await capability("models.voice.set", { use: USE, shortcut: "Shift+Control+Period" });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.shortcut, "Control+Shift+Period");
+  assert.equal((await capability("models.voice.get", { use: USE })).body.shortcut, "Control+Shift+Period");
+
+  // Reject bare typing keys.
+  const invalid = await capability("models.voice.set", { use: USE, shortcut: "Space" });
+  assert.deepEqual([invalid.status, invalid.body.code], [400, "invalid_input"]);
+
+  // Update and disable via MCP.
+  const viaMcp = await mcp("tools/call", { name: "models_voice_set", arguments: { use: USE, shortcut: "off" } });
+  assert.ok(!viaMcp.isError, viaMcp.content[0].text);
+  const readViaMcp = await mcp("tools/call", { name: "models_voice_get", arguments: { use: USE } });
+  assert.ok(!readViaMcp.isError, readViaMcp.content[0].text);
+  assert.equal(JSON.parse(readViaMcp.content[0].text).shortcut, "off");
+
+  // Reset back to default with null.
+  const reset = await capability("models.voice.set", { use: USE, shortcut: null });
+  assert.equal(reset.status, 200);
+  assert.equal(reset.body.shortcut, "AltRight");
 });

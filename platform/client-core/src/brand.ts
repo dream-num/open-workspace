@@ -36,6 +36,8 @@ export interface Brand {
   /** The pack's contexts in effect. `default`, or nothing, is the pack's own. */
   font?: string | null;
   shape?: string | null;
+  /** The workspace acoustic sound pack (`crystal`, `marimba`, or `rhodes`). */
+  sound?: string | null;
   /** Links the organization adds to the apps launcher. */
   navigation?: BrandLink[] | null;
 }
@@ -111,6 +113,8 @@ export function applyBrand(brand: Brand | undefined) {
     const value = attributes[name];
     if (value === undefined) delete root.dataset[name]; else root.dataset[name] = value;
   }
+  const soundPack = brand?.sound && CONTEXT.test(brand.sound) ? brand.sound : undefined;
+  if (soundPack === undefined) delete root.dataset.sound; else root.dataset.sound = soundPack;
   window.dispatchEvent(new Event(TOKENS_CHANGED));
   listeners.forEach((listener) => listener());
 }

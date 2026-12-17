@@ -75,7 +75,7 @@ test("EXT-10: administrators change the brand together, from the versions they r
   const { run, published } = workspace({ WORKSPACE_BRAND_NAME: "Harbor Works" });
   // Before anything is set, the deployment's name and the interface's own look.
   assert.deepEqual(await run<Brand>("admin.brand.get", {}, as("member")),
-    { name: "Harbor Works", logo: null, mark: null, color: null, ramp: null, font: "default", shape: "default", navigation: [] });
+    { name: "Harbor Works", logo: null, mark: null, color: null, ramp: null, font: "default", shape: "default", sound: "crystal", navigation: [] });
   const before = await run<BrandSettings>("admin.brand.settings.get", {}, as("admin"));
   assert.deepEqual(before.parts.name, { value: "Harbor Works", source: "environment", own: null, version: 0 });
   assert.deepEqual(before.limits, { imageKilobytes: 10, imageWidth: 320, imageHeight: 132, links: 12, linkLabel: 40, name: 200 });
@@ -83,17 +83,18 @@ test("EXT-10: administrators change the brand together, from the versions they r
   const navigation = [{ label: "Intranet", href: "https://intranet.northstar.example/" }, { label: "Shared files", href: "#/files" }];
   const after = await run<BrandSettings>("admin.brand.update", { expectedWorkspace: "northstar", changes: {
     name: { value: "Northstar Freight", expectedVersion: 0 }, color: { value: "#0B5C4A", expectedVersion: 0 },
-    font: { value: "serif", expectedVersion: 0 }, shape: { value: "square", expectedVersion: 0 }, navigation: { value: navigation, expectedVersion: 0 },
+    font: { value: "serif", expectedVersion: 0 }, shape: { value: "square", expectedVersion: 0 },
+    sound: { value: "marimba", expectedVersion: 0 }, navigation: { value: navigation, expectedVersion: 0 },
   } }, as("admin"));
   assert.equal(after.parts.name.version, 1);
   assert.deepEqual(after.parts.navigation.own, navigation);
   const brand = await run<Brand>("admin.brand.get", {}, as("guest"));
-  assert.deepEqual({ ...brand, ramp: undefined }, { name: "Northstar Freight", logo: null, mark: null, color: "#0b5c4a", ramp: undefined, font: "serif", shape: "square", navigation });
+  assert.deepEqual({ ...brand, ramp: undefined }, { name: "Northstar Freight", logo: null, mark: null, color: "#0b5c4a", ramp: undefined, font: "serif", shape: "square", sound: "marimba", navigation });
   assert.equal(brand.ramp?.[600], "#0b5c4a");
   assert.deepEqual(after.brand, brand);
   // One change, one event, in the organization it was made in.
   assert.deepEqual(published, [{ workspace: "northstar", actor: "ada", type: "admin.brand.changed",
-    data: { parts: ["name", "color", "font", "shape", "navigation"], versions: { name: 1, color: 1, font: 1, shape: 1, navigation: 1 } } }]);
+    data: { parts: ["name", "color", "font", "shape", "sound", "navigation"], versions: { name: 1, color: 1, font: 1, shape: 1, sound: 1, navigation: 1 } } }]);
   // Another organization keeps the deployment's.
   assert.equal((await run<Brand>("admin.brand.get", {}, as("member", "elsewhere"))).name, "Harbor Works");
 

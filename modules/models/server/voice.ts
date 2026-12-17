@@ -222,7 +222,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     const choices = await voiceChoices(configuration, context);
     const base = {
       use: input.use, engines: choices.engines, ...(choices.language ?? context.localization?.uiLocale ? { language: choices.language ?? context.localization?.uiLocale } : {}),
-      ending: choices.ending, silenceSeconds: choices.silenceSeconds, maxSeconds: choices.maxSeconds, may: choices.may,
+      ending: choices.ending, silenceSeconds: choices.silenceSeconds, maxSeconds: choices.maxSeconds, shortcut: choices.shortcut, may: choices.may,
     };
     try {
       const { engine } = await choose(use, context, choices, input);
@@ -547,7 +547,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
   const base = { version: 1, module: "models", execution: "inline", openWorld: false } as const;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const person = (context: ExecutionContext) => placesOf(context.workspace, context.actor.id);
-  const settable = { ending: voiceKeys.ending, silenceSeconds: voiceKeys.silence, language: voiceKeys.language, engine: voiceKeys.engine } as const;
+  const settable = { ending: voiceKeys.ending, silenceSeconds: voiceKeys.silence, language: voiceKeys.language, engine: voiceKeys.engine, shortcut: voiceKeys.shortcut } as const;
 
   const capabilities = [
     capability<Pick<VoiceSessionRequest, "use" | "encrypted" | "recognizers">>({
@@ -565,16 +565,17 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
       output: voiceStateSchema,
     }, (input, context) => state(context, input)),
 
-    capability<{ use: string; ending?: VoiceEnding | null; silenceSeconds?: number | null; language?: string | null; engine?: VoiceEngine | null }>({
+    capability<{ use: string; ending?: VoiceEnding | null; silenceSeconds?: number | null; language?: string | null; engine?: VoiceEngine | null; shortcut?: string | null }>({
       ...base, id: "models.voice.set", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli"], requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "models.preference" }],
       leftOut: { automation: "Not a step of flows: these are a person's own choices for their microphone." },
-      description: "Sets the caller's own choices for voice input: what finishing does (send or review), the seconds of silence that end it (0: never), the language spoken, the engine preferred among those allowed. null takes the organization's again. Refused where the organization locked the choice. Answers what models.voice.get would.",
+      description: "Sets the caller's own choices for voice input: what finishing does (send or review), the seconds of silence that end it (0: never), the language spoken, the engine preferred among those allowed, and the push-to-talk shortcut (for example AltRight, Alt+Space, or off). null takes the default or organization value again. Refused where the organization locked the choice. Answers what models.voice.get would.",
       input: {
         type: "object", required: ["use"], additionalProperties: false,
         properties: {
           use: { type: "string" }, ending: { enum: [...voiceEndings, null] }, silenceSeconds: { type: ["integer", "null"], minimum: 0, maximum: 10 },
           language: { type: ["string", "null"], maxLength: 35 }, engine: { enum: ["server", "device", "vendor", null] },
+          shortcut: { type: ["string", "null"], maxLength: 48 },
         },
       },
       output: voiceStateSchema,

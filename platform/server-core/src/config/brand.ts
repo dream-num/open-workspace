@@ -209,7 +209,7 @@ export const BRAND_IMAGE = /^([0-9a-f]{64})\.(png|jpg|gif|webp)$/;
 
 export const brandKeys = {
   name: "workspace.brand.name", logo: "workspace.brand.logo", mark: "workspace.brand.mark", color: "workspace.brand.color",
-  font: "workspace.brand.font", shape: "workspace.brand.shape", navigation: "workspace.brand.navigation",
+  font: "workspace.brand.font", shape: "workspace.brand.shape", sound: "workspace.brand.sound", navigation: "workspace.brand.navigation",
   productName: "workspace.brand.productName", favicon: "workspace.brand.favicon", logoDark: "workspace.brand.logoDark", markDark: "workspace.brand.markDark",
   sharedLogo: "workspace.brand.sharedLogo", sharedLogoDark: "workspace.brand.sharedLogoDark",
   signInLogo: "workspace.brand.signInLogo", signInLogoDark: "workspace.brand.signInLogoDark",
@@ -217,13 +217,14 @@ export const brandKeys = {
 } as const;
 export const signInImages = ["sharedLogo", "sharedLogoDark", "favicon", "signInLogo", "signInLogoDark"] as const;
 export const brandImages = ["logo", "mark", "logoDark", "markDark", ...signInImages] as const;
-export const brandFields = ["name", ...brandImages, "color", "font", "shape", "navigation", "productName"] as const;
+export const brandFields = ["name", ...brandImages, "color", "font", "shape", "sound", "navigation", "productName"] as const;
 export type BrandField = (typeof brandFields)[number];
 /** Whether a setting is part of the brand. */
 export const isBrandKey = (key: string) => key.startsWith("workspace.brand.");
 
 export const brandFonts = ["default", "system", "serif"] as const;
 export const brandShapes = ["default", "soft", "square"] as const;
+export const brandSounds = ["crystal", "marimba", "rhodes"] as const;
 
 const image = (value: ConfigValue) => {
   if (typeof value !== "string" || !BRAND_IMAGE.test(value)) {
@@ -301,6 +302,10 @@ export const brandSettings: ServerConfigDefinition[] = [
   brand("shape", "SHAPE", {
     type: "enum", options: [...brandShapes], default: "default", label: "Corner shape",
     description: "How corners are drawn: default keeps the interface's own, soft rounds every corner a little and none fully, square rounds none. Pictures of people stay round.",
+  }),
+  brand("sound", "SOUND", {
+    type: "enum", options: [...brandSounds], default: "crystal", label: "Sound pack",
+    description: "The synthesized acoustic theme used for voice summon, calls and meeting chimes: crystal (default airy C-major chimes), marimba (warm F-major wooden percussion), or rhodes (smooth D-major electric piano chords). Synthesized locally in the browser with no external audio files.",
   }),
   brand("navigation", "NAVIGATION", {
     type: "list", default: [], label: "Navigation links",

@@ -18,7 +18,7 @@
 @media (hover: hover) {
   .panel-button[data-panel="copilot"]:hover::before { opacity: 1; transform: scale(1); transition-duration: 220ms; transition-timing-function: cubic-bezier(.2,.75,.25,1); }
 }
-.panel-button[data-panel="copilot"]:is(:focus-visible, [aria-pressed="true"])::before { opacity: 1; transform: scale(1); transition-duration: 220ms; }
+.panel-button[data-panel="copilot"]:is(:focus-visible, [aria-pressed="true"], [data-voice-state])::before { opacity: 1; transform: scale(1); transition-duration: 220ms; }
 @media (prefers-reduced-motion: reduce) { .panel-button[data-panel="copilot"]::before { transition: none; } }
 body.panel-open .ow-app-body { margin-inline-end: var(--side-panel-width); }
 body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px); }

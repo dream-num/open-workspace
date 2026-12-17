@@ -32,6 +32,7 @@ Open Workspace {{version}}. Use this when an organization wants the workspace to
    - `color` (`setting:workspace.brand.color`): becomes the interface's primary color, with lighter and darker steps worked out from it. Check it first: a color text cannot be read in, or on, is refused with the contrast measured and the nearest readable shade, which you offer the administrator instead.
    - `font` (`setting:workspace.brand.font`): `default` (the interface's own), `system` (the person's device's) or `serif`. Fonts are never fetched from another site.
    - `shape` (`setting:workspace.brand.shape`): `default`, `soft` or `square` corners; pictures of people stay round.
+   - `sound` (`setting:workspace.brand.sound`): `crystal` (default airy C-major chimes), `marimba` (warm F-major wooden percussion) or `rhodes` (smooth D-major electric piano chords), synthesized locally for voice summon, calls and meetings.
    - `navigation` (`setting:workspace.brand.navigation`): the links added to the apps launcher, in order, each `Label|address`, the address a page of the workspace (`#/…`) or `https`; at most 12.
 2. **Images** use `capability:admin.brand.image.set` with the slot, base64 content, expectedVersion and expectedWorkspace. Use PNG, JPEG, GIF, WebP or static SVG. SVG shapes are scaled to fit and stored as PNG.
    - Start with `sharedLogo` (`setting:workspace.brand.sharedLogo`) and `sharedLogoDark` (`setting:workspace.brand.sharedLogoDark`). One image covers both themes if supplied alone. Both shared images of the default organization are public.

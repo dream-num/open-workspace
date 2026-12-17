@@ -899,6 +899,8 @@ export default {
   "meet.window.expand": "展开通话",
   "meet.mini.region": "你的通话",
   "meet.mini.back": "返回会议",
+  "meet.sound.mute": "关闭会议提示音",
+  "meet.sound.unmute": "开启会议提示音",
   "meet.elsewhere.title": "你正在另一个通话中",
   "meet.elsewhere.text": "此标签页仍在通话中。你可以返回该通话，或先离开它再加入这个。",
   "meet.elsewhere.leave": "离开该通话",

@@ -88,6 +88,31 @@
 }
 
 @layer ow-utilities {
+  /* Pack-agnostic luminous voice halo on a side-panel entry button while hold-to-talk is active. */
+  @keyframes ow-voice-rim-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes ow-voice-star-breathe {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.12); }
+  }
+  .panel-button[data-voice-state] { position: relative; isolation: isolate; touch-action: none; }
+  .panel-button[data-voice-state]::after {
+    content: ""; position: absolute; inset: -3px; border-radius: inherit; padding: 2px; pointer-events: none;
+    background: conic-gradient(from 0deg, var(--ow-color-agent-rim-aqua), var(--ow-color-agent-rim-blue), var(--ow-color-agent-rim-lilac), var(--ow-color-tertiary), var(--ow-color-agent-rim-aqua));
+    -webkit-mask: linear-gradient(var(--ow-color-on-surface) 0 0) content-box, linear-gradient(var(--ow-color-on-surface) 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(var(--ow-color-on-surface) 0 0) content-box, linear-gradient(var(--ow-color-on-surface) 0 0);
+    mask-composite: exclude;
+    animation: ow-voice-rim-spin 1.8s linear infinite;
+  }
+  .panel-button[data-voice-state="polishing"]::after { animation-duration: 0.9s; }
+  .panel-button[data-voice-state] > :is(img, svg) { animation: ow-voice-star-breathe 1.6s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .panel-button[data-voice-state]::after, .panel-button[data-voice-state] > :is(img, svg) { animation: none; }
+  }
+
   /* Text for screen readers only, such as a label that a picture stands for on the screen. */
   .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
 

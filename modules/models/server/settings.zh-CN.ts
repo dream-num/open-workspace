@@ -113,6 +113,10 @@ export default {
     label: "语音输入：语言",
     description: "使用者向输入框说话所用的语言，以 en-US 或 zh-CN 这样的标签表示。未设置时使用其界面语言。",
   },
+  "models.voice.shortcut": {
+    label: "语音输入：按住说话快捷键",
+    description: "按住此键或组合键即可向个人秘书说话，例如 AltRight、ShiftRight 或 Alt+Space。设为 off 可关闭快捷键。",
+  },
   "models.voice.maxSeconds": {
     label: "语音输入：单次最长时长",
     description: "一个人一次向输入框说话的最长时间（秒）。达到上限后，所说的内容会留在输入框中供检查。",

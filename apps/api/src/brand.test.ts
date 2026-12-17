@@ -29,7 +29,7 @@ function png(width: number, height: number, [red, green, blue]: [number, number,
     chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk("IEND", Buffer.alloc(0))]);
 }
 
-interface Brand { name: string | null; logo: { url: string; type: string } | null; mark: unknown; color: string | null; ramp: Record<string, string> | null; font: string; shape: string; navigation: { label: string; href: string }[] }
+interface Brand { name: string | null; logo: { url: string; type: string } | null; mark: unknown; color: string | null; ramp: Record<string, string> | null; font: string; shape: string; sound: string; navigation: { label: string; href: string }[] }
 interface Settings { brand: Brand; parts: Record<string, { value: unknown; source: string; own: unknown; version: number; changedBy?: string }>; limits: Record<string, number> }
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company changes its brand and navigation by configuration, over HTTP and MCP (EXT-10)`, async (t) => {
@@ -46,7 +46,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company
   const tool = async (name: string, args: object, headers: Record<string, string>) => (await mcp("tools/call", { name, arguments: args }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
 
   // Before anything is set: the deployment's name, the interface's own look, for everyone in the organization.
-  const plain = { name: "Harbor Works", logo: null, mark: null, color: null, ramp: null, font: "default", shape: "default", navigation: [] };
+  const plain = { name: "Harbor Works", logo: null, mark: null, color: null, ramp: null, font: "default", shape: "default", sound: "crystal", navigation: [] };
   assert.deepEqual((await capability("admin.brand.get", {}, lee)).body, plain);
   assert.equal((await capability("admin.brand.get", {}, {})).status, 401);
 
@@ -117,13 +117,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company
   assert.deepEqual(JSON.parse((await tool("admin_brand_get", {}, reader.headers)).content[0].text), brand);
   assert.equal(JSON.parse((await tool("admin_brand_color_check", { color: "#0b5c4a" }, reader.headers)).content[0].text).readable, true);
   const administrator = await app("Ada's administration client", ada, "read write administer");
-  const soft = { changes: { shape: { value: "soft", expectedVersion: 1 } } };
+  const soft = { changes: { shape: { value: "soft", expectedVersion: 1 }, sound: { value: "rhodes", expectedVersion: 0 } } };
   assert.equal((await tool("admin_brand_update", soft, administrator.headers)).isError, true);
   assert.equal((await capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, ada)).status, 200);
   assert.equal((await tool("admin_brand_update", soft, reader.headers)).isError, true);
   const overMcp = await tool("admin_brand_update", soft, administrator.headers);
   assert.equal(overMcp.isError ?? false, false, overMcp.content[0].text);
   assert.equal((JSON.parse(overMcp.content[0].text) as Settings).brand.shape, "soft");
+  assert.equal((JSON.parse(overMcp.content[0].text) as Settings).brand.sound, "rhodes");
+  assert.equal(((await capability("admin.brand.get", {}, lee)).body as Brand).sound, "rhodes");
   const refusedOverMcp = await tool("admin_brand_update", { changes: { color: { value: "#ffcc00", expectedVersion: 1 } } }, administrator.headers);
   assert.equal(refusedOverMcp.isError, true);
   assert.match(refusedOverMcp.content[0].text, /measures 1\.\d\d to 1/);
@@ -138,7 +140,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company
   // Each change is a declared event, kept with the change, and each command is in the audit log with who made it.
   const events = (await database.work.outbox.list({ workspace: "default", type: "admin.brand.changed", limit: 20 })).reverse();
   assert.deepEqual(events.map((event) => [event.actorid, (event.data as { parts: string[] }).parts]), [
-    ["ada", ["name", "color", "font", "shape", "navigation"]], ["ada", ["logo"]], ["ada", ["shape"]], ["ada", ["mark"]], ["ada", ["logo"]],
+    ["ada", ["name", "color", "font", "shape", "navigation"]], ["ada", ["logo"]], ["ada", ["shape", "sound"]], ["ada", ["mark"]], ["ada", ["logo"]],
   ]);
   assert.deepEqual((events[0].data as { versions: Record<string, number> }).versions, { name: 1, color: 1, font: 1, shape: 1, navigation: 1 });
   assert.deepEqual(await database.work.outbox.list({ workspace: "harbor", type: "admin.brand.changed", limit: 20 }), []);
@@ -155,7 +157,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a company
     "WORKSPACE_BRAND_COLOR", "WORKSPACE_BRAND_FAVICON", "WORKSPACE_BRAND_FONT", "WORKSPACE_BRAND_IMAGE_HEIGHT", "WORKSPACE_BRAND_IMAGE_KILOBYTES", "WORKSPACE_BRAND_IMAGE_WIDTH",
     "WORKSPACE_BRAND_LOGO", "WORKSPACE_BRAND_LOGO_DARK", "WORKSPACE_BRAND_MARK", "WORKSPACE_BRAND_MARK_DARK", "WORKSPACE_BRAND_NAME",
     "WORKSPACE_BRAND_NAVIGATION", "WORKSPACE_BRAND_PRODUCT_NAME", "WORKSPACE_BRAND_SHAPE", "WORKSPACE_BRAND_SHARED_LOGO", "WORKSPACE_BRAND_SHARED_LOGO_DARK",
-    "WORKSPACE_BRAND_SIGN_IN_LOGO", "WORKSPACE_BRAND_SIGN_IN_LOGO_DARK",
+    "WORKSPACE_BRAND_SIGN_IN_LOGO", "WORKSPACE_BRAND_SIGN_IN_LOGO_DARK", "WORKSPACE_BRAND_SOUND",
   ]);
 
   // Signed-out visitors get only the explicitly published slots of the default organization.

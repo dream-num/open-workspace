@@ -1,3 +1,4 @@
+import { subscribeSession } from "@open-workspace/client-core/account";
 import { useLocale } from "@open-workspace/client-core/i18n";
 import { useEffect, useState } from "react";
 import { capabilityAvailability } from "@open-workspace/client-core/capabilities";
@@ -11,9 +12,17 @@ function useEntry(id: string) {
   const locale = useLocale();
   const [entry, setEntry] = useState<Availability | null | "failed">();
   useEffect(() => {
-    let live = true;
-    void capabilityAvailability(id).then((value) => { if (live) setEntry(value ?? null); }, () => { if (live) setEntry("failed"); });
-    return () => { live = false; };
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      void capabilityAvailability(id).then(
+        (value) => { if (current === revision) setEntry(value ?? null); },
+        () => { if (current === revision) setEntry("failed"); },
+      );
+    };
+    refresh();
+    const stop = subscribeSession(refresh);
+    return () => { revision++; stop(); };
   }, [id, locale]);
   return entry;
 }

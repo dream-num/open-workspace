@@ -894,6 +894,8 @@ export default {
   "meet.window.expand": "Open full call",
   "meet.mini.region": "Your call",
   "meet.mini.back": "Back to meeting",
+  "meet.sound.mute": "Mute meeting sounds",
+  "meet.sound.unmute": "Turn on meeting sounds",
   "meet.elsewhere.title": "You're in another call",
   "meet.elsewhere.text": "This tab is still in a call. Go back to it, or leave it to join this one.",
   "meet.elsewhere.leave": "Leave that call",

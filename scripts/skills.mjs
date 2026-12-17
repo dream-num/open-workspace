@@ -106,6 +106,7 @@ export const EXEMPTIONS = {
   },
   models: {
     "models.voice.language": "A person's own setting (scope user): the language they speak into composers, chosen in their own settings.",
+    "models.voice.shortcut": "A person's own setting (scope user): the push-to-talk shortcut for quick voice summon, chosen in their own settings.",
     "models.personal.model": "A person's own setting (scope user): the model they chose for Copilot, within what the organization allows, which admin-models sets.",
   },
   workspace: {

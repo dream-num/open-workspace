@@ -129,6 +129,7 @@ Voice input in Copilot's composer (V2). There is no screen of Google's to measur
 
 | Part | Copilot | From |
 | --- | --- | --- |
+| Hold to talk | Hold the header star or Right Option / Alt for 220 ms. The listening panel is centered 24px above the bottom, up to 560px wide with 12px side clearance. At widths below 600px it uses 16px below and 10px on either side. The three controls are 36px square. Reduced motion disables the animations. | Workspace extension using the existing header mark and pack tokens. The Plus reference has no equivalent. |
 | Microphone, shared layout | In the pill's row after the field: the microphone 40×40, its settings 32×32, then Send 40×40. A prompt wider than the row takes the row, and the three move under it, at the end | The shared voice input's button ([voice-input.md](voice-input.md)); the pill is C1's |
 | Microphone, the editors' card | 32×32 at the start of the row under the field, then its settings 32×32; Send stays at the end. The card stays 378×94 | Gemini's card has "+" and a tools icon, 32px each, at the start of that row and Send at its end (measured above); the microphone takes the place of tools Copilot does not have |
 | When it cannot listen | The microphone stays, in the muted color, with the reason as its tooltip. The reason is not written under the field: it stays a status for screen readers | VOI-010; a line under the field would change the measured card for every deployment without a speech model |

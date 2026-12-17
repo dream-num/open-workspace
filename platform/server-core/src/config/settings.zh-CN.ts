@@ -108,6 +108,11 @@ export default {
     label: "个人界面布局",
     description: "按界面包 ID 区分存储的个人布局偏好 JSON（例如固定到左侧导航栏或从导航栏取消固定的应用）。",
   },
+  "workspace.brand.sound": {
+    label: "提示音效包",
+    description: "语音直达、通话铃声与会议室提示音使用的内置合成音效风格与旋律：crystal（默认，灵动水晶 C 大调）、marimba（温润木琴 F 大调）、rhodes（暖电钢琴 D 大调）。全部在浏览器本地实时合成，不依赖外部音频文件。",
+    options: { "crystal": "灵动水晶（默认）", "marimba": "温润木琴", "rhodes": "暖电钢琴" },
+  },
   "workspace.bus": {
     label: "总线",
     description: "单机默认使用内存总线。集群共用 Redis 或兼容的 Valkey 服务，地址以 redis:// 或 rediss:// 开头。多个节点以逗号分隔。地址可能包含密码。",

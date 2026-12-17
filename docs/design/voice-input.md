@@ -61,6 +61,7 @@ A model's capabilities, as the Models page lists them, add `streaming transcript
 | `copilot.readAloud` | Organization, then person | Whether each new answer of Copilot is read aloud as it arrives (V5) | Off |
 | `models.voice.language` | Person | A language tag, or the interface language | The interface language |
 | `models.voice.engine` | Person | One of the engines the organization allows, where it lets people choose | The organization's |
+| `models.voice.shortcut` | Person | Global hold-to-talk shortcut for quick voice summon (`AltRight`, `ShiftRight`, a modifier combination such as `Alt+Space`, or `off`) | `AltRight` |
 
 A module turned off (decision 0024) has no voice input, whatever these say.
 
@@ -243,6 +244,12 @@ The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput`
 Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types. Built in V5 ([modules/copilot](../../modules/copilot/DESIGN.md), [modules/models](../../modules/models/DESIGN.md)): `models.speech.get` says what may read, by the engines of section 5.1, so `device` is a voice the browser says works on the device and `vendor` one of its maker's service, behind the same two switches as for listening; `copilot.run.speak` has the speech model read a run's answer, of which the server takes the text alone; the page speaks with the device's voice itself, and no text reaches the server for that. Reading starts by the button under an answer or by the person's saved choice `copilot.readAloud`, and ends on the stop control, a new prompt, typing or speaking, and leaving the conversation.
 
 Tidying (VOI-013, P1) is built in V5 too: the shared voice input hands a composer the words that were said and whether the organization tidies the use; Copilot's composer sends those words alone to `models.voice.tidy` and holds the answer as a proposal, the tidied words in the field and the words as said above it, until the person sends or undoes it. The models module takes an answer only when it adds no word. Chat's composer does not tidy yet.
+
+**Hold to talk.** In Admin › Apps › AI & knowledge › AI models and policies, assign a server transcription model to Voice input and enable Voice input in Copilot. The assistant must also be enabled and the person’s Workspace Agent active. When `models.voice.get` reports a ready server engine for `copilot.voice`, the header star shows the shortcut in its tooltip.
+
+Hold the star or the right Option / Alt key for 220 ms to see the live transcript and the current selection. Release to send the prompt with `input: "voice"`. Space keeps listening after release, Enter sends while locked and Escape cancels. Losing focus during an unlocked recording cancels it. A duration limit leaves the transcript for review. A person can change or disable the shortcut in Personal settings › Voice & speech or through `models.voice.set`. Disabling the keyboard shortcut leaves the star available.
+
+The browser synthesizes cues for listening, sending and cancelling using the pack chosen in Admin › Account › Brand. Voice and call cues have separate mute preferences on each device.
 
 **Workspace Agent calls (VOI-023).** The employee controls in-workspace calls in their private Chat thread. They choose a one-time callback in their selected time zone, optionally associated with a readable calendar event, or a rule for a new proposal that needs their decision. A private change event wakes the header. The header also checks the current invitation on entry and reconnect. The owner accepts, declines or ends the invitation through `copilot.agent.call.respond`.
 

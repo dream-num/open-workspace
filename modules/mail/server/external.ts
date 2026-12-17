@@ -69,9 +69,19 @@ export function mailPolicy({ configuration, repository, memberships, administrat
       (await repository.aliasByAddress(address)).length) throw invalid("This address already belongs to a mailbox.");
   }
 
+  async function ownsAddress(workspace: string, address: string) {
+    try {
+      await checkAddress(workspace, address);
+      return true;
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.code === "invalid_input") return false;
+      throw error;
+    }
+  }
+
   async function sender(workspace: string, user: string, groupId: string) {
     const route = (await repository.groupRoutes(workspace)).find(entry => entry.groupId === groupId);
-    if (!route || route.sendAs === "off") throw forbidden();
+    if (!route || route.active === false || route.sendAs === "off") throw forbidden();
     const group = await memberships?.mailGroup?.(workspace, groupId, user);
     if (!group || group.email !== route.address || !(group.manager || (route.sendAs === "members" && group.member))) throw forbidden();
     if (!group.manager && await memberships?.groupAllowsSelfJoin?.(workspace, groupId)) throw forbidden();
@@ -85,14 +95,11 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     if (!routes.length) return result;
     const personal = await values(workspace, user);
     for (const route of routes) {
-      if (route.sendAs === "off") continue;
+      if (route.active === false || route.sendAs === "off") continue;
       const group = await memberships?.mailGroup?.(workspace, route.groupId, user);
       if (!group || group.email !== route.address || !(group.manager || (route.sendAs === "members" && group.member))) continue;
       if (!group.manager && await memberships?.groupAllowsSelfJoin?.(workspace, route.groupId)) continue;
-      try { await checkAddress(workspace, route.address); } catch (error) {
-        if (error instanceof WorkspaceError && error.code === "invalid_input") continue;
-        throw error;
-      }
+      if (!await ownsAddress(workspace, route.address)) continue;
       const groupOutbound = (await values(workspace, undefined, route)).outbound;
       result.push({ id: route.groupId, name: group.name, address: route.address, authority: group.manager ? "managers" : "members",
         groupOutbound, outbound: personal.outbound && groupOutbound });
@@ -132,7 +139,7 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     return {
       own, effective: effective as Required<MailPolicyValues>, sources, targets: choices,
       version: scope === "address" ? String(route?.version ?? 0) : local.map(entry => entry.version).join("."),
-      ...(scope === "address" && { address, options: { sendAs: route?.sendAs ?? "off", reply: route?.reply ?? "sender",
+      ...(scope === "address" && { address, options: { active: Boolean(route && route.active !== false && route.address === address), sendAs: route?.sendAs ?? "off", reply: route?.reply ?? "sender",
         ...(route?.replyAddress && { replyAddress: route.replyAddress }) } }),
       ...(scope === "user" && { identities: await identities(workspace, id!) }),
     };
@@ -149,14 +156,14 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     const own = { inbound: input.inbound, domains: list, outbound: input.outbound };
     if (scope === "address") {
       if (!before.address || !options) throw invalid("Select a group address and its sending permissions.");
-      await checkAddress(workspace, before.address);
+      if (options.active !== false) await checkAddress(workspace, before.address);
       const replyAddress = options.replyAddress?.trim().toLowerCase();
       if (options.reply === "custom" && (!replyAddress || !/^[^@\s<>,;]+@[^@\s<>,;]+$/.test(replyAddress))) throw invalid("Enter a valid reply address.");
-      if (options.sendAs === "members" && await memberships?.groupAllowsSelfJoin?.(workspace, id!)) throw forbidden();
+      if (options.active !== false && options.sendAs === "members" && await memberships?.groupAllowsSelfJoin?.(workspace, id!)) throw forbidden();
       const version = Number(before.version);
       if (!await repository.putGroupRoute({
         workspace, address: before.address, groupId: id!, version: version + 1, ...own,
-        sendAs: options.sendAs, reply: options.reply, ...(options.reply === "custom" && { replyAddress }),
+        active: options.active !== false, sendAs: options.sendAs, reply: options.reply, ...(options.reply === "custom" && { replyAddress }),
       }, version)) throw conflict();
     } else {
       if (scope === "group" && await memberships?.groupAllowsSelfJoin?.(workspace, id!)) throw forbidden();
@@ -197,7 +204,7 @@ export function mailPolicy({ configuration, repository, memberships, administrat
   async function replyDestination(workspace: string, lists: Map<string, string>, visible: string[], route?: MailGroupRoute) {
     const recipients = [...lists.keys()].filter(email => visible.includes(email));
     const selected = recipients.length === 1 ? await repository.groupRoute(recipients[0]) : undefined;
-    const policy = route ?? (selected?.workspace === workspace && selected.groupId === lists.get(selected.address) ? selected : undefined);
+    const policy = route ?? (selected?.workspace === workspace && selected.active !== false && selected.groupId === lists.get(selected.address) ? selected : undefined);
     if (policy?.reply === "group") return policy.address;
     if (policy?.reply === "custom") return policy.replyAddress;
     if (policy?.reply !== "managers") return route?.address;
@@ -218,6 +225,6 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     if (recipients.some(address => !local.has(address.split("@")[1]?.toLowerCase()))) throw forbidden();
   }
 
-  return { inspect, replyDestination, recipientMap, localMailboxes, change, values, identities, sender, checkAddress, checkOutbound };
+  return { inspect, replyDestination, recipientMap, localMailboxes, change, values, identities, sender, checkAddress, ownsAddress, checkOutbound };
 }
 export type ExternalPolicy = ReturnType<typeof mailPolicy>;

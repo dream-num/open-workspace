@@ -46,7 +46,7 @@ Open Workspace {{version}}. Use this when an administrator wants Web Mail to wor
 
 ### External delivery and group mail
 
-Read `capability:mail.external.get` for the organization, department, group members, user, or group address. Check the effective values and sources first. Change only the requested target using `capability:mail.external.set` with its current version and complete local overrides. Omitted rules inherit. The settings are `setting:mail.external.inbound`, `setting:mail.external.domains` and `setting:mail.external.outbound`. A group address requires a verified domain, explicit activation, a sender role and a reply destination. Its settings do not change member mailboxes. Check the person's effective send identities with `capability:mail.group.identities` when acting as that person. Test delivery with controlled recipients only.
+For the step-by-step procedure, use the admin-group-mail skill. Read `capability:mail.external.get` for the organization, department, group members, user, or group address. Check the effective values and sources first. Change only the requested target using `capability:mail.external.set` with its current version and complete local overrides. Omitted rules inherit. The settings are `setting:mail.external.inbound`, `setting:mail.external.domains` and `setting:mail.external.outbound`. A group address requires a verified domain, explicit activation, a sender role and a reply destination. Its settings do not change member mailboxes. Check the person's effective send identities with `capability:mail.group.identities` when acting as that person. Test delivery with controlled recipients only.
 
 ### Mailboxes people connect themselves
 

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
+import { createInterface } from "node:readline";
+import { createConnection, createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -14,6 +15,38 @@ export const BOB = "bob@openworkspace.test";
 export const SUPPORT = "support@openworkspace.test";
 
 // Keep all reservations open until the OS has assigned distinct ports.
+// Exercise the SMTP DATA decision with the original wire headers, not an
+// administrative import (which deliberately skips public SMTP checks).
+export async function inbound(port: number, from: string, to: string, subject: string, original?: string, author = from) {
+  const socket = createConnection(port, "127.0.0.1");
+  socket.setTimeout(10_000, () => socket.destroy());
+  const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
+  const command = async (line?: string) => {
+    if (line) socket.write(line + "\r\n");
+    for (;;) {
+      const result = await lines.next();
+      assert.ok(!result.done, "SMTP connection closed");
+      if (result.value[3] !== "-") return result.value;
+    }
+  };
+  try {
+    assert.match(await command(), /^220/);
+    assert.match(await command("EHLO remote-peer.test"), /^250/);
+    assert.match(await command("MAIL FROM:<" + from + ">"), /^250/);
+    const rcpt = await command("RCPT TO:<" + to + ">");
+    if (!rcpt.startsWith("250")) return rcpt;
+    assert.match(await command("DATA"), /^354/);
+    return await command([
+      "From: " + author, "To: " + to, "Subject: " + subject,
+      "Date: " + new Date().toUTCString(), "Message-ID: <" + randomUUID() + "@remote-peer.test>",
+      ...(original ? ["In-Reply-To: <" + original + ">"] : []),
+      "", "Response from the test SMTP peer.", ".",
+    ].join("\r\n"));
+  } finally {
+    socket.destroy();
+  }
+}
+
 async function freePorts(count: number) {
   const reservations: ReturnType<typeof createNetServer>[] = [];
   try {

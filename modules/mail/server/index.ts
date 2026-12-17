@@ -28,7 +28,7 @@ import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { INBOX_FORWARD } from "@open-workspace/server-core/inbox-forward";
-import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
+import { LOCAL_MAILBOXES, OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
@@ -80,7 +80,7 @@ export { nativeAbilities, nativeClient, nativeProvider } from "./providers/nativ
 export const mail = {
   manifest: {
     knowledge: { bindings: [{ type: "Mail", resource: "mail.message", events: ["mail.message.arrived", "mail.message.sent"] }] },
-    id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS, INBOX_FORWARD],
+    id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS, INBOX_FORWARD, LOCAL_MAILBOXES],
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...IDENTITY, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     privileges: [
       {
@@ -266,6 +266,7 @@ export const mail = {
     });
     if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message",
       mailKnowledge(registry, repository, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS), service.searchDetails));
+    services.provide(LOCAL_MAILBOXES, service.external.localMailboxes);
     const sender = services.find(OUTBOUND_MAIL);
     if (context.config.url && events && memberships && tasks) {
       welcomeNewMailboxes(events, { page: origin(), memberships, repository, settings, tasks, sender, localize: services.find(LOCALIZATION)?.resolve,

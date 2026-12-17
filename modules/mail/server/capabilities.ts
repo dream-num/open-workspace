@@ -276,7 +276,7 @@ const draftSchema: JsonSchema = {
   type: "object", required: ["id", "from", "to", "cc", "bcc", "subject", "text", "attachments", "savedAt"], description: "A draft in the mailbox's Drafts.",
   properties: {
     id: { type: "string", description: "The draft's id in the mailbox. It changes each time the draft is saved: name the latest one." },
-    from: { type: "string", description: "The address it goes from: the mailbox." }, to: { type: "array", items: { type: "string" } },
+    groupFrom: { type: "string" }, from: { type: "string", description: "The selected sender address." }, to: { type: "array", items: { type: "string" } },
     cc: { type: "array", items: { type: "string" } }, bcc: { type: "array", items: { type: "string" } }, subject: { type: "string" }, text: { type: "string" },
     html: { type: "string", description: "Optional sanitized HTML body when the draft uses rich formatting." },
     attachments: { type: "array", items: attachmentSchema, description: "Its files; a later save or send keeps them by blobId." },
@@ -825,7 +825,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         acts: [{ act: "write_draft", resource: "mail.draft", target: "draft", reaches: ["outside"] }],
         description: "Saves a draft into the Drafts of one of the caller's mailboxes they may send as, as Gmail does while a person writes (MAIL-023): a new one, or with draft one written again in its place, which goes. Recipients not yet whole addresses are left out; files given in base64 are added, and of the draft's own files those keep names stay (all when it names none). For a new draft, reply names the message it answers. Omitted to and subject default independently to the ordinary reply recipients and subject. Supplying an empty array or string leaves that field empty. Answers the draft with its new id, to name next time, and publishes mail.draft.changed. Refused with unsupported where the mailbox's provider keeps no drafts for the workspace.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
-          mailbox: mailboxField, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
+          mailbox: mailboxField, groupFrom: writing.groupFrom, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
           to: addresses("The recipients so far."), cc: writing.cc, bcc: writing.bcc, subject: { type: "string", maxLength: 998, description: "The subject so far." }, text: writing.text, html: writing.html,
           attachments: writing.attachments, messages: writing.messages, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
           reply: { ...messageField, description: "For a new draft: the message it answers." },
@@ -1139,6 +1139,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           inbound: { type: "string", enum: [...externalMailModes] }, outbound: { type: "boolean" },
           domains: { type: "array", maxItems: 250, items: { type: "string", maxLength: 253 } },
           options: { type: "object", additionalProperties: false, required: ["sendAs", "reply"], properties: {
+            active: { type: "boolean" },
             sendAs: { type: "string", enum: [...groupMailSenders] }, reply: { type: "string", enum: [...groupReplyModes] },
             replyAddress: { type: "string", maxLength: 254 },
           } },

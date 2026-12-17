@@ -3137,6 +3137,7 @@ export default {
   "flows.actionInput.mail.message.send.groupFrom.label": "群组发信身份",
   "flows.actionInput.mail.message.forward.groupFrom.label": "群组发信身份",
   "flows.actionInput.mail.message.reply.groupFrom.label": "群组发信身份",
+  "flows.actionInput.mail.draft.save.groupFrom.label": "群组发信身份",
   "flows.actionInput.mail.draft.send.groupFrom.label": "群组发信身份",
   "flows.actionInput.mail.access.policy.get.enforce.hint": "开启后若管理员禁用所选协议将返回禁止访问。",
   "flows.actionInput.mail.access.policy.get.mailbox.hint": "可根据邮箱地址填入连接用户名。",

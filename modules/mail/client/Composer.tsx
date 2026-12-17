@@ -110,7 +110,7 @@ export function Composer({
         const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
         const html = draftHtml(now, window.location.origin);
         const answer = await mailApi.saveDraft({
-          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject,
+          mailbox: now.from, groupFrom: now.groupFrom, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject,
           text: draftText(now, window.location.origin), ...(html ? { html } : {}),
           attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
           ...(now.messages?.length ? { messages: now.messages.map(entry => entry.id) } : {}),

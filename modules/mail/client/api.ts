@@ -28,6 +28,7 @@ export interface Outgoing {
 }
 /** E2: what a draft holds as it is saved; files without content are the draft's own, kept by blobId. */
 export interface DraftSave {
+  groupFrom?: string;
   mailbox: string; draft?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; html?: string;
   attachments: { name: string; type: string; content: string }[]; keep: string[]; reply?: string; messages?: string[];
 }

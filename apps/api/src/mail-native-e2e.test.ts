@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { connect } from "node:net";
 import { test } from "node:test";
 import tls from "node:tls";
-import { ALICE, BOB, SUPPORT, nativeMailServer, until } from "./testing-mail-native.ts";
+import { ALICE, BOB, SUPPORT, inbound, nativeMailServer, until } from "./testing-mail-native.ts";
 import type { Headers } from "./testing.ts";
 
 /*
@@ -120,7 +120,7 @@ async function connectImaps(port: number) {
   return reader;
 }
 
-async function submitViaStarttls(port: number, user: string, pass: string, from: string, to: string, subject: string, body: string) {
+async function submitViaStarttls(port: number, user: string, pass: string, from: string, to: string, subject: string, body: string, cc?: string) {
   const tcp = connect({ host: "127.0.0.1", port });
   await once(tcp, "connect");
   let io = new LineSocket(tcp);
@@ -160,13 +160,15 @@ async function submitViaStarttls(port: number, user: string, pass: string, from:
 
   io.write(`MAIL FROM:<${from}>\r\n`);
   assert.ok((await io.readLine())?.startsWith("250 "));
-  io.write(`RCPT TO:<${to}>\r\n`);
-  assert.ok((await io.readLine())?.startsWith("250 "));
+  for (const recipient of cc ? [to, cc] : [to]) {
+    io.write(`RCPT TO:<${recipient}>\r\n`);
+    assert.ok((await io.readLine())?.startsWith("250 "));
+  }
   io.write("DATA\r\n");
   assert.ok((await io.readLine())?.startsWith("354 "));
   const mid = `<sub-${randomUUID()}@openworkspace.test>`;
   io.write(
-    `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: ${mid}\r\n\r\n${body}\r\n.\r\n`,
+    `From: ${from}\r\nTo: ${to}\r\n${cc ? "Cc: " + cc + "\r\n" : ""}Subject: ${subject}\r\nMessage-ID: ${mid}\r\n\r\n${body}\r\n.\r\n`,
   );
   const dataRes = await io.readLine();
   assert.ok(dataRes?.startsWith("250 "), `Submission DATA failed: ${dataRes}`);
@@ -182,7 +184,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   }, async (t) => {
     const fixture = await nativeMailServer(t, engine);
     if (!fixture) return;
-    const { srv, ok, ada, grace, nativeAdmin, nativeEndpoint, internalSecret, peer, imapPort, subPort } = fixture;
+    const { srv, ok, ada, grace, nativeAdmin, nativeEndpoint, internalSecret, peer, imapPort, smtpPort, subPort } = fixture;
     const leaver = await srv.person("leaver", "member");
 
     const tool = async <T = Record<string, unknown>>(name: string, input: object = {}, actor: Headers = ada) => {
@@ -302,7 +304,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     for (const member of ["ada", "grace"]) {
       await ok("organization.group.member.add", { id: dispatch.id, kind: "user", member, role: "member" });
     }
-    await ok("mail.external.set", { scope: "address", id: dispatch.id, inbound: "internal", version: "0",
+    await ok("mail.external.set", { scope: "address", id: dispatch.id, inbound: "replies", version: "0",
       options: { sendAs: "off", reply: "group" } });
     await submitViaStarttls(subPort, ALICE, adaAp.secret, ALICE, list, "Dispatch schedule", "Group mail over TLS");
     const grouped = await until(
@@ -313,6 +315,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       "mail.thread.get", { mailbox: BOB, message: grouped.messages[0].id }, grace);
     assert.deepEqual(groupThread.messages[0].to, [list]);
     assert.deepEqual(groupThread.messages[0].replyTo, [list]);
+    const customer = "dispatch-client@remote-peer.test";
+    await submitViaStarttls(subPort, ALICE, adaAp.secret, ALICE, list, "Schedule confirmation", "Reply to confirm", customer);
+    const sent = await until(async () => peer.received.find(mail => mail.rcptTo.includes(customer)), Boolean, 8_000);
+    const reference = /^Message-ID:\s*<([^>]+)>/im.exec(sent!.data)?.[1];
+    assert.ok(reference);
+    assert.match(sent!.data, /^Reply-To: dispatch@openworkspace\.test/im);
+    assert.match(await inbound(smtpPort, customer, list, "Confirmed", reference), /^250/);
+    assert.match(await inbound(smtpPort, "other@remote-peer.test", list, "Uninvited", reference), /^550/);
 
     // Revoke Ada's App Password -> IMAPS login immediately rejected
     const revRes = await ok<{ revoked: boolean }>("mail.app.password.revoke", { id: adaAp.appPassword.id }, ada);

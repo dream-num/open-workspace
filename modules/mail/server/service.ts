@@ -185,6 +185,7 @@ export interface SendInput {
 export interface ReplyInput extends SendInput { message: string; all?: boolean; ifUnanswered?: boolean }
 /** What a draft holds as a person writes it (MAIL-023): recipients not yet whole addresses are left out of it. */
 export interface DraftInput {
+  groupFrom?: string;
   mailbox: string;
   draft?: string;
   to?: string[];
@@ -788,8 +789,9 @@ export function createMail(deps: {
     let expandedBcc = effectiveBcc;
     const matchedGroups = new Map<string, string>();
     if (deps.memberships?.expandGroupAddresses) {
+      const ownsAddress = (address: string) => external.ownsAddress(context.workspace, address);
       const combinedGroupRecipients = new Set<string>();
-      const toRes = await deps.memberships.expandGroupAddresses(context, message.to);
+      const toRes = await deps.memberships.expandGroupAddresses(context, message.to, ownsAddress);
       if (toRes.matchedGroups.length) {
         expandedTo = toRes.expanded;
         for (const g of toRes.matchedGroups) {
@@ -798,7 +800,7 @@ export function createMail(deps: {
         }
       }
       if (message.cc?.length) {
-        const ccRes = await deps.memberships.expandGroupAddresses(context, message.cc);
+        const ccRes = await deps.memberships.expandGroupAddresses(context, message.cc, ownsAddress);
         if (ccRes.matchedGroups.length) {
           expandedCc = ccRes.expanded;
           for (const g of ccRes.matchedGroups) {
@@ -808,7 +810,7 @@ export function createMail(deps: {
         }
       }
       if (effectiveBcc?.length) {
-        const bccRes = await deps.memberships.expandGroupAddresses(context, effectiveBcc);
+        const bccRes = await deps.memberships.expandGroupAddresses(context, effectiveBcc, ownsAddress);
         if (bccRes.matchedGroups.length) {
           expandedBcc = bccRes.expanded;
           for (const g of bccRes.matchedGroups) {
@@ -975,7 +977,7 @@ export function createMail(deps: {
             const sentRaw = env.messageId === record.messageId
               ? raw
               : writeMessage({ ...effectiveMessage, ...(env.headers ? { headers: env.headers } : {}), messageId: record.messageId, from: env.headerFrom }, loaded);
-            await (await provider.client(context.workspace)).importMessage(from, {
+            await (await provider.client(context.workspace)).importMessage(target.mailbox.address, {
               folder: "Sent",
               from: [{ email: env.envelopeFrom, ...(gateway.fromName ? { name: gateway.fromName } : {}) }],
               to: effectiveMessage.to.map((email) => ({ email })),
@@ -1160,7 +1162,12 @@ export function createMail(deps: {
     const message = await original(context, mailbox, access, id);
     if (!message.draft) throw new WorkspaceError("not_found", `The message ${id} is not a draft. mail.message.search with folder drafts lists the drafts.`);
     const html = message.html && message.html.length <= HTML_LIMIT ? cleanHtml(message.html).html.trim() || undefined : undefined;
+    const groupAddress = isSelfHostedProvider(mailbox.provider) && message.from && message.from.toLowerCase() !== mailbox.address.toLowerCase()
+      ? message.from.toLowerCase() : undefined;
+    const identity = groupAddress && await repository.groupRoute(groupAddress);
     return {
+      // Keep a removed identity visibly unavailable until the author chooses a new sender.
+      ...(groupAddress && { groupFrom: identity && identity.workspace === context.workspace ? identity.groupId : groupAddress }),
       id: message.id, from: message.from || mailbox.address, to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject, text: message.text, ...(html ? { html } : {}), attachments: message.attachments,
       ...(message.inReplyTo[0] ? { inReplyTo: message.inReplyTo[0] } : {}), ...(message.references.length ? { references: message.references } : {}), savedAt: message.receivedAt,
     };
@@ -1235,8 +1242,11 @@ export function createMail(deps: {
       attachments: [...message.attachments as MailAttachment[], ...await composedFiles(context, target, input)],
     };
   }
-  async function composedDraft(context: ExecutionContext, target: Target, id: string): Promise<{ draft: MailDraft; message: Composed }> {
+  async function composedDraft(context: ExecutionContext, target: Target, id: string, groupFrom?: unknown): Promise<{ draft: MailDraft; message: Composed }> {
     const draft = await draftOf(context, target.mailbox, target.access, id);
+    if (draft.groupFrom && draft.groupFrom !== groupFrom) {
+      throw new WorkspaceError("conflict", "Confirm the group sender before sending this draft.");
+    }
     return { draft, message: {
       to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, ...(draft.html ? { html: draft.html } : {}), attachments: draft.attachments,
       ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}), ...(draft.references?.length ? { references: draft.references } : {}),
@@ -1579,7 +1589,7 @@ export function createMail(deps: {
     const message = capability === "mail.message.send" ? await composedNew(context, target, input as unknown as SendInput)
       : capability === "mail.message.reply" ? await composedReply(context, target, input as unknown as ReplyInput)
         : capability === "mail.message.forward" ? await composedForward(context, target, input as unknown as ForwardInput)
-          : (await composedDraft(context, target, String(input.draft))).message;
+          : (await composedDraft(context, target, String(input.draft), input.groupFrom)).message;
     const kind = capability === "mail.message.forward" ? "forward" : capability === "mail.message.reply" || message.inReplyTo ? "reply" : "new";
     return { target, message, kind } as const;
   }
@@ -2061,12 +2071,13 @@ export function createMail(deps: {
           detail: { reason: draftScan.code ?? "MALWARE_DETECTED", direction: "outbound", ...(draftScan.attachment ? { attachment: draftScan.attachment } : {}) },
         });
       }
-      const from = mailbox.address;
+      const route = await sendingRoute(context, { mailbox, access }, input.groupFrom);
+      const from = route?.address ?? mailbox.address;
       const fields = { from, to, cc: valid(input.cc), bcc: valid(input.bcc), subject, text: input.text ?? "", ...(html ? { html } : {}) };
       const messageId = `${randomUUID()}@${domainOf(from)}`;
       const saved = await save(context.workspace, access, { ...fields, messageId, headers: fileLinkHeader(fields.text, deps.origin?.()), ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), attachments: [...kept, ...added] }, before?.id);
-      await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft: saved.id, state: "saved", ...(before ? { replaces: before.id } : {}) }, { subject: from });
-      return { mailbox: from, draft: { id: saved.id, ...fields, attachments: saved.attachments, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), savedAt: now() } };
+      await deps.events?.publish(context, "mail.draft.changed", { mailbox: mailbox.address, draft: saved.id, state: "saved", ...(before ? { replaces: before.id } : {}) }, { subject: from });
+      return { mailbox: mailbox.address, draft: { id: saved.id, ...(route && { groupFrom: route.groupId }), ...fields, attachments: saved.attachments, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), savedAt: now() } };
     },
 
     /** A draft as it is opened again to go on writing it. */
@@ -2083,7 +2094,7 @@ export function createMail(deps: {
       able(target.mailbox, "drafts", "discardDraft");
       const again = await sentAlready(context, input.send);
       if (again) return again;
-      const { draft, message } = await composedDraft(context, target, input.draft);
+      const { draft, message } = await composedDraft(context, target, input.draft, input.groupFrom);
       return deliver(context, "mail.draft.send", draft.inReplyTo ? "reply" : "new", target, { ...input, draft: draft.id }, message);
     },
 

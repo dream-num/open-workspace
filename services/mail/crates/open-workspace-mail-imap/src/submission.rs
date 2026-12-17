@@ -695,6 +695,10 @@ impl SubmissionServer {
                     match self.gateway.check_message(&check).await {
                         Ok(result) if result.allowed => {
                             if let Some(address) = result.reply_to {
+                                // Grant replies only to original envelope recipients accepted by the sink.
+                                check.list_reply_to = Some(address.clone());
+                                check.discussion = result.discussion;
+                                check.direct_recipients = rcpt_to.clone();
                                 if !address.contains(['\r', '\n']) {
                                     let mut edited =
                                         format!("Reply-To: {address}\r\n").into_bytes();

@@ -379,6 +379,7 @@ export interface MailPolicyValues {
   outbound?: boolean;
 }
 export interface GroupMailOptions {
+  active?: boolean;
   sendAs: (typeof groupMailSenders)[number];
   reply: (typeof groupReplyModes)[number];
   replyAddress?: string;
@@ -605,6 +606,7 @@ export type MailMove = (typeof mailMoves)[number];
  * place (RFC 8621, section 4.6): each save answers the id to name next time.
  */
 export interface MailDraft {
+  groupFrom?: string;
   id: string;
   from: string;
   to: string[];

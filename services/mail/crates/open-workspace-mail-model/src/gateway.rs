@@ -120,6 +120,9 @@ pub struct MessageCheck {
     pub authentication_failed: bool,
     pub verified_sender: bool,
     pub submitted: bool,
+    pub list_reply_to: Option<String>,
+    pub discussion: Option<ReplyDiscussion>,
+    pub direct_recipients: Vec<String>,
     pub visible: Vec<String>,
     pub submitting_user: Option<String>,
     pub recipients: Vec<String>,
@@ -127,7 +130,15 @@ pub struct MessageCheck {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplyDiscussion {
+    pub group_id: String,
+    pub topic_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MessageDecision {
+    pub discussion: Option<ReplyDiscussion>,
     pub allowed: bool,
     pub members: Option<Vec<String>>,
     pub reply_to: Option<String>,
@@ -137,6 +148,7 @@ pub struct MessageDecision {
 pub trait GatewayClient: Send + Sync {
     async fn check_message(&self, _request: &MessageCheck) -> Result<MessageDecision, MailError> {
         Ok(MessageDecision {
+            discussion: None,
             allowed: true,
             members: None,
             reply_to: None,

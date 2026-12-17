@@ -1,50 +1,40 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createConnection } from "node:net";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { ALICE, BOB, nativeMailServer, until } from "./testing-mail-native.ts";
+import { ALICE, BOB, inbound, nativeMailServer, until } from "./testing-mail-native.ts";
 
 const list = "desk@openworkspace.test";
 const peerAddress = "client@remote-peer.test";
-
-// Exercise the SMTP DATA decision with the original wire headers, not an
-// administrative import (which deliberately skips public SMTP checks).
-async function inbound(port: number, from: string, to: string, subject: string, original?: string, author = from) {
-  const socket = createConnection(port, "127.0.0.1");
-  socket.setTimeout(10_000, () => socket.destroy());
-  const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
-  const command = async (line?: string) => {
-    if (line) socket.write(line + "\r\n");
-    for (;;) {
-      const result = await lines.next();
-      assert.ok(!result.done, "SMTP connection closed");
-      if (result.value[3] !== "-") return result.value;
-    }
-  };
-  try {
-    assert.match(await command(), /^220/);
-    assert.match(await command("EHLO remote-peer.test"), /^250/);
-    assert.match(await command("MAIL FROM:<" + from + ">"), /^250/);
-    const rcpt = await command("RCPT TO:<" + to + ">");
-    if (!rcpt.startsWith("250")) return rcpt;
-    assert.match(await command("DATA"), /^354/);
-    return await command([
-      "From: " + author, "To: " + to, "Subject: " + subject,
-      "Date: " + new Date().toUTCString(), "Message-ID: <" + randomUUID() + "@remote-peer.test>",
-      ...(original ? ["In-Reply-To: <" + original + ">"] : []),
-      "", "Response from the test SMTP peer.", ".",
-    ].join("\r\n"));
-  } finally {
-    socket.destroy();
-  }
-}
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test("BP25 native group mail, reply routing and scoped mail controls on " + engine, { timeout: 120_000 }, async t => {
     const fixture = await nativeMailServer(t, engine);
     if (!fixture) return;
-    const { srv, ok, ada, grace, peer, smtpPort } = fixture;
+    const { srv, ok, hedy, ada, grace, peer, smtpPort } = fixture;
+    const skill = { name: "admin-group-mail" };
+    const guide = await ok<{ text: string }>("workspace.skills.get", skill);
+    assert.match(guide.text, /mail\.external\.get/);
+    assert.match(guide.text, /mail\.external\.set/);
+    assert.match(guide.text, /scope: address/);
+    assert.equal((await srv.capability("workspace.skills.get", skill, ada)).status, 404);
+    const assistant = (await srv.app("Administrator assistant", hedy, "read write administer")).headers;
+    const call = async (name: string, args: object) => (await srv.mcp("tools/call", { name, arguments: args }, assistant)).body;
+    const target = { scope: "user", id: "grace" };
+    const closed = await call("mail_external_get", target);
+    assert.ok(closed.error || closed.result.isError);
+    await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });
+    const tool = async (name: string, args: object) => {
+      const result = await call(name, args);
+      assert.ok(!result.error && !result.result.isError, result.error?.message ?? result.result?.content[0].text);
+      return JSON.parse(result.result.content[0].text);
+    };
+    const before = await tool("mail_external_get", target);
+    await tool("mail_external_set", { ...target, ...before.own, outbound: false, version: before.version });
+    const changed = await tool("mail_external_get", target);
+    assert.equal(changed.effective.outbound, false);
+    assert.equal(changed.sources.outbound.layer, "user");
+    await tool("mail_external_set", { ...target, ...before.own, version: changed.version });
+    assert.deepEqual((await ok<{ own: object }>("mail.external.get", target)).own, before.own);
     const { id } = await ok<{ id: string }>("organization.group.create", {
       name: "Service desk", email: list,
       settings: { joinPolicy: "invited_only", postPolicy: "members", distributionEnabled: true, moderationPolicy: "none" },
@@ -172,6 +162,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     assert.ok(!mcp.isError, mcp.content[0].text);
     assert.equal(JSON.parse(mcp.content[0].text).identities[0].address, list);
+    const saved = await ok<{ draft: { id: string } }>("mail.draft.save", send(BOB, "Team draft"), ada);
+    const draft = { mailbox: ALICE, draft: saved.draft.id };
+    const reopened = await ok<{ draft: { from: string; groupFrom: string } }>("mail.draft.get", draft, ada);
+    assert.equal(reopened.draft.from, list);
+    assert.equal(reopened.draft.groupFrom, id);
+    assert.equal((await srv.capability("mail.draft.send", draft, ada)).status, 409);
+    await ok("mail.draft.send", { ...draft, groupFrom: id }, ada);
+    await inbox(BOB, "Team draft");
+    await ok("mail.gateway.set", { enabled: true, host: peer.host, port: peer.port, security: "none" });
+    const relayed = await ok<{ state: string }>("mail.message.send", send(peerAddress, "Team relay"), ada);
+    assert.equal(relayed.state, "submitted");
+    const copies = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: ALICE, folder: "sent", subject: "Team relay" }, ada);
+    assert.ok(copies.messages.some(copy => copy.subject === "Team relay"));
+    await ok("mail.gateway.set", { enabled: false });
     const stale = await get("address", id);
     await address("internal", { options: { sendAs: "members", reply: "managers" } });
     assert.equal((await srv.capability("mail.external.set", {
@@ -213,11 +217,28 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("organization.group.preference.update", { id, subscription: "each" }, grace);
     await ok("organization.group.settings.update", { id, settings: { moderationPolicy: "all_messages" } });
     assert.match(await inbound(smtpPort, peerAddress, list, "Hold for review"), /^250/);
-    const pending = (await ok<{ subject: string; moderationState: string }[]>("organization.group.topic.list", { groupId: id }))
+    const pending = (await ok<{ id: string; subject: string; moderationState: string }[]>("organization.group.topic.list", { groupId: id }))
       .find(topic => topic.subject === "Hold for review");
     assert.equal(pending?.moderationState, "pending");
     const held = await ok<{ messages: unknown[] }>("mail.message.search", { mailbox: BOB, subject: "Hold for review" }, grace);
     assert.equal(held.messages.length, 0);
+    const released = await ok<{ deliveredTo: string[] }>("organization.group.moderation.decide", {
+      groupId: id, targetId: pending!.id, targetKind: "topic", decision: "approve",
+    });
+    assert.deepEqual(released.deliveredTo.sort(), [ALICE, BOB].sort());
+    await address("all", { options: { active: false, sendAs: "members", reply: "group" } });
+    assert.match(await inbound(smtpPort, peerAddress, list, "Paused"), /^550/);
+    assert.deepEqual((await get("user", "ada")).identities, []);
+    // A directory name cannot divert a real mailbox or an unowned address.
+    for (const email of [BOB, peerAddress]) {
+      const collision = await ok<{ id: string }>("organization.group.create", { name: "Collision " + email, email });
+      const sent = await ok<{ recipients: { address: string }[] }>("mail.message.send", {
+        mailbox: ALICE, to: [email], subject: "Direct " + email, text: "Not a post",
+      }, ada);
+      assert.equal(sent.recipients[0].address, email);
+      assert.deepEqual(await ok("organization.group.topic.list", { groupId: collision.id }), []);
+    }
+    await inbox(BOB, "Direct " + BOB);
     assert.equal((await srv.capability("mail.external.set", {
       scope: "user", id: "ada", inbound: "all", version: (await get("user", "ada")).version,
     }, ada)).status, 403);

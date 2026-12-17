@@ -284,6 +284,7 @@ export interface GroupsBusinessOptions {
   configuration?: ConfigurationService;
   events?: Events;
   mail?: OutboundMail;
+  localMailboxes?: (workspace: string) => Promise<Map<string, string>> | undefined;
   adminPrivileges?: AdminPrivilegeService;
 }
 
@@ -421,7 +422,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     context: ExecutionContext,
     group: Group,
     settings: GroupSettingsValues,
-    message: { topicId: string; postId: string; subject: string; body: string },
+    message: { topicId: string; postId: string; subject: string; body: string; localOnly?: boolean },
   ): Promise<string[]> {
     if (!settings.distributionEnabled || !group.email) return [];
     const [allGroups, expanded] = await Promise.all([
@@ -430,9 +431,10 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     ]);
     const allGroupEmails = new Set(allGroups.map((g) => g.email?.trim().toLowerCase()).filter((e): e is string => Boolean(e)));
     const preferences = await store.groupPreferences(context.workspace, group.id);
+    const local = message.localOnly ? await options.localMailboxes?.(context.workspace) : undefined;
     const recipients = [...new Set(
       expanded.filter(m => (preferences.get(m.userId)?.subscription ?? "each") === "each")
-        .map((m) => m.email?.trim().toLowerCase())
+        .map((m) => message.localOnly ? local?.get(m.userId) : m.email?.trim().toLowerCase())
         .filter((addr): addr is string => Boolean(addr && !allGroupEmails.has(addr))),
     )].sort().slice(0, MAX_GROUP_RECIPIENTS);
     if (!recipients.length) return [];
@@ -458,14 +460,14 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
    * Enforces guest refusal, `postPolicy`, moderation hold (excluding pending groups from outbound SMTP),
    * loop stripping of workspace group emails, and `MAX_GROUP_RECIPIENTS`.
    */
-  async function expandGroupAddresses(context: ExecutionContext, addresses: string[]) {
+  async function expandGroupAddresses(context: ExecutionContext, addresses: string[], ownsAddress?: (address: string) => Promise<boolean>) {
     if (!addresses.length) return { expanded: [] as string[], matchedGroups: [] as { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[] };
     const allGroups = await repository.groups(context.workspace);
     const groupByEmail = new Map<string, Group>();
     const allGroupEmails = new Set<string>();
     for (const g of allGroups) {
       const normalized = g.email?.trim().toLowerCase();
-      if (normalized) {
+      if (normalized && !g.policyOnly) {
         groupByEmail.set(normalized, g);
         allGroupEmails.add(normalized);
       }
@@ -486,7 +488,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       const addr = raw.trim().toLowerCase();
       if (!addr) continue;
       const found = groupByEmail.get(addr);
-      if (!found) {
+      // An address entered in the directory is not proof that Mail owns it.
+      if (!found || (ownsAddress && !await ownsAddress(addr))) {
         expandedSet.add(addr);
         continue;
       }
@@ -1523,7 +1526,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
       const nextState: GroupModerationState = decision === "approve" ? "approved" : "rejected";
       const now = Date.now();
-      let distributePayload: { topicId: string; postId: string; subject: string; body: string } | undefined;
+      let distributePayload: { topicId: string; postId: string; subject: string; body: string; localOnly?: boolean } | undefined;
 
       await repository.atomically(async (store) => {
         if (targetKind === "topic") {
@@ -1548,7 +1551,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
                 createdAt: post.createdAt,
               });
               if (decision === "approve" && !distributePayload) {
-                if (post.distribute !== false) distributePayload = { topicId: topic.id, postId: post.id, subject: topic.subject, body: post.body };
+                if (post.distribute !== false) distributePayload = { localOnly: post.source === "email", topicId: topic.id, postId: post.id, subject: topic.subject, body: post.body };
               }
             }
           }
@@ -1573,7 +1576,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
               ...(topic.resolutionNote ? { resolutionNote: topic.resolutionNote } : {}),
               createdAt: topic.createdAt, updatedAt: now, lastPostAt: now,
             });
-            if (post.distribute !== false) distributePayload = { topicId: topic.id, postId: post.id, subject: `Re: ${topic.subject}`, body: post.body };
+            if (post.distribute !== false) distributePayload = { localOnly: post.source === "email", topicId: topic.id, postId: post.id, subject: `Re: ${topic.subject}`, body: post.body };
           }
         }
         await events?.publish(context, groupBusinessEvents.groupModerationDecided.type, {
@@ -1860,6 +1863,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             (pref.subscription === "digest" || pref.subscription === "abridged") && pref.digestSince !== undefined &&
             pref.digestSince + 86_400_000 <= now);
           if (!due.length) continue;
+          const local = await options.localMailboxes?.(workspace);
           const members = await expandGroupMembers(repository, workspace, group.id);
           const topics = await repository.groupTopics(workspace, group.id);
           for (const [user, pref] of due) {
@@ -1867,11 +1871,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             if (!member?.email || !canReadArchive(settings.archiveVisibility, { isMember: true, directRole: member.role, orgAdmin: false })) continue;
             const since = Math.max(pref.digestSince!, await repository.groupJoinedAt(workspace, group.id, user) ?? 0);
             const messages: string[] = [];
+            const mailbox = local?.get(user);
             for (const topic of topics) {
               if (topic.moderationState !== "approved" || topic.updatedAt < since) continue;
               for (const post of await repository.groupPosts(workspace, group.id, topic.id)) {
                 const at = post.moderatedAt ?? post.createdAt;
                 if (post.distribute === false || post.moderationState !== "approved" || at < since || at >= now) continue;
+                if (post.source === "email" && !mailbox) continue;
                 const body = pref.subscription === "digest" ? post.body : post.body.split(/\r?\n/)[0].slice(0, 200);
                 messages.push(`${topic.subject} · ${post.authorName}\n${body}`);
               }
@@ -1886,7 +1892,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             });
             if (await advance(pref.digestSince!, now) && messages.length) {
               try {
-                await mail.send({ workspace, to: member.email, subject: `[${group.name}] · ${messages.length}`, text: messages.join("\n\n") });
+                await mail.send({ workspace, to: mailbox ?? member.email, subject: `[${group.name}] · ${messages.length}`, text: messages.join("\n\n") });
               } catch {
                 // Retry this recipient in the next window without delaying unrelated deliveries.
                 await advance(now, pref.digestSince!);

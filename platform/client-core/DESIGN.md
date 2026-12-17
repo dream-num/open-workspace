@@ -4,6 +4,8 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Focused live views (RT1)
 
+A quiet channel probes after five to seven seconds, jittered to prevent synchronized bursts. Four seconds without a reply or another inbound frame retires that socket. A post-upgrade error follows the same path. The replacement subscribes after the last event seen, even if the stale connection still says it is open. Late frames and close callbacks from the old socket do not affect the new one. A reset still requires readers to refresh their state.
+
 The session's live channel owns one optional resource hint. Send it separately from subscriptions and restore it after reconnect. A replaced view cannot clear its successor on unmount. Dispatch matching private details separately from the event, leaving existing handlers and replay cursors unchanged.
 
 ## Shape

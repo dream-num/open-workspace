@@ -59,6 +59,22 @@ test("RT1: Live credentials combine two pages per lane without joining a differe
   assert.deepEqual(queries.find(q => q[0] === "transaction"), ["transaction", "1"]);
 });
 
+test("RT1: partial dedicated checks can join across microtasks even on a quiet primary", async () => {
+  const primary: Queryable = { query() { throw new Error("Unexpected SQL"); } };
+  const batches: string[][] = [];
+  const read = credentialReads(primary, async (_on, _partition, keys) => {
+    batches.push(keys);
+    return new Map(keys.map(key => [key, key]));
+  });
+  await checkingLiveCredentials.run("delivery", async () => {
+    const first = read(primary, "web", "a");
+    await Promise.resolve();
+    assert.deepEqual(await Promise.all([first, read(primary, "web", "b")]), ["a", "b"]);
+    await read(primary, "web", "a");
+  });
+  assert.deepEqual(batches, [["a", "b"], ["a"]]);
+});
+
 test("RT1: concurrent HTTP reads share one bounded statement and never an in-flight result", async () => {
   const primary: Queryable = { query() { throw new Error("Unexpected SQL"); } };
   const sizes: number[] = [];

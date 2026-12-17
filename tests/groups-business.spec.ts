@@ -811,7 +811,10 @@ test("Group space sync previews changes and preserves independent Chat membershi
     await expect(button("Confirm sync")).toBeDisabled();
     await capture("06-strict");
     await admin.setViewportSize({ width: 390, height: 844 });
-    await panel.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await admin.evaluate(() => document.fonts.ready);
+    await panel.scrollIntoViewIfNeeded();
+    await expect(panel.locator(".og-space-impact")).toBeInViewport({ ratio: 1 });
+    await expect(button("Confirm sync")).toBeInViewport({ ratio: 1 });
     await capture("07-mobile");
     await button("Cancel").click();
     await button("Unlink").click();

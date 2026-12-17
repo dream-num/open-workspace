@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { nodeReadback, requestedRow } from "./data-nodes.ts";
+
+test("an ordinal refers to the exact source position, independent of the model's page arithmetic", () => {
+  const question = "Which is the 27th item in recorded order? Return just the label.";
+  assert.equal(requestedRow(question), 26);
+  assert.equal(requestedRow("Get row 1."), 0);
+  assert.equal(requestedRow("Get row 10 and row 11."), undefined);
+  assert.equal(requestedRow("Find the 3rd highest amount."), undefined);
+  assert.equal(requestedRow("Get the price on March 27th."), undefined);
+  const sampleRows = [{ label: "abc", id: 17 }];
+  assert.equal(nodeReadback(question, { offset: 20, sampleRows }, 26), undefined);
+  assert.equal(nodeReadback(question, { offset: 26, sampleRows }, 26), "abc");
+  assert.equal(nodeReadback(question, { offset: 26, sampleRows: [{ label: "[link](url)" }] }, 26), undefined);
+});
+
+test("a sample, a different column or the wrong reducer cannot satisfy a numeric total", () => {
+  const prompt = "How many units in total? Only the number.";
+  const aggregate = { column: "units", operation: "sum", value: 0 };
+  assert.equal(nodeReadback(prompt, { aggregate }), "0");
+  assert.equal(nodeReadback(prompt, { sampleRows: [{ units: 20 }] }), undefined);
+  assert.equal(nodeReadback(prompt, { aggregate: { ...aggregate, operation: "count" } }), undefined);
+  assert.equal(nodeReadback(prompt, { aggregate: { ...aggregate, column: "price" } }), undefined);
+});

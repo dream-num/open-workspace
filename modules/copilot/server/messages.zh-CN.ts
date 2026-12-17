@@ -1,4 +1,9 @@
 export default {
+  "copilot.lookup.drive": "云端硬盘",
+  "copilot.lookup.mail": "邮件",
+  "copilot.lookup.chat": "聊天",
+  "copilot.lookup.knowledge": "知识",
+  "copilot.lookup.empty": "未找到匹配记录。",
   "copilot.flow.inspectTitle": "核查受阻事项的关联工作",
   "copilot.flow.inspectReason": "有一条未完成的待办可能需要你介入。手动运行时仅查询当前可见的关联工作，不修改记录。",
   "copilot.context.unavailable": "固定的来源已不可用。",

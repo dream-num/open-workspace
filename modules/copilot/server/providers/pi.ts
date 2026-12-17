@@ -9,6 +9,7 @@ import {
   type Api, type AssistantMessage, type JsonObject, type Message as PiMessage, type Model, type TextContent, type ToolCall as PiToolCall, type Usage,
 } from "@earendil-works/pi-ai";
 import type { GenerateResult, Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
+import { searchCalls, searchPlan } from "../search-evidence.ts";
 import { FIND_TOOLS, matchingTools } from "../tool-discovery.ts";
 import { completeSummaryText, writeConversationSummary } from "./conversation-summary.ts";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
@@ -125,7 +126,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -185,7 +186,8 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const requestedProposal = source?.reviewSlideText ? "slideText" : source?.proofreading ? "docProofreading" : source?.proposal;
         const proposal = reads.length ? requestedProposal : undefined;
         const conversationSummary = source?.summarizeConversation && reads.length > 0 && !needsAttachments;
-        const offered = needsSource ? tools.filter(tool => tool.name === source.name) : documents ? [] : tools;
+        const plan = task.searchReadback && !modelCalls ? searchPlan(tools.map(tool => tool.name)) : undefined;
+        const offered = plan ? [plan] : needsSource ? tools.filter(tool => tool.name === source.name) : documents ? [] : tools;
         if (proposal === "chatReply") messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
         if (proposal === "inlineSummary") {
           const read = transcript.messages.find(entry => entry.role === "toolResult" && entry.toolCallId === reads.at(-1));
@@ -318,6 +320,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           add(answer.text);
         } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
         let calls = answer.toolCalls;
+        if (plan && calls.some(call => call.name === plan.name)) {
+          if (calls.length !== 1) throw new Error("Expected one search selection.");
+          calls = searchCalls(calls[0].input, plan.input.properties.sources.items.enum)
+            .map(call => ({ ...call, id: randomUUID() }));
+        }
         if (compose) {
           const proposed = calls.length === 1 && calls[0].name === draft.name ? calls[0] : undefined;
           let body = proposed?.input;
@@ -375,21 +382,24 @@ function piTool(tool: AgentTool, remember: (call: string, result: Awaited<Return
     name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
     async execute(call, params, signal) {
       const result = await tool.execute(call, params, signal ?? new AbortController().signal);
-      if (!result.isError && (tool.capability === "office.sheet.read" || tool.capability === "office.sheet.cell.get")) remember(call, result);
+      if (!result.isError && (tool.capability === "office.sheet.read" || tool.capability === "office.sheet.cell.get" || tool.capability === "automation.datanode.read")) remember(call, result);
       return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError, terminate: result.incompleteSource };
     },
   };
 }
 
 /** A local schema lookup. It has no capability, side effects or access to a different run's catalog. */
-function discoveryTool(tools: AgentTool[], visible: Set<string>, reserved: number): PiTool<object> {
+function discoveryTool(prompt: string, tools: AgentTool[], visible: Set<string>, reserved: number): PiTool<object> {
   return {
     name: FIND_TOOLS, label: FIND_TOOLS, executionMode: "sequential",
     description: "Find workspace tools by English keywords or exact name, e.g. mail draft or office_sheet_read. Matching tools become available on your next turn. Answer directly when no workspace data or action is needed.",
     parameters: findParameters,
     async execute(_call, params) {
       const input = params as ToolSearch;
-      const page = toolPage(matchingTools(tools, input.query), input, 1 + reserved);
+      const matches = matchingTools(tools, input.query);
+      // A model may search for a file's name. Retry discovery with the user's task, never an unknown API id.
+      const fallback = !matches.length && !input.offset && !/[._]/.test(input.query);
+      const page = toolPage(fallback ? matchingTools(tools, prompt) : matches, input, 1 + reserved);
       const names = page.available;
       if (names.length) {
         visible.clear();
@@ -438,7 +448,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           required.add(call);
         }
       }));
-      if (visible) registered.push(discoveryTool(tools, visible, sources ? 1 : 0));
+      if (visible) registered.push(discoveryTool(task.prompt, tools, visible, sources ? 1 : 0));
       if (sources) registered.push({
         name: READ_CONTEXT, label: READ_CONTEXT, executionMode: "sequential",
         description: (visible
@@ -480,14 +490,16 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         async afterToolCall({ toolCall, args, result, isError }) {
           const tool = byName.get(toolCall.name);
           if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
-          if (isError && result.terminate && toolCall.name === task.sourceRead?.name) incompleteSource = textOf(result.content);
+          if (isError && (result.terminate || toolCall.name === "call_workspace_tool")) {
+            incompleteSource = result.terminate ? textOf(result.content) : "The workspace operation failed.";
+          }
           if (!isError && task.sourceRead?.replyDraft?.name === toolCall.name && args && typeof args === "object" && "text" in args && typeof args.text === "string") savedReply = args.text;
           return undefined;
         },
         async finishTurn({ message }) {
           if (incompleteSource) return { action: "end" };
           const calls = message.content.filter(part => part.type === "toolCall");
-          const reading = calls.length === 1 && !task.sourceRead && !task.authorizeSources && verified.get(calls[0].id);
+          const reading = task.searchReadback?.() ?? (calls.length === 1 && !task.sourceRead && !task.authorizeSources && verified.get(calls[0].id));
           verified.clear();
           if (reading) {
             publishedRead = true;
@@ -509,15 +521,21 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           return { action: "end" };
         },
       });
+      const outside = new Set(tools.filter(tool => tool.capability === "automation.connection.read" ||
+        tool.capability === "automation.datanode.read" || tool.name === "call_workspace_tool").map(tool => tool.name));
       let message = randomUUID();
       agent.subscribe((event) => {
         // Tool selection can include plausible-looking speculation before any
         // data has been read. Only finishTurn may publish a direct lookup.
-        if (task.requireReadback && (event.type === "message_update" || event.type === "message_end")) return;
+        if ((task.requireReadback || task.searchReadback) && (event.type === "message_update" || event.type === "message_end")) return;
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-          hooks.event({ type: "text.delta", message, delta: event.assistantMessageEvent.delta });
+          // Wait for the stop reason before showing text that could precede an outside call.
+          if (!outside.size || (visible && ![...visible].some(name => outside.has(name)))) {
+            hooks.event({ type: "text.delta", message, delta: event.assistantMessageEvent.delta });
+          }
         } else if (event.type === "message_end" && event.message.role === "assistant") {
+          if (event.message.stopReason === "toolUse") return;
           const said = textOf((event.message as AssistantMessage).content);
           if (said) { texts.push(said); hooks.event({ type: "text.done", message, text: said }); }
         } else if (event.type === "tool_execution_start") {
@@ -535,6 +553,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: required.size ? "" : answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: "Could not verify every requested search." };
         if (task.requireReadback && !publishedRead) {
           return { answer: "", state: "failed" as const, error: "The requested cells could not be verified. Check the sheet and range." };
         }

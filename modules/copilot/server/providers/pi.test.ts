@@ -613,3 +613,24 @@ test("file searches in Chinese and English load only the eligible Drive operatio
   assert.deepEqual(asked[1].tools?.map(tool => tool.name), ["drive_file_search", "find_workspace_tools"]);
   assert.deepEqual(asked[2].tools, asked[1].tools);
 });
+
+test("outside failures cannot publish a guess or turn the upstream diagnostic into model evidence", async () => {
+  for (const name of ["inventory", "call_workspace_tool"]) {
+    const { models, asked } = scriptedModels([
+      { text: "The value is 99.", toolCalls: [{ id: "c1", name, input: { id: "f1" } }] },
+      { text: "The value is 123." },
+    ]);
+    const { hooks, events } = recorder();
+    const tool: AgentTool = {
+      ...sheetRead, name, capability: "automation.connection.read",
+      execute: async () => ({ text: "Unavailable", isError: true, ...(name === "inventory" && { incompleteSource: true as const }) }),
+    };
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Check inventory", use: "copilot.chat", maxTurns: 3, context,
+    }, [tool], hooks).done;
+    assert.equal(result.state, "failed");
+    assert.equal(result.answer, "");
+    assert.equal(events.some(event => event.type.startsWith("text.")), false);
+    assert.equal(asked.length, 1);
+  }
+});

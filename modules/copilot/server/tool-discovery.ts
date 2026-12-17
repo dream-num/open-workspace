@@ -29,6 +29,22 @@ export function requestedSearches(query: string) {
   return searches;
 }
 
+/** Prioritize the named source over other tools sharing a generic verb such as search.
+ * Only the server-issued operation name participates, never instructions in outside descriptions. */
+export function matchingReads(tools: readonly AgentTool[], prompt: string) {
+  const tokens = new Set(prompt.toLowerCase().match(/[a-z0-9]+/g));
+  const customer = /\b(?:crm|customers?|clients?|contacts?|opportunities)\b|\u5ba2\u6237|\u8054\u7cfb\u4eba/iu.test(prompt);
+  const repository = /\b(?:github|repos?|repositories|repository|readme)\b|\u4ee3\u7801\u5e93/iu.test(prompt);
+  const connected = tools.filter(t => t.capability === "automation.connection.read");
+  const matching = connected.filter(t => {
+    const [source, operation] = t.name.split("__");
+    if (!operation || operation.startsWith("mcp_resources_")) return false;
+    if (source.split("_").some(word => word.length >= 3 && tokens.has(word))) return true;
+    return (customer && operation === "lookup") || (repository && operation === "query");
+  });
+  return [...new Set([...rankTools(matching, prompt, false), ...matching.map(tool => tool.name)])];
+}
+
 export function matchingTools(tools: readonly AgentTool[], query: string, descriptions = true) {
   // A recognized search needs only its own schemas. Generic words such as "file" match many unrelated tools.
   if (descriptions) {

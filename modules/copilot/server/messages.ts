@@ -1,4 +1,9 @@
 export default {
+  "copilot.lookup.drive": "Drive",
+  "copilot.lookup.mail": "Mail",
+  "copilot.lookup.chat": "Chat",
+  "copilot.lookup.knowledge": "Knowledge",
+  "copilot.lookup.empty": "No matching records.",
   "copilot.flow.inspectTitle": "Inspect related work for a possible blocker",
   "copilot.flow.inspectReason": "An open task may need your attention. Run this manually to inspect related work you can still access. It makes no changes.",
   "copilot.context.unavailable": "The pinned source is no longer available.",

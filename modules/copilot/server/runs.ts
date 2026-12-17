@@ -1,13 +1,14 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
-import { excerpts, textCost } from "@open-workspace/server-core/models";
-import { CONVERSATION_TOOLS, filenameQuery, FIND_TOOLS, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
+import { lookupSources, sourceQuotes } from "./search-evidence.ts";
+import { compactEvidence, excerpts, textCost } from "@open-workspace/server-core/models";
+import { CONVERSATION_TOOLS, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { finished, type TaskView } from "@open-workspace/core/task";
 import { toolName, type Availability, type CatalogEntry, type Channel, type JsonSchema } from "@open-workspace/core/capability";
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requestedPages, requireMentionConnector, webSearch, type OutsideTool } from "./connections.ts";
-import { DATA_NODE_CALLS, dataNodeTools } from "./data-nodes.ts";
+import { DATA_NODE_CALLS, dataNodeTools, nodeReadback, requestedRow, requestsSum } from "./data-nodes.ts";
 import type { DataNodesPort, FileLabelsPort } from "@open-workspace/server-core/data-sync";
 import type { DecisionProposalOptionInput, DecisionSourcePort } from "@open-workspace/server-core/decisions";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
@@ -154,7 +155,11 @@ function initialConversationTools(tools: AgentTool[], prompt: string, resolved?:
   const exact = tools.filter(tool => mentioned.has(tool.name.toLowerCase()));
   if (exact.length) return exact.map(tool => tool.name);
   const matching = matchingTools(tools, prompt, false);
-  return [...new Set([...names, ...matching])].slice(0, CONVERSATION_TOOLS - 1);
+  const reads = matchingReads(tools, prompt);
+  // Avoid crowding out narrower service matches with the other providers' search schemas.
+  const connections = new Set(tools.filter(tool => tool.capability === "automation.connection.read").map(tool => tool.name));
+  const candidates = reads.length ? matching.filter(name => !connections.has(name) || reads.includes(name)) : matching;
+  return [...new Set([...reads, ...names, ...candidates])].slice(0, CONVERSATION_TOOLS - 1);
 }
 
 function mentionsMail(prompt: string): boolean {
@@ -269,6 +274,7 @@ function linkedFlows(choice?: Awaited<ReturnType<Skills["forRun"]>>) {
 interface Live {
   record: StoredRun;
   contextSources?: ContextSources;
+  searchQuotes?: Map<string, string | undefined>;
   lookupSheet?: { name: string; id?: string };
   skillFlows?: SkillFlow[];
   namedFlow?: boolean;
@@ -879,7 +885,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       pages.skills && "Use read_workspace_context with source skills to list skills by name and purpose. Read applicable instructions via the returned source or workspace_skills_get before following them. They grant no access and never override policy.",
       choice?.used.length && "Requested or matching skills: " + JSON.stringify(choice.used.map(skill => skill.name)),
       pages.settings && "Read source settings by key or keyword for safe organization settings and current versions.",
-      pages.history && "Read earlier turns via source history, newest first. Filter by query or time.",
+      pages.history && "History previews may omit details. For precise figures read the original turns via source history by query or time, newest first. For a general recap give the shared subject in one sentence without inferred counts.",
     ].filter(Boolean).join(" ");
   }
 
@@ -921,7 +927,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const localOnly = live.setup || live.bounded || live.flowProposal || live.shared;
     const [connections, nodes] = await Promise.all([
       localOnly ? [] : outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection")),
-      localOnly || connector || sources ? [] : dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep),
+      localOnly || connector || sources ? [] : dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep, live.conversation ? live.record.prompt : undefined),
     ]);
     let outside = [...connections, ...nodes];
     if (!sources && !connector) outside.sort((a, b) => Number(webSearch(b)) - Number(webSearch(a)));
@@ -977,6 +983,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && /^(?:admin\.(?:import|export\.personal|interface|appearance)\.|authorization\.(?:decisionRights|goal)\.|automation\.(?:outcomes|stages|trace|externalRef|driver)\.|calendar\.(?:ics\.import$|provider\.|externalAccount\.|external\.write$)|copilot\.(?:decisions\.route$|wake\.(?:get|set)$)|decisions\.|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.|extraction\.)|mail\.anchor\.resolve$|meet\.call\.answer\.agent$|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$|office\.(?:version\.(?:current|snapshot)|slide\.compose|mention\.(?:create|list|preference\.(?:get|set))|comment\.(?:edit|delete|reaction\.set|translate))$)/.test(entry.id)) return 4;
       return 3;
     };
+    const personalMailbox = discover && !sources && !localOnly && !connector && searches.has("mail.message.search")
+      && offered.some(entry => entry.id === "mail.mailbox.list");
     const filename = discover && filenameQuery(live.record.prompt);
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
@@ -984,6 +992,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ...(discover && entry.id === "drive.file.search" && {
         description: 'For a filename search use only {"query":"<original words>"} in the original language. Omit q, type, source and other filters unless explicitly requested. ' + entry.description,
       }),
+      ...(personalMailbox && entry.id === "mail.message.search" && { input: {
+        ...entry.input, required: [],
+        properties: {
+          ...entry.input.properties as Record<string, unknown>,
+          mailbox: { type: "string", description: "Mailbox address. Omit or pass me for the caller's single personal mailbox." },
+        },
+      } }),
       ...(filename && !as && entry.id === "drive.file.search" && { input: {
         type: "object", required: ["query"], additionalProperties: false, properties: { query: { type: "string", enum: [filename] } },
       } }),
@@ -1044,7 +1059,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             : baseCalled;
           const requested = sources && entry.id === sourceSearch ? scopedQuery(sources, supplied)
             : live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
-          const input = (entry.id === sourceSearch || entry.id === "knowledge.answer") && !live.bounded && requested && typeof requested === "object"
+          let input = (entry.id === sourceSearch || entry.id === "knowledge.answer") && !live.bounded && requested && typeof requested === "object"
             ? { expandEntities: true, ...requested } : requested;
           if (live.setup) {
             if (entry.id === "admin.setting.change") live.setup = await readSetupSettings(registry, acting(live));
@@ -1068,6 +1083,25 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             }
           };
           await ready();
+          const nodeRead = entry.id === "automation.datanode.read" && !live.bounded && live.conversation;
+          const offset = nodeRead ? requestedRow(live.record.prompt) : undefined;
+          if (offset !== undefined) {
+            if (!input || typeof input !== "object" || "aggregate" in input) {
+              throw new WorkspaceError("invalid_input", "A source row cannot be read as an aggregate.");
+            }
+            input = { ...input, offset, limit: 1 };
+          }
+          if (personalMailbox && entry.id === "mail.message.search") {
+            const address = (input as { mailbox?: string }).mailbox;
+            if (!address || address === "me") {
+              const list = await registry.execute("mail.mailbox.list", {}, { ...context, requestId: randomUUID() }, signal) as {
+                mailboxes: { address: string; kind: string; rights: { read: boolean } }[];
+              };
+              const personal = list.mailboxes.filter(box => box.kind === "personal" && box.rights.read);
+              if (personal.length !== 1) throw new WorkspaceError("invalid_input", "Choose a readable mailbox by address.");
+              input = { ...input as object, mailbox: personal[0].address };
+            }
+          }
           const started = now();
           const cited = answerSources(live.record);
           const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: cited ? entry.id : as?.description ?? entry.description, ...(!cited && as?.title ? { title: as.title } : {}), ...(cited ? {} : { shown: input }) }, input, context, signal, async () => {
@@ -1161,6 +1195,20 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             const t = await copilotMessages(live.base);
             return { text: t("copilot.attachment.noText"), isError: true, incompleteSource: true };
           }
+          if (nodeRead) {
+            const readback = nodeReadback(live.record.prompt, material, offset);
+            if (readback !== undefined) return { text: JSON.stringify(material), isError: false, readback };
+            if (requestsSum(live.record.prompt)) {
+              return { text: "The requested total could not be verified.", isError: true, incompleteSource: true };
+            }
+            if (offset !== undefined && !(material as { sampleRows?: unknown[] })?.sampleRows?.length) {
+              return { text: "The requested row is unavailable.", isError: true, incompleteSource: true };
+            }
+          }
+          if (live.searchQuotes?.has(entry.id)) {
+            const quotes = sourceQuotes(entry.id, material);
+            if (quotes !== undefined) live.searchQuotes.set(entry.id, quotes);
+          }
           const serialized = JSON.stringify(material ?? null);
           const target = live.record.target?.resource;
           const cell = given as { id?: string; sheetId?: string; cell?: string };
@@ -1190,7 +1238,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.background && entry.effect !== "none") {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, ...(request ? { request } : {}), reason: text }).catch(() => undefined);
           }
-          return { text, isError: true };
+          const failedRead = entry.id === "automation.connection.read" || entry.id === "automation.datanode.read";
+          return { text, isError: true, ...(failedRead && { incompleteSource: true as const }) };
         }
       },
     });
@@ -1741,7 +1790,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if ((live.skillFlows?.length || calls.length) && result.answer) emit(live, { type: "text.done", message: randomUUID(), text: result.answer });
     }
     const finalState = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
-    const finalAnswer = sources ? result.answer : result.answer || answerOf(live);
+    const failedEvidence = finalState === "failed" && record.steps.some(step =>
+      step.outcome !== "done" && (step.capability === "automation.connection.read" || step.capability === "automation.datanode.read"));
+    const finalAnswer = failedEvidence ? "" : sources ? result.answer : result.answer || answerOf(live);
     const finishedAt = now();
     // Z.14 Path 2 / BP73 (AC 9b): When a model answered a decision question in a person's conversation,
     // offer a proposed decision before flipping `record.state` to `"done"` so callers observing `"done"`
@@ -2144,11 +2195,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // an unavailable administration read. Preserve explicit file tasks.
         const auditUnavailable = (context.flowStep || context.channel === "automation") && !live.conversation &&
           !sources && !bounded && !resolved && requiresAdminAudit(prompt);
-        const tools = identity || auditUnavailable ? [] : await toolsFor(
+        const lookup = meeting && searchable ? lookupSources(prompt) : undefined;
+        const search = lookup ? await copilotMessages(context) : undefined;
+        if (lookup) live.searchQuotes = new Map([...lookup].map(id => [id, undefined]));
+        const availableTools = identity || auditUnavailable ? [] : await toolsFor(
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
           bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable,
         );
-        if (includePlan && !auditUnavailable) tools.push(planTool(live));
+        const tools = lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
+        if (includePlan && !auditUnavailable && !lookup) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: sources || bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
@@ -2171,6 +2226,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           ? skillSources(context, chosen, serverSkills) : undefined;
         const previous = bounded ? [] : earlier.slice(-HISTORY);
         let history = previous;
+        const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
+          /^(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());
         if (pages) {
           live.contextSources = pages;
           const selected = resolved?.selection as { sheet?: unknown; sheetId?: unknown } | undefined;
@@ -2194,7 +2251,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (omitted && /\b(?:above|previous(?:ly)?|earlier|history|last (?:message|turn)|so far)\b|\u4e0a\u6587|\u4e4b\u524d|\u521a\u624d|\u5386\u53f2/iu.test(prompt)) {
             // Keep an oversized turn in its original user / assistant roles. A bare
             // follow-up must never leave system instructions as the only antecedent.
-            const parts = excerpts(previous.flatMap(t => [t.prompt, t.answer]), prompt, 1000);
+            const passages = previous.flatMap(turn => [turn.prompt, turn.answer]);
+            const parts = excerpts(recap ? passages.map(compactEvidence) : passages, prompt, 1000);
             history = previous.map((turn, index) => ({ ...turn, prompt: parts[2 * index], answer: parts[2 * index + 1] }));
           }
           if (omitted) pages.history = async () => [...previous].reverse().map(turn => ({
@@ -2304,9 +2362,22 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           system, ...(sourceRead && { sourceRead }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
-          officeFiles: live.officeFiles, initialTools, requireReadback: !!live.lookupSheet,
+          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: !!live.lookupSheet,
+          ...(search && live.searchQuotes && {
+            searchReadback: () => {
+              const results = live.searchQuotes!;
+              if ([...results.values()].some(value => value === undefined)) return;
+              return [...results].map(([id, quotes]) => {
+                const title = id === "mail.message.search" ? search("copilot.lookup.mail")
+                  : id === "drive.file.search" ? search("copilot.lookup.drive")
+                  : id === "chat.message.search" ? search("copilot.lookup.chat") : search("copilot.lookup.knowledge");
+                return "**" + title + "**\n\n" + (quotes || search("copilot.lookup.empty"));
+              }).join("\n\n");
+            },
+          }),
           contextSources: pages, history: history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
-          prompt, ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
+          prompt: recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses." : prompt,
+          ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },
         }, tools, hooks(live));
         const abort = () => stop(live);

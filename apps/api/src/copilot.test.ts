@@ -1840,20 +1840,18 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
     { name: "chat_message_search", arguments: { query: "Marzipan" }, result: "Marzipan planning moved to Thursday." },
     { name: "knowledge_search", arguments: { query: "Marzipan" }, result: "Marzipan requires blue granite." },
   ];
-  await script([{ toolCalls: search.map(({ name, arguments: input }) => ({ name, arguments: input })) }, { text: "找到了相关资料。" }]);
+  await script([{ toolCalls: [{ name: "search_workspace_sources", arguments: { query: "Marzipan", sources: search.map(hit => hit.name) } }] }]);
   const lookup = await ok("copilot.meeting.ask", { ...task, prompt: "请查找我的文件、邮件、聊天记录和知识中与 Marzipan 有关的资料。", utterance: randomUUID() });
   assert.equal(lookup.session, session);
   const result = await until({ capability: cap }, lookup.id, ended);
   assert.equal(result.state, "done");
   const [offered, answered] = (await asked()).slice(traffic.length);
-  assert.ok(offered.tools.length <= 12 && offered.tools.includes("find_workspace_tools"));
-  assert.deepEqual(search.filter(({ name }) => !offered.tools.includes(name)).map(({ name }) => name), []);
+  assert.equal(answered, undefined, "A plain lookup can quote the authorized reads directly");
+  assert.deepEqual(offered.tools, ["search_workspace_sources"]);
   assert.deepEqual(result.steps.map((step: { capability: string; outcome: string }) => [step.capability, step.outcome]),
     search.map(({ name }) => [name.replaceAll("_", "."), "done"]), JSON.stringify(result.steps));
-  const evidence = answered.messages.filter(message => message.role === "tool").map(message => String(message.content));
-  assert.equal(evidence.length, search.length);
-  search.forEach(({ result }, index) => assert.ok(evidence[index].includes(result), evidence[index]));
-  assert.doesNotMatch(evidence.join(" "), /unshared forecast|unshared patent rights/);
+  for (const hit of search) assert.ok(result.answer.includes(hit.result), result.answer);
+  assert.doesNotMatch(result.answer, /unshared forecast|unshared patent rights/);
   assert.equal((await cap("copilot.run.read", { id: lookup.id }, member)).status, 404);
   for (const huddle of [false, true]) {
     const { call } = await ok("chat.call.start", { conversation: direct.id, huddle });

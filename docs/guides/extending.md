@@ -68,6 +68,8 @@ import type { AdminPage } from "@universpace/ows-client-core/admin";
 export const organizationPages: AdminPage[] = [{
   id: "organization.users",   // the address is #/admin/p/organization.users
   section: "directory", name: "Users", order: 10, messages: "organization",
+  // Who else finds it: holders of an admin role with one of these privileges (ids are adminPrivilegeIds from core).
+  privileges: { organization: [ids.peopleManage] },
   Page: lazy(() => import("./Users")),   // receives { route }, what follows the id in the address
 }, {
   id: "organization.organizations", section: "account", name: "Organizations", order: 60, messages: "organization",
@@ -77,7 +79,7 @@ export const organizationPages: AdminPage[] = [{
 // and in its package.json: "openWorkspace": { "admin": [{ "export": "organizationPages", "many": true, "order": 10 }] }
 ```
 
-The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A page calls capabilities with `callCapability` from `@universpace/ows-client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
+The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A member who was given an admin role is offered the pages whose `privileges` the role holds: one of `organization` over the whole organization, or one of `department` over the departments they administer; `"any"` is for a page anyone with a role may read. A page that declares none is offered to no role, so declare the privileges its capabilities ask for, taken from `adminPrivilegeIds` ([admin-privileges.ts](../../platform/core/src/admin-privileges.ts)). What a page shows beyond those it leaves out for a role that cannot read it, which `useAdminGrants()` tells it. The declaration decides what is offered; the server still decides every call. A page calls capabilities with `callCapability` from `@universpace/ows-client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
 
 A module that has something of its own to show with its settings contributes the page `<module>.settings`: the console then lists the module once, under the page's name, and draws the module's declared settings under what the page shows, as [Sites does for the company home](../../modules/sites/client/admin.tsx).
 

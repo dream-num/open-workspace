@@ -4,6 +4,7 @@ import {
   MAX_SEAT_LIMIT, MAX_SEAT_WARNING_PERCENT, MIN_SEAT_LIMIT, MIN_SEAT_WARNING_PERCENT,
   seatEnforcements, type SeatEnforcement, type SeatOverview,
 } from "@open-workspace/core/directory-admin";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { groupMembersVisibilities, joinPolicies, type GroupMembersVisibility, type JoinPolicy, type Organization } from "@open-workspace/core/organization";
 import { capability, Failure, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
 
@@ -15,7 +16,7 @@ import { capability, Failure, Heading, useAnswer, useDate, useReader, useRefusal
 export default function Account() {
   const t = useT();
   const date = useDate();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationDirectoryManage);
   const refusal = useRefusal();
   const organization = useAnswer<Organization>("organization.organization.get");
   const seats = useAnswer<SeatOverview>("organization.seats.get");

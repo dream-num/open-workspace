@@ -3,6 +3,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { refreshSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { accountProfileSettings, avatarStyles, type AvatarStyle } from "@open-workspace/core/accounts";
 import { directoryVisibilities, type Department, type DirectoryVisibility } from "@open-workspace/core/departments";
 import {
@@ -33,7 +34,7 @@ interface OrgSettingEntry {
 
 export default function DirectorySettings() {
   const t = useT();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationDirectoryManage);
   const refusal = useRefusal();
   const settings = useAnswer<DirectoryAdminSettings>("organization.directory.settings.get");
   const departments = useAnswer<{ departments: Department[] }>("organization.department.list");

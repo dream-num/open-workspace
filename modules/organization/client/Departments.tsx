@@ -14,6 +14,7 @@ import {
   departmentCapabilities, isDescendantPath,
   type AdminScope, type CsvDepartmentImportResult, type DelegatableAdminPrivilege, type Department, type DepartmentMember,
 } from "@open-workspace/core/departments";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import type { AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import type { Member } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useReader, useRefusal } from "./shared";
@@ -92,7 +93,7 @@ function hasDelegatedPrivilege(
 export default function Departments({ route, delegatedScopes }: AdminPageProps) {
   const t = useT();
   const idPrefix = useId();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.departmentsManage);
   const refusal = useRefusal();
   const refusalRef = useRef(refusal);
   refusalRef.current = refusal;
@@ -204,10 +205,9 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   const tree = useMemo(() => filterTree(buildTree(allDepartments), search), [allDepartments, search]);
   const selected = allDepartments.find((entry) => entry.id === selectedId);
   const canManageSelected = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.manage");
-  const canManageMembership = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.membership");
-  const canManagePeople = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "people.manage");
-  const canEditPolicies = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "settings.department");
-  const canManageDepartmentGroups = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "groups.department");
+  const canManageMembership = reader.holds(adminPrivilegeIds.departmentsMembership) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.membership");
+  const canManagePeople = reader.holds(adminPrivilegeIds.peopleManage) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "people.manage");
+  const canEditPolicies = reader.holds(adminPrivilegeIds.settingsDepartment, adminPrivilegeIds.adminSettingsManage) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "settings.department");
   const canImportCsv = reader.administers || Boolean(delegatedScopes?.length);
 
   const coveringAdmins = useMemo(() => {
@@ -471,7 +471,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     <div className="og-dept-card">
                       <div className="og-dept-subhead">
                         <h3><MessageSquare size={16}/> {t("organization.departments.chatSpace")}</h3>
-                        {canManageDepartmentGroups && <div className="og-dept-actions">
+                        {canManageSelected && <div className="og-dept-actions">
                           {selected.chatSpaceId ? <>
                             <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
                               <RefreshCw size={16}/>{t("organization.departments.chatSpaceSync")}
@@ -519,7 +519,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     <div className="og-dept-card" aria-label={t("organization.departments.adminsHeading")}>
                       <div className="og-dept-subhead">
                         <h3><ShieldCheck size={16}/> {t("organization.departments.adminsHeading")}</h3>
-                        {reader.administers && (
+                        {reader.holds(adminPrivilegeIds.adminRolesManage) && (
                           <a className="ad-button" href="#/admin/p/console.roles">
                             {t("organization.departments.manageAdmins")}
                           </a>
@@ -645,7 +645,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
       onSaved={reloadAll}
     />}
 
-    {assigningMember && <MemberDepartmentsDialog canReview={reader.administers}
+    {assigningMember && <MemberDepartmentsDialog canReview={reader.administrator}
       members={members}
       activeDepartments={activeDepartments}
       initialMember={assigningMember.member}

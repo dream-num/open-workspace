@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useAdminGrants } from "@open-workspace/client-core/admin";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
@@ -28,6 +29,7 @@ export default function SessionControl() {
   const t = useT();
   const locale = useLocale();
   const id = useId();
+  const assigned = Boolean(useAdminGrants());
   const when = (time: number) => displayFormats()?.dateTime(time, { dateStyle: "medium", timeStyle: "short" })
     ?? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(time);
   const [settings, setSettings] = useState<Record<string, Setting>>();
@@ -46,9 +48,12 @@ export default function SessionControl() {
     setSettings(Object.fromEntries(listed.filter((entry) => (Object.values(keys) as string[]).includes(entry.key)).map((entry) => [entry.key, entry])));
   }, []);
   useEffect(() => {
-    loadSettings().catch((error: unknown) => setFailure(errorText(error)));
+    loadSettings().catch((error: unknown) => {
+      // A role such as Help desk ends sessions and does not set how long they last.
+      if (!(assigned && error instanceof CapabilityRefusal && error.code === "forbidden")) setFailure(errorText(error));
+    });
     callCapability<Member[]>("organization.member.list").then((listed) => setMembers(listed.filter((entry) => entry.state === undefined || entry.state === "active")), () => setMembers([]));
-  }, [loadSettings]);
+  }, [loadSettings, assigned]);
 
   async function change(key: string, value: number | boolean | string) {
     setFailure("");
@@ -123,7 +128,7 @@ export default function SessionControl() {
     <h1>{t("identity.sessions.title")}</h1>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
-    <section className="ad-section" aria-labelledby={`${id}-web`}>
+    {(settings || !assigned) && <><section className="ad-section" aria-labelledby={`${id}-web`}>
       <h2 id={`${id}-web`}>{t("identity.sessions.web.title")}</h2>
       <p className="ad-lead">{t("identity.sessions.web.lead")}</p>
       <div className="id-form">
@@ -153,7 +158,7 @@ export default function SessionControl() {
         </label>
         {locked(keys.trustedExempt)}
       </div>
-    </section>
+    </section></>}
     <section className="ad-section" aria-labelledby={`${id}-members`}>
       <h2 id={`${id}-members`}>{t("identity.sessions.members.title")}</h2>
       <p className="ad-lead">{t("identity.sessions.members.lead")}</p>

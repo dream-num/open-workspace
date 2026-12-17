@@ -1,9 +1,11 @@
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
+import { holdsPrivilege, isSuperAdministrator, useAdminGrants } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import type { AdminPrivilegeId } from "@open-workspace/core/admin-privileges";
 import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import "./organization.css";
 
@@ -36,13 +38,23 @@ export function useAnswer<T>(id: string | undefined, input: object = {}) {
   return { answer, failure, reload };
 }
 
-/** Who is reading: their id, their role in the organization, and whether they administer the deployment. */
-export function useReader() {
+/**
+ * Who is reading: their id, their role in the organization, and whether they administer the deployment. `administers`
+ * also holds for a member whose admin role gives one of `privileges` over the whole organization (BP57), which is what
+ * the page's own capabilities ask for; `holds` asks about one more privilege, and `whole` says the reader has the whole
+ * organization's administration, which changing its administrators takes. `administrator` is
+ * the membership or the deployment alone: some capabilities ask for that and refuse every assigned role.
+ */
+export function useReader(...privileges: readonly AdminPrivilegeId[]) {
   const who = useSession();
+  const grants = useAdminGrants();
   const principal = who?.principal;
   const role: WorkspaceRole | undefined = principal?.workspace?.role;
   const deployment = Boolean(principal?.scopes.includes("admin"));
-  return { id: principal?.user.id, role, deployment, administers: deployment || administers(role), owner: deployment || role === "owner" };
+  const administrator = deployment || administers(role);
+  const whole = administrator || isSuperAdministrator(grants);
+  const holds = (...asked: readonly AdminPrivilegeId[]) => whole || holdsPrivilege(grants, ...asked);
+  return { id: principal?.user.id, role, deployment, administers: holds(...privileges), administrator, whole, holds, owner: deployment || role === "owner" };
 }
 
 export function useDate() {

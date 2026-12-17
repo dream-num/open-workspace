@@ -617,3 +617,111 @@ test("a risk condition binds a unique visible target and gates writes on that sa
   }
   await assert.rejects(shipmentDraft(steps, [shipment], true).draft(request, ada));
 });
+
+test("the request constrains starter generation independently of quoted instructions and action deadlines", async () => {
+  const steps = [{ kind: "step", name: "list", function: "catalog.asset.list" }];
+  const entries = [entry("catalog.asset.list", { effect: "none" })];
+  for (const [description, cron] of [
+    ["每个月十二日中午十二点一刻列出物品", "15 12 12 * *"],
+    ["每周二至周四晚上七点零三分，列出物品", "3 19 * * 2-4"],
+    ["Every Saturday at 4:35 pm list assets", "35 16 * * 6"],
+    ["Monthly on the 23rd at 06:10, list assets", "10 6 23 * *"],
+  ]) {
+    const { draft, asked } = drafts([{ name: "Inventory", starter: { kind: "schedule", cron: "1 2 * * *" }, steps }], { entries });
+    assert.equal((await draft(description, ada)).definition.schedule?.cron, cron);
+    assert.ok(JSON.stringify(asked[0].output).includes(cron));
+  }
+  const { draft, asked } = drafts([{ name: "List", starter: { kind: "manual" }, steps }], { entries });
+  await draft('每次我点击运行时，列出名字是“每周四创建文件”的物品', ada);
+  assert.equal(asked.length, 1);
+  await assert.rejects(draft("Daily at 31:71 list assets", ada), (error: unknown) =>
+    error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "schedule");
+  assert.equal(asked.length, 1);
+});
+
+test("typed references compile to ordinary executable conditions, list inputs and nested text", async () => {
+  const entries = [entry("lab.queue.scan", { effect: "none", output: { type: "array", items: { type: "object", properties: { score: { type: "number" }, code: { type: "string" } } } } }), entry("lab.flag.add")];
+  const { draft } = drafts([{ name: "Assess", starter: { kind: "manual", values: [{ name: "min", type: "number" }] }, steps: [
+    { kind: "step", name: "scan", function: "lab.queue.scan" },
+    { kind: "forEach", in: { $path: "step.scan" }, steps: [
+      { kind: "checkIf", when: { left: { $path: "item.score" }, op: "gte", right: { $path: "input.min" } },
+        yes: { steps: [{ kind: "step", name: "flag", function: "lab.flag.add", input: { payload: [{ text: { $text: ["ID ", { $path: "item.code" }] } }] } }] },
+        otherwise: { steps: [] } },
+    ] },
+  ] }], { entries });
+  const { definition } = await draft("Manually scan the lab queue and flag scores at or above the threshold", ada);
+  const [, loop, branch, flag] = walk(readFlow(definition));
+  assert.ok(loop.kind === "loop" && branch.kind === "branch" && flag.kind === "call" && "with" in flag.task);
+  const item = { code: "X", score: 4 };
+  const scope = { input: null, variables: { item, context: { scan: [item] }, workflow: { input: { min: 4 } } } };
+  assert.deepEqual(resolve(loop.task.for.in, scope), [item]);
+  assert.equal(resolve(branch.paths[0].when, scope), true);
+  scope.variables.workflow.input.min = 5;
+  assert.equal(resolve(branch.paths[0].when, scope), false);
+  assert.deepEqual(resolve(flag.task.with, scope), { payload: [{ text: "ID X" }] });
+  assert.equal(workflowSchemaError(definition), undefined);
+});
+
+test("typed paths repair unknown event fields and resolve a prior step by its visible name", async () => {
+  const event = { ...events[0], type: "lab.packet.created" };
+  const plan = (field: string) => ({ name: "Relay", starter: { kind: "event", event: event.type }, steps: [
+    { kind: "step", name: "first", function: "lab.get", input: { text: { $path: field } } },
+    { kind: "step", name: "next", function: "lab.forward", input: { text: { $path: "first.id" } } },
+  ] });
+  const { draft, asked, verified } = drafts([plan("event.missing"), plan("event.id")], {
+    entries: [entry("lab.get", { effect: "none" }), entry("lab.forward")], events: [event],
+  });
+  const { definition } = await draft("When a packet is created look it up and forward its identifier", ada);
+  assert.equal(asked.length, 2);
+  assert.equal(verified.length, 1);
+  const [first, next] = readFlow(definition);
+  assert.ok(first.kind === "call" && "with" in first.task && next.kind === "call" && "with" in next.task);
+  const scope = { input: null, variables: { workflow: { input: [{ data: { id: "request" } }] }, context: { first: { id: "result" } } } };
+  assert.deepEqual(resolve(first.task.with, scope), { text: "request" });
+  assert.deepEqual(resolve(next.task.with, scope), { text: "result" });
+});
+
+test("typed references reject unavailable paths and cannot interpolate code", async () => {
+  for (const ref of ["step.hidden.id", "item.id", "input.unknown", "input.text | length", "event.subject", "input.__proto__"]) {
+    const plan = { name: "Read", starter: { kind: "manual", values: [{ name: "text" }] }, steps: [
+      { kind: "checkIf", when: "true", yes: { steps: [{ kind: "step", name: "hidden", function: "lab.get" }] }, otherwise: { steps: [] } },
+      { kind: "step", name: "forward", function: "lab.get", input: { text: { $path: ref } } },
+    ] };
+    const { draft, verified } = drafts([plan, plan], { entries: [entry("lab.get", { effect: "none" })] });
+    await assert.rejects(draft("Manually review a sample", ada), (e: unknown) =>
+      e instanceof WorkspaceError && (e.toBody().detail as { draftNeeds: string }).draftNeeds === "binding");
+    assert.deepEqual(verified, []);
+  }
+});
+
+test("a name with no visible graph target stays a query and cannot authorize a mutation", async () => {
+  const read = { kind: "step", name: "lookup", function: "knowledge.graph.context", input: { entity: "Arch", type: "guessed" } };
+  const options = {
+    entries: [entry(read.function, { effect: "none" }), entry(note.function)],
+    graph: () => ({ entities: [], types: [], reads: [], events: [], actions: [] }),
+  };
+  const plan = { name: "Related", starter: { kind: "manual" }, steps: [read] };
+  const { definition } = await drafts([plan], options).draft('Manually list records related to "Arch"', ada);
+  const [root] = readFlow(definition);
+  assert.ok(root.kind === "call" && "with" in root.task);
+  assert.deepEqual(root.task.with, { query: "Arch" });
+  const unsafe = drafts([{ ...plan, steps: [read, note] }], options);
+  await assert.rejects(unsafe.draft('Manually list records related to "Arch" and create a note', ada), (e: unknown) =>
+    e instanceof WorkspaceError && (e.toBody().detail as { draftNeeds: string }).draftNeeds === "target");
+  assert.deepEqual(unsafe.verified, []);
+});
+
+test("a personal risk review uses caller scope and checks the sample before a write", async () => {
+  const read = { kind: "step", name: "review", function: "knowledge.graph.context", input: { query: "risks" } };
+  const { draft } = drafts([{ name: "Review", starter: { kind: "manual" }, steps: [read, note] }], {
+    entries: [entry(read.function, { effect: "none" }), entry(note.function)],
+    graph: () => ({ entities: [], types: [], reads: [], events: [], actions: [] }),
+  });
+  const { definition } = await draft("Manually inspect my risks. Only if there are risks create a note", ada);
+  const [root, write] = readFlow(definition);
+  assert.ok(root.kind === "call" && "with" in root.task && write.kind === "call" && write.task.if);
+  assert.deepEqual(root.task.with, {});
+  for (const risks of [0, 1]) {
+    assert.equal(resolve(write.task.if, { input: null, variables: { context: { review: { sample: { risks } } } } }), risks > 0);
+  }
+});

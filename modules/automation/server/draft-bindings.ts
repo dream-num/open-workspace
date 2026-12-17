@@ -1,7 +1,7 @@
 import { aiSteps, type FlowPlan, type FlowPlanStep } from "@open-workspace/automation-contracts/ai";
 import { expressionBody, isExpression, parse, references, valueOf, writePath } from "@open-workspace/automation-contracts/expression";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
-import { allMeetings, calendarDays, chineseMeetingOffset, chineseSchedule, dayRange, extractLiteral, primaryCalendar, threadSubject } from "./starter-words.zh-CN.ts";
+import { allMeetings, calendarDays, chineseMeetingOffset, dayRange, extractLiteral, primaryCalendar, threadSubject } from "./starter-words.zh-CN.ts";
 
 /** Only a single whole day can supply both bounds. Keep ranges and partial days for the planner. */
 export function calendarDay(description: string) {
@@ -101,7 +101,7 @@ export function bindDraft(plan: FlowPlan, description: string, flat: FlowPlanSte
     const fields = starter.cron.trim().split(/\s+/);
     const times = [...description.matchAll(/(?:^|[^0-9])(\d{1,2}):(\d{2})(?![0-9:])/g)];
     const exact = times.length === 1 && Number(times[0][1]) === Number(fields[2]) && Number(times[0][2]) === Number(fields[1]);
-    starter.cron = chineseSchedule(description) ?? (exact && fields.length === 6 && fields[0] === "0" ? fields.slice(1).join(" ") : starter.cron);
+    starter.cron = (exact && fields.length === 6 && fields[0] === "0" ? fields.slice(1).join(" ") : starter.cron);
     if (starter.timeZone === "UTC" && !/\b(?:UTC|GMT)\b/i.test(description)) delete starter.timeZone;
     const day = calendarDay(description);
     const lists = flat.filter((step): step is Extract<FlowPlanStep, { kind: "step" }> => step.kind === "step" && step.function.split(":")[0] === "calendar.event.list");

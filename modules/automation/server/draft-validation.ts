@@ -3,6 +3,7 @@ import { expressionBody, isExpression, parse, pathOf, references, valueOf, write
 import { readFlow, slotOf, variablesAt, walk, type Variable } from "@open-workspace/automation-contracts/tree";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { knowledgeGraphCapabilities } from "@open-workspace/core/knowledge";
+import type { BusinessIntent } from "./business-constraints.ts";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { draftIntent } from "./draft-intent.ts";
 
@@ -49,7 +50,7 @@ function composeText(text: string, variables: Variable[]) {
 }
 
 /** Check the built tree, including writes inside branches. A failure is feedback to the planner, never an action. */
-export function validateDraft(document: FlowDocument, intent: ReturnType<typeof draftIntent>, entries: Map<string, CatalogEntry>, events: Map<string, EventDefinition>, offered: ReadonlySet<string>) {
+export function validateDraft(document: FlowDocument, intent: ReturnType<typeof draftIntent>, entries: Map<string, CatalogEntry>, events: Map<string, EventDefinition>, offered: ReadonlySet<string>, business?: BusinessIntent) {
   const problems: string[] = [];
   const pending = new Set(intent.required);
   if (intent.approvalRequired) pending.add("automation.decision.ask");
@@ -89,10 +90,11 @@ export function validateDraft(document: FlowDocument, intent: ReturnType<typeof 
       }
       const input = "with" in node.task ? node.task.with ?? {} : {};
       if (id === knowledgeGraphCapabilities.context.id) {
-        for (const key of ["entity", "type"]) {
+        // A label occurring in a prompt is never sufficient evidence for a graph ID.
+        for (const [key, resolved] of [["entity", business?.entity], ["type", business?.term?.id]] as const) {
           const value = input[key];
-          if (typeof value === "string" && !isExpression(value) && !intent.description.includes(value)) {
-            problems.push(`Do not invent ${key}. Use a query with the name from the request and omit unknown identifiers.`);
+          if (value !== undefined && !isExpression(value) && value !== resolved) {
+            problems.push("Use query for a display name. Only the server can resolve graph identifiers.");
           }
         }
       }

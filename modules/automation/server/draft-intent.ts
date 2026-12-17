@@ -45,14 +45,14 @@ function candidate(id: string, detail: string, fields: string[] = []) {
   return { id, score, verb };
 }
 
-export function draftIntent(description: string, entries: CatalogEntry[], events: EventDefinition[], automatic: boolean) {
+export function draftIntent(description: string, entries: CatalogEntry[], events: EventDefinition[], starter?: "event" | "manual" | "schedule") {
   // Quoted data can contain an imperative. It is never evidence of permission to change another resource.
   const text = description.replace(quotedMaterial, " ");
   const clauses = text.split(eventBoundary).flatMap(part => part.split(clauseBreak)).flatMap(part => part.split(/[,;\n]|\.\s+|\b(?:and then|then)\b/i)).map(part => part.trim()).filter(Boolean);
   const eventAt = clauses.findIndex(part => eventClause.test(part) ||
     /^(?:when|whenever|each time|once|upon|after)\b(?! (?:I|we|you) (?:run|start|trigger)\b)/i.test(part));
-  const triggered = automatic || eventAt >= 0;
-  const triggerIndex = automatic ? 0 : eventAt;
+  const triggered = starter ? starter === "event" : eventAt >= 0;
+  const triggerIndex = triggered ? Math.max(0, eventAt) : -1;
   const triggers = concepts(clauses[triggerIndex] ?? "");
   const priority = new Map<string, number>();
   const prefer = (id: string, weight: number) => priority.set(id, Math.max(priority.get(id) ?? 0, weight));

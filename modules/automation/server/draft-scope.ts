@@ -5,7 +5,8 @@ import { onCalendarOffset, withCalendarOffset, type CalendarOffset } from "@open
 import { sheetWatch, withSheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { clarify } from "./draft-clarification.ts";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 
 interface Named { id: string; name: string }
@@ -100,7 +101,7 @@ export function draftResources(registry: Pick<CapabilityRegistry, "execute">, co
         node.task.with[field] = target;
       } else if (supplied) {
         // Retrying without a named target could silently broaden a read or redirect a write to a default.
-        throw new WorkspaceError("precondition_failed", `Choose one accessible resource for ${node.name}.${field} by its ID or unique name.`);
+        clarify("target", `Choose one accessible resource for ${node.name}.${field} by its ID or unique name.`);
       } else if (visible.some(row => row.id === target && row.primary && row.owner?.id === context.actor.id)
           && !(available.get(id)?.input.required as string[] | undefined)?.includes(field)) {
         // Omitting the field keeps the ordinary runtime default, including the current runner's own primary list.

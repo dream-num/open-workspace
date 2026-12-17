@@ -5,7 +5,9 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { knowledgeGraphCapabilities as graph, type DescribedType, type GraphContext, type OntologyDescription } from "@open-workspace/core/knowledge";
 import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import { quotedMaterial, relatedRead, riskRequired, stateEquality } from "./starter-words.zh-CN.ts";
+import { expressionBody, isExpression, parse, references } from "@open-workspace/automation-contracts/expression";
+import { clarify } from "./draft-clarification.ts";
+import { negativeRisk, personalRisk, quotedMaterial, relatedRead, riskRead, riskRequired, stateEquality } from "./starter-words.zh-CN.ts";
 
 const observed = TRACE_REFS_DRIVERS_EVENTS.externalRefObserved;
 const contextId = graph.context.id;
@@ -20,6 +22,7 @@ export interface BusinessIntent {
   query?: string;
   entity?: string;
   lookup: boolean;
+  personal: boolean;
   risk: boolean;
 }
 
@@ -56,13 +59,25 @@ export async function businessIntent(
   for (const pattern of [stateEquality, /\b(?:state|status)\s*(?:is|equals|=|becomes)\s*["“]([^"”]+)["”]/gi]) {
     for (const match of description.matchAll(pattern)) states.add(match[1].trim());
   }
-  const risk = riskRequired.test(plain) || /\bonly if\b[^.]{0,50}\brisks?\b/i.test(plain);
-  const lookup = risk || relatedRead.test(plain) || /\b(?:related|relationships?|linked|risks?|graph)\b/i.test(plain);
+  const negative = negativeRisk.test(plain) || /\b(?:no|without) (?:current )?risks?\b/i.test(plain);
+  const risk = !negative && (riskRequired.test(plain) || /\bonly if\b[^.]{0,50}\brisks?\b/i.test(plain));
+  const personal = personalRisk.test(plain) || /\b(?:my|personal|all visible)\b[^.]{0,40}\brisks?\b/i.test(plain);
+  const lookup = risk || relatedRead.test(plain) || riskRead.test(plain) || /\b(?:related|relationships?|linked|risks?|graph)\b/i.test(plain);
   const names = Array.from(description.matchAll(quotedMaterial), match => match[0].slice(1, -1).trim());
+  // A quoted action label is not a named risk. A non-unique search can still be read,
+  // but it cannot authorize a write on the first matching record.
   const targets = sample.entities.filter(item => item.name && names.includes(item.name) && (!term?.outside || item.type === term.id));
   const target = targets.length === 1 && !sample.sample?.truncated ? targets[0] : undefined;
-  const query = target?.name ?? (term && names.length === 1 && !risk ? names[0] : undefined);
-  return { term, ambiguous: terms.length > 1, states: [...states], lookup, risk, query, entity: target?.id };
+  const query = target?.name ?? (names.length === 1 && !personal && !risk ? names[0] : undefined);
+  return { term, ambiguous: terms.length > 1, states: [...states], lookup, risk, personal, query, entity: target?.id };
+}
+
+function readsResult(input: unknown, name: string): boolean {
+  if (isExpression(input)) {
+    try { return references(parse(expressionBody(input))).some(ref => ref.variable === "context" && ref.path[0] === name); }
+    catch { return false; }
+  }
+  return !!input && typeof input === "object" && Object.values(input).some(value => readsResult(value, name));
 }
 
 function filters(term: DescribedType, state?: string) {
@@ -78,10 +93,10 @@ export function compileBusinessScope(document: FlowDocument, intent: BusinessInt
   const filter = document.schedule?.on?.one?.with;
   if (filter?.type === observed) {
     const term = intent?.term;
-    if (!intent || !term?.outside || !term.lifecycle?.includes(observed)) return ["An outside event needs one accessible published record type."];
+    if (!intent || !term?.outside || !term.lifecycle?.includes(observed)) clarify("source");
     const { states } = intent;
     const state = states[0];
-    if (states.length > 1 || state && !term.states?.includes(state)) return ["Use a single declared state for an equality filter."];
+    if (states.length > 1 || state && !term.states?.includes(state)) clarify("state");
     const data = (filter.data ?? {}) as Record<string, unknown>;
     const required = filters(term, state);
     if (Object.entries(required).some(([field, value]) => field in data && data[field] !== value)) {
@@ -96,30 +111,37 @@ export function compileBusinessScope(document: FlowDocument, intent: BusinessInt
   const nodes = [...walk(readFlow(document))];
   const calls = nodes.filter(node => node.kind === "call");
   const reads = calls.filter(node => node.function.split(":")[0] === contextId);
-  if (!intent.term && !intent.entity && !intent.risk && !reads.length) return [];
-  if (intent.ambiguous || reads.length !== 1 || reads[0] !== nodes[0]) return ["Start with one scoped knowledge.graph.context read."];
+  if (!intent.term && !intent.entity && !intent.query && !intent.risk && !reads.length) return [];
+  if (intent.ambiguous) clarify("target");
+  if (reads.length !== 1 || reads[0] !== nodes[0]) return ["Start with one scoped knowledge.graph.context read."];
   const root = reads[0];
   if (!("with" in root.task)) return ["Provide graph context inputs."];
   const changes = calls.filter(node => entries.get(node.function.split(":")[0])?.effect !== "none");
   if (intent.entity) {
     root.task.with = { entity: intent.entity };
-  } else if (intent.term && intent.query && !changes.length) {
-    root.task.with = { type: intent.term.id, query: intent.query };
-  } else if (intent.term && changes.length) {
-    return ["A change requires a single unambiguous target. Do not select an arbitrary search result."];
+  } else if ((intent.term || intent.query) && changes.length) {
+    clarify("target");
+  } else if (intent.query) {
+    root.task.with = { ...(intent.term && { type: intent.term.id }), query: intent.query };
+  } else if (intent.personal && !intent.term) {
+    // The graph's empty selector is the authenticated caller's scope. A keyword
+    // search is a different operation and would miss records without that word.
+    root.task.with = {};
+  } else if (intent.term) {
+    clarify("target");
   }
-  if (intent.entity || intent.term) {
+  if (intent.entity || intent.term || intent.query || intent.personal) {
     // A second unbound search can mix unrelated records into the result of an otherwise scoped lookup.
     for (const call of calls.slice(1)) {
       const id = call.function.split(":")[0];
       const input = "with" in call.task ? call.task.with : undefined;
-      if (entries.get(id)?.effect === "none" && /\.(list|search)$/.test(id) && !JSON.stringify(input ?? {}).includes("$context." + root.name + ".")) {
+      if (entries.get(id)?.effect === "none" && /\.(list|search|list[A-Z]\w*)$/.test(id) && !readsResult(input, root.name)) {
         return ["Use the relations of the first graph read. Do not independently search or list unrelated records."];
       }
     }
   }
   if (intent.risk && changes.length) {
-    if (!intent.entity && Object.keys(root.task.with ?? {}).length) return ["Use a unique entity for a specific risk, or empty inputs for personal risks."];
+    if (!intent.entity && (!intent.personal || Object.keys(root.task.with ?? {}).length)) clarify("target");
     const test = riskGuard(root.name, intent.entity);
     for (const node of changes) node.task.if = test;
   }

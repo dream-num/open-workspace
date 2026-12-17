@@ -62,9 +62,9 @@ export const eventClause = /^(?:请)?(?:每当|一旦|每次|只要|当(?!我|�
 export const eventBoundary = /(?<=时|之后|以后)(?=就|请|自动|立即|再|将|把)/u;
 export const automaticStart = /^(?:请|帮我|自动|在|当|每当|每次|一旦)*(?:收到|接收|有新).{0,12}(?:邮件|来信)|^(?:请|帮我)?(?:每当|当|每次|一旦)[^，。]{0,12}(?:新建|创建)/u;
 export const meetingStart = /^(?:请|帮我|在|每当|当|每次)*[^，。]{0,18}会议(?:开始|结束)(?:前|后)/u;
-export const manualStart = /^(?:请|帮我|由我|我|当我|在)?(?:手动|手工|点击?运行|启动时输入|运行时(?:由我)?(?:填|输入))/u;
-export const recurringStart = /^(?:请|帮我|在|于)*(?:每个?工作日|每天|每日|每周|每月|每隔)/u;
-
+export const manualStart = /^(?:我想|希望|请|帮我|由我|我|当我|在|每次|让我|自己)*(?:手动|手工|点(?:击)?(?:按钮|运行|启动)|(?:启动|运行)(?:时|的时候|流程时)(?:由我|请我|让我|我)?(?:填|输入)|发起时输入)|(?:由我|自己)(?:发起|启动|点击|运行)|手动(?:执行|运行|启动|发起)/u;
+export const recurringStart = /^(?:请|帮我|在|于|我想|希望)*(?:每个?工作日|每天|每日|每周|每个?月|每隔|工作日|周[一二三四五六日天])/u;
+export const ordinalWeek = /每个?月(?:的)?(?:第[一二三四五1-5]个?|最后一个?)周/u;
 export const deferredChat = /(?:聊天空间|群聊|会话|收件人|接收人|发送目标|空间)[^，。]{0,12}(?:稍后|之后|后续|待选|待填|留空)|(?:稍后|之后|后续)[^，。]{0,6}(?:选择|指定)(?:聊天空间|群聊|会话|收件人)/u;
 export const numericCondition = /(?:大于|小于|超过|低于|不少于|不超过)\s*\d/u;
 export const approvalRequest = /(?:发起|提交|进行|等待|请求|交给|交由|请|向).{0,14}(?:审批|批准|确认|过目)|人工审批/u;
@@ -88,36 +88,39 @@ export function chineseMeetingOffset(text: string) {
   };
 }
 
-/** One explicit recurring wall time. Do not infer a cron from a range, a list or a second deadline. */
-export function chineseSchedule(text: string) {
-  const clause = text.split(/[,，。;；\n]/, 1)[0].trim();
-  const match = /^(?:请|帮我)?(?:在)?(每月([0-9一二三四五六七八九十两]{1,3})[号日]|每天|每日|每个?工作日|每周[一二三四五六日天])\s*(早上|上午|下午|晚上)?\s*([0-9一二三四五六七八九十两]{1,3})(?:点(?:([0-9一二三四五六七八九十两]{1,3})分|半|整)?|[:：](\d{2}))$/.exec(clause);
-  if (!match) return;
-  const [, frequency, day, period, hours, minutes, clockMinutes] = match;
-  const number = (part: string) => {
-    if (/^[0-9]+$/.test(part)) return Number(part);
-    const digit = (word: string) => "一二三四五六七八九".indexOf(word.replace("两", "二")) + 1;
-    const pieces = /^([一二三四五六七八九两]?)十([一二三四五六七八九]?)$/.exec(part);
-    if (pieces) return (pieces[1] ? digit(pieces[1]) : 1) * 10 + (pieces[2] ? digit(pieces[2]) : 0);
-    return part.length === 1 && digit(part) ? digit(part) : NaN;
-  };
-  const monthDay = day ? number(day) : undefined;
-  let hour = number(hours);
-  const minute = clause.endsWith("半") ? 30 : number(minutes ?? clockMinutes ?? "0");
-  if (monthDay !== undefined && !(monthDay >= 1 && monthDay <= 31)) return;
-  if (!Number.isFinite(hour + minute)) return;
-  if (hour > 23 || minute > 59 || (period && (hour < 1 || hour >= 12))) return;
-  if (period === "下午" || period === "晚上") hour += 12;
-  let weekday = "*";
-  if (frequency.endsWith("工作日")) weekday = "1-5";
-  if (frequency.startsWith("每周")) weekday = String("日一二三四五六".indexOf(frequency[2].replace("天", "日")));
-  return `${minute} ${hour} ${monthDay ?? "*"} * ${weekday}`;
+function numeral(text: string) {
+  if (/^\d+$/.test(text)) return Number(text);
+  const digit = (word: string) => "零一二三四五六七八九".indexOf(word.replace("两", "二"));
+  const parts = /^([一二三四五六七八九两]?)十([一二三四五六七八九]?)$/.exec(text);
+  if (parts) return (parts[1] ? digit(parts[1]) : 1) * 10 + (parts[2] ? digit(parts[2]) : 0);
+  return text.length === 1 ? digit(text) : /^零[一二三四五六七八九]$/.test(text) ? digit(text[1]) : NaN;
+}
+
+/** Only one recurring time in the leading clause can determine a schedule. */
+export function chineseWallTime(text: string) {
+  const clause = text.split(/[,，。;；\n]/, 1)[0].trim().replace(/\s+/g, "");
+  const match = /^(?:请|帮我|在|于|我想|希望)*(?:每个?月(?:的)?([\d一二三四五六七八九十两]{1,3})[号日]|(?:每个?)?工作日|每[天日]|每?周([一二三四五六日天])(?:[至到-]周?([一二三四五六日天]))?)(?:的)?(凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二三四五六七八九十两]{1,3})(?:点(?:([\d零一二三四五六七八九十两]{1,3})分|半|整|([一三])刻)?|[:：](\d{2}))/u.exec(clause);
+  if (!match || /(?:\d|[一二三四五六七八九十两])(?:点|[:：]\d)|^(?:至|到|和|或|以及|[-~分秒])/u.test(clause.slice(match[0].length))) return;
+  const [, day, first, last, period, hours, minutes, quarter, clock] = match;
+  let hour = numeral(hours);
+  const minute = match[0].endsWith("半") ? 30 : quarter ? numeral(quarter) * 15 : numeral(minutes ?? clock ?? "0");
+  if (period && hour > 12) return;
+  if (period && /下午|晚上|傍晚|中午/u.test(period) && hour < 12) hour += 12;
+  if (period === "凌晨" && hour === 12) hour = 0;
+  const weekday = (word: string) => "日一二三四五六".indexOf(word.replace("天", "日"));
+  if (last && weekday(last) <= weekday(first)) return;
+  const week = first ? String(weekday(first)) + (last ? "-" + weekday(last) : "") : match[0].includes("工作日") ? "1-5" : undefined;
+  return { hour, minute, day: day ? numeral(day) : undefined, week };
 }
 
 export const extractLiteral = /从\s*[“"]([^”"]+)[”"]\s*(?:中)?提取/u;
 
 // Only an explicit equality can become an event filter. A mention in a title is not a predicate.
 export const stateEquality = /状态\s*(?:等于|变成|变为|为|是)\s*["“「『]?([^"”」』，。；\s]+?)(?=["”」』，。；\s]|时|才|$)/gu;
-export const relatedRead = /关联|相关|关系|风险|图谱/u;
+export const relatedRead = /关联|相关|关系|图谱/u;
+export const riskRead = /(?:查|读|列出|获取|查看|存在|有)[^，。；]{0,16}风险/u;
+export const negativeRisk = /(?:无|没有|不存在|不再有)风险/u;
+export const personalRisk = /(?:我能看到|我可见|我的|个人|能看到|可见|全部|所有)[^，。；]{0,20}(?:事项|风险|工作)/u;
+export const externalObservation = /(?:外部|外接|第三方)[^，。；]{0,22}(?:观测|上报|记录|状态|更新|变更)|(?:观测|状态)[^，。；]{0,12}外部/u;
 export const riskRequired = /(?:仅|只|当|若|如果|在|存在|有)[^，。；]{0,14}风险[^，。；]{0,6}(?:才|就|则)/u;
 export const outsideChange = /外部|外接|第三方|观测/u;

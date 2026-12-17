@@ -3,7 +3,7 @@ import { DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
 import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { englishStarterWords } from "./starter-words.ts";
-import { allRequired, automaticStart, chineseStarterWords, deferredChat, draftActionNames, draftKeywords, manualStart, meetingStart, numericCondition, outsideChange, recurringStart, requiredInput } from "./starter-words.zh-CN.ts";
+import { allRequired, chineseStarterWords, deferredChat, draftActionNames, draftKeywords, externalObservation, numericCondition, outsideChange, requiredInput } from "./starter-words.zh-CN.ts";
 import { secretaryTemplates } from "./secretary-templates.ts";
 import { knowledgeGraphCapabilities, type GraphContext } from "@open-workspace/core/knowledge";
 import { Ajv } from "ajv";
@@ -17,7 +17,10 @@ import { isSheetRangeEvent, withSheetWatch } from "@open-workspace/automation-co
 import { withCalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { chatFlowSend } from "@open-workspace/core/recipient";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
-import { bindDraft, calendarDay, conditionText, dayInputs, meetingRequest } from "./draft-bindings.ts";
+import { bindDraft, conditionText, dayInputs } from "./draft-bindings.ts";
+import { starterRequest } from "./draft-starter.ts";
+import { compileReferences, expressionInstructions } from "./draft-expressions.ts";
+import { clarify } from "./draft-clarification.ts";
 import { draftFunctionLimit, draftIntent } from "./draft-intent.ts";
 import { businessIntent, compileBusinessScope } from "./business-constraints.ts";
 import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
@@ -216,6 +219,7 @@ function relevant(description: string, starter?: string, priority?: ReadonlyMap<
   const preferred = new Set<string>();
   const has = (...words: string[]) => words.some(word => terms.has(word));
   if (has("approve", "approval", "review", "decision")) preferred.add("automation.decision.ask");
+  if (has("ai", "translation", "translate", "compose", "write", "rewrite")) preferred.add(aiSteps.write.id);
   if (has("summary", "summarize", "digest")) preferred.add(aiSteps.summarize.id);
   if (has("classify", "categorize")) preferred.add(aiSteps.classify.id);
   if (has("extract", "structured")) preferred.add(aiSteps.extract.id);
@@ -316,9 +320,9 @@ const PLAN_RULES = [
   "- The starter is an event of the list, a schedule (cron), or manual. For a manual start use exactly {\"kind\":\"manual\"} with optional values. Never use manual as an event name.",
   "- Use office.sheet.range.edited or office.sheet.range.changed with sheetRange for a worksheet region. Keep the given workbook, worksheet, A1 address or defined name. For a meeting-relative starter use calendar.occurrence.due with calendarOffset, the specified calendar, start/end and signed minutes. Keep any specific event reference. Set event to null only when the person means every event on that calendar. Use exact names or supplied IDs, leave missing fields for the editor, and never substitute a broader event.",
   '- A step is {"kind":"step","name":"shortName","function":"function.id","input":{}}. A branch is {"kind":"checkIf","when":"expression","yes":{"steps":[]},"otherwise":{"steps":[]}}. A loop is {"kind":"forEach","in":"expression","steps":[]}.',
-  "- A step calls one function of the list by its id. Never name a function or an event that is not in the list. When no function does what is asked, leave that part out.",
-  "- A step's input is the function's input fields. A value is a literal, or a runtime expression in ${ } that reads what came before: ${ $workflow.input[0].data.<field> } for a field of the starting event, ${ $workflow.input.<name> } for a manual value, ${ $context.<stepName>.<field> } for a field of an earlier step's output, ${ $item.<field> } inside forEach. Text with values in it is written ${ \"Invoice from \\($context.read.from)\" }.",
-  "- A checkIf takes one path when its condition holds and the other otherwise: ${ $context.extract.values.amount > 1000 }. A forEach repeats its steps for each item of a list.",
+  "- Use only the listed functions. If the request cannot be fulfilled, return an empty steps list instead of substituting an unrelated operation or a partial workflow.",
+  expressionInstructions,
+  "- For checkIf.when use a structured comparison. Use forEach.in with a list result. Include the steps for both sides of a branch, even when one is empty.",
   "- For judgment or for reading free text use the AI functions (their ids start with automation.ai.): extract for named values, decide for a yes or no, summarize, classify, write, ask. Put what an earlier step gave into their text or material field, and your own words into their instructions.",
   "- Leave an input out when only the person can know it, such as which file or which conversation: the person fills it in.",
 ].join("\n");
@@ -368,14 +372,14 @@ export function startDrafts(options: DraftOptions) {
     if (!await options.allowed(context.workspace)) throw new WorkspaceError("forbidden", "Your organization does not let people make flows. An administrator can allow it in Admin › Apps › Flows.");
     const { entries, events, catalog } = await catalogFor(context);
     const lead = description.trim();
-    const manual = manualStart.test(lead) || /^(?:please )?(?:(?:run|start|trigger)(?: (?:this|the) flow)? )?manual(?:ly)?\b/i.test(lead);
-    const recurring = recurringStart.test(lead) || /^(every (weekday|day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly)\b/i.test(lead);
-    const request = meetingRequest(lead);
-    const day = recurring ? calendarDay(lead) : undefined;
-    const meeting = Boolean(request.offset) || meetingStart.test(lead) || /^(?:please )?(?:\d+ (?:minutes?|hours?|days?) )?(?:before|after)\b.{0,32}\b(?:meetings?|events?)\b/i.test(lead);
-    const incomingMail = catalog.events.has("mail.message.arrived") && /^(?:when|whenever|each time)\s+(?:(?:an?|new|incoming)\s+)*(?:emails?|mail)\s+(?:arrives?|is received|are received)\b/i.test(lead);
-    const automatic = incomingMail || automaticStart.test(lead) || /^(when|whenever|each time)\b.{0,64}\b(arrives?|received|created|updated|edited|changes?)\b/i.test(lead);
-    const intent = draftIntent(description, entries, events, meeting || automatic);
+    const start = starterRequest(lead, catalog.events);
+    const manual = start?.kind === "manual";
+    const recurring = start?.kind === "schedule";
+    const day = recurring ? start.day : undefined;
+    const request = start?.kind === "event" ? start.meeting : undefined;
+    const meeting = !!request;
+    const incomingMail = start?.kind === "event" && start.event === "mail.message.arrived";
+    const intent = draftIntent(description, entries, events, start?.kind);
     const graph = await explore(context, catalog, description);
     if (graph) {
       rankGraph(graph, intent.priority);
@@ -389,10 +393,14 @@ export function startDrafts(options: DraftOptions) {
       business?.term?.aliases?.some(alias => trigger.toLowerCase().includes(alias.toLowerCase()));
     const observes = externalTrigger && !manual && !recurring && intent.triggered && business?.term?.outside &&
       business.term.lifecycle?.includes(observation) && catalog.events.has(observation);
+    const outsideRecord = externalObservation.test(trigger) || /\b(?:external|outside)\b.{0,50}\b(?:observation|record|status)\b/i.test(trigger);
+    if (intent.triggered && outsideRecord && !observes) clarify("source");
     if (observes) intent.priority.set(observation, 800);
     if (business?.lookup && !observes) intent.priority.set(knowledgeGraphCapabilities.context.id, 800);
     const resolveResources = draftResources(registry, context, catalog.functions);
-    const expected = manual ? "manual" : recurring ? "schedule" : intent.triggered ? "event" : undefined;
+    const expected = start?.kind ?? (intent.triggered ? "event" : undefined);
+    const exactEvent = observes ? observation : start?.kind === "event" && start.event ? start.event : expected === "event" ? intent.expectedEvent : undefined;
+    if (exactEvent && !catalog.events.has(exactEvent)) clarify("starter");
     // Some providers always choose the first branch of anyOf. Narrow only for explicit triggers.
     const starterSchema = flowPlanSchema.properties.starter.anyOf.find(schema => schema.properties.kind.const === expected);
     let output: Record<string, unknown> = modelPlan;
@@ -404,16 +412,21 @@ export function startDrafts(options: DraftOptions) {
           calendarOffset: starterSchema.properties.calendarOffset, onlyRunnerEvents: starterSchema.properties.onlyRunnerEvents,
         } };
       }
-      if (incomingMail) {
-        starter = { ...starterSchema, properties: { ...starterSchema.properties, event: { const: "mail.message.arrived" } } };
+      if (exactEvent && !meeting) {
+        starter = { ...starterSchema, properties: { ...starterSchema.properties, event: { const: exactEvent } } };
+      }
+      if (recurring && start.cron) {
+        starter = { ...starterSchema, properties: { ...starterSchema.properties, cron: { const: start.cron } } };
       }
       output = { ...modelPlan, properties: { ...modelPlan.properties, starter } };
     }
     const deferDestination = deferredChat.test(description) || /(?:space|conversation|recipient|destination)\b.{0,24}\b(?:later|blank|unset|unspecified)\b/i.test(description);
     const compact = description.replace(/\s/g, "").toLowerCase();
-    const explicit = Object.entries(draftActionNames).filter(([key, label]) =>
+    const selected = Object.entries(draftActionNames).filter(([key, label]) =>
       compact.includes("ai" + label) || compact.includes("automation.ai." + key) || (key === "ask" && /\bask ai\b/i.test(description))
-    ).map(([key]) => "automation.ai." + key).filter(id => catalog.functions.has(id));
+    ).map(([key]) => "automation.ai." + key);
+    const explicit = selected.filter(id => catalog.functions.has(id));
+    if (selected.length !== explicit.length || !entries.length) clarify("action");
     const select = relevant(description + " " + explicit.join(" "), undefined, intent.priority);
     const selectEvents = intent.trigger ? relevant(intent.trigger, undefined, intent.priority) : select;
     const listed = {
@@ -424,36 +437,33 @@ export function startDrafts(options: DraftOptions) {
       }), draftFunctionLimit, 8500),
     };
     const offered = new Set(listed.functions.map(entry => entry.id));
-    const exactEvent = observes ? observation : expected === "event" && !meeting && !incomingMail ? intent.expectedEvent : undefined;
     const guidance = [
       observes && "Start with the external observation. The server binds the authorized connection, record type and explicit status equality in the starter. Leave those filters to the server. Read the event fields directly for subsequent steps.",
       business?.lookup && !observes && "Use one knowledge.graph.context as the first step. This is the complete scoped read including relations, linked decisions and risks. Do not append an independent keyword search. Use its output directly for summarization.",
+      business?.personal && !business.entity && "For a request about the runner's visible work, read knowledge.graph.context with empty input. Do not search for a keyword.",
       business?.risk && "An action requires current risk. Use the risks from the first graph step. Use empty graph inputs for the person's work and a query for a named object.",
       intent.approvalRequired && "A human decision is required. Use automation.decision.ask with requirePerson true, then branch on the actual answer if requested.",
       "- Separate discovery from mutation. For optional properties with no supplied value omit the key. Choose filters from the declared enum. When a step consumes an earlier result, bind its actual output, never ask for it again.",
-      offered.has(knowledgeGraphCapabilities.context.id) && "- For a related-object lookup, prefer one scoped graph read that returns entities, relations and risks together. Use only the user-provided lookup phrase. Leave unknown IDs and types out. Pass structured results to a text field via | tostring.",
-      offered.has(knowledgeGraphCapabilities.context.id) && "- Use knowledge.graph.context with the user's short object name in query to inspect related work. Counts cover a sample only. Never infer a record ID, address, write permission or an approval from a match.",
+      offered.has(knowledgeGraphCapabilities.context.id) && 'Use knowledge.graph.context once for a related-object lookup. Supply only the requested name as query. Leave entity and type to the server. For a text summary bind the entire result using {"$path":"inspect","as":"text"} for a step named inspect. Never infer approvals or permissions.',
       exactEvent && `Keep the requested event starter ${exactEvent}.`,
       expected === "event" && "- Observe the triggering change, do not repeat it as an action. Read details using the event identifiers.",
       "- Resource IDs must come from declared variables or the exact resource name or ID supplied by the user. Omit optional targets when unspecified. Never turn a default display name into an ID. Do not request any additional manual parameters.",
       "- Plan in order: identify the trigger, then each requested operation and its target. Include necessary reads. Preserve conditions and per-item scope. Never replace a missing operation with a different write, a document, or an AI answer. Only perform requested writes.",
-      "- Read array outputs directly. Use a named field only on an object. For combined text use one whole expression with jq string interpolation. Mark every explicitly mandatory manual input required.",
+      "- Read array outputs directly. Use a named field only on an object. Mark every explicitly mandatory manual input required.",
       intent.readOnly && "This request is read-only. Do not add any writes.",
       intent.required.size && `Required creation actions: ${[...intent.required].join(", ")}. Keep their conditions and loop scope.`,
       "- Use simple, unique ASCII lowerCamelCase identifiers for step names and references. Write the flow title and user-facing text in the language of the request. Use only declared manual values for a manual starter. Keep literal material from the request as a literal. An expression must occupy the entire field, with no surrounding text.",
       expected && `The requested starter kind is ${expected}. Preserve it even if an input is missing.`,
       '- Preserve negative constraints. Do not invent IDs, dates, manual inputs, expressions or additional effects. Use double quotes for string comparisons. JavaScript and new Date() are invalid. Omit unsupported dynamic date bounds and unknown destinations for the editor.',
       manual && '- A manual value is {"name":"topic","type":"string","required":true}. Preserve all required flags. For Ask AI put only instructions in prompt and pass the actual variable separately as material.',
-      recurring && '- A schedule uses {"kind":"schedule","cron":"0 9 * * 1-5"} for weekdays at 09:00. Exactly five fields, no seconds. Adapt to the requested time. Only set timeZone if explicitly requested. Otherwise omit timeZone to use the owner’s zone. Never invent time functions.',
+      recurring && start.cron && "The server has resolved the recurrence. Use exactly " + JSON.stringify({ kind: "schedule", cron: start.cron }) + ". Preserve an explicitly supplied time zone. Do not copy the starter time to action inputs.",
+      recurring && !start.cron && '- A schedule uses {"kind":"schedule","cron":"0 9 * * 1-5"} for weekdays at 09:00. Exactly five fields, no seconds. Adapt to the requested time. Only set timeZone if explicitly requested. Otherwise omit timeZone to use the owner’s zone. Never invent time functions.',
       day && offered.has("calendar.event.list") && `- For ${day} use calendar.event.list with input ${JSON.stringify(dayInputs(day))}. The output list is occurrences. For each title use {"kind":"forEach","in":"\${ $context.lookup.occurrences }","steps":[]} after naming the list step lookup. Read each title from \${ $item.title } inside the loop. Do not invent calendar IDs.`,
-      expected === "event" && !meeting && '- Event format: {"kind":"event","event":"listed.event.id","where":{}}. Each data field is at ${ $workflow.input[0].data.FIELD }. Never invent a manual input for it. Use the ID of the affected object to read details.',
-      expected === "event" && listed.events.length && "Event bindings by type: " + JSON.stringify(listed.events.slice(0, 2).map(event => ({
-        type: event.type, fields: Object.keys(event.data).map(field => valueOf([{ variable: "workflow", path: ["input", 0, "data", field] }])),
-      }))),
+      expected === "event" && !meeting && '- Use a listed event. Bind fields through {"$path":"event.field"} and read details using the affected object ID.',
       listed.events.some(item => item.type === "mail.message.arrived") && offered.has("mail.thread.get") && '- New mail supplies mailbox and messages (an array of string IDs), never a body. For each ID in ${ $workflow.input[0].data.messages } call mail.thread.get with mailbox ${ $workflow.input[0].data.mailbox } and message ${ $item }. Call the result thread. Use ${ $context.thread.messages | map(select(.id == $item)) | .[0].text } for its body. Never assume the first message is the new one. For the message subject use ${ $context.thread.messages | map(select(.id == $item)) | .[0].subject }. The subject of the whole thread may differ. Keep all dependent steps and conditions inside this loop. Do not poll or use raw MIME.',
       meeting && offered.has("calendar.event.get") && '- A calendar occurrence has event (ID), no title. Use calendar.event.get with event ${ $workflow.input[0].data.event } before reading its title. A calendar.event.list result contains occurrences, each with title.',
       offered.has("chat.message.send") && '- For a chat space, use chat.message.send with text. Omit conversation when unspecified. Never invent a recipient.',
-      '- For a substring condition pipe the string into contains with a double-quoted argument. Example when: ${ $workflow.input.label | contains("sample") }. Use the exact text and the actual variable. Never use .includes(), SQL or single quotes.',
+      '- For a substring condition use the contains operator with the literal as right operand. Never use SQL or JavaScript syntax.',
       offered.has(aiSteps.extract.id) && '- For extraction from a literal, put the exact supplied text in input.text. Do not replace it with a manual input. Use short ASCII lowerCamelCase keys for fields. Put localized field names in description. For example {"fields":{"dueDate":{"type":"string","description":"Requested due date"}}}.',
       offered.has(aiSteps.classify.id) && '- Classify with text and categories (an array of strings). Compare the category with a double-quoted string in checkIf. All steps using the loop variable belong within the same forEach.',
       offered.has(aiSteps.summarize.id) && '- Summarize returns summary, not text. Extract returns values. Classify returns category.',
@@ -488,16 +498,24 @@ export function startDrafts(options: DraftOptions) {
       }, context);
       let plan: unknown = result.output;
       if (plan === undefined) { try { plan = JSON.parse(result.text); } catch { plan = undefined; } }
+      previousPlan = JSON.stringify(plan ?? {}).slice(0, 3500);
+      // Compile the generator-only notation before checking the canonical FlowPlan contract.
+      problems = compileReferences(plan, PLAN_DEPTH, catalog.events);
+      if (problems.length) {
+        if (attempt + 1 === ATTEMPTS) clarify("binding");
+        problems.push(expressionInstructions);
+        continue;
+      }
       if (!validPlan(plan)) { problems = [`The plan does not fit its schema: ${ajv.errorsText(validPlan.errors, { dataVar: "plan" })}.`]; continue; }
-      previousPlan = JSON.stringify(plan).slice(0, 3500);
       const candidate = plan as unknown as FlowPlan;
+      if (!candidate.steps.length) clarify("action");
       if (explicit.length === 1 && explicit[0] === aiSteps.ask.id) keepNamedAsk(candidate);
       // Some providers encode an explicit manual starter as an event. Never discard a filter or a real event.
       if (manual && !catalog.events.has("manual") && isDeepStrictEqual(candidate.starter, { kind: "event", event: "manual" })) {
         candidate.starter = { kind: "manual" };
       }
       const due = candidate.starter.kind === "event" && candidate.starter.event === calendarOccurrenceDue.type ? candidate.starter : undefined;
-      if ((meeting && expected === "event" && !due) || (due && !due.calendarOffset && !request.offset)) {
+      if ((meeting && expected === "event" && !due) || (due && !due.calendarOffset && !request?.offset)) {
         problems = ["Use calendar.occurrence.due with calendarOffset directly on the starter. Do not use where as a substitute for an offset."];
         continue;
       }
@@ -506,13 +524,16 @@ export function startDrafts(options: DraftOptions) {
         continue;
       }
       if (exactEvent && candidate.starter.kind === "event" && candidate.starter.event !== exactEvent) {
+        if (attempt + 1 === ATTEMPTS) clarify("starter");
         problems = [`Use the requested starter ${exactEvent}. Do not substitute another change to this resource.`];
         continue;
       }
       if (expected && candidate.starter.kind !== expected) {
+        if (attempt + 1 === ATTEMPTS) clarify("starter");
         problems = [`Expected starter kind ${expected}, got ${candidate.starter.kind}. Do not substitute a different trigger.`];
         continue;
       }
+      if (recurring && start.cron && candidate.starter.kind === "schedule") candidate.starter.cron = start.cron;
       const values = candidate.starter.kind === "manual" ? candidate.starter.values ?? [] : [];
       // Recover an explicitly required single value without guessing which of several inputs is required.
       if (values.length === 1 && (requiredInput.test(lead) || /\b(?:a |one )?required (?:text|number|boolean|input|field)\b/i.test(lead))) {
@@ -523,15 +544,22 @@ export function startDrafts(options: DraftOptions) {
       }
       prepareSteps(candidate, deferDestination, description, catalog.functions);
       const built = buildPlan(candidate, catalog, context.workspace);
-      if (!built.definition) { problems = built.problems; continue; }
-      problems = validateDraft(built.definition, intent, catalog.functions, catalog.events, offered);
-      if (problems.length) continue;
+      if (!built.definition) {
+        if (attempt + 1 === ATTEMPTS && candidate.starter.kind === "event" && !catalog.events.has(candidate.starter.event)) clarify("starter");
+        if (attempt + 1 === ATTEMPTS && walkPlan(candidate.steps).some(step => step.kind === "step" && !catalog.functions.has(step.function.split(":")[0]))) {
+          clarify("action", "No flow could be drafted from this description. " + built.problems[0]);
+        }
+        problems = built.problems;
+        continue;
+      }
       problems = compileBusinessScope(built.definition, business, catalog.functions);
+      if (problems.length) continue;
+      problems = validateDraft(built.definition, intent, catalog.functions, catalog.events, offered, business);
       if (problems.length) continue;
       problems = await resolveResources(built.definition, description);
       if (problems.length) continue;
       // The checks of every flow, as the person: the proposal says what is still to fill in before it may be turned on.
-      const definition = await resolveDraftScope(registry, context, built.definition, request.primary);
+      const definition = await resolveDraftScope(registry, context, built.definition, request?.primary);
       const { findings } = await options.verify(context, definition);
       // Missing user input is editable. A reference to a nonexistent result needs a corrected plan.
       const invalid = findings.filter(finding => finding.severity === "error" && (
@@ -539,10 +567,15 @@ export function startDrafts(options: DraftOptions) {
         ["input_unknown", "input_invalid", "type_mismatch", "schedule_cron", "field_name"].includes(finding.code)
       ));
       if (invalid.length) {
+        if (attempt + 1 === ATTEMPTS) {
+          if (invalid.some(item => item.code === "business_scope")) clarify("source");
+          if (invalid.some(item => item.code === "schedule_cron")) clarify("schedule");
+          if (invalid.some(item => ["expression_invalid", "variable_unavailable", "field_name", "type_mismatch"].includes(item.code))) clarify("binding");
+        }
         problems = invalid.slice(0, 3).map(finding => JSON.stringify({
           code: finding.code, path: finding.pointer, issue: finding.message.slice(0, 140), fix: finding.fix.slice(0, 90),
         }));
-        if (invalid.some(finding => finding.code === "expression_invalid")) problems.push('Use jq, e.g. ${ $item.title | contains("word") }. Escape double quotes inside JSON. No single-quoted strings.');
+        if (invalid.some(finding => finding.code === "expression_invalid")) problems.push(expressionInstructions);
         if (invalid.some(finding => finding.code === "field_name")) problems.push("Use ASCII identifiers for fields and update their references. Keep the original labels in the field descriptions.");
         if (invalid.some(finding => finding.code === "schedule_cron")) problems.push("Cron must have five fields. Drop the initial seconds field from a six-field expression.");
         problems.push("Correct the field names and types using the catalog. Only reference outputs available on this path. Omit missing user choices.");

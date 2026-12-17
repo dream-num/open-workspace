@@ -260,7 +260,7 @@ export function createLiveHub(options: {
   function scheduleCredentials() {
     if (refill || identifying >= credentialWindow) return;
     if (!foreground.size && (!refreshes.size || refreshing >= refreshLimit)) return;
-    const available = credentialWindow - identifying;
+    const available = Math.min(credentialWindow - identifying, refreshLimit - refreshing);
     if (!foreground.size && refreshes.size >= CREDENTIAL_BATCH && available < CREDENTIAL_BATCH && pages > 1) {
       tail ??= setTimeout(refillCredentials, 4);
       return;
@@ -550,6 +550,10 @@ export function createLiveHub(options: {
   // Independent small rooms reach this shard in different socket callbacks.
   // Start their decisions in the same turn so the primary can batch config,
   // membership and grant reads. Never reuse an already started lookup.
+  // A sweep on a dedicated shard competes with audience checks for the
+  // same pool. Let independent rooms share one primary read across a few
+  // socket callbacks. Neither a full broadcast page nor a replay waits here.
+  const collectMs = () => pages > 1 && identifying > 0 ? 36 : 6;
   let turn: (() => void)[] = [];
   function startReads() {
     const ready = turn;
@@ -580,7 +584,7 @@ export function createLiveHub(options: {
       if (audience >= CREDENTIAL_BATCH && pending.length < READ_BATCH && requested < audience) {
         // A transport may acknowledge a room across several pipe reads.
         // Allow a partial shard to regroup without delaying a full cohort.
-        collecting ??= setTimeout(flush, 8);
+        collecting ??= setTimeout(flush, Math.max(8, collectMs()));
         return;
       }
       clearTimeout(collecting);
@@ -588,7 +592,7 @@ export function createLiveHub(options: {
       if (audience >= READ_BATCH) setImmediate(flush);
       else if (pages > 1 && audience > 0 && audience < CREDENTIAL_BATCH) {
         turn.push(flush);
-        if (turn.length === 1) setTimeout(startReads, 6);
+        if (turn.length === 1) setTimeout(startReads, collectMs());
       } else queueMicrotask(flush);
     }
     return (connection: Connection) => new Promise<boolean>(answer => {

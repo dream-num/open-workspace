@@ -109,18 +109,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Per-pack personal layout persists in the database keyed by pack id (independent across packs, works over HTTP & MCP).
     const leeLayout = await capability("admin.appearance.update", {
-      layout: { pack: "slack", pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] },
+      layout: { pack: "slack", pinnedApps: ["projects", "approvals"], hiddenApps: ["contacts"] },
     }, lee);
     assert.equal(leeLayout.status, 200, JSON.stringify(leeLayout.body));
-    assert.deepEqual((leeLayout.body as AppearanceView).layout, { pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] });
+    assert.deepEqual((leeLayout.body as AppearanceView).layout, { pinnedApps: ["projects", "approvals"], hiddenApps: ["contacts"] });
     const leeGoogleLayout = await capability("admin.appearance.update", {
       layout: { pack: "google", pinnedApps: ["sites"] },
     }, lee);
     assert.equal(leeGoogleLayout.status, 200, JSON.stringify(leeGoogleLayout.body));
     // Active pack is still Slack, so effective `layout` returns Slack's while `layouts` keeps both independently.
-    assert.deepEqual((leeGoogleLayout.body as AppearanceView).layout, { pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] });
+    assert.deepEqual((leeGoogleLayout.body as AppearanceView).layout, { pinnedApps: ["projects", "approvals"], hiddenApps: ["contacts"] });
     assert.deepEqual((leeGoogleLayout.body as AppearanceView).layouts, {
-      slack: { pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] },
+      slack: { pinnedApps: ["projects", "approvals"], hiddenApps: ["contacts"] },
       google: { pinnedApps: ["sites"] },
     });
     const resetOverMcp = JSON.parse((await tool("admin_appearance_update", { layout: null }, reader.headers)).content[0].text) as AppearanceView;

@@ -17,7 +17,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
-import { DECISION_EVIDENCE_PORT, DECISION_TRACE_EXPORT_PORT, DECISIONS_PORT } from "@open-workspace/server-core/decisions";
+import { DECISION_EVIDENCE_PORT, DECISION_TRACE_EXPORT_PORT, PROJECT_RECORDS_PORT } from "@open-workspace/server-core/projects";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { FEATURE_SUITES } from "@open-workspace/server-core/feature-suites";
 import { BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT } from "@open-workspace/server-core/knowledge";
@@ -85,7 +85,7 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, FEATURE_SUITES, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, { ...DECISION_TRACE_EXPORT_PORT, lookup: "on-use" }, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, PROCESS_STANDARDS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, { ...STAGE_METRICS_PORT, lookup: "on-use" }, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
+    optional: [EVENTS, FEATURE_SUITES, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, { ...DECISION_TRACE_EXPORT_PORT, lookup: "on-use" }, { ...PROJECT_RECORDS_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, PROCESS_STANDARDS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, { ...STAGE_METRICS_PORT, lookup: "on-use" }, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
     provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT, AI_DISCLOSURE_PORT, OUTCOME_LABELS_PORT, PROCESS_CONTEXT_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents, ...processStandardsEvents, ...aiDisclosureEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
@@ -292,7 +292,7 @@ export const models: ServerModule = {
       processOpsRepository: processOpsRepo,
       crossSystemTraces: services.find(CROSS_SYSTEM_TRACES_REPOSITORY),
       crossSystemOutcomes: services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY),
-      decisions: () => services.find(DECISIONS_PORT),
+      decisions: () => services.find(PROJECT_RECORDS_PORT),
       decisionEvidence: () => services.find(DECISION_EVIDENCE_PORT),
       ontology: () => services.find(ONTOLOGY_INFO),
       capabilities: () => services.find(CAPABILITIES),

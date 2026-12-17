@@ -6,14 +6,14 @@ import {
   classifyRecommendationAdoption,
   type EvidenceAssertion,
   type RecommendationAdoptionLabel,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type { LearningCapturePolicy, LearningPolicyScope, TrlMessage } from "@open-workspace/core/learning";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type {
   DecisionTraceExportEvidenceEntry,
   DecisionTraceExportPort,
   DecisionTraceExportRecord,
-} from "@open-workspace/server-core/decisions";
+} from "@open-workspace/server-core/projects";
 import type { OntologyInfoPort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { NO_MODEL_CONFIGURED_REASON } from "@open-workspace/server-core/models";
@@ -193,8 +193,8 @@ export function isEvidenceEligibleTrainingTarget(entry: DecisionTraceExportEvide
 
 /**
  * Resolves layered structure & content capture policy matching `modules/models/server/learning.ts`:
- * org ("", "*") -> org ("", "decisions") -> dept chain root..leaf ("*", then "decisions").
- * Explicit app-specific `app: "decisions"` rules ALWAYS take precedence over wildcard `app: "*"`,
+ * org ("", "*") -> org ("", "projects") -> dept chain root..leaf ("*", then "projects").
+ * Explicit app-specific `app: "projects"` rules ALWAYS take precedence over wildcard `app: "*"`,
  * and `structureCapture: false` blocks even structure-only exports.
  */
 function resolveEffectiveCapturePolicy(
@@ -210,10 +210,10 @@ function resolveEffectiveCapturePolicy(
     contentCapture = match.contentCapture;
   };
   apply("organization", "", "*");
-  apply("organization", "", "decisions");
+  apply("organization", "", "projects");
   for (const deptId of departmentChain) {
     apply("department", deptId, "*");
-    apply("department", deptId, "decisions");
+    apply("department", deptId, "projects");
   }
   return { structureCapture, contentCapture };
 }

@@ -136,7 +136,7 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   const thread = ada.locator('[id^="PANEL-"]').filter({ hasText: "Ship it on Friday?" });
   await thread.getByText("Ship it on Friday?", { exact: true }).click();
   await expect(thread.getByText(/^\d{1,2}:\d{2}\s[AP]M Today$/)).toBeVisible();
-  await expect(thread.getByText("Use as evidence…")).toHaveCount(0);
+  await expect(thread.getByText("Add to project…")).toHaveCount(0);
   await thread.getByRole("button", { name: "More options" }).first().click();
   await expect(ada.getByTestId("office-comment-use-as-evidence").filter({ visible: true })).toHaveCount(1);
   await ada.keyboard.press("Escape");

@@ -10,7 +10,7 @@ import { toolName, type Availability, type CatalogEntry, type Channel, type Json
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requestedPages, requireMentionConnector, webSearch, type OutsideTool } from "./connections.ts";
 import { DATA_NODE_CALLS, dataNodeTools, nodeReadback, requestedRow, requestsSum } from "./data-nodes.ts";
 import type { DataNodesPort, FileLabelsPort } from "@open-workspace/server-core/data-sync";
-import type { DecisionProposalOptionInput, DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import type { DecisionProposalOptionInput, DecisionSourcePort } from "@open-workspace/server-core/projects";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
@@ -936,10 +936,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
     const formsPriority = mentionsForms(live.record.prompt) ? 1 : mentionsForms(previousPrompt) ? 2 : undefined;
-    // Bilingual priority boost for Decision Goals, Sharing, OA Approvals, Ontology, and Goal Reports (ADR 0117).
-    const decisionGoalPattern = /\b(?:decision\s+goals?|goal\s+reports?|briefing\s+site|evidence\s+chain|decision\s+chain|decision\s+advisor|post-decision|archive\s+goal|ontology|approval\s+workflow)\b|\u51b3\u7b56|\u76ee\u6807|\u6c47\u62a5|\u7b80\u62a5|\u8bc1\u636e\u94fe|\u590d\u76d8|\u5ba1\u6279|\u672c\u4f53/iu;
+    // Bilingual priority boost for Projects, Sharing, OA Approvals, Ontology, and Goal Reports (ADR 0117).
+    const projectPattern = /\b(?:projects?|project\s+reports?|briefing\s+site|evidence\s+chain|decision\s+chain|decision\s+advisor|post-decision|archive\s+goal|ontology|approval\s+workflow)\b|\u51b3\u7b56|\u76ee\u6807|\u6c47\u62a5|\u7b80\u62a5|\u8bc1\u636e\u94fe|\u590d\u76d8|\u5ba1\u6279|\u672c\u4f53/iu;
     const businessReview = /\b(?:workflows?|ontolog\w*|knowledge graph|risks?|overdue|follow[- ]?ups?|deals?|customers?|opportunities|related work|business context)\b|\u98ce\u9669|\u903e\u671f|\u5546\u673a|\u5ba2\u6237|\u77e5\u8bc6\u56fe\u8c31|\u5de5\u4f5c\u6d41|\u672c\u4f53/iu.test(live.record.prompt);
-    const decisionGoalPriority = decisionGoalPattern.test(live.record.prompt) ? 1 : decisionGoalPattern.test(previousPrompt) ? 2 : undefined;
+    const projectPriority = projectPattern.test(live.record.prompt) ? 1 : projectPattern.test(previousPrompt) ? 2 : undefined;
     const searches = requestedSearches(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
@@ -991,7 +991,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
       if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
       if (crowded && formsPriority && entry.module === "forms") return formsPriority;
-      if (crowded && decisionGoalPriority && /^(?:decisions\.goal\.|decisions\.identity\.me$|decisions\.decision\.(?:get|list)$|approvals\.(?:template\.list|request\.(?:get|list|create))$|knowledge\.(?:ontology|search|entity\.))/.test(entry.id)) return decisionGoalPriority;
+      if (crowded && projectPriority && /^(?:projects\.project\.|projects\.identity\.me$|projects\.decision\.(?:get|list)$|approvals\.(?:template\.list|request\.(?:get|list|create))$|knowledge\.(?:ontology|search|entity\.))/.test(entry.id)) return projectPriority;
       if (crowded && searches.has(entry.id)) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
@@ -1002,7 +1002,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
       // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, Decisions, decision-rights/goal-policy delegations & guidance, cross-system stage/outcome/trace/external-ref/driver telemetry, forward-only evidence extraction, external calendar coexistence setup, mail anchor resolution, personal learning & AI disclosure settings, bitemporal knowledge management, specialized office snapshot/compose tools, incoming-call agent answer, attention-kind catalog, mention management and secondary comment actions wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
-      if (crowded && /^(?:admin\.(?:import|export\.personal|interface|appearance)\.|authorization\.(?:decisionRights|goal)\.|automation\.(?:outcomes|stages|trace|externalRef|driver)\.|calendar\.(?:ics\.import$|provider\.|externalAccount\.|external\.write$)|copilot\.(?:decisions\.route$|wake\.(?:get|set)$)|decisions\.|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.|extraction\.)|mail\.anchor\.resolve$|meet\.call\.answer\.agent$|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$|office\.(?:version\.(?:current|snapshot)|slide\.compose|mention\.(?:create|list|preference\.(?:get|set))|comment\.(?:edit|delete|reaction\.set|translate))$)/.test(entry.id)) return 4;
+      if (crowded && /^(?:admin\.(?:import|export\.personal|interface|appearance)\.|authorization\.(?:decisionRights|goal)\.|automation\.(?:outcomes|stages|trace|externalRef|driver)\.|calendar\.(?:ics\.import$|provider\.|externalAccount\.|external\.write$)|copilot\.(?:projects\.route$|wake\.(?:get|set)$)|projects\.|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.|extraction\.)|mail\.anchor\.resolve$|meet\.call\.answer\.agent$|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$|office\.(?:version\.(?:current|snapshot)|slide\.compose|mention\.(?:create|list|preference\.(?:get|set))|comment\.(?:edit|delete|reaction\.set|translate))$)/.test(entry.id)) return 4;
       return 3;
     };
     const personalMailbox = discover && !sources && !localOnly && !connector && searches.has("mail.message.search")

@@ -10,6 +10,7 @@ import {
   AdminGrantsContext, administersOrganization, adminPages, adminSections, holdsPrivilege, holdsPrivilegeSomewhere, mayOpenAdminPage,
   useDelegatedAdminScopes, type AdminGrants, type AdminPage,
 } from "@open-workspace/client-core/admin";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { aiopsCapabilities, type SettingExplanation } from "@open-workspace/core/aiops";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -580,13 +581,15 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
   // so group `drive.*` settings under `#/admin/files` instead of rendering two identical "Drive" links.
   const settingGroup = useCallback((id: string) => (id === "drive" && hasFilesModule ? "files" : id), [hasFilesModule]);
 
-  const modules = useMemo(() => {
-    const ids = [...new Set((settings ?? []).map((setting) => settingGroup(setting.module)))];
-    return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
-  }, [settings, locale, moduleName, settingGroup]);
-  // A page for the deployment's administrators is not offered to an organization's, nor one a role does not reach to
-  // whoever holds it; pages requiring a model are hidden when none is configured.
   const who = useSession();
+  const projectsEnabled = isSuiteEnabled(who, FEATURE_SUITES.projectsCore);
+  const modules = useMemo(() => {
+    // A suite-hidden settings page must not reappear as an automatic module link.
+    const ids = [...new Set((settings ?? []).map((setting) => settingGroup(setting.module)))]
+      .filter((id) => id !== "projects" || projectsEnabled);
+    return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
+  }, [settings, locale, moduleName, settingGroup, projectsEnabled]);
+  // A page for the deployment's administrators is not offered to an organization's; pages requiring a model are hidden when none is configured.
   const principal = who?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
   const modelsConfigured = Boolean(who?.modelsConfigured);
@@ -610,7 +613,8 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
   const remoteSettings = [knowledgeOcrSettings.address, knowledgeOcrSettings.region, knowledgeOcrSettings.credential];
   const ocrFields = [knowledgeOcrSettings.mode, knowledgeOcrSettings.tier, ...remoteSettings];
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
-  const listed = (settings ?? []).filter(({ key }) => {
+  const listed = (settings ?? []).filter(({ key, module }) => {
+    if (module === "projects" && !projectsEnabled) return false;
     if (key === knowledgeOcrSettings.enabled) return false;
     if (key === knowledgeOcrSettings.tier && ocrMode !== "local") return false;
     if (remoteSettings.includes(key)) return deployment && ocrMode === "remote";
@@ -620,7 +624,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
     ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
     : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
-  const rawPageId = module === "p" ? routePath.split("/")[3] ?? "" : "";
+  const rawPageId = module === "p" ? routePath.split("/")[3] ?? "" : module === "projects" ? settingsPageOf(module) : "";
   const pageId = rawPageId === legacyChatOverviewPageId ? settingsPageOf("chat") : rawPageId;
   const routeDeptId = pageId === departmentPageId ? departmentFromRoute(routePath) : undefined;
   const routeGroupId = pageId === groupPageId ? groupFromRoute(routePath) : undefined;

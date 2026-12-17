@@ -24,8 +24,8 @@ export const products = [
   { product: "contacts", module: "contacts", type: "contacts.contact", common: "vendor", rare: "cedar", text: "supplier representative" },
   { product: "tasks", module: "todos", type: "todos.item", common: "dispatch", rare: "cypress", text: "check outstanding deliveries" },
   { product: "sites", module: "sites", type: "sites.site", common: "handbook", rare: "elm", text: "regional office induction procedures" },
-  { product: "decisions", module: "decisions", type: "decisions.decision", common: "discount", rare: "maple", text: "approve customer pricing exception" },
-  { product: "policies", module: "decisions", type: "decisions.policy", common: "procurement", rare: "spruce", text: "obtain supplier approval before ordering" },
+  { product: "decisions", module: "projects", type: "projects.decision", common: "discount", rare: "maple", text: "approve customer pricing exception" },
+  { product: "policies", module: "projects", type: "projects.policy", common: "procurement", rare: "spruce", text: "obtain supplier approval before ordering" },
   { product: "automation", module: "automation", type: "automation.externalRef", common: "proposal", rare: "willow", text: "opportunity status pending" },
   { product: "transcript", module: "transcription", type: "transcription.transcript", common: "report", rare: "noon", text: "the weekly staffing budget review moved" },
   { product: "minutes", module: "minutes", type: "minutes.summary", common: "report", rare: "forecast", text: "prepare the staffing plan" },
@@ -123,10 +123,10 @@ export async function fixture(t: TestContext) {
     await ok("calendar.event.create", { calendar, title: words("calendar"), visibility: "private",
       time: { kind: "instant", start: "2031-05-01T09:00:00.000Z", end: "2031-05-01T09:30:00.000Z" } });
     pages.push({ path: "chapter" + i + ".html", content: "<h1>" + words("sites") + "</h1>" });
-    await ok("decisions.decision.create", { question: words("decisions"), ownerId: "ada", deciderIds: ["ada"] });
+    await ok("projects.decision.create", { question: words("decisions"), ownerId: "ada", deciderIds: ["ada"] });
     const effectiveFrom = "2026-01-01T00:00:00.000Z";
-    const policy = await ok("decisions.policy.createDraft", { title: "Purchasing " + i, rulesText: words("policies"), departmentIds: [], effectiveFrom });
-    await ok("decisions.policy.approveAndLock", { policyId: policy.id, effectiveFrom });
+    const policy = await ok("projects.policy.createDraft", { title: "Purchasing " + i, rulesText: words("policies"), departmentIds: [], effectiveFrom });
+    await ok("projects.policy.approveAndLock", { policyId: policy.id, effectiveFrom });
     await ok("automation.externalRef.upsert", { connectionId: connection.id, systemName: "Fixture CRM", recordType: "opportunity",
       recordId: "OPP-" + i, displayLabel: words("automation"), lastSeenStatus: "Pending", lastSeenAt: "2026-12-09T09:00:00.000Z" });
     await ok("mail.message.send", { mailbox, to: [mailbox], subject: "Purchase order " + i, text: words("mail") }, mailReader);

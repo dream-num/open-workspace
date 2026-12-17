@@ -22,7 +22,7 @@ import type {
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { DecisionEvidencePort, DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { DecisionEvidencePort, ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OntologyInfoPort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -66,7 +66,7 @@ export interface ProcessStandardsServiceOptions {
   processOpsRepository: ProcessOpsRepository;
   crossSystemTraces?: CrossSystemTracesRepository;
   crossSystemOutcomes?: CrossSystemOutcomesRepository;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   decisionEvidence?: () => DecisionEvidencePort | undefined;
   ontology?: () => OntologyInfoPort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
@@ -391,8 +391,8 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       ocelEvents.push(ev);
     };
 
-    // 1. Readable Decisions & Evidence Items (Z.17 E.13) — strictly caller-rights-filtered via DECISIONS_PORT!
-    const decisionsPort = options.decisions?.();
+    // 1. Readable Decisions & Evidence Items (Z.17 E.13) — strictly caller-rights-filtered via PROJECT_RECORDS_PORT!
+    const projectRecordsPort = options.decisions?.();
     const evidencePort = options.decisionEvidence?.();
     const readableDecisionIds = new Set<string>();
     const checkedDecisionAccess = new Map<string, boolean>();
@@ -403,19 +403,19 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       if (readableDecisionIds.has(decisionId)) return true;
       const cached = checkedDecisionAccess.get(decisionId);
       if (cached !== undefined) return cached;
-      if (!decisionsPort) {
+      if (!projectRecordsPort) {
         checkedDecisionAccess.set(decisionId, false);
         return false;
       }
-      const found = await decisionsPort.getDecision(context, decisionId).catch(() => undefined);
+      const found = await projectRecordsPort.getDecision(context, decisionId).catch(() => undefined);
       const allowed = Boolean(found);
       checkedDecisionAccess.set(decisionId, allowed);
       if (allowed) readableDecisionIds.add(decisionId);
       return allowed;
     };
 
-    if (decisionsPort) {
-      const listed = await decisionsPort.listDecisions(context, { limit: 500 }).catch(() => ({ decisions: [] }));
+    if (projectRecordsPort) {
+      const listed = await projectRecordsPort.listDecisions(context, { limit: 500 }).catch(() => ({ decisions: [] }));
       for (const dec of listed.decisions) {
         readableDecisionIds.add(dec.id);
         checkedDecisionAccess.set(dec.id, true);
@@ -751,11 +751,11 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
         const tsMs = Date.parse(ev.time);
         if (!inWindow(tsMs)) continue;
         // Skip private decision events for decisions the caller cannot read
-        if (ev.type.startsWith("decisions.") && ev.subject && !(await canReadDecisionId(ev.subject))) {
+        if (ev.type.startsWith("projects.") && ev.subject && !(await canReadDecisionId(ev.subject))) {
           continue;
         }
         const corr = ev.correlationid || ev.id;
-        const evDecisionId = ev.resourcetype === "decisions.decision" ? ev.subject : undefined;
+        const evDecisionId = ev.resourcetype === "projects.decision" ? ev.subject : undefined;
         if (!matchesProcessScope({ correlationId: corr, decisionId: evDecisionId })) {
           continue;
         }
@@ -765,8 +765,8 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
           { objectId: caseObjId, qualifier: "belongs_to_case" },
         ];
         if (ev.subject && ev.resourcetype) {
-          const objType = ev.resourcetype === "decisions.decision" ? "Decision" : ev.resourcetype;
-          const objId = ev.resourcetype === "decisions.decision" ? `decision:${ev.subject}` : `${ev.resourcetype}:${ev.subject}`;
+          const objType = ev.resourcetype === "projects.decision" ? "Decision" : ev.resourcetype;
+          const objId = ev.resourcetype === "projects.decision" ? `decision:${ev.subject}` : `${ev.resourcetype}:${ev.subject}`;
           registerObject({
             id: objId,
             type: objType,
@@ -1354,7 +1354,7 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       )];
 
       // 3. Gather rights-filtered past cases ending STRICTLY in `completed_in_business_terms` (Y.9)
-      const decisionsPort = options.decisions?.();
+      const projectRecordsPort = options.decisions?.();
       const callerIsOrgAdmin = isUnrestrictedOrgAdmin(context);
       let callerDepartmentIds: Set<string> | undefined;
       const getCallerDepartments = async (): Promise<Set<string>> => {
@@ -1395,13 +1395,13 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
         // Enforce live read rights on EVERY referenced workspace decision (metadata, objects, and events).
         const referencedDecisionIds = extractAllCaseDecisionIds(c);
         if (referencedDecisionIds.length > 0) {
-          if (!decisionsPort) {
+          if (!projectRecordsPort) {
             excludedUnauthorizedCount += 1;
             continue;
           }
           let allReadable = true;
           for (const dId of referencedDecisionIds) {
-            const readable = await decisionsPort.getDecision(context, dId).catch(() => undefined);
+            const readable = await projectRecordsPort.getDecision(context, dId).catch(() => undefined);
             if (!readable) {
               allReadable = false;
               break;
@@ -1459,9 +1459,9 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
         });
       }
 
-      // Source B: Live workspace decisions strictly visible to caller (`DECISIONS_PORT` enforces live rights!)
-      if (decisionsPort) {
-        const listed = await decisionsPort.listDecisions(context, {
+      // Source B: Live workspace decisions strictly visible to caller (`PROJECT_RECORDS_PORT` enforces live rights!)
+      if (projectRecordsPort) {
+        const listed = await projectRecordsPort.listDecisions(context, {
           ...(input.departmentId ? { departmentId: input.departmentId } : {}),
           limit: 200,
         }).catch(() => ({ decisions: [] }));

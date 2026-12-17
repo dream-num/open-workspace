@@ -21,26 +21,31 @@ test("Google's launcher: the apps in the platform's order, then the organization
     { id: "app:mail", type: "app" }, { id: "link:1", type: "link" },
   ];
   assert.deepEqual(ids("launcher", entries), ["app:drive", "app:doc", "app:mail", "separator", "link:0", "link:1"]);
-  assert.deepEqual(ids("launcher", entries.filter((entry) => entry.type === "app")), ["app:drive", "app:doc", "app:mail", "separator"],
-    "without links the second group is empty, and the launcher draws no card for it");
+  assert.deepEqual(ids("launcher", entries.filter((entry) => entry.type === "app")), ["app:drive", "app:doc", "app:mail"]);
 
   const grouped: NavigationEntry[] = [
     { id: "app:drive", type: "app", home: true, group: "files" },
     { id: "app:doc", type: "app", makesFiles: true, group: "files" },
     { id: "app:mail", type: "app", group: "communication" },
     { id: "app:tasks", type: "app", group: "communication" },
+    { id: "app:workbench", type: "app", group: "footer" },
     { id: "app:flows", type: "app", group: "workspace" },
     { id: "app:forms", type: "app", makesFiles: true, group: "workspace" },
-    { id: "app:admin", type: "app", group: "admin" },
+    { id: "app:admin", type: "app", group: "footer" },
     { id: "link:0", type: "link" },
   ];
   assert.deepEqual(ids("launcher", grouped), [
     "app:mail", "app:tasks", "separator",
     "app:drive", "app:doc", "separator",
     "app:flows", "app:forms", "separator",
-    "app:admin", "separator",
-    "link:0",
+    "link:0", "separator",
+    "app:workbench", "app:admin",
   ]);
+  for (const id of ["app:workbench", "app:admin"]) {
+    const offered = grouped.filter(entry => entry.group !== "footer" || entry.id === id);
+    assert.deepEqual(ids("launcher", offered).slice(-3), ["link:0", "separator", id]);
+  }
+  assert.deepEqual(ids("launcher", grouped.filter(entry => entry.group !== "footer")).slice(-2), ["separator", "link:0"]);
 });
 
 test("Google's communication rail keeps only offered apps in Mail, Chat, Meet order", () => {

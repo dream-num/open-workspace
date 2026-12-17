@@ -23,7 +23,7 @@ import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import type { DecisionRecord } from "@open-workspace/core/decisions";
+import type { DecisionRecord } from "@open-workspace/core/project-records";
 import { EvidenceMenu } from "./EvidenceMenu";
 import { buildMinutesItemEvidenceTarget, buildTranscriptSegmentEvidenceTarget } from "./evidence-anchor";
 import { useRecordingResult } from "./recording-result";
@@ -78,7 +78,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
 }) {
   const t = useT(), mounted = useRef(false);
   const who = useSession();
-  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance);
   const evidencePickerReady = useSyncExternalStore(
     subscribeDecisionEvidencePicker,
     hasDecisionEvidencePicker,
@@ -103,7 +103,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
     }
     try {
       const res = await fetch(
-        `${API}/decisions/stance-proposals?sourceKind=minutes_item&sourcePrefix=${encodeURIComponent(`${summaryId}:`)}`,
+        `${API}/projects/stance-proposals?sourceKind=minutes_item&sourcePrefix=${encodeURIComponent(`${summaryId}:`)}`,
         { credentials: "include", cache: "no-store" },
       );
       if (!res.ok) return;
@@ -203,7 +203,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
     setLoadingDecisions(true);
     setProblem(undefined);
     try {
-      const res = await callCapability<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
+      const res = await callCapability<{ decisions: DecisionRecord[] }>("projects.decision.list", {
         states: ["open", "preparing", "ready"],
         limit: 50,
       });
@@ -258,7 +258,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
           optionVersion: number;
           anchor: PinnedAnchor;
         };
-      }>("decisions.stance.propose", {
+      }>("projects.stance.propose", {
         decisionId: dec.id,
         optionId: opt.id,
         optionVersion: opt.currentVersion,

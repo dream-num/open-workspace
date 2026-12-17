@@ -1202,7 +1202,7 @@ export default {
   "chat.policy.ephemeral.defaultUnread": "默认未读保留时长（秒）",
   "chat.policy.ephemeral.maxUnread": "最长未读保留时长（秒）",
   "chat.policy.ephemeral.note": "默认关闭。阅后即焚会话独立于普通私聊、仅支持纯文本，且始终遵循有效的法律保全与保留规则。",
-  "chat.useAsEvidence": "用作决策证据…",
+  "chat.useAsEvidence": "添加到项目…",
   "chat.removeLinkPreview": "移除链接预览",
   "chat.preview.card": "[{kind}] {title}",
   "chat.preview.sharedFile": "分享了一个文件",

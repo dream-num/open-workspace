@@ -383,7 +383,9 @@ export function createBitemporalKnowledge({
   }
 
   /** Filters stored facts strictly to those whose backing source the caller may CURRENTLY read (U.4). */
-  async function filterReadableFacts(context: ExecutionContext, stored: readonly StoredBitemporalFact[]): Promise<BitemporalFact[]> {
+  async function filterReadableFacts(context: ExecutionContext, stored: readonly StoredBitemporalFact[], historyKey?: string): Promise<BitemporalFact[]> {
+    // A private source's revision log is never an answer, a search result or a suggested fact.
+    stored = stored.filter(fact => !fact.factKey.startsWith("source-history:") || fact.factKey === historyKey);
     if (!stored.length) return [];
     const linked = stored.filter(fact => fact.relationId && fact.objectId && fact.evidence?.passage &&
       (fact.sourceModule === "todos" || fact.sourceModule === "calendar") && fact.objectType !== "Person" && fact.objectType !== "Meeting");
@@ -565,7 +567,7 @@ export function createBitemporalKnowledge({
     throw new WorkspaceError("invalid_input", "Specify the subject by id, resource, principal, or name.");
   }
 
-  async function recordFact(input: FactRecordInput, context: ExecutionContext): Promise<FactRecordResult> {
+  async function recordFact(input: FactRecordInput, context: ExecutionContext, options?: { fromModule: true }): Promise<FactRecordResult> {
     if (!store.insertFact || !store.listFacts || !store.supersedeFacts || !store.bitemporalAtomically) {
       throw new WorkspaceError("not_configured", "Bitemporal knowledge storage is not available.");
     }
@@ -575,6 +577,17 @@ export function createBitemporalKnowledge({
     if (input.source.workspace !== context.workspace) {
       throw new WorkspaceError("invalid_input", "The fact's source resource must belong to this organization.");
     }
+    const subjectId = resolveSubjectId(context.workspace, input.subject);
+    const factKey = input.factKey?.trim() || `${input.subject.type}:${subjectId}:${input.predicate}`;
+    const sourceHistory = factKey.startsWith("source-history:");
+    // Only the product that just committed its native revision may append this reserved key.
+    // The public knowledge.fact.record capability never receives the trusted module option.
+    if (sourceHistory && (!options?.fromModule || !input.sourceModule || input.sourceModule !== sources.get(input.source.type)?.module ||
+      factKey !== `source-history:${input.source.type}:${input.source.id}` || (input.mode ?? "assert") !== "assert" ||
+      !input.value || !Number.isSafeInteger(Number(input.value)) || Number(input.value) < 1 ||
+      (await off(context.workspace)).has("knowledge"))) {
+      throw new WorkspaceError("forbidden", "Source history is maintained by its owning module.");
+    }
     // Caller MUST currently have unprotected read access to the backing source resource (Decision 0031 / U.4 / Finding #5).
     const readable = await readableResourceKeys(context, [input.source]);
     const newSourceKey = resourceKeyOf(input.source);
@@ -583,10 +596,9 @@ export function createBitemporalKnowledge({
     }
 
     // Caller MUST hold edit permission on the backing source, KG3 entity type ownership, or knowledge admin standing (Finding #1).
-    const admin = await isKnowledgeAdmin(context);
-    const typeOwner = await isEntityTypeOwner(context, input.subject.type);
-    const editableInput = await editableResourceKeys(context, [input.source]);
-    const canEditSource = editableInput.has(newSourceKey);
+    const admin = !sourceHistory && await isKnowledgeAdmin(context);
+    const typeOwner = !sourceHistory && await isEntityTypeOwner(context, input.subject.type);
+    const canEditSource = sourceHistory || (await editableResourceKeys(context, [input.source])).has(newSourceKey);
     if (!admin && !typeOwner && !canEditSource) {
       throw new WorkspaceError("forbidden", "Recording knowledge facts requires edit permission on the backing source, entity type ownership, or knowledge administrator access.");
     }
@@ -603,9 +615,7 @@ export function createBitemporalKnowledge({
 
     const sourceProvider = sources.get(input.source.type);
     const sourceModule = input.sourceModule?.trim() || sourceProvider?.module || input.source.type.split(".")[0] || "knowledge";
-    const subjectId = resolveSubjectId(context.workspace, input.subject);
     const objectId = input.object ? resolveSubjectId(context.workspace, input.object) : undefined;
-    const factKey = input.factKey?.trim() || `${input.subject.type}:${subjectId}:${input.predicate}`;
     const mode = input.mode ?? "assert";
 
     // Record time is ALWAYS the workspace clock (U.2).
@@ -637,11 +647,11 @@ export function createBitemporalKnowledge({
       ...(input.confidence !== undefined && { confidence: input.confidence }),
     };
     const newFactId = randomUUID();
-    const ownerInfo = await resolveConflictOwnerAndRecipients(context.workspace, input.subject.type);
+    const ownerInfo = sourceHistory ? { recipients: [] } : await resolveConflictOwnerAndRecipients(context.workspace, input.subject.type);
 
     // Pre-check current read & edit access for existing facts on this factKey so retract/correct/supersede_valid
     // can NEVER modify or return unreadable confidential facts (Finding #1).
-    const preActive = await store.listFacts(context.workspace, { factKey, activeOnly: true, limit: 200 });
+    const preActive = sourceHistory ? [] : await store.listFacts(context.workspace, { factKey, activeOnly: true, limit: 200 });
     const preSources = preActive.map((f) => f.sourceResource);
     const readablePriorKeys = preSources.length ? await readableResourceKeys(context, preSources) : new Set<string>();
     const editablePriorKeys = preSources.length ? await editableResourceKeys(context, preSources) : new Set<string>();
@@ -657,6 +667,10 @@ export function createBitemporalKnowledge({
 
     const txResult = await store.bitemporalAtomically(async (tx) => {
       const activeForKey = await tx.listFacts!(context.workspace, { factKey, activeOnly: true, limit: 200 });
+      // An older post-commit callback must never move a source's history backwards.
+      if (sourceHistory && activeForKey.some(fact => Number(fact.valueText) >= Number(input.value))) {
+        throw new WorkspaceError("conflict", "A newer source revision has already been recorded.");
+      }
       const modifiable = activeForKey.filter((f) => resourceKeyOf(f.sourceResource) === newSourceKey || modifiablePriorIds.has(f.id));
 
       if (mode === "retract") {
@@ -888,7 +902,7 @@ export function createBitemporalKnowledge({
       return { fact: inserted, conflict, raised: true, attentionFacts: [...conflictingOthers, inserted] };
     });
 
-    const readableReturned = await filterReadableFacts(context, [txResult.fact]);
+    const readableReturned = await filterReadableFacts(context, [txResult.fact], factKey);
     let projectedFact = readableReturned[0];
     if (!projectedFact) {
       throw new WorkspaceError("forbidden", "You do not have current read access to the recorded fact.");
@@ -1039,7 +1053,7 @@ export function createBitemporalKnowledge({
       throw new WorkspaceError("invalid_input", "Specify factKey, factId, or subjectId with predicate.");
     }
     const allVersions = await store.listFacts(context.workspace, { factKey, includeHistory: true, limit: 500 });
-    const versions = await maskUnreadableConflicts(context, await filterReadableFacts(context, allVersions));
+    const versions = await maskUnreadableConflicts(context, await filterReadableFacts(context, allVersions, factKey));
     return { factKey, versions };
   }
 
@@ -1434,7 +1448,7 @@ export function createBitemporalKnowledge({
 
     const allFacts = store.listFacts ? await store.listFacts(workspace, { limit: 500 }) : [];
     const matchedFacts = allFacts.filter((fact) => {
-      if (fact.supersededAt !== null) return false;
+      if (fact.supersededAt !== null || fact.factKey.startsWith("source-history:")) return false;
       const typedKey = `${fact.sourceResource.type}:${fact.sourceResource.id}`;
       return (
         keySet.has(typedKey)

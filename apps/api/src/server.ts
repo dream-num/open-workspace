@@ -1,3 +1,4 @@
+import { PROJECT_MATERIALS } from "@open-workspace/projects-server/material-repository";
 import { KNOWLEDGE_REPOSITORY } from "@open-workspace/knowledge-server/repository";
 import { MEET_REPOSITORY } from "@open-workspace/meet-server/repository";
 import { serveEmbedding } from "./embedding.ts";
@@ -35,14 +36,14 @@ import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/reposito
 import { DECISION_RIGHTS_REPOSITORY } from "@open-workspace/authorization-server/decision-rights-repository";
 import { GOAL_INITIATION_POLICY_REPOSITORY } from "@open-workspace/authorization-server/goal-policy-repository";
 import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repository";
-import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repository";
-import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/evidence-repository";
-import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/stance-repository";
-import { DECISION_BRIEFS_REPOSITORY } from "@open-workspace/decisions-server/brief-repository";
-import { DECISIONS_GOVERNANCE_REPOSITORY } from "@open-workspace/decisions-server/governance-repository";
-import { DECISION_TIME_REPOSITORY } from "@open-workspace/decisions-server/time-service";
-import { DECISIONS_POLICIES_REPOSITORY } from "@open-workspace/decisions-server/policy-repository";
-import { DECISION_GOALS_REPOSITORY } from "@open-workspace/decisions-server/goal-repository";
+import { PROJECT_RECORDS_REPOSITORY } from "@open-workspace/projects-server/repository";
+import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/projects-server/evidence-repository";
+import { DECISION_STANCES_REPOSITORY } from "@open-workspace/projects-server/stance-repository";
+import { DECISION_BRIEFS_REPOSITORY } from "@open-workspace/projects-server/brief-repository";
+import { PROJECT_GOVERNANCE_REPOSITORY } from "@open-workspace/projects-server/governance-repository";
+import { DECISION_TIME_REPOSITORY } from "@open-workspace/projects-server/time-service";
+import { PROJECT_POLICIES_REPOSITORY } from "@open-workspace/projects-server/policy-repository";
+import { PROJECTS_REPOSITORY } from "@open-workspace/projects-server/project-repository";
 import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
 import { createFeatureSuitesService, FEATURE_SUITES, FEATURE_SUITES_REPOSITORY } from "@open-workspace/server-core/feature-suites";
 import { PRODUCT_FEEDBACK_REPOSITORY } from "@open-workspace/server-core/product-feedback";
@@ -136,7 +137,8 @@ import { DAY_MS, REQUEST_LIFE_DAYS, REQUEST_LIFE_SETTING, requestEvents } from "
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment } from "@open-workspace/server-core/config/loader";
-import { organizationSettings, platformSettings, workspaceDisplay } from "@open-workspace/server-core/config/platform";
+import { purgeExpiredEvents } from "@open-workspace/server-core/events/repository";
+import { eventStorageDays, organizationSettings, platformSettings, workspaceDisplay } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
 import { SECRETS, sealedSecrets, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, createConfiguration, type ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -620,14 +622,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ADMIN_ROLE_REPOSITORY, database.organization)
     .bind(ADMIN_PRIVILEGES, adminPrivileges)
     .bind(APPROVALS_REPOSITORY, database.approvals)
-    .bind(DECISIONS_REPOSITORY, database.decisions)
+    .bind(PROJECT_RECORDS_REPOSITORY, database.projectRecords)
     .bind(DECISION_EVIDENCE_REPOSITORY, database.decisionEvidence)
     .bind(DECISION_STANCES_REPOSITORY, database.decisionStances)
     .bind(DECISION_BRIEFS_REPOSITORY, database.decisionBriefs)
-    .bind(DECISIONS_GOVERNANCE_REPOSITORY, database.decisionsGovernance)
+    .bind(PROJECT_GOVERNANCE_REPOSITORY, database.projectsGovernance)
     .bind(DECISION_TIME_REPOSITORY, database.decisionTime)
-    .bind(DECISIONS_POLICIES_REPOSITORY, database.decisionsPolicies)
-    .bind(DECISION_GOALS_REPOSITORY, database.decisionGoals)
+    .bind(PROJECT_POLICIES_REPOSITORY, database.projectPolicies)
+    .bind(PROJECTS_REPOSITORY, database.projects)
+    .bind(PROJECT_MATERIALS, database.projectMaterials)
     .bind(EVIDENCE_EXTRACTION_REPOSITORY, database.evidenceExtraction)
     .bind(FEATURE_SUITES_REPOSITORY, database.featureSuites)
     .bind(FEATURE_SUITES, featureSuites)
@@ -645,7 +648,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(DECISION_RIGHTS_REPOSITORY, database.decisionRights)
-    .bind(GOAL_INITIATION_POLICY_REPOSITORY, database.goalInitiationPolicy)
+    .bind(GOAL_INITIATION_POLICY_REPOSITORY, database.projectInitiationPolicy)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(SETUP_REPOSITORY, database.setup)
     .bind(SETUP_PROBES, setupProbes())
@@ -1354,7 +1357,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await requests!.sweep(now);
         await database.work.requests.purge(now - 90 * DAY);
         await database.work.tasks.purge(now - 7 * DAY);
-        await database.work.outbox.purge(now - 30 * DAY);
+        await purgeExpiredEvents(database.work.outbox, now, workspace => eventStorageDays(configuration, workspace));
         await database.work.subscriptions.purge(now - 30 * DAY);
         await purgeChatDeliveries(database.chatPlatforms, configuration, now);
         await purgeExpiredRunDetails(database.automation, configuration, now);

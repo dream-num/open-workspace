@@ -29,8 +29,7 @@ const DRIVE_NEW_ACTIONS = new Set(["action:folder", "action:upload", "action:upl
 
 /**
  * Google's navigation (docs/ui/home.md, docs/ui/drive.md).
- * - The launcher: the apps as the platform orders them, then the organization's own links in a card of their own under
- *   them, as a company's apps stand in Google's launcher.
+ * - The launcher: grouped apps and organization links, followed by a single row of workspace shortcuts.
  * - The drawer of an editor's home page: the apps that make files, then the page's own actions (the template gallery on
  *   a phone, settings, help), then the home app, each group divided from the next.
  * - Drive's side navigation ("files"): Home and Shared drives, then My files, then Shared with me / Recent / Starred,
@@ -40,17 +39,15 @@ const DRIVE_NEW_ACTIONS = new Set(["action:folder", "action:upload", "action:upl
  *
  * Written so that an app, file kind, view or action added later finds its group without the pack naming it.
  */
-const LAUNCHER_GROUP_ORDER = ["communication", "files", "workspace", "more", "admin"];
+const LAUNCHER_GROUP_ORDER = ["communication", "files", "workspace", "more"];
 
 export function navigation(place: NavigationPlace, entries: readonly NavigationEntry[]): NavigationArrangement {
   const ids = (keep: (entry: NavigationEntry) => boolean) => entries.filter(keep).map((entry) => entry.id);
   if (place === "rail") return pick(entries, ["app:mail", "app:chat", "app:meet"]);
   if (place === "launcher") {
-    const appEntries = entries.filter((entry) => entry.type !== "link");
+    const appEntries = entries.filter((entry) => entry.type !== "link" && entry.group !== "footer");
     const linkIds = ids((entry) => entry.type === "link");
-    if (!appEntries.some((entry) => Boolean(entry.group))) {
-      return [...appEntries.map((entry) => entry.id), NAVIGATION_SEPARATOR, ...linkIds];
-    }
+    const footer = ids((entry) => entry.type === "app" && entry.group === "footer");
     const ordered: string[][] = [];
     for (const key of LAUNCHER_GROUP_ORDER) {
       const groupIds = appEntries.filter((entry) => entry.group === key).map((entry) => entry.id);
@@ -58,7 +55,7 @@ export function navigation(place: NavigationPlace, entries: readonly NavigationE
     }
     const extra = appEntries.filter((entry) => !entry.group || !LAUNCHER_GROUP_ORDER.includes(entry.group)).map((entry) => entry.id);
     if (extra.length) ordered.push(extra);
-    return [...separated(ordered), NAVIGATION_SEPARATOR, ...linkIds];
+    return separated([...ordered, linkIds, footer]);
   }
   if (place === "drawer") {
     return [

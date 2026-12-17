@@ -65,7 +65,7 @@ export async function businessContext(registry: CapabilityRegistry, input: Graph
       .catch(error => { if (error?.code !== "not_found") throw error; });
     if (page) add(page);
   }
-  const decisions = [...entities.values()].filter(entity => entity.resource?.type === "decisions.decision");
+  const decisions = [...entities.values()].filter(entity => entity.resource?.type === "projects.decision");
   const personal = !input.entity && !query && !input.starter && !input.type;
   if ((personal || decisions.length) && schema.types.some(type => type.outside)) {
     const links = await connected(decisions, personal);

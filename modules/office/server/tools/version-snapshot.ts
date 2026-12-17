@@ -1,11 +1,16 @@
+import { createHash } from "node:crypto";
+import { buffer } from "node:stream/consumers";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { FileVersionEntry } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { callerOf, type Documents, type StoredFilePart } from "@open-workspace/server-core/documents";
 import type { DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { Collaboration } from "../collaboration.ts";
+import { inlineBytes, partsToInline } from "../pictures.ts";
 import { capability, id, query } from "./define.ts";
 
 /*
@@ -63,9 +68,40 @@ function matchDriveVersion(
 export function versionSnapshotTools(options: {
   documents: Documents;
   collaboration?: Collaboration;
+  blobs?: Pick<BlobStorage, "read">;
+  configuration?: ConfigurationService;
   driveApprovals?: () => DriveApprovalsPort | undefined;
 }): Capability[] {
-  const { documents, collaboration, driveApprovals } = options;
+  const { documents, collaboration, blobs, configuration, driveApprovals } = options;
+
+  async function withParts(context: ExecutionContext, fileId: string, snapshot: unknown) {
+    const caller = callerOf(context);
+    const parts = new Map<string, StoredFilePart>();
+    // Repeated drawings can expand one blob many times. Bound the whole copy by
+    // the organization's Drive part budget, as Office does for portable templates.
+    const megabytes = configuration?.definition("files.maxPartMegabytes")
+      ? await configuration.value<number>("files.maxPartMegabytes", placesOf(context.workspace, context.actor.id)) : undefined;
+    const size = await inlineBytes(snapshot, async name => {
+      const part = await documents.part?.(caller, fileId, name, "export");
+      if (part) parts.set(name, part);
+      return part?.size;
+    });
+    if (size > (megabytes ?? 50) * 1024 * 1024) {
+      throw new WorkspaceError("invalid_input", "The embedded files exceed the Drive part size limit.");
+    }
+    // Rewriting references must never change a revision cached by the collaboration service.
+    const copy = structuredClone(snapshot);
+    await partsToInline(copy, async name => {
+      const part = parts.get(name);
+      if (!part || !blobs) return undefined;
+      const bytes = await buffer(await blobs.read(part.key, { start: 0, end: part.size }));
+      if (bytes.length !== part.size || createHash("sha256").update(bytes).digest("hex") !== part.sha256) {
+        throw new WorkspaceError("unavailable", "The embedded file failed its integrity check.");
+      }
+      return { bytes, mediaType: part.mediaType };
+    }, { requirePictures: true });
+    return copy;
+  }
 
   const currentVersion = capability<{ id: string }>({
     ...query,
@@ -127,10 +163,14 @@ export function versionSnapshotTools(options: {
     revision?: string;
     nativeRevision?: number;
     docVersion?: number;
+    inlineParts?: boolean;
   }>({
     ...query,
     id: "office.version.snapshot",
-    acts: [{ act: "read", resource: "drive.file", target: "id" }],
+    acts: [
+      { act: "read", resource: "drive.file", target: "id" },
+      { act: "export", resource: "drive.file", target: "id", when: "inlineParts" },
+    ],
     description:
       "Materializes a read-only historical snapshot of an Office document at a pinned native collaboration revision or Drive version number, returning its immutable approval stamps for any caller who currently holds live read permission (viewer included).",
     input: {
@@ -142,6 +182,7 @@ export function versionSnapshotTools(options: {
         revision: { type: "string", minLength: 1, maxLength: 200, description: "Pinned revision token (Drive content revision, version ID, or `collab:<N>`)." },
         nativeRevision: { type: "integer", minimum: 1, description: "Exact Univer native collaboration revision number to materialize." },
         docVersion: { type: "integer", minimum: 1, description: "Drive version number (for example, version 2 from File Approvals)." },
+        inlineParts: { type: "boolean", description: "Embed referenced file parts in an independent copy. Requires permission to export the source." },
       },
     },
     output: {
@@ -162,7 +203,7 @@ export function versionSnapshotTools(options: {
         snapshot: {},
       },
     },
-  }, async ({ id: fileId, revision, nativeRevision, docVersion }, context: ExecutionContext) => {
+  }, async ({ id: fileId, revision, nativeRevision, docVersion, inlineParts }, context: ExecutionContext) => {
     const caller = callerOf(context);
     const file = await documents.find(caller, fileId);
     if (!file) throw new WorkspaceError("not_found", "There is no such file.");
@@ -170,6 +211,9 @@ export function versionSnapshotTools(options: {
       throw new WorkspaceError("forbidden", "You do not have access to this file.");
     }
     if (file.protected) await documents.protect?.(caller, fileId, "open");
+    if (inlineParts && (file.protected || file.watermark || !await documents.allowed(caller, fileId, "export"))) {
+      throw new WorkspaceError("forbidden", "You cannot export this document with its embedded files.");
+    }
 
     let versions: FileVersionEntry[] = [];
     try {
@@ -219,7 +263,7 @@ export function versionSnapshotTools(options: {
         ...(matchedVersion.note ? { note: matchedVersion.note } : {}),
       } : {}),
       approvals: matchedVersion?.approvals ?? [],
-      snapshot: materialized.snapshot,
+      snapshot: inlineParts ? await withParts(context, fileId, materialized.snapshot) : materialized.snapshot,
     };
   });
 

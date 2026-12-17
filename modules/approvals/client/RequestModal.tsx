@@ -1,3 +1,4 @@
+import type { ApprovalFormProps } from "@open-workspace/client-core/apps";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -16,6 +17,7 @@ import {
 import { approvalsApi } from "./api";
 import { savedStarterText, starterSchema } from "@open-workspace/core/approval-starters";
 import { FormFieldsInput } from "./FormFieldsInput";
+import "./approvals.css";
 
 interface RequestModalProps {
   templates: ApprovalTemplateView[];
@@ -47,7 +49,11 @@ function OnBehalfOf({ userId, name, template }: { userId?: string; name: string;
   return <>{before}<PersonChip id={userId} name={name} size={18} />{after}</>;
 }
 
-export function RequestModal({ templates, initialTemplateId, onOpenTemplates, onClose, onCreated }: RequestModalProps) {
+export function RequestModal(props: RequestModalProps | ApprovalFormProps) {
+  const { templates, onClose } = props;
+  const host = "onSubmit" in props ? props : undefined;
+  const { initialTemplateId, onOpenTemplates } = "onCreated" in props ? props : {};
+  const initialTitle = host?.initialTitle ?? "";
   const t = useT();
   const titleId = useId();
   const onBehalfTemplate = t("approvals.onBehalfOf", { name: "\u0000" });
@@ -58,8 +64,8 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
   const locale = useLocale();
   const schema = useMemo(() => template && starterSchema(template.slug, template.formSchema, locale), [template, locale]);
   const [submitted, setSubmitted] = useState(false);
-  const [title, setTitle] = useState("");
-  const [formValues, setFormValues] = useState<Record<string, unknown>>(() => initialValuesFor(template));
+  const [title, setTitle] = useState(initialTitle);
+  const [formValues, setFormValues] = useState<Record<string, unknown>>(() => host ? {} : initialValuesFor(template));
   const [copyTo, setCopyTo] = useState<{ id: string; name: string }[]>([]);
   const [preview, setPreview] = useState<ApprovalRoutePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -70,8 +76,8 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
   useEffect(() => {
     setPreview(null);
     setSubmitted(false);
-    setFormValues(initialValuesFor(template));
-    setTitle("");
+    setFormValues(host ? {} : initialValuesFor(template));
+    setTitle(initialTitle);
     setError("");
   }, [template?.id]);
 
@@ -112,17 +118,18 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
 
   async function submit() {
     setSubmitted(true);
-    if (!templateId || previewLoading || !preview || preview.blockingErrors.length) return;
+    if (busy || !templateId || previewLoading || preview?.templateId !== templateId || preview.blockingErrors.length) return;
     setBusy(true);
     setError("");
     try {
-      const created = await approvalsApi.createRequest({
+      const input = {
         templateId,
         ...(title.trim() ? { title: title.trim() } : {}),
         formValues,
         copyToUserIds: copyTo.map((p) => p.id),
-      });
-      onCreated(created);
+      };
+      if ("onSubmit" in props) await props.onSubmit(input);
+      else props.onCreated(await approvalsApi.createRequest(input));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -131,10 +138,10 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
   }
 
   return (
-    <Modal onClose={onClose} className="ap-modal" labelledBy={titleId}>
-      <div className="ap-panel-head" style={{ marginBottom: 12 }}>
+    <Modal onClose={() => { if (!busy) onClose(); }} className="ap-modal" labelledBy={titleId}>
+      <div className="ap-panel-head" data-testid={host?.testIds?.dialog} style={{ marginBottom: 12 }}>
         <h2 id={titleId}>{t("approvals.new.title")}</h2>
-        <button type="button" className="ap-icon-btn" aria-label={t("approvals.action.close")} onClick={onClose}>
+        <button type="button" className="ap-icon-btn" disabled={busy} aria-label={t("approvals.action.close")} onClick={onClose}>
           <X size={18} />
         </button>
       </div>
@@ -146,7 +153,7 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
           <div className="ap-form">
             <label className="ap-field">
               <span>{t("approvals.new.template")}</span>
-              <SelectControl value={templateId} onChange={(e) => setTemplateId(e.target.value)} disabled={busy}>
+              <SelectControl data-testid={host?.testIds?.template} value={templateId} onChange={(e) => setTemplateId(e.target.value)} disabled={busy}>
                 {published.map((item) => (
                   <option key={item.id} value={item.id}>
                     {savedStarterText(item.slug, "name", item.name, locale)}
@@ -172,6 +179,8 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
               <FormFieldsInput key={template.id} schema={schema} templateSlug={template.slug} values={formValues}
                 onChange={setFormValues} disabled={busy} fieldErrors={fieldErrors} submitted={submitted} />
             )}
+
+            {schema && host?.supplement?.({ schema, values: formValues, onChange: setFormValues, disabled: busy })}
 
             <div className="ap-field">
               <span>{t("approvals.new.copyTo")}</span>
@@ -321,6 +330,7 @@ export function RequestModal({ templates, initialTemplateId, onOpenTemplates, on
             type="button"
             className="ap-primary"
             disabled={busy || !templateId || previewLoading || !preview || routingErrors.length > 0}
+            data-testid={host?.testIds?.submit}
             onClick={submit}
           >
             {t("approvals.action.submit")}

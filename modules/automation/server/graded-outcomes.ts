@@ -22,7 +22,7 @@ import {
 import { externalRecordSchema, type ExternalRecordReference } from "@open-workspace/core/resource";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
@@ -132,7 +132,7 @@ export interface GradedOutcomesServiceOptions {
   automationRepository?: AutomationRepository;
   events: Events;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
   outcomeLabels?: () => OutcomeLabelsPort | undefined;

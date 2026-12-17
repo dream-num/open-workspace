@@ -73,6 +73,7 @@ export const office: AppManifest[] = officeKinds.map((id) => {
     kinds: [{
       // The registry imports the SDK: it loads when a file opens, not with the manifest.
       ...kind, id, editor: async () => (await import("./registry")).load(id), Miniature: Thumbnail,
+      revisions: id === "pdf" ? undefined : async () => (await import("./file-revisions")).fileRevisions(id),
       templates: templates.filter((template) => template.kind === id),
     }],
   };

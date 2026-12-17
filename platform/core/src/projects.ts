@@ -4,7 +4,7 @@ import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
  * Shared Project, Project access, Asynchronous Advisor, Post-Decision Watch,
- * and Flexible Goal Report contracts (ADR 0121).
+ * and Flexible Goal Report contracts (ADR 0122).
  *
  * Pure TypeScript types, constants, JSON Schemas, and deterministic helpers shared across
  * page, server, worker, database, and CLI with zero Node-only or domain-module imports.

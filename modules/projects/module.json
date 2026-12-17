@@ -1,0 +1,11 @@
+{
+  "name": "Projects",
+  "description": "Organize projects and reference specific file versions.",
+  "order": 64,
+  "translations": {
+    "zh-CN": {
+      "name": "项目",
+      "description": "管理项目，关联文件并核对版本。"
+    }
+  }
+}

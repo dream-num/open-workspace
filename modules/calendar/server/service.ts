@@ -26,6 +26,7 @@ import type { BusySource, BusyTime } from "@open-workspace/server-core/busy";
 import type { MeetAttendeeSync } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import type { BitemporalKnowledgePort } from "@open-workspace/server-core/knowledge";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { aiScheduleCapability } from "./ai-schedule.ts";
 import { personalOpenings, personalScheduling } from "./personal-scheduling.ts";
@@ -78,6 +79,7 @@ const unescapeText = (value: string) => value.replace(/\\([\\;,nN])/g, (_all, ch
 
 export function eventCapabilities(options: {
   documents?: () => Documents | undefined;
+  knowledge?: () => BitemporalKnowledgePort | undefined;
   repository: CalendarRepository; access: CalendarAccess; events: Events; time: ITimeService; memberships?: Memberships;
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
@@ -104,6 +106,24 @@ export function eventCapabilities(options: {
   writeExternalEvent?: (context: ExecutionContext, record: EventRecord, externalAccountId?: string) => Promise<ExternalWriteOutcome>;
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
+  // Calendar owns the write. Knowledge owns its optional history and checks source access
+  // on every read. Its repository starts a separate transaction, so run only after commit.
+  async function recordSchedule(context: ExecutionContext, record: EventRecord) {
+    const knowledge = options.knowledge?.();
+    if (!knowledge?.recordFact || record.googleMeeting) return;
+    const source = { workspace: context.workspace, type: EVENT, id: record.id };
+    const { time, recurrence, exdates, rdates, overrides } = record.series;
+    await knowledge.recordFact(context, {
+      factKey: `source-history:${EVENT}:${record.id}`,
+      subject: { type: "Event", resource: source },
+      predicate: "schedule", sourceModule: "calendar", source,
+      // The time Calendar learned about the plan is distinct from the scheduled time.
+      sourceTime: record.updatedAt, validFrom: record.updatedAt, value: String(record.version),
+      valueJson: { time, recurrence, exdates, rdates, overrides },
+    }).catch(() => {
+      // Never ask a person to retry an already committed event. Readers detect gaps by revision.
+    });
+  }
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   /** A capability with whom its invitations go to resolved for its confirmation (AGP-031). */
   const inviting = (made: Capability, confirmation: NonNullable<Capability["confirmation"]>): Capability => ({ ...made, confirmation });
@@ -696,6 +716,7 @@ export function eventCapabilities(options: {
       }
     }
     if (!saved) return undefined;
+    await recordSchedule(context, record);
     const view = await eventView(context, record, { level: "write", invited: false });
     if (input.writeToExternal && options.writeExternalEvent) {
       const externalSync = await options.writeExternalEvent(context, record, input.externalAccountId);
@@ -1065,6 +1086,7 @@ export function eventCapabilities(options: {
           await changed();
           await invite();
         });
+        await recordSchedule(context, next);
         return { event: await eventView(context, next, reach) };
       }
       if (scope === "following") {
@@ -1135,6 +1157,8 @@ export function eventCapabilities(options: {
           await moved();
           await invite();
         });
+        await recordSchedule(context, earlier);
+        await recordSchedule(context, later);
         return { event: await eventView(context, later, reach), ...(dropped.length ? { dropped } : {}) };
       }
       const { series: next, dropped: changedOnes } = retimed(series);
@@ -1187,6 +1211,7 @@ export function eventCapabilities(options: {
         await moved();
         await invite();
       });
+      await recordSchedule(context, after);
       return { event: await eventView(context, after, target ? { level: "write", invited: false } : reach), ...(dropped.length ? { dropped } : {}) };
     }), async (input, context) => {
       // A change of time tells the event's guests as they are now, not as the input names them.
@@ -1246,6 +1271,7 @@ export function eventCapabilities(options: {
         if (scope === "this" && extrasOf(record, rid).length) await invitations?.withdraw(context, record.id, rid);
         await cancelled();
       });
+      await recordSchedule(context, after);
       return { deleted: false, event: await eventView(context, after, reach) };
     }), async (input, context) => {
       // Whoever is told of the cancellation: the event's guests as they are now.

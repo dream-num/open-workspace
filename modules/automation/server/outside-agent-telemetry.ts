@@ -30,7 +30,7 @@ import {
 } from "@open-workspace/core/outside-health-telemetry";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
   memoryOutsideHealthTelemetry,
@@ -62,7 +62,7 @@ const freeObj: JsonSchema = { type: "object", additionalProperties: true };
 export interface OutsideAgentTelemetryServiceOptions {
   repository?: OutsideHealthTelemetryRepository;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
   now?: () => number;

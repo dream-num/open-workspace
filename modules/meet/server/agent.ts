@@ -16,7 +16,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { isModelConfigured, NO_MODEL_CONFIGURED_REASON } from "@open-workspace/server-core/models";
-import type { DecisionIdentityPort } from "@open-workspace/server-core/decisions";
+import type { ProjectIdentityPort } from "@open-workspace/server-core/projects";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Requests } from "@open-workspace/server-core/requests";
 import type { Audiences } from "@open-workspace/server-core/audiences";
@@ -78,7 +78,7 @@ export interface MeetAgentOptions {
   skills?(): Pick<Skills, "forRole" | "roleOptions"> | undefined;
   calendarEvents?(): OriginEvents | undefined;
   notesDelivery?(): AttendeeNotesDelivery | undefined;
-  decisionIdentity?(): DecisionIdentityPort | undefined;
+  projectIdentity?(): ProjectIdentityPort | undefined;
   memberships?: Pick<Memberships, "people" | "roles">;
   events?: Pick<Events, "publish">;
   /** Whether the organization allows guests in meetings (RTC-022). */
@@ -795,20 +795,20 @@ export function meetAgent(options: MeetAgentOptions) {
       noteId: finalized.id,
     }, { subject: finalized.meeting ?? callId })?.catch(() => undefined);
     await options.notesDelivery?.()?.deliver(workspace, finalized).catch((error) => log(error, "Delivering private attending notes to Copilot failed"));
-    // Flow attending-agent recap back into any active Decision Goal bound to this meeting (ADR 0117).
-    const decisionIdentity = options.decisionIdentity?.();
-    if (decisionIdentity && (finalized.meeting || callId)) {
+    // Flow attending-agent recap back into any active Project bound to this meeting (ADR 0117).
+    const projectIdentity = options.projectIdentity?.();
+    if (projectIdentity && (finalized.meeting || callId)) {
       const resource = finalized.meeting
         ? { workspace, type: MEETING_CALLS, id: finalized.meeting }
         : { workspace, type: CALL_RESOURCE, id: callId };
-      const boundGoals = await decisionIdentity.goalsForResource(personContext, resource).catch(() => []);
+      const boundGoals = await projectIdentity.goalsForResource(personContext, resource).catch(() => []);
       const meeting = finalized.meeting ? await repository.meeting(workspace, finalized.meeting).catch(() => undefined) : undefined;
       const href = meeting?.code
         ? `#/meet/m/${encodeURIComponent(meeting.code)}`
         : `#/meet/call/${encodeURIComponent(callId)}`;
       for (const g of boundGoals) {
-        await decisionIdentity.recordAdvisorFinding(personContext, {
-          goalId: g.id,
+        await projectIdentity.recordAdvisorFinding(personContext, {
+          projectId: g.id,
           kind: "attending_agent_recap",
           severity: "info",
           title: finalized.meetingTitle

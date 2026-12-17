@@ -134,7 +134,7 @@ Decisions so far:
 | [0085](decisions/0085-apache-2-license.md) | Source license: Open Workspace licensed under `Apache-2.0`; Univer packages remain licensed separately (extending 0007 and 0019); commercial, production Univer license, and contribution terms deferred to the owner (BP71, BP72) |
 | [0086](decisions/0086-agents-decide-within-delegation.md) | Agents deciding within delegation: per-type `agentDecision` (`not allowed` default, `with review` default-on mode via BP60 pending change, bounded audited `without review` opt-in), extending AX1 delegation with Part N.5 outside-content exclusion (BP71, BP74) |
 | [0087](decisions/0087-policies-in-force.md) | Policies in force: Drive documents labelled `"Policy"` whose BP55 approved/locked version is in force for `[effectiveFrom, effectiveUntil]`, `Policy` in the core ontology, compliance-only acknowledgement never evaluating individuals (0077), no separate policy module (BP71, BP84) |
-| [0088](decisions/0088-time-in-decisions.md) | Time in decisions: six times and one availability constraint modelled on `modules/decisions`, execution plans reusing Univer Bases Gantt smart tables and `modules/todos`, no separate project-management module in Phase 1 (BP71, BP83) |
+| [0088](decisions/0088-time-in-decisions.md) | Time in decisions: six times and one availability constraint modelled on `modules/projects`, execution plans reusing Univer Bases Gantt smart tables and `modules/todos`, no separate project-management module in Phase 1 (BP71, BP83) |
 | [0089](decisions/0089-decision-evidence-anchors-provenance-stances.md) | Decision evidence: completed 19-kind `PassageAnchor` with quotes, locations aligned to W3C Web Annotation, provenance aligned to W3C PROV-O without RDF, versioned options, stated/inferred/confirmed assertions, lineage by independent origin, non-voting stances on proposals, and no retroactive history mining in Phase 1 (BP71, BP85–BP92) |
 | [0090](decisions/0090-drive-search-query.md) | Drive search: one query line read by the page, its address and `drive.file.search`; Enter opens a results page at `#/search?q=`; Drive's words found in names and inside Drive's files; content across the workspace beside the results (DS1) |
 | [0091](decisions/0091-persistent-file-covers.md) | Persistent file covers in `BLOB_STORAGE`, PDF (`pdfjs-dist`) and in-memory Office original rendering, scene-based edit debounce, and bare-metal `pnpm covers` companion (DS2) |
@@ -161,9 +161,11 @@ Decisions so far:
 | [0114](decisions/0114-authorization-revisions.md) | Proposed transactional revisions for authorization inputs and scoped web session reads |
 | [0115](decisions/0115-space-owned-agents.md) | A Chat space can own a credentialless agent with shared history and viewer access to its own file grants |
 | [0116](decisions/0116-chat-thread-navigation.md) | Chat threads use existing follows and per-reader search |
-| [0117](decisions/0117-decision-goals-identity-and-reports.md) | Decision goals (`DecisionGoal` aggregating `1..N` decisions), admin-configured initiation scope in authorization, shared client-core `DecisionIdentityService`, four-pillar asynchronous advisor (including reminder and incoming-call agent attendance gated by admin opt-in and model configuration, plus post-decision watches), flexible Sites/Docs/Slides goal reports, historical read-only snapshot viewing for live-authorized viewers, and Univer Edit History agent attribution under live human permissions |
+| [0117](decisions/0117-decision-goals-identity-and-reports.md) | Historical project proposal. [0122](decisions/0122-projects.md) supersedes the application and identity design. |
 | [0120](decisions/0120-group-space-membership.md) | Optional Chat space sync with direct and group membership sources |
 | [0121](decisions/0121-notification-feeds.md) | Shared notification records, optional app feeds and Chat read positions |
+| [0122](decisions/0122-projects.md) | One project workspace with independent source permissions |
+| [0123](decisions/0123-activity-retention.md) | Organization event retention and personal work reports |
 
 ## Rules
 

@@ -31,8 +31,8 @@ Open Workspace {{version}}. Use this when a workspace was just installed, or whe
 
 ## Feature suites
 
-- `capability:admin.featureSuites.list`: inspects the 8 workspace Feature Suites (`workspace.core`, `automation.flows`, `decisions.core`, `decisions.governance`, `policies`, `ai.assistant`, `ai.operations`, `ai.extraction`), their ON/OFF state, dependency tree, and effective visibility (AI suites stay hidden when no model is configured).
-- `capability:admin.featureSuites.set`: enables or disables a Feature Suite for the organization (with `{ suiteId, enabled }`), enforcing lock and dependency rules (`decisions.core` cascades off `decisions.governance` and `ai.extraction`; enabling `decisions.governance` or `ai.extraction` enables `decisions.core`). Ask the administrator before changing workspace Feature Suites.
+- `capability:admin.featureSuites.list`: inspects the 8 workspace Feature Suites (`workspace.core`, `automation.flows`, `projects.core`, `projects.governance`, `policies`, `ai.assistant`, `ai.operations`, `ai.extraction`), their ON/OFF state, dependency tree, and effective visibility (AI suites stay hidden when no model is configured).
+- `capability:admin.featureSuites.set`: enables or disables a Feature Suite for the organization (with `{ suiteId, enabled }`), enforcing lock and dependency rules (`projects.core` cascades off `projects.governance` and `ai.extraction`; enabling `projects.governance` or `ai.extraction` enables `projects.core`). Ask the administrator before changing workspace Feature Suites.
 
 ## Outside the workspace
 

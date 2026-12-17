@@ -19,7 +19,7 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { ApprovalRoleResolver, DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
-import type { DecisionIdentityPort, DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import type { ProjectIdentityPort, DecisionSourcePort } from "@open-workspace/server-core/projects";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Requests } from "@open-workspace/server-core/requests";
 import type { FilesAccess } from "./access.ts";
@@ -89,7 +89,7 @@ export interface DriveApprovalsOptions {
   memberships?: Memberships;
   requests?: Requests;
   decisionSource?: () => DecisionSourcePort | undefined;
-  decisionIdentity?: () => DecisionIdentityPort | undefined;
+  projectIdentity?: () => ProjectIdentityPort | undefined;
   now?: () => number;
 }
 
@@ -544,7 +544,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       if (result.resetRequestsToWithdraw.length || result.resetApprovalIds.length) {
         await syncAfterEditReset(caller, result.file, result.resetRequestsToWithdraw, result.resetApprovalIds);
       }
-      await options.decisionIdentity?.()?.onResourceChanged(workspace, fileRef(workspace, fileId), {
+      await options.projectIdentity?.()?.onResourceChanged(workspace, fileRef(workspace, fileId), {
         versionNumber: result.version.versionNumber,
         nativeRevision: collabRevision,
         actorId: caller.user,
@@ -1126,9 +1126,9 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     });
 
     await issueRequestsForActiveSteps(workspace, context, approval, file.name, steps);
-    // Sync Drive file approval into the Decision Layer & any bound active Decision Goals (ADR 0117).
+    // Sync Drive file approval into the Decision Layer & any bound active Projects (ADR 0117).
     const sourcePort = options.decisionSource?.();
-    const identityPort = options.decisionIdentity?.();
+    const identityPort = options.projectIdentity?.();
     if (sourcePort) {
       try {
         const latestVer = await repository.fileVersions(workspace, file.id)
@@ -1844,7 +1844,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       ending: unlockReason ?? (previousApprovalId ? `unlocked_after_approval:${previousApprovalId}` : "unlocked"),
     });
     if (previousApprovalId) {
-      await options.decisionIdentity?.()?.onResourceChanged(workspace, fileRef(workspace, fileId), {
+      await options.projectIdentity?.()?.onResourceChanged(workspace, fileRef(workspace, fileId), {
         actorId: user,
         eventType: "drive.file.unlocked",
         summary: unlockReason

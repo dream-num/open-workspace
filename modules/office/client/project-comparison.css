@@ -1,0 +1,21 @@
+.app-dialog.office-comparison {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  inline-size: min(880px, calc(100vw - 32px));
+  max-block-size: calc(100dvh - 32px);
+  gap: 12px;
+}
+.office-comparison .office-settings-help { margin: 0; }
+.office-comparison .office-review-table-wrap { min-block-size: 0; overflow: auto; }
+.office-comparison .office-review-list { table-layout: fixed; }
+.office-comparison .office-review-list th, .office-comparison .office-review-list td { overflow-wrap: anywhere; }
+.office-comparison .office-review-list thead th { position: sticky; inset-block-start: 0; white-space: normal; }
+.office-comparison .office-review-list thead th:first-child { inline-size: 24%; }
+.office-comparison .office-review-list tbody td { white-space: pre-wrap; }
+.office-comparison .office-review-list tbody th { font-weight: var(--ow-font-weight-medium); }
+.office-comparison .dialog-actions { grid-row: 4; }
+@media (max-width: 599px) {
+  .app-dialog.office-comparison { inline-size: calc(100vw - 16px); padding: 16px; }
+  .office-comparison .office-review-list th, .office-comparison .office-review-list td { padding-inline: 6px; }
+}

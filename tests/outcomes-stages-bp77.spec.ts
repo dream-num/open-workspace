@@ -33,7 +33,7 @@ test.afterAll(async () => {
 });
 test.afterAll(async () => {
   if (accounts?.[0]) {
-    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "projects.governance", enabled: false }).catch(() => {});
   }
   await closeAccounts(accounts ?? []);
 });
@@ -48,8 +48,8 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   await workIn(ada, "default");
   await workIn(grace, "default");
   await workIn(katherine, "default");
-  // BP93: Enable `decisions.governance` (default OFF) before testing full Outcome Ladder editor & As-known-at time travel UI.
-  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  // BP93: Enable `projects.governance` (default OFF) before testing full Outcome Ladder editor & As-known-at time travel UI.
+  await call(hedy, "admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
   await ada.reload({ waitUntil: "networkidle" });
   await grace.reload({ waitUntil: "networkidle" });
 
@@ -99,12 +99,12 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   expect(session.modelsConfigured).toBe(false);
 
   // 1. Create a customer-discount decision with Grace as read-only informed viewer, and open detail view as Ada
-  const decision = await call<{ id: string }>(ada, "decisions.decision.create", {
+  const decision = await call<{ id: string }>(ada, "projects.decision.create", {
     question: `Approve 15% renewal discount for Apex Bio ${stamp}?`,
     typeId: "customer-discount",
     informedIds: [graceId],
   });
-  await visit(ada, `#/decisions/${encodeURIComponent(decision.id)}`);
+  await visit(ada, `#/projects/${encodeURIComponent(decision.id)}`);
 
   const ladderPanel = ada.getByTestId("outcome-ladder-panel");
   await expect(ladderPanel).toBeVisible();
@@ -189,7 +189,7 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   // Fetch exact recordedAt on signing day so we can time-travel back after withdrawal
   const preWithdrawalLadder = await call<{
     steps: { stepKey: string; recordedAt?: string }[];
-  }>(ada, "decisions.outcome.list", { decisionId: decision.id });
+  }>(ada, "projects.outcome.list", { decisionId: decision.id });
   const signingKnownAt = preWithdrawalLadder.steps.find((s) => s.stepKey === "contract_signed")?.recordedAt;
   expect(signingKnownAt).toBeTruthy();
 
@@ -230,7 +230,7 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   await expect(ladderPanel.getByTestId("outcome-step-accepted_by_customer")).toHaveAttribute("data-status", "withdrawn");
 
   // 4b. Read-only `informed` viewer (Grace) sees the Outcome Ladder WITHOUT Record/Withdraw buttons (Finding #15)
-  await visit(grace, `#/decisions/${encodeURIComponent(decision.id)}`);
+  await visit(grace, `#/projects/${encodeURIComponent(decision.id)}`);
   const graceLadder = grace.getByTestId("outcome-ladder-panel");
   await expect(graceLadder).toBeVisible();
   await expect(graceLadder.getByTestId("outcome-step-accepted_by_customer")).toHaveAttribute("data-status", "withdrawn");

@@ -14,7 +14,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
-import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import type { DecisionSourcePort } from "@open-workspace/server-core/projects";
 import { meetingDay, suggestedDeadline } from "./deadline.ts";
 import { anchorActions, indexAgendaActions, retainOwners, suggestedOwner, type QuotedName } from "./action-todos.ts";
 import { continuedSection, livePrefix } from "./live-sections.ts";

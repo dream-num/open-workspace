@@ -21,7 +21,7 @@ const materials = `
 `;
 
 export const projectMaterialMigration: Migration = {
-  id: 862,
+  id: 863,
   name: "projects: preserve exact linked file revisions and their embedded parts",
   sqlite: materials,
   postgres: materials,

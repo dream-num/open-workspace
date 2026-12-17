@@ -159,7 +159,7 @@ const migration855 = (big: string) => `
 
 // A pinned Office revision identifies a distinct reference. A source with no native revision
 // still has one binding. Rebuild both engines alike to remove the original inline UNIQUE key.
-const migration861 = (big: string) => `
+const migration862 = (big: string) => `
   ALTER TABLE decision_goal_participants ADD COLUMN responsibility TEXT;
   CREATE TABLE decision_goal_bindings_next (
     id TEXT NOT NULL,
@@ -200,14 +200,14 @@ export const projectsMigrations: Migration[] = [
     postgres: migration855("BIGINT"),
   },
   {
-    id: 861,
+    id: 862,
     dataMigration: {
       strategy: "copy-table",
       description: "Copy every existing binding and its ID before replacing the single-file unique key with a revision-aware key.",
     },
     name: "projects: participant responsibilities and distinct native revision references",
-    sqlite: migration861("INTEGER"),
-    postgres: migration861("BIGINT"),
+    sqlite: migration862("INTEGER"),
+    postgres: migration862("BIGINT"),
   },
 ];
 

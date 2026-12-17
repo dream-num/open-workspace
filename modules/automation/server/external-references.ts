@@ -22,7 +22,7 @@ import {
 } from "@open-workspace/core/trace-propagation";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
@@ -148,7 +148,7 @@ export interface ExternalReferencesServiceOptions {
   events: Events;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   memberships?: Pick<Memberships, "groupsOf">;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   now?: () => number;
 }
 
@@ -233,7 +233,7 @@ export function createExternalReferencesService(options: ExternalReferencesServi
     if (!decisionId) return;
     if (context.actor.kind === "system") return;
     const port = decisions?.();
-    // Fail closed when DecisionsPort is unavailable!
+    // Fail closed when ProjectRecordsPort is unavailable!
     if (!port) {
       throw new WorkspaceError("forbidden", "Decision access verification is unavailable.");
     }
@@ -247,7 +247,7 @@ export function createExternalReferencesService(options: ExternalReferencesServi
     if (!decisionId) return;
     if (context.actor.kind === "system") return;
     const port = decisions?.();
-    // Fail closed when DecisionsPort is unavailable!
+    // Fail closed when ProjectRecordsPort is unavailable!
     if (!port) {
       throw new WorkspaceError("forbidden", "Decision edit access verification is unavailable.");
     }

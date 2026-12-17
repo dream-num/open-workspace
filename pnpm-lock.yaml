@@ -928,9 +928,9 @@ importers:
       '@open-workspace/database':
         specifier: workspace:*
         version: link:../../platform/database
-      '@open-workspace/decisions-server':
+      '@open-workspace/projects-server':
         specifier: workspace:*
-        version: link:../../modules/decisions/server
+        version: link:../../modules/projects/server
       '@open-workspace/drive-server':
         specifier: workspace:*
         version: link:../../modules/drive/server
@@ -1006,6 +1006,9 @@ importers:
       '@open-workspace/translation-server':
         specifier: workspace:*
         version: link:../../modules/translation/server
+      '@open-workspace/workbench-server':
+        specifier: workspace:*
+        version: link:../../modules/workbench/server
 
   apps/cli:
     dependencies:
@@ -1056,9 +1059,9 @@ importers:
       '@open-workspace/copilot-client':
         specifier: workspace:*
         version: link:../../modules/copilot/client
-      '@open-workspace/decisions-client':
+      '@open-workspace/projects-client':
         specifier: workspace:*
-        version: link:../../modules/decisions/client
+        version: link:../../modules/projects/client
       '@open-workspace/drive-client':
         specifier: workspace:*
         version: link:../../modules/drive/client
@@ -1092,6 +1095,9 @@ importers:
       '@open-workspace/sites-client':
         specifier: workspace:*
         version: link:../../modules/sites/client
+      '@open-workspace/workbench-client':
+        specifier: workspace:*
+        version: link:../../modules/workbench/client
 
   connectors/chat-webhooks:
     dependencies:
@@ -1452,7 +1458,7 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
-  modules/decisions/client:
+  modules/projects/client:
     dependencies:
       '@open-workspace/client-core':
         specifier: workspace:*
@@ -1464,7 +1470,7 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/intl
 
-  modules/decisions/server:
+  modules/projects/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
@@ -1905,6 +1911,27 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/workbench/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
+  modules/workbench/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   packages/client: {}
 
   platform/client-core:
@@ -1950,9 +1977,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../core
-      '@open-workspace/decisions-server':
+      '@open-workspace/projects-server':
         specifier: workspace:*
-        version: link:../../modules/decisions/server
+        version: link:../../modules/projects/server
       '@open-workspace/drive-server':
         specifier: workspace:*
         version: link:../../modules/drive/server

@@ -14,7 +14,7 @@ import {
   type EvidenceKind,
   type GradedOutcomeState,
   type StanceKind,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { suiteDisabledReason } from "@open-workspace/core/feature-suites";
 import type { FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
@@ -38,8 +38,8 @@ import type {
   DecisionEvidencePort,
   DecisionSourceKind,
   DecisionSourcePort,
-  DecisionsPort,
-} from "@open-workspace/server-core/decisions";
+  ProjectRecordsPort,
+} from "@open-workspace/server-core/projects";
 import { callerOf, type Documents, type EditorSnapshots } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type {
@@ -143,7 +143,7 @@ export interface EvidenceExtractionServiceOptions {
   models?: ModelService;
   modelRoles?: () => ModelRolesPort | undefined;
   events: Events;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   decisionSources?: () => DecisionSourcePort | undefined;
   decisionEvidence?: () => DecisionEvidencePort | undefined;
   extractionIntake?: () => DecisionExtractionIntakePort | undefined;
@@ -451,7 +451,7 @@ function extractCommentMetadataFromSnapshot(snapshot: unknown): Map<string, Pars
 }
 
 function parseDecisionIdFromBatchAttentionId(attentionItemId: string): string | undefined {
-  const prefix = "decisions.extraction.batch:";
+  const prefix = "projects.extraction.batch:";
   if (!attentionItemId.startsWith(prefix)) return undefined;
   const rest = attentionItemId.slice(prefix.length);
   const firstSep = rest.indexOf(":");
@@ -742,7 +742,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
       try {
         await authorization.check(
           context,
-          { workspace: context.workspace, type: "decisions.decision", id: decision.id },
+          { workspace: context.workspace, type: "projects.decision", id: decision.id },
           "edit",
         );
         return true;
@@ -1420,7 +1420,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
     let runs = rawRuns;
     if (!isAdmin) {
       const registry = options.capabilities?.();
-      const decisionsPort = options.decisions?.();
+      const projectRecordsPort = options.decisions?.();
       const placeAccessCache = new Map<string, boolean>();
       const decisionAccessCache = new Map<string, boolean>();
       let readableMailboxesPromise: Promise<Set<string>> | undefined;
@@ -1499,11 +1499,11 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
       const canReadDecisionId = async (decisionId: string): Promise<boolean> => {
         const cached = decisionAccessCache.get(decisionId);
         if (cached !== undefined) return cached;
-        if (!decisionsPort) {
+        if (!projectRecordsPort) {
           decisionAccessCache.set(decisionId, false);
           return false;
         }
-        const allowed = await decisionsPort
+        const allowed = await projectRecordsPort
           .getDecision(context, decisionId)
           .then((d) => Boolean(d))
           .catch(() => false);
@@ -2270,11 +2270,11 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
 
     // 3. Load editable open/recent decisions for the caller (enforces LIVE edit permission — read-only
     //    `informed` viewers can NEVER escalate via extractionSysCtx; `withdrawn` decisions are skipped cleanly!).
-    const decisionsPort = options.decisions?.();
+    const projectRecordsPort = options.decisions?.();
     const openDecisions: DecisionRecord[] = [];
-    if (decisionsPort) {
+    if (projectRecordsPort) {
       if (input.decisionId) {
-        const single = await decisionsPort.getDecision(context, input.decisionId).catch(() => undefined);
+        const single = await projectRecordsPort.getDecision(context, input.decisionId).catch(() => undefined);
         if (single && single.state !== "withdrawn") {
           if (!(await canEditDecision(context, single))) {
             throw new WorkspaceError(
@@ -2285,7 +2285,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
           openDecisions.push(single);
         }
       } else {
-        const listed = await decisionsPort
+        const listed = await projectRecordsPort
           .listDecisions(context, {
             state: ["open", "preparing", "ready", "decided", "carrying_out"],
             limit: 50,

@@ -123,7 +123,7 @@ const setDefinition: CapabilityDefinition = {
   idempotent: true,
   requires: { scopes: ["write"] },
   acts: [{ act: "change", resource: "workspace.setting" }],
-  description: "Enables or disables a workspace Feature Suite for the caller's organization, enforcing dependency integrity (turning off decisions.core cascades off dependent suites; turning on a dependent enables its prerequisite) and emitting admin.featureSuites.updated.",
+  description: "Enables or disables a workspace Feature Suite for the caller's organization, enforcing dependency integrity (turning off projects.core cascades off dependent suites; turning on a dependent enables its prerequisite) and emitting admin.featureSuites.updated.",
   input: {
     type: "object",
     required: ["suiteId", "enabled"],

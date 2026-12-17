@@ -9,7 +9,7 @@ import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
 
 for (const database of ["sqlite", "postgres"]) test(database + ": a member selects sources, authorizes one account and returns to the private secretary (AGT-27, AGT-28)", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
-  const modules = CORE + ",files,drive,office,features,models,copilot,chat,knowledge,automation,rtc,meet,recording,transcription,minutes,decisions";
+  const modules = CORE + ",files,drive,office,features,models,copilot,chat,knowledge,automation,rtc,meet,recording,transcription,minutes,projects";
   const server = await freshServer(modules, "embedded", { WORKSPACE_DATABASE: database, WORKSPACE_TESTING: "1" });
   const model = await startModelStub();
   const sales = await startMcpService();
@@ -82,7 +82,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       await panel.getByRole("button", { name: "Add to prompt" }).click();
       await panel.getByRole("menuitem", { name: "Sources" }).click();
       await expect(picker.getByRole("searchbox")).toBeFocused();
-      for (const name of ["External records", "Decisions", "Goals", "Policies"])
+      for (const name of ["External records", "Project records", "Projects", "Policies"])
         await expect(picker.getByRole("checkbox", { name, exact: true })).toBeVisible();
       await picker.getByRole("checkbox", { name: "Meeting minutes" }).check();
       await picker.getByRole("searchbox").fill("Sales records");

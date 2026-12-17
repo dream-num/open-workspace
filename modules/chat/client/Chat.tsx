@@ -110,6 +110,13 @@ export default function Chat({ app, route, files }: AppPageProps) {
     return () => media.removeEventListener("change", changed);
   }, [browsingFromDrawer]);
   const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find" | "quiet">();
+  useEffect(() => {
+    const [path, query] = route.split("?");
+    const create = new URLSearchParams(query).get("create");
+    if (create !== "conversation" && create !== "space") return;
+    setDialog(create);
+    window.history.replaceState(null, "", "#" + path);
+  }, [route]);
   const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const paused = useNotificationPause(pausedUntil);

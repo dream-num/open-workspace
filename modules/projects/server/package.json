@@ -1,0 +1,36 @@
+{
+  "name": "@open-workspace/projects-server",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Projects, shared records, reports and preserved materials",
+  "exports": {
+    ".": "./index.ts",
+    "./material-repository": "./material-repository.ts",
+    "./repository": "./repository.ts",
+    "./evidence-repository": "./evidence-repository.ts",
+    "./evidence-service": "./evidence-service.ts",
+    "./knowledge-decision-anchor": "./knowledge-decision-anchor.ts",
+    "./stance-repository": "./stance-repository.ts",
+    "./brief-repository": "./brief-repository.ts",
+    "./governance-repository": "./governance-repository.ts",
+    "./time-service": "./time-service.ts",
+    "./policy-repository": "./policy-repository.ts",
+    "./policy-service": "./policy-service.ts",
+    "./project-repository": "./project-repository.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "projects",
+        "order": 158
+      }
+    ]
+  }
+}

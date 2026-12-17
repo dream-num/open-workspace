@@ -171,20 +171,20 @@ for (const engine of engines) {
     const quarterStartMs = nowMs - 90 * dayMs;
 
     // Public decision visible to Ada, Grace, and Bob + evidence item + confirmed outcome
-    const publicDec = await okHttp<{ id: string }>("decisions.decision.create", {
+    const publicDec = await okHttp<{ id: string }>("projects.decision.create", {
       question: "Approve Q4 renewal standard discount tier for Acme Corp?",
       deciderIds: [adaId],
       informedIds: [graceId, bobId],
       options: [{ title: "Approve 10% standard tier", summary: "Standard multi-year tier" }],
     }, ada);
-    const publicDecFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("decisions.decision.get", { id: publicDec.id }, ada);
-    await okHttp("decisions.evidence.add", {
+    const publicDecFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("projects.decision.get", { id: publicDec.id }, ada);
+    await okHttp("projects.evidence.add", {
       decisionId: publicDec.id,
       kind: "fact",
       assertion: "stated",
       summary: "Acme Corp has 3-year on-time payment history.",
       anchor: {
-        resource: { workspace: "default", type: "decisions.decision", id: publicDec.id },
+        resource: { workspace: "default", type: "projects.decision", id: publicDec.id },
         anchor: { kind: "decision", decisionId: publicDec.id },
         revision: "1",
       },
@@ -192,12 +192,12 @@ for (const engine of engines) {
         wasGeneratedBy: { kind: "person_act", actorId: adaId },
       },
     }, ada);
-    await okHttp("decisions.decide", {
+    await okHttp("projects.decide", {
       decisionId: publicDec.id,
       optionId: publicDecFull.options[0]!.id,
       rationale: "Confirmed 3-year renewal discount under policy.",
     }, ada);
-    await okHttp("decisions.outcome.recordStep", {
+    await okHttp("projects.outcome.recordStep", {
       decisionId: publicDec.id,
       stepKey: "paid",
       label: "Paid in ERP",
@@ -206,18 +206,18 @@ for (const engine of engines) {
     }, ada);
 
     // Private decision owned solely by Grace (Ada & Bob are NOT participants so they CANNOT read it!)
-    const privateGraceDec = await okHttp<{ id: string }>("decisions.decision.create", {
+    const privateGraceDec = await okHttp<{ id: string }>("projects.decision.create", {
       question: "CONFIDENTIAL_EXECUTIVE_BONUS_SECRET_9991",
       deciderIds: [graceId],
       options: [{ title: "Approve private executive bonus", summary: "Restricted compensation" }],
     }, grace);
-    const privateGraceFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("decisions.decision.get", { id: privateGraceDec.id }, grace);
-    await okHttp("decisions.decide", {
+    const privateGraceFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("projects.decision.get", { id: privateGraceDec.id }, grace);
+    await okHttp("projects.decide", {
       decisionId: privateGraceDec.id,
       optionId: privateGraceFull.options[0]!.id,
       rationale: "Private restricted approval.",
     }, grace);
-    await okHttp("decisions.outcome.recordStep", {
+    await okHttp("projects.outcome.recordStep", {
       decisionId: privateGraceDec.id,
       stepKey: "paid",
       label: "Settled privately",
@@ -428,7 +428,7 @@ for (const engine of engines) {
       },
       do: [
         { validateOrder: { set: { checked: true, orderId: "${ $workflow.input.orderId }" } } },
-        { reviewOrder: { call: "decisions.decision.list:1@default", with: {} } },
+        { reviewOrder: { call: "projects.decision.list:1@default", with: {} } },
       ],
     } as FlowDocument;
     const createdFlow = await okHttp<FlowView>("automation.flow.create", { definition: ceFlowDef }, ada);
@@ -885,14 +885,14 @@ for (const engine of engines) {
     //    re-imports as `"unknown"` (NOT `completed_in_business_terms`) and is
     //    excluded from `copilot.process.context`!
     // -------------------------------------------------------------------------
-    const unconfirmedDec = await okHttp<{ id: string }>("decisions.decision.create", {
+    const unconfirmedDec = await okHttp<{ id: string }>("projects.decision.create", {
       question: "Unconfirmed Trial Vendor Extension Without Outcome?",
       deciderIds: [adaId],
       informedIds: [bobId],
       options: [{ title: "Approve trial extension", summary: "No business settlement yet" }],
     }, ada);
-    const unconfirmedFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("decisions.decision.get", { id: unconfirmedDec.id }, ada);
-    await okHttp("decisions.decide", {
+    const unconfirmedFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("projects.decision.get", { id: unconfirmedDec.id }, ada);
+    await okHttp("projects.decide", {
       decisionId: unconfirmedDec.id,
       optionId: unconfirmedFull.options[0]!.id,
       rationale: "Decided internally, business outcome not yet confirmed.",

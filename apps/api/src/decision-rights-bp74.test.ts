@@ -11,7 +11,7 @@ import {
   DECISION_EVENTS,
   type DecisionRecord,
   type DecisionRightsRule,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { departmentCapabilities } from "@open-workspace/core/departments";
 import { pendingChangeCapabilities as pcIds, type PendingChangeView } from "@open-workspace/core/pending-changes";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -20,7 +20,7 @@ import {
   type AgentDecisionDelegationRecord,
   type DecisionRightsPort,
   type ResolvedDecisionRights,
-} from "@open-workspace/server-core/decisions";
+} from "@open-workspace/server-core/projects";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
@@ -43,7 +43,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  *        inside assigned department, refused on other departments, org-wide rules, and enabling `without_review`).
  *      - Privileged admin refused if enabling `without_review` without explicit bounded limits.
  *      - Discount approval thresholds (10% self -> "You may decide this yourself.", 18% -> Sales Director,
- *        25% -> Sales Director + Finance Lead) + secretary routing guidance (`copilot.decisions.route`).
+ *        25% -> Sales Director + Finance Lead) + secretary routing guidance (`copilot.projects.route`).
  *      - BP57 org-role `approvalLimit` enforcement, sensitivity label + reversibility matching.
  *      - Out-of-office (OOO) delegation (`K.6`) routes absent deciders to active away delegate with
  *        `delegatedFromUserId` recorded and lets the delegate decide.
@@ -61,10 +61,10 @@ import { accountsServer, type Headers } from "./testing.ts";
  *          unconditionally refused (`403`, Part N.5) with zero agent decision.
  *        - Privileged admin enables bounded `without_review` with daily cap of 2 -> 4 concurrent `Promise.all`
  *          calls verify atomic cap holds cleanly (exactly 2 decided with badge "Decided by an agent without
- *          review", exactly 2 refused `403`), listed in `decisions.agent.listUnreviewed`, and member reopens via
- *          `decisions.agent.reopen` cleanly back to `"ready"`.
- *      - Events `decisions.agentDecision.proposed`, `decisions.agentDecision.decided`, and
- *        `decisions.agentDecision.reopened` verified.
+ *          review", exactly 2 refused `403`), listed in `projects.agent.listUnreviewed`, and member reopens via
+ *          `projects.agent.reopen` cleanly back to `"ready"`.
+ *      - Events `projects.agentDecision.proposed`, `projects.agentDecision.decided`, and
+ *        `projects.agentDecision.reopened` verified.
  */
 
 const MEMBER_BP74_CAPABILITIES = [
@@ -76,7 +76,7 @@ const MEMBER_BP74_CAPABILITIES = [
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.delegationGrant,
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.delegationList,
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.delegationRevoke,
-  "copilot.decisions.route",
+  "copilot.projects.route",
 ] as const;
 
 const ADMIN_BP74_CAPABILITIES = [
@@ -208,7 +208,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const idOf = async (headers: Headers) => ((await call("GET", "/workspace-api/session", undefined, headers)).body as Session).principal!.user.id;
     const adaId = await idOf(ada);
     const bobId = await idOf(bob);
-    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
+    await okHttp("admin.featureSuites.set", { suiteId: "projects.governance", enabled: true }, ada);
     const rights = getRightsPort();
     const portfolio = { decisionTypeId: "portfolio-routing" };
     const adaContext = {
@@ -302,8 +302,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const eveId = await idOf(eve);
     const frankId = await idOf(frank);
 
-    // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights & without_review.
-    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
+    // BP93: Enable `projects.governance` (default OFF) before testing BP74 decision rights & without_review.
+    await okHttp("admin.featureSuites.set", { suiteId: "projects.governance", enabled: true }, ada);
 
     // -------------------------------------------------------------------------
     // 1. Model-free baseline (Part P.3) & HTTP + MCP capability discovery
@@ -490,7 +490,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Secretary routing guidance works deterministically without any model!
     const secSelf = await okHttp<{ canCallerDecide: boolean; guidance: string; routeToUserIds: string[] }>(
-      "copilot.decisions.route",
+      "copilot.projects.route",
       { decisionTypeId: "discount-approval", departmentId: salesDept.id, fields: { discountPercent: 10 } },
       frank,
     );
@@ -581,7 +581,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(oooDiscount18.deciders[0].delegatedFromUserId, caraId, "delegatedFromUserId must record Cara");
 
     const secOoo = await okHttp<{ routeToUserIds: string[]; oooDelegations: { originalUserId: string; delegateUserId: string }[] }>(
-      "copilot.decisions.route",
+      "copilot.projects.route",
       { decisionTypeId: "discount-approval", departmentId: salesDept.id, fields: { discountPercent: 18 } },
       frank,
     );
@@ -1136,8 +1136,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, guestUser);
     assert.ok(guestGrant.status === 403 || guestGrant.status === 501, `Guest must be blocked on delegationGrant, got ${guestGrant.status}`);
 
-    // REST routes dispatch through capability pipeline (including OAuth agent on /workspace-api/decisions/agent/decide & invalid action -> 400!)
-    const restBadReview = await call("POST", "/workspace-api/decisions/agent/review", {
+    // REST routes dispatch through capability pipeline (including OAuth agent on /workspace-api/projects/agent/decide & invalid action -> 400!)
+    const restBadReview = await call("POST", "/workspace-api/projects/agent/review", {
       decisionId: claim300.id,
       action: "bogus",
     }, ada);
@@ -1169,8 +1169,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       state: "ready",
       options: [{ title: "Approve sync", summary: "Standard" }],
     }, ada);
-    // Use the REST route `/workspace-api/decisions/agent/decide` with OAuth agent token (verifies Fix #4 pipeline: true too!)
-    const syncConfirmProp = await call("POST", "/workspace-api/decisions/agent/decide", {
+    // Use the REST route `/workspace-api/projects/agent/decide` with OAuth agent token (verifies Fix #4 pipeline: true too!)
+    const syncConfirmProp = await call("POST", "/workspace-api/projects/agent/decide", {
       decisionId: syncConfirmDec.id,
       optionId: syncConfirmDec.options[0].id,
       delegationId: bp60Del.id,
@@ -1397,7 +1397,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, ada);
     assert.equal(mgrRule.deciders[0].kind, "manager_of_requester");
 
-    // Fix #13: OOO delegate Eve sees decision routed to her in `decisions.decision.list` (even when not a direct participant)!
+    // Fix #13: OOO delegate Eve sees decision routed to her in `projects.decision.list` (even when not a direct participant)!
     const listCheckDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
       question: "Approve 18% discount visible to OOO delegate?",
       typeId: "discount-approval",
@@ -1413,7 +1413,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.ok(
       eveList.decisions.some((d) => d.id === listCheckDec.id),
-      "OOO delegate Eve must see decisions routed to her in decisions.decision.list (role: decider)",
+      "OOO delegate Eve must see decisions routed to her in projects.decision.list (role: decider)",
     );
 
     // Fix #11: Suspended OOO away delegate is IGNORED (not routed decision rights)!
@@ -1431,8 +1431,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await database.organization.putMember("default", eveId, "member", "active", "test", Date.now());
 
     // Fix #12 & Fix #14:
-    // - Non-delegating owner (`frank`) cannot call `decisions.agent.reopen` on `ada`'s auto-decided decision!
-    // - `decisions.decision.reopen` clears `agentDecision` & `unreviewedAgentDecision`!
+    // - Non-delegating owner (`frank`) cannot call `projects.agent.reopen` on `ada`'s auto-decided decision!
+    // - `projects.decision.reopen` clears `agentDecision` & `unreviewedAgentDecision`!
     // - Non-participant unrestricted admin does NOT see another member's unreviewed agent decisions (Z.1 / KNO-003)!
     const frankOwnedAuto = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
       question: "Frank-owned decision auto-decided by Ada's agent?",
@@ -1452,7 +1452,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, frank);
     assert.equal(frankReopenBlocked.status, 403, "Non-delegating owner must not reopen another user's automatic agent decision");
 
-    // Calling general `decisions.decision.reopen` clears `agentDecision` and removes from unreviewed list!
+    // Calling general `projects.decision.reopen` clears `agentDecision` and removes from unreviewed list!
     const generalReopened = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionReopen, {
       id: frankOwnedAuto.id,
       state: "ready",
@@ -1467,7 +1467,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.ok(
       !adaUnreviewedCheck.items.some((d) => d.id === frankOwnedAuto.id),
-      "Decision reopened via decisions.decision.reopen must leave unreviewed list",
+      "Decision reopened via projects.decision.reopen must leave unreviewed list",
     );
 
     // Fix #14: Non-participant admin (new org admin `helen`) must NOT see Ada's unreviewed agent decisions!
@@ -1485,7 +1485,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // -------------------------------------------------------------------------
 
     // Round 2 Fix #1: Malformed `fields.amount` ("TBD" / negative) MUST NOT DoS other users' `list` or `DECISION_RESOURCE` authz,
-    // while `decisions.agent.decide` STILL fails closed (400)!
+    // while `projects.agent.decide` STILL fails closed (400)!
     const tbdAmountDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
       question: "Expense exception with non-numeric TBD amount?",
       typeId: "expense-exception",
@@ -1501,15 +1501,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       options: [{ title: "Approve", summary: "Negative amount" }],
     }, frank);
 
-    // Other users' `decisions.decision.list` and `decisions.decision.get` MUST NOT crash with 400!
+    // Other users' `projects.decision.list` and `projects.decision.get` MUST NOT crash with 400!
     const bobListRes = await callHttp(DECISION_CAPABILITIES.decisionList, {}, bob);
-    assert.equal(bobListRes.status, 200, "Malformed fields.amount must never crash another user's decisions.decision.list");
+    assert.equal(bobListRes.status, 200, "Malformed fields.amount must never crash another user's projects.decision.list");
     const eveListRes = await callHttp(DECISION_CAPABILITIES.decisionList, {}, eve);
-    assert.equal(eveListRes.status, 200, "Malformed fields.amount must never crash OOO delegate's decisions.decision.list");
+    assert.equal(eveListRes.status, 200, "Malformed fields.amount must never crash OOO delegate's projects.decision.list");
     const bobGetTbd = await callHttp(DECISION_CAPABILITIES.decisionGet, { id: tbdAmountDec.id }, bob);
     assert.equal(bobGetTbd.status, 404, "DECISION_RESOURCE authorization check on TBD-amount decision must return clean 404, not 400");
 
-    // Strict fail-closed on `decisions.agent.decide` when stored amount is "TBD"!
+    // Strict fail-closed on `projects.agent.decide` when stored amount is "TBD"!
     const adaTbdDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
       question: "Ada decision with TBD amount?",
       typeId: "expense-exception",
@@ -1522,9 +1522,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       optionId: adaTbdDec.options[0].id,
       delegationId: delegation.id,
     }, outsideAgent.headers);
-    assert.equal(tbdAgentDecide.status, 400, "decisions.agent.decide must still fail closed (400) on non-numeric stored amount");
+    assert.equal(tbdAgentDecide.status, 400, "projects.agent.decide must still fail closed (400) on non-numeric stored amount");
 
-    // Round 2 Fix #2: `decisions.decision.create` & `updateDecision` strip ALL 6 server-owned agent tracking keys!
+    // Round 2 Fix #2: `projects.decision.create` & `updateDecision` strip ALL 6 server-owned agent tracking keys!
     const forgedCreate = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
       question: "Crafted decision trying to forge pendingAgentDecision?",
       typeId: "expense-exception",

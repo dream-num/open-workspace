@@ -694,6 +694,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const settingsWereOpen = useRef(false);
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
+  const composeBlank = new URLSearchParams(splitRouteQuery(route)[1]).get("compose") === "1";
   const composeTo = useMemo(() => new URLSearchParams(splitRouteQuery(route)[1]).get("composeTo")?.trim() || undefined, [route]);
   const connectSaid = new URLSearchParams(splitRouteQuery(route)[1]).get("connect");
   const answers = useRef(mailboxAnswers()).current;
@@ -960,6 +961,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   };
   const canAdd = Boolean(status?.connect?.some((option) => option.available));
   const hasConnectOptions = Boolean(status?.connect?.length);
+  useEffect(() => {
+    const [path, search] = splitRouteQuery(route);
+    if (!canAdd || new URLSearchParams(search).get("setup") !== "1") return;
+    setAdding({});
+    window.history.replaceState(null, "", "#" + path);
+  }, [route, canAdd]);
   const chooseUnified = async () => {
     const request = ++openingDraft.current;
     if (composer.current && !await composer.current.saveAndClose()) return;
@@ -1012,13 +1019,14 @@ export default function WebMail({ app, route }: AppPageProps) {
   const composeRef = useRef(compose);
   composeRef.current = compose;
   useEffect(() => {
-    if (!composeTo || !current || !current.rights.sendAs) return;
-    void composeRef.current({ to: composeTo });
+    if ((!composeTo && !composeBlank) || !current || !current.rights.sendAs) return;
+    void composeRef.current(composeTo ? { to: composeTo } : undefined);
     if (typeof window !== "undefined") {
       const [hashPath, hashSearch] = splitRouteQuery(window.location.hash);
       if (hashSearch) {
         const params = new URLSearchParams(hashSearch);
-        if (params.has("composeTo")) {
+        if (params.has("composeTo") || params.has("compose")) {
+          params.delete("compose");
           params.delete("composeTo");
           const remaining = params.toString();
           window.history.replaceState(null, "", remaining ? `${hashPath}?${remaining}` : hashPath);
@@ -1026,7 +1034,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         }
       }
     }
-  }, [composeTo, current?.address, current?.rights.sendAs]);
+  }, [composeTo, composeBlank, current?.address, current?.rights.sendAs]);
   const reply = (message: MailMessage, all: boolean, initialText?: string) => {
     if (!current) return;
     const self = current.address;

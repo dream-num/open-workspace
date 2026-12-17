@@ -682,16 +682,16 @@ test("Access review follows list membership, protected ranges, space membership 
     expect(await entry(outside.id, "office.part", part)).toBeUndefined();
     await show(reader.id, "office.part", "Locked headers", "Viewer", "47-part");
 
-    const goalId = (await create("decisions.goal.create", { title: "Launch approval" })).id;
-    await call(admin, "decisions.goal.share.grant", { goalId, subject, role: "viewer" });
-    await call(writer.page, "decisions.goal.get", { goalId });
-    await denied(writer.page, "decisions.goal.update", { goalId, title: "Blocked" });
-    await denied(outside.page, "decisions.goal.get", { goalId });
-    expect((await entry(writer.id, "decisions.goal", goalId))?.actions?.edit?.allowed).toBe(false);
-    await show(writer.id, "decisions.goal", "Launch approval", "Viewer", "48-goal");
-    await call(admin, "decisions.goal.share.revoke", { goalId, subject });
-    await denied(writer.page, "decisions.goal.get", { goalId });
-    expect(await entry(writer.id, "decisions.goal", goalId)).toBeUndefined();
+    const projectId = (await create("projects.project.create", { title: "Launch approval" })).id;
+    await call(admin, "projects.project.share.grant", { projectId, subject, role: "viewer" });
+    await call(writer.page, "projects.project.get", { projectId });
+    await denied(writer.page, "projects.project.update", { projectId, title: "Blocked" });
+    await denied(outside.page, "projects.project.get", { projectId });
+    expect((await entry(writer.id, "projects.project", projectId))?.actions?.edit?.allowed).toBe(false);
+    await show(writer.id, "projects.project", "Launch approval", "Viewer", "48-goal");
+    await call(admin, "projects.project.share.revoke", { projectId, subject });
+    await denied(writer.page, "projects.project.get", { projectId });
+    expect(await entry(writer.id, "projects.project", projectId)).toBeUndefined();
 
     const calendar = (await create("calendar.calendar.create", { name: "Launch slots", timeZone: "UTC", organization: "none" })).id;
     const guest = { kind: "user", id: writer.id };
@@ -710,18 +710,18 @@ test("Access review follows list membership, protected ranges, space membership 
     expect(await entry(writer.id, "calendar.freebusy", calendar)).toBeUndefined();
 
     // A consulted participant can contribute to the decision, but cannot change its governance.
-    const decision = await create("decisions.decision.create", {
+    const decision = await create("projects.decision.create", {
       question: "Select a date", deciderIds: [reader.id], consultedIds: [writer.id],
     });
-    const updated = await call<{ question: string }>(writer.page, "decisions.decision.update", {
+    const updated = await call<{ question: string }>(writer.page, "projects.decision.update", {
       id: decision.id, question: "Select a delivery date",
     });
     expect(updated.question).toBe("Select a delivery date");
-    await denied(writer.page, "decisions.decision.update", { id: decision.id, deciderIds: [writer.id] });
-    await denied(outside.page, "decisions.decision.get", { id: decision.id });
-    expect((await entry(writer.id, "decisions.decision", decision.id))?.actions?.edit?.allowed).toBe(true);
-    expect(await entry(outside.id, "decisions.decision", decision.id)).toBeUndefined();
-    await show(writer.id, "decisions.decision", updated.question, "Commenter", "50-decision");
+    await denied(writer.page, "projects.decision.update", { id: decision.id, deciderIds: [writer.id] });
+    await denied(outside.page, "projects.decision.get", { id: decision.id });
+    expect((await entry(writer.id, "projects.decision", decision.id))?.actions?.edit?.allowed).toBe(true);
+    expect(await entry(outside.id, "projects.decision", decision.id)).toBeUndefined();
+    await show(writer.id, "projects.decision", updated.question, "Commenter", "50-decision");
 
     const form = await create("forms.form.create", {
       title: "Delivery survey",

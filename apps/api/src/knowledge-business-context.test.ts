@@ -79,10 +79,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": governed 
     users: { everyone: false, people: ["ada", "bob"], groups: [] }, data: { kinds: ["input", "outside"] }, approval: { firstUse: false },
   });
   const outside = { ...mapping.outside, connectionId: connection.id };
-  const decision = await ok<{ id: string; options: { id: string }[] }>("decisions.decision.create", {
+  const decision = await ok<{ id: string; options: { id: string }[] }>("projects.decision.create", {
     question: "Approve the revised contract?", deciderIds: ["ada"], options: [{ title: "Approve", summary: "Terms checked" }],
   });
-  await ok("decisions.decide", { decisionId: decision.id, optionId: decision.options[0].id, optionVersion: 1, rationale: "Terms confirmed" });
+  await ok("projects.decide", { decisionId: decision.id, optionId: decision.options[0].id, optionVersion: 1, rationale: "Terms confirmed" });
   const reference = { ...outside, decisionId: decision.id, systemName: "CRM", recordId: "A123", displayLabel: "Evergreen", lastSeenStatus: "Blocked" };
   const saved = await ok<{ id: string }>("automation.externalRef.upsert", reference);
   await ok("knowledge.ontology.change", draft(2, [{ ...mapping, outside }]));

@@ -55,7 +55,7 @@ The launcher draws a 24 px glyph on a 40 px tile. Dense placements draw the same
 | Link chat account | `#4F89FA` | Chat bubble and link | Agent task | `#5069CA` | Clipboard and check |
 | Requests | `#BE8B4F` | Inbox and arrow | Tasks | `#3267DA` | Circle with check cutout |
 
-The Decisions mark is a solid D with one check cut out of its center. The vertical edge and rounded bowl use one ink at every size. My agents and the header’s agent button share the four-point star artwork above. A specific agent uses its personal avatar. [Decisions artwork](../../modules/decisions/client/product-mark.svg)
+The Decisions mark is a solid D with one check cut out of its center. The vertical edge and rounded bowl use one ink at every size. My agents and the header’s agent button share the four-point star artwork above. A specific agent uses its personal avatar. [Decisions artwork](../../modules/projects/client/product-mark.svg)
 
 On phones the product name remains the home link’s accessible label when only the mark fits. In the account drawer, unselected marks keep their product ink and group labels use the same 11 px text as the desktop rail. At 320 px the product bar can wrap its actions so the account and launcher remain within reach.
 

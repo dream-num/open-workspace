@@ -59,7 +59,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   const engSlug = `eng-on-call-${stamp}`;
 
   // Create & lock Travel Policy v1 (effective 2026-01-01, $200/night)
-  const travelV1Draft = await call<{ id: string }>(admin, "decisions.policy.createDraft", {
+  const travelV1Draft = await call<{ id: string }>(admin, "projects.policy.createDraft", {
     slug: travelSlug,
     title: "Travel Policy",
     category: "finance",
@@ -67,15 +67,15 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
     rulesText: "Hotel limit is $200/night for business trips.",
     policyLimits: { hotel_per_night: "$200/night" },
   });
-  await call(admin, "decisions.policy.approveAndLock", {
+  await call(admin, "projects.policy.approveAndLock", {
     policyId: travelV1Draft.id,
     effectiveFrom: "2026-01-01",
   });
   // Bob opens Travel Policy v1 before v2 takes effect
-  await call(sales, "decisions.policy.markOpened", { policyId: travelV1Draft.id });
+  await call(sales, "projects.policy.markOpened", { policyId: travelV1Draft.id });
 
   // Create & lock Travel Policy v2 (effective 2026-04-01, $250/night)
-  const travelV2Draft = await call<{ id: string }>(admin, "decisions.policy.createDraft", {
+  const travelV2Draft = await call<{ id: string }>(admin, "projects.policy.createDraft", {
     slug: travelSlug,
     title: "Travel Policy",
     category: "finance",
@@ -84,13 +84,13 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
     rulesText: "Hotel limit is $250/night for business trips.",
     policyLimits: { hotel_per_night: "$250/night" },
   });
-  await call(admin, "decisions.policy.approveAndLock", {
+  await call(admin, "projects.policy.approveAndLock", {
     policyId: travelV2Draft.id,
     effectiveFrom: "2026-04-01",
   });
 
   // Create & lock Sales Discount Policy v1 (Sales dept only)
-  const salesDraft = await call<{ id: string }>(admin, "decisions.policy.createDraft", {
+  const salesDraft = await call<{ id: string }>(admin, "projects.policy.createDraft", {
     slug: salesSlug,
     title: "Sales Discount Policy",
     category: "sales",
@@ -99,13 +99,13 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
     policyLimits: { max_discount: "15%" },
     departmentIds: [salesDept.id],
   });
-  await call(admin, "decisions.policy.approveAndLock", {
+  await call(admin, "projects.policy.approveAndLock", {
     policyId: salesDraft.id,
     effectiveFrom: "2026-01-01",
   });
 
   // Create & lock Engineering On-Call Policy v1 (Engineering dept only — must NOT appear for Bob!)
-  const engDraft = await call<{ id: string }>(admin, "decisions.policy.createDraft", {
+  const engDraft = await call<{ id: string }>(admin, "projects.policy.createDraft", {
     slug: engSlug,
     title: "Engineering On-Call Policy",
     category: "engineering",
@@ -113,7 +113,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
     rulesText: "Acknowledge P0 pages within 15 minutes.",
     departmentIds: [engDept.id],
   });
-  await call(admin, "decisions.policy.approveAndLock", {
+  await call(admin, "projects.policy.approveAndLock", {
     policyId: engDraft.id,
     effectiveFrom: "2026-01-01",
   });
@@ -121,7 +121,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   // ---------------------------------------------------------------------------
   // 1. Open Decisions -> "My policies" as Sales member (Bob)
   // ---------------------------------------------------------------------------
-  await visit(sales, "#/decisions");
+  await visit(sales, "#/projects/records");
   await sales.getByTestId("decisions-policies-tab").click();
   await expect(sales.getByTestId("decisions-my-policies-section")).toBeVisible();
 
@@ -158,7 +158,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   // ---------------------------------------------------------------------------
   // 3. Decision Detail: pin Sales Discount Policy v1 & record one-off exception
   // ---------------------------------------------------------------------------
-  const decision = await call<{ id: string }>(sales, "decisions.decision.create", {
+  const decision = await call<{ id: string }>(sales, "projects.decision.create", {
     question: `E2E Acme 22% renewal discount ${stamp}`,
     departmentId: salesDept.id,
     ownerId: salesUserId,
@@ -166,7 +166,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
     options: [{ title: "Approve 22% discount", summary: "Annual prepayment" }],
   });
 
-  await visit(sales, `#/decisions/${decision.id}`);
+  await visit(sales, `#/projects/${decision.id}`);
   await expect(sales.getByTestId("decision-detail")).toBeVisible();
   const pinSection = sales.getByTestId("decision-policy-pin-section");
   await expect(pinSection).toBeVisible();

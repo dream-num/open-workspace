@@ -1,5 +1,5 @@
 import type { ChatEmojiList, ConversationView } from "@open-workspace/chat-contracts";
-import type { DecisionIdentitySnapshot } from "@open-workspace/core/decision-goals";
+import type { ProjectIdentitySnapshot } from "@open-workspace/core/projects";
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
@@ -102,7 +102,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
 
       const menuLabels = await moreMenu.getByRole("menuitem").allTextContents();
       // A shared test account can already have an active decision role in another space.
-      const identity = await call<DecisionIdentitySnapshot>(ada, "decisions.identity.me", {});
+      const identity = await call<ProjectIdentitySnapshot>(ada, "projects.identity.me", {});
       const canStart = identity.initiationPolicyMode === "scoped" && identity.canInitiateGoal;
       expect(menuLabels).toEqual([
         "Forward message",

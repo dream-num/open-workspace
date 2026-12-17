@@ -1,6 +1,6 @@
 # 0021 Tasks, events and the audit log in the workspace database, run by a worker beside the API
 
-Date: 2026-11-21. Status: accepted.
+Date: 2026-11-21. Status: accepted. [0123](0123-activity-retention.md) supersedes the fixed event retention period in point 7.
 
 ## Context
 

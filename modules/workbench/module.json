@@ -1,0 +1,11 @@
+{
+  "name": "Workbench",
+  "description": "See your tasks, approvals, upcoming events and recent work across the workspace.",
+  "order": 24,
+  "translations": {
+    "zh-CN": {
+      "name": "工作台",
+      "description": "查看你的任务、审批、近期日程和最近的工作。"
+    }
+  }
+}

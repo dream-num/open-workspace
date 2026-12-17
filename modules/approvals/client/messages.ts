@@ -1,4 +1,7 @@
 export default {
+  "approvals.detail.openReference": "Open referenced approval",
+  "approvals.detail.files": "Submitted file references",
+  "approvals.detail.file": "Open file",
   "approvals.target.group": "Group approvers",
   "approvals.draft.title": "Title",
   "approvals.draft.amount": "Amount",

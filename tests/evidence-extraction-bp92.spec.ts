@@ -56,7 +56,7 @@ function sheetSnapshotWithComment(fileId: string, commentText: string) {
 test("BP92: batched ExtractionProposalsBanner expands basis + confidence and sales lead rejects inferred causal link leaving independentConfirmations at 0", async ({ page }) => {
   test.setTimeout(120_000);
   const server = await freshServer(
-    `${CORE},files,drive,office,exchange,models,knowledge,decisions,notifications`,
+    `${CORE},files,drive,office,exchange,models,knowledge,projects,notifications`,
     "embedded",
   );
   const models = await startModelStub();
@@ -103,7 +103,7 @@ test("BP92: batched ExtractionProposalsBanner expands basis + confidence and sal
     const createdDecision = await call<{
       id: string;
       options: Array<{ id: string }>;
-    }>("decisions.decision.create", {
+    }>("projects.decision.create", {
       question: "Approve Acme Q4 enterprise discount tier?",
       ownerId: salesLeadId,
       deciderIds: [salesLeadId],
@@ -113,13 +113,13 @@ test("BP92: batched ExtractionProposalsBanner expands basis + confidence and sal
     const optionId = createdDecision.options[0].id;
 
     // 3. P.3 check in real Chrome: ExtractionProposalsBanner MUST be strictly hidden when no model is configured!
-    await page.goto(`${server.origin}/#/decisions/${encodeURIComponent(createdDecision.id)}`);
+    await page.goto(`${server.origin}/#/projects/${encodeURIComponent(createdDecision.id)}`);
     await expect(page.getByTestId("decision-evidence-panel")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("extraction-proposals-banner")).toHaveCount(0);
 
-    // 4. Enable `ai.extraction` & `decisions.governance` suites (BP93 default OFF), then configure model connection + `knowledge.evidence_extract` use + `knowledge.evidenceExtraction` feature
+    // 4. Enable `ai.extraction` & `projects.governance` suites (BP93 default OFF), then configure model connection + `knowledge.evidence_extract` use + `knowledge.evidenceExtraction` feature
     await call("admin.featureSuites.set", { suiteId: "ai.extraction", enabled: true });
-    await call("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+    await call("admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
     const { id: connection } = await call<{ id: string }>("models.connection.create", {
       name: "Private BP92 E2E Model",
       private: true,
@@ -230,7 +230,7 @@ test("BP92: batched ExtractionProposalsBanner expands basis + confidence and sal
 
     // 7. Reload the Decision detail page so `useModelsConfigured()` reflects the configured model!
     await page.reload({ waitUntil: "networkidle" });
-    await page.goto(`${server.origin}/#/decisions/${encodeURIComponent(createdDecision.id)}`);
+    await page.goto(`${server.origin}/#/projects/${encodeURIComponent(createdDecision.id)}`);
 
     const banner = page.getByTestId("extraction-proposals-banner");
     await expect(banner).toBeVisible({ timeout: 30_000 });
@@ -262,7 +262,7 @@ test("BP92: batched ExtractionProposalsBanner expands basis + confidence and sal
     // Verify persisted state on backend confirms rejected history and 0 independent confirmations
     const listed = await call<{
       summary: { independentConfirmations: number; rejectedCount: number };
-    }>("decisions.evidence.list", { decisionId: createdDecision.id });
+    }>("projects.evidence.list", { decisionId: createdDecision.id });
     expect(listed.summary.independentConfirmations).toBe(0);
     expect(listed.summary.rejectedCount).toBe(1);
   } finally {

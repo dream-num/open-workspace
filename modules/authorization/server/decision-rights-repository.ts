@@ -4,8 +4,8 @@ import type {
   DecisionRightsRule,
   DecisionRightsSubject,
   DecisionType,
-} from "@open-workspace/core/decisions";
-import type { AgentDecisionDelegationRecord } from "@open-workspace/server-core/decisions";
+} from "@open-workspace/core/project-records";
+import type { AgentDecisionDelegationRecord } from "@open-workspace/server-core/projects";
 import { token } from "@open-workspace/server-core/module";
 
 /*

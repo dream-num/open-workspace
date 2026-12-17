@@ -62,7 +62,7 @@ import "./drive.css";
 /** The views Drive offers to its side navigation; their order and groups are arranged by the interface pack. */
 const views = [
   { id: "view:home", page: "", icon: House },
-  { id: "view:projects", page: "projects", icon: FolderKanban },
+  { id: "view:projects", page: "shared-drives", icon: FolderKanban },
   { id: "view:files", page: "files", icon: FolderOpen },
   { id: "view:shared", page: "shared", icon: Users },
   { id: "view:activity", page: "activity", icon: History },
@@ -283,7 +283,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   // Both Trash and an `is:trashed` search show trashed items, which offer Restore and Delete forever instead of open/move.
   const trashedView = trash || Boolean(asked?.trashed);
   const home = page === "" && !searching;
-  const driveList = page === "projects" && !searching;
+  const driveList = page === "shared-drives" && !searching;
   const driveRoot = here?.kind === "project" && !searching ? here : undefined;
   const scope = session?.principal?.workspace && JSON.stringify([session.principal.workspace.id, session.principal.user.id]);
   const sources = useSearchSources(scope);
@@ -423,7 +423,7 @@ export function Drive({ app, route, files }: AppPageProps) {
       if (labelFilter && !file.labels?.some((entry) => entry.labelId === labelFilter)) return false;
       if (range && !(file.modifiedAt >= range[0] && file.modifiedAt < range[1])) return false;
       if (trash) return true;
-      if (page === "projects") return file.kind === "project" && matchesDriveName(file.name);
+      if (page === "shared-drives") return file.kind === "project" && matchesDriveName(file.name);
       // Shared with me holds what others shared on its own, not what is in a folder of theirs one sees.
       if (page === "shared") return Boolean(file.shared);
       if (page === "recent") return Boolean(file.openedAt) && !isContainer(file.kind);
@@ -1082,7 +1082,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   }
   const titleOnly = Boolean(asked && asked.title.length && !asked.words.length);
   const sourceChip = (query: FileQuery) => chip(t("drive.search.source"), query.source && sourceName(query.source, locale),
-    ["chat", "mail", "copilot", "meet", "calendar", "decisions"].filter((id) => appById(id)).map((id): Item => ({
+    ["chat", "mail", "copilot", "meet", "calendar", "projects"].filter((id) => appById(id)).map((id): Item => ({
       id, label: sourceName(id, locale), checked: query.source === id, run: () => go({ ...query, source: id }),
     })), () => go({ ...query, source: undefined }));
   const searchChips = asked && <div className="dr-chips dr-search-chips" role="group" aria-label={t("drive.search.filters")}>
@@ -1112,12 +1112,12 @@ export function Drive({ app, route, files }: AppPageProps) {
       ? Math.min(100, Math.max(estimate.quota ? estimate.usage / estimate.quota * 100 : 0, 1))
       : 0;
   const storageStatus = storageSummary?.status ?? "ok";
-  const emptyText = !searching && page === "projects" && driveName.trim() ? t("drive.teamDrives.noMatching") : searching || type || modified || labelFilter ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
+  const emptyText = !searching && page === "shared-drives" && driveName.trim() ? t("drive.teamDrives.noMatching") : searching || type || modified || labelFilter ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "shared-drives" ? t("drive.noProjectsYet")
     : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
       : t("drive.noFilesHereYet");
-  const emptyHint = searching || type || modified || labelFilter || (page === "projects" && driveName.trim()) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
-    : page === "projects" ? t("drive.aProjectKeepsTheFilesOf")
+  const emptyHint = searching || type || modified || labelFilter || (page === "shared-drives" && driveName.trim()) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
+    : page === "shared-drives" ? t("drive.aProjectKeepsTheFilesOf")
       : page === "shared" ? t(sharingHere() ? "drive.filesOthersShareAppearHere" : "drive.sharingNeedsTheServer")
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("drive.addAStarToTheFiles")
         : t("drive.dropFilesHereOrUseThe");
@@ -1136,7 +1136,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const sideEntries: (NavigationEntry & { node: ReactNode })[] = [
     ...views.filter(view => view.page !== "activity" || Activity).map(({ id, page: target, icon: Icon }) => {
       const current = !searching && (page === target && !inside || target === "files" && inside && !project);
-      const tree = target === "projects" && projects.length > 0;
+      const tree = target === "shared-drives" && projects.length > 0;
       return {
         id, type: "view" as const,
         node: <>
@@ -1148,7 +1148,7 @@ export function Drive({ app, route, files }: AppPageProps) {
               {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
               <i/><Icon size={20} filled={current}/><span>{t(drivePages[target])}</span></a>
           </div>
-          {target === "projects" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
+          {target === "shared-drives" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
             aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}
             {...dropTarget(`nav:${entry.id}`, entry.id)} data-drop={dropOn === `nav:${entry.id}` || undefined}>
             <i/><FolderKanban size={20} filled={project?.id === entry.id}/><span><UserText>{entry.name}</UserText></span></a>)}
@@ -1257,7 +1257,7 @@ export function Drive({ app, route, files }: AppPageProps) {
           {mayManageDrive(driveRoot) && <button type="button" className="dr-manage-members" onClick={() => setManagedDrive(driveRoot)}>
             {t("drive.teamDrives.manageMembers")}</button>}
         </> : here && !searching ? <nav className="dr-crumbs" aria-label={t("drive.folder")}>
-          <a href={project ? "#/projects" : "#/files"} {...(project ? {} : dropTarget("crumb:root", null))}
+          <a href={project ? "#/shared-drives" : "#/files"} {...(project ? {} : dropTarget("crumb:root", null))}
             data-drop={dropOn === "crumb:root" || undefined}>{t(project ? "drive.projects" : "drive.myFiles")}</a>
           {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24} className="ow-mirror"/>
             <a href={filePath(parent)} {...dropTarget(`crumb:${parent.id}`, parent.id)} data-drop={dropOn === `crumb:${parent.id}` || undefined}><UserText>{parent.name}</UserText></a></Fragment>)}
@@ -1322,7 +1322,7 @@ export function Drive({ app, route, files }: AppPageProps) {
         <button type="button" className="dr-section-toggle" aria-expanded={suggestions} onClick={() => setSuggestions(!suggestions)}>
           <ChevronDown size={20}/>{t("drive.suggestedFiles")}</button>
         {viewToggle}
-      </div> : page === "projects" && !searching ? <div className="dr-chips">
+      </div> : page === "shared-drives" && !searching ? <div className="dr-chips">
         <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
           value={driveName} onChange={event => { setDriveName(event.target.value); setSelection([]); }}/>
       </div> : searching ? searchChips : page === "storage" ? null : <div className="dr-chips dr-project-actions">
@@ -1359,9 +1359,9 @@ export function Drive({ app, route, files }: AppPageProps) {
           <button type="button" onClick={() => setAction({ type: "purge", files: files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) })}>{t("drive.emptyTrash")}</button>
         </div>}
         {missing ? <div className="dr-empty"><Folder size={48}/><strong>{t(page === "project" ? "drive.projectUnavailable" : "drive.folderUnavailable")}</strong>
-          <a href={page === "project" ? "#/projects" : "#/files"}>{t(page === "project" ? "drive.backToProjects" : "drive.backToFiles")}</a></div>
-          : order.length === 0 ? <div className={page === "projects" && !searching ? "dr-empty dr-empty-drives" : "dr-empty"}>
-            {trash ? <Trash2 size={48}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200}/>
+          <a href={page === "project" ? "#/shared-drives" : "#/files"}>{t(page === "project" ? "drive.backToProjects" : "drive.backToFiles")}</a></div>
+          : order.length === 0 ? <div className={page === "shared-drives" && !searching ? "dr-empty dr-empty-drives" : "dr-empty"}>
+            {trash ? <Trash2 size={48}/> : page === "shared-drives" && !searching ? <FolderKanban aria-hidden size={200}/>
               : page === "shared" ? <Users size={48}/> : <Folder size={48}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
             {(searching || type || modified || labelFilter) && <button type="button" className="dr-text" onClick={() => {

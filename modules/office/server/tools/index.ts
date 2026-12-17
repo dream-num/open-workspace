@@ -841,7 +841,7 @@ export const office: ServerModule = {
     const preferences = configuration ? mentionPreferences(configuration) : [];
     const branding = brandingCapabilities({ configuration, events });
     const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, configuration, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
-    const snapshots = versionSnapshotTools({ documents, collaboration: main, driveApprovals: () => services.find(DRIVE_APPROVALS_PORT) });
+    const snapshots = versionSnapshotTools({ documents, collaboration: main, blobs, configuration, driveApprovals: () => services.find(DRIVE_APPROVALS_PORT) });
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
     let staleTimer: NodeJS.Timeout | undefined;
     if (reviews && config.worker !== "off") {

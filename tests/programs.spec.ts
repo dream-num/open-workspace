@@ -29,7 +29,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Localization starts first: the organization module reads people's time zones from it (PE1).
   // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
   // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "transcription", "minutes", "sites", "forms", "copilot", "agui", "a2a"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "workbench", "mail", "chat", "recording", "transcription", "minutes", "sites", "forms", "copilot", "agui", "a2a"]);
   // A stored file cover is readable without a renderer. Drawing a page needs a ready renderer.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
   const tools: { name: string; inputSchema: object }[] = [];
@@ -369,44 +369,46 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "approvals_template_starters", "approvals_template_list", "approvals_template_get",
     "approvals_delegate_get", "approvals_agent_delegation_list",
     // BP73: Working decisions, versioned options, pinned materials, recommendations, rationale, linked actions, and human-confirmed proposals (model-free ready).
-    "decisions_decision_create", "decisions_decision_get", "decisions_decision_list", "decisions_decision_update", "decisions_decision_withdraw", "decisions_decision_reopen",
-    "decisions_option_add", "decisions_option_update", "decisions_option_remove",
-    "decisions_material_attach", "decisions_material_detach",
-    "decisions_recommend", "decisions_decide", "decisions_action_link",
-    "decisions_proposal_list", "decisions_proposal_confirm", "decisions_proposal_decline",
-    // BP74: "who decides this?", guidance routing, and delegated agent decisions (decisions.core; authorization_decisionRights_* is gated by decisions.governance under BP93).
-    "copilot_decisions_route",
-    "decisions_rights_whoDecides", "decisions_agent_decide", "decisions_agent_review", "decisions_agent_reopen", "decisions_agent_listUnreviewed",
+    "projects_decision_create", "projects_decision_get", "projects_decision_list", "projects_decision_update", "projects_decision_withdraw", "projects_decision_reopen",
+    "projects_option_add", "projects_option_update", "projects_option_remove",
+    "projects_material_attach", "projects_material_detach",
+    "projects_recommend", "projects_decide", "projects_action_link",
+    "projects_proposal_list", "projects_proposal_confirm", "projects_proposal_decline",
+    // BP74: "who decides this?", guidance routing, and delegated agent decisions (projects.core; authorization_decisionRights_* is gated by projects.governance under BP93).
+    "copilot_projects_route",
+    "projects_rights_whoDecides", "projects_agent_decide", "projects_agent_review", "projects_agent_reopen", "projects_agent_listUnreviewed",
     // BP77: Separated stage timings, graded outside outcomes, and bitemporal decision outcome ladder (model-free ready).
     "automation_stages_record", "automation_stages_summary",
     "automation_outcomes_record", "automation_outcomes_list", "automation_outcomes_summary",
-    "decisions_outcome_recordStep", "decisions_outcome_withdrawStep", "decisions_outcome_list",
-    // BP89: Bitemporal decision evidence items and decision anchor resolution (`decisions_evidence_explain` & `decisions_evidence_mine` are gated by `decisions.governance`, default OFF under BP93).
-    "decisions_anchor_resolve",
-    "decisions_evidence_list", "decisions_evidence_add", "decisions_evidence_update", "decisions_evidence_withdraw",
-    "decisions_evidence_confirm",
-    // BP90: Non-voting one-action stances (`decisions.governance`, default OFF under BP93) are omitted until enabled.
+    "projects_outcome_recordStep", "projects_outcome_withdrawStep", "projects_outcome_list",
+    // BP89: Bitemporal decision evidence items and decision anchor resolution (`projects_evidence_explain` & `projects_evidence_mine` are gated by `projects.governance`, default OFF under BP93).
+    "projects_anchor_resolve",
+    "projects_evidence_list", "projects_evidence_add", "projects_evidence_update", "projects_evidence_withdraw",
+    "projects_evidence_confirm",
+    // BP90: Non-voting one-action stances (`projects.governance`, default OFF under BP93) are omitted until enabled.
     // BP75: Decision briefs (read/list/share), bitemporal rationale history/record, rights-filtered precedents, and explicit conditions (model-free ready; brief.generate & rationale.draft require a model for humans).
-    "decisions_brief_get", "decisions_brief_list", "decisions_brief_share",
-    "decisions_condition_add", "decisions_condition_list",
-    "decisions_precedent_exceptionCount", "decisions_precedent_search",
-    "decisions_rationale_history", "decisions_rationale_record",
-    // BP76: Lightweight post-decision reviews (decisions.core); types, completeness, holds, measures, and datasets are gated by decisions.governance / ai.operations under BP93.
-    "decisions_review_complete", "decisions_review_get", "decisions_review_list", "decisions_review_schedule", "decisions_review_triggerDue",
-    // BP83-Lite: Lightweight decision time controls (deadline, option closing, validity windows, supersession, task links; decisions.core).
-    "decisions_time_checkDue", "decisions_time_get", "decisions_time_linkTask", "decisions_time_set",
-    // ADR 0117: Decision Goals, Shared Decision Identity, Asynchronous Advisor, Post-Decision Watches, and Flexible Goal Reports.
-    "authorization_goal_policy_get", "authorization_goal_policy_set",
-    "decisions_identity_me",
-    "decisions_goal_create", "decisions_goal_get", "decisions_goal_list", "decisions_goal_update",
-    "decisions_goal_participants_set", "decisions_goal_share_list", "decisions_goal_share_grant", "decisions_goal_share_revoke",
-    "decisions_goal_bind", "decisions_goal_unbind", "decisions_goal_approval_start",
-    "decisions_goal_archive", "decisions_goal_reopen",
-    "decisions_goal_advisor_run", "decisions_goal_advisor_list", "decisions_goal_advisor_update",
-    "decisions_goal_watch_create", "decisions_goal_watch_list", "decisions_goal_watch_evaluate", "decisions_goal_watch_dismiss",
-    "decisions_goal_report_generate", "decisions_goal_report_list", "decisions_goal_report_resource",
-    // BP84-Lite: decisions_policy_* (`policies`, default OFF under BP93) is omitted until enabled.
-    // BP92: decisions_extraction_inbox (`ai.extraction`, default OFF under BP93) is omitted until enabled.
+    "projects_brief_get", "projects_brief_list", "projects_brief_share",
+    "projects_condition_add", "projects_condition_list",
+    "projects_precedent_exceptionCount", "projects_precedent_search",
+    "projects_rationale_history", "projects_rationale_record",
+    // BP76: Lightweight post-decision reviews (projects.core); types, completeness, holds, measures, and datasets are gated by projects.governance / ai.operations under BP93.
+    "projects_review_complete", "projects_review_get", "projects_review_list", "projects_review_schedule", "projects_review_triggerDue",
+    // BP83-Lite: Lightweight decision time controls (deadline, option closing, validity windows, supersession, task links; projects.core).
+    "projects_time_checkDue", "projects_time_get", "projects_time_linkTask", "projects_time_set",
+    // ADR 0117: Projects, Shared Project access, Asynchronous Advisor, Post-Decision Watches, and Flexible Goal Reports.
+    "authorization_project_policy_get", "authorization_project_policy_set",
+    "projects_identity_me",
+    "projects_material_read", "projects_project_remove", "projects_project_transfer",
+    "workbench_activity_list",
+    "projects_project_create", "projects_project_get", "projects_project_list", "projects_project_update",
+    "projects_project_participants_set", "projects_project_share_list", "projects_project_share_grant", "projects_project_share_revoke",
+    "projects_project_bind", "projects_project_unbind", "projects_project_approval_start",
+    "projects_project_archive", "projects_project_reopen",
+    "projects_project_advisor_run", "projects_project_advisor_list", "projects_project_advisor_update",
+    "projects_project_watch_create", "projects_project_watch_list", "projects_project_watch_evaluate", "projects_project_watch_dismiss",
+    "projects_project_report_generate", "projects_project_report_list", "projects_project_report_resource",
+    // BP84-Lite: projects_policy_* (`policies`, default OFF under BP93) is omitted until enabled.
+    // BP92: projects_extraction_inbox (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
@@ -421,10 +423,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "wecom running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
+    .toEqual(["exchange running", "covers running", "workbench running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "wecom running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "media running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "decisions running", "copilot running", "agui running", "a2a running",
+      "localization running", "media running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "projects running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
   // A module whose place is made and which is not built yet is listed as planned. None is now: media was the last.

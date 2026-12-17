@@ -573,7 +573,7 @@ export const DECISION_TRACE_EXPORT_PORT = token<DecisionTraceExportPort>(
 );
 
 // ---------------------------------------------------------------------------
-// 6. PROJECT_INITIATION_POLICY_PORT (ADR 0121 — Single authorization service)
+// 6. PROJECT_INITIATION_POLICY_PORT (ADR 0122 — Single authorization service)
 // ---------------------------------------------------------------------------
 
 export interface ProjectInitiationPolicyPort {
@@ -596,12 +596,12 @@ export interface ProjectInitiationPolicyPort {
 
 export const PROJECT_INITIATION_POLICY_PORT = token<ProjectInitiationPolicyPort>(
   "authorization.goal-initiation-policy",
-  "evaluates and administers who may initiate Projects (everyone, groups, departments, or individual users; ADR 0121)",
+  "evaluates and administers who may initiate Projects (everyone, groups, departments, or individual users; ADR 0122)",
   "on-use",
 );
 
 // ---------------------------------------------------------------------------
-// 7. PROJECT_IDENTITY_PORT (ADR 0121 — Shared server-side Project access)
+// 7. PROJECT_IDENTITY_PORT (ADR 0122 — Shared server-side Project access)
 // ---------------------------------------------------------------------------
 
 export interface ProjectIdentityPort {
@@ -644,6 +644,6 @@ export interface ProjectIdentityPort {
 
 export const PROJECT_IDENTITY_PORT = token<ProjectIdentityPort>(
   "projects.identity-port",
-  "queries active Project identity, resource bindings, advisor findings, and post-decision watches across modules (ADR 0121)",
+  "queries active Project identity, resource bindings, advisor findings, and post-decision watches across modules (ADR 0122)",
   "on-use",
 );

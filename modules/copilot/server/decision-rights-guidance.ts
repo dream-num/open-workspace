@@ -4,7 +4,7 @@ import {
   DECISION_REVERSIBILITIES,
   resolvedDecisionRightsSchema,
   type DecisionReversibility,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type {
@@ -12,7 +12,7 @@ import type {
   DecisionRightsQuery,
   ResolvedDecisionRights,
   ResolvedDecisionRightsPerson,
-} from "@open-workspace/server-core/decisions";
+} from "@open-workspace/server-core/projects";
 
 /*
  * Secretary Routing & Guidance for Draft Decisions (BP74; Part Z.3, Part P.3 Without a model; DEC-BP-021, DEC-BP-AT-04).
@@ -77,7 +77,7 @@ export function decisionRightsGuidanceCapabilities(
   decisionRights: () => DecisionRightsPort | undefined,
 ): Capability[] {
   const definition: CapabilityDefinition = {
-    id: "copilot.decisions.route",
+    id: "copilot.projects.route",
     version: 1,
     module: "copilot",
     kind: "query",

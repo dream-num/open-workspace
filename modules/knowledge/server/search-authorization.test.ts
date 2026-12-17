@@ -35,7 +35,7 @@ function fixture(resources: ResourceRef[], withLabels = true) {
   const calls: { ref: string; type?: string; mode?: string }[] = [];
   const queries: IndexQuery[] = [];
   const hits = resources.map(passage);
-  for (const type of ["drive.file", "decisions.policy"]) {
+  for (const type of ["drive.file", "projects.policy"]) {
     port.register(type, {
       module: type.split(".")[0], events: [], async affected() { return []; }, async existing() { return { resources: [] }; },
       async read() { return undefined; },
@@ -219,10 +219,10 @@ test("a label-restricted caller gets no search disclosure when label policy is u
 });
 
 test("mapped Policy filters reach historical queries, both admission checks, and the scope of competing facts", async () => {
-  const { index, queries, calls } = fixture([file("current", "decisions.policy"), file("expired", "decisions.policy"), file("mention")]);
+  const { index, queries, calls } = fixture([file("current", "projects.policy"), file("expired", "projects.policy"), file("mention")]);
   const result = await index.search({ query: "revenue", knownAt: 20, entityType: "org.Travel" }, agent);
   assert.equal(queries[0].entityType, "Policy");
-  assert.equal(queries[0].type, "decisions.policy");
+  assert.equal(queries[0].type, "projects.policy");
   assert.deepEqual(calls.filter(call => call.ref === "current" && call.type === "Policy").map(call => call.mode), ["candidate", undefined]);
   assert.deepEqual(result.passages.map(hit => hit.id), ["current"]);
   assert.deepEqual(result.facts?.map(fact => [fact.id, fact.inConflict]), [["current", false]]);

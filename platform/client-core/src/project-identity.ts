@@ -18,7 +18,7 @@ import { callCapability } from "./capabilities.ts";
 import { liveChannel } from "./live.ts";
 
 /*
- * Shared Client-Core Project access Service (ADR 0121).
+ * Shared Client-Core Project access Service (ADR 0122).
  *
  * Single source of truth across Drive, Office, Chat, Mail, Calendar, Meet, and Shell for:
  *   - Whether the signed-in user may initiate Projects (`canInitiateGoal`)

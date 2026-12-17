@@ -1,0 +1,23 @@
+# Projects
+
+A person can start with a name, collect material, work with colleagues and prepare a report. They can archive the result without configuring a model or sending a request for approval.
+
+[Design](DESIGN.md) · [Plan](PLAN.md) · [Project ownership](../../docs/decisions/0122-projects.md)
+
+| | |
+| --- | --- |
+| Requirements | MOD-01, AGF-011, AGF-018, AGP-031, GLB-021, GLB-045, DEC-BP-001, DEC-AT-117 |
+| Today | One app, project store and authorization path. Project assembly and project-linked records run in the same optional module. |
+| Depends on | Shared contracts, server and client hosts, localization, SQL repositories and blob storage. Source modules participate through ports and their registered capabilities. |
+
+## Entry points
+
+Open `#/projects` to search and filter projects. Select **New project** to start from scratch or consult an archived project. Select the people to involve. Creating a team calendar, group, group mail address or Chat space is optional. Check every selected integration after a partial failure before retrying it.
+
+A project at `#/projects/p/<id>` has an overview, communication, stakeholders, progress, related projects, approvals, review, past projects and automation. The list links to the secondary [outcome register](client/Records.tsx) at `#/projects/records`. Existing decisions, rationale, proposals, policies and execution records retain their business meaning. There is no second application or legacy tool namespace.
+
+The overview shows visible task completion, pending approvals, linked communication and participants. It highlights follow-ups and the next 30 days of events. Communication, stakeholders, progress and approvals are direct tabs. More opens related projects, prior examples, retrospective and automation. In Progress, Link schedule lets a person choose one event or recurring series, or follow an entire calendar. Events linked both ways appear once.
+
+## Ownership
+
+[Project operations](server/project-capabilities.ts) expose the same checks to the page and programs. See the [project contract](../../platform/core/src/projects.ts) and [record contract](../../platform/core/src/project-records.ts). [Authorization](../authorization/README.md) controls initiation and sharing. Groups and project access are independent. [Approvals](../approvals/README.md) owns templates and routing. [Calendar](../calendar/README.md) owns event edits. [Knowledge](../knowledge/README.md) stores schedule history when installed. [Studio](../automation/README.md) runs automations. Every operation runs as the acting person or delegated agent.

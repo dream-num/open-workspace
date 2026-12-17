@@ -8,7 +8,7 @@ import { API, routes, type Session } from "@open-workspace/core/api";
 import {
   DECISION_CAPABILITIES,
   type DecisionRecord,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { PRODUCT_FEEDBACK_CAPABILITIES, type ProductFeedbackIssue } from "@open-workspace/core/product-feedback";
 import type { ProcessStandardsExportResult } from "@open-workspace/core/process-standards";
 import {
@@ -194,7 +194,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       },
       do: [
         { captureRequest: { set: { customer: "${ $workflow.input.customer }", requestedTier: "${ $workflow.input.requestedTier }" } } },
-        { listOpenDecisions: { call: "decisions.decision.list:1@default", with: {} } },
+        { listOpenDecisions: { call: "projects.decision.list:1@default", with: {} } },
       ],
     } as FlowDocument;
 
@@ -270,7 +270,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       scope: "this_case_only",
       options: [{ title: "85% (15% one-off discount, annual prepay)", summary: "Single-order exception conditional on full-year prepay" }],
     }, ada);
-    await okHttp("decisions.condition.add", {
+    await okHttp("projects.condition.add", {
       decisionId: oneOffPrecedent.id,
       optionId: oneOffPrecedent.options[0]!.id,
       optionVersion: 1,
@@ -287,19 +287,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Enable `policies` Feature Suite, create & lock a Customer Discount Policy in force!
     await okHttp("admin.featureSuites.set", { suiteId: "policies", enabled: true }, ada);
-    const policyDraft = await okHttp<{ id: string }>("decisions.policy.createDraft", {
+    const policyDraft = await okHttp<{ id: string }>("projects.policy.createDraft", {
       title: "Customer Discount Policy 2026",
       rulesText: "Standard renewals cap at 10% discount (90% price). Up to 15% (85% price) requires annual prepayment and Finance sign-off.",
       departmentIds: [],
       effectiveFrom: "2026-01-01T00:00:00.000Z",
     }, ada);
-    const lockedPolicy = await okHttp<{ id: string; status: string }>("decisions.policy.approveAndLock", {
+    const lockedPolicy = await okHttp<{ id: string; status: string }>("projects.policy.approveAndLock", {
       policyId: policyDraft.id,
       effectiveFrom: "2026-01-01T00:00:00.000Z",
     }, ada);
     assert.equal(lockedPolicy.status, "approved_locked");
 
-    const inForce = await okHttp<{ policies: Array<{ id: string; title: string }> }>("decisions.policy.inForce", {
+    const inForce = await okHttp<{ policies: Array<{ id: string; title: string }> }>("projects.policy.inForce", {
       asOf: "2026-12-09T10:00:00.000Z",
     }, grace);
     assert.ok(inForce.policies.some((p) => p.id === lockedPolicy.id), "Customer Discount Policy must be in force");
@@ -322,14 +322,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const optEightyFive = acmeDecision.options[1]!;
 
     // Pin the Policy in Force to the Acme decision
-    await okHttp("decisions.policy.pinToDecision", {
+    await okHttp("projects.policy.pinToDecision", {
       decisionId: acmeDecision.id,
       policyId: lockedPolicy.id,
     }, ada);
 
     // Search & verify BOTH prior precedents surface (standing + one-off)
     const precedentSearch = await okHttp<{ precedents: Array<{ decisionId: string; scope?: string }> }>(
-      "decisions.precedent.search",
+      "projects.precedent.search",
       { query: "Customer discount renewal", typeId: "pricing-exception" },
       ada,
     );
@@ -348,7 +348,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, ada);
     await okHttp("models.connection.test", { id: modelConn.id }, ada);
     await okHttp("models.default.set", { kind: "chat", model: { connection: modelConn.id, model: "gpt-4.1" } }, ada);
-    await turnOnWithDefaults((id, input) => ws.capability(id, input, ada), ["decisions.assistant", "copilot.assistant"]);
+    await turnOnWithDefaults((id, input) => ws.capability(id, input, ada), ["projects.assistant", "copilot.assistant"]);
 
     await fetch(`http://127.0.0.1:${modelStub.port}/stub/script`, {
       method: "POST",
@@ -377,7 +377,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }),
     });
 
-    const acmeBrief = await okHttp<{ aiLabeled?: boolean; brief: { recommendation?: { optionId?: string } } }>("decisions.brief.generate", { decisionId: acmeDecision.id }, ada);
+    const acmeBrief = await okHttp<{ aiLabeled?: boolean; brief: { recommendation?: { optionId?: string } } }>("projects.brief.generate", { decisionId: acmeDecision.id }, ada);
     assert.equal(acmeBrief.aiLabeled, true);
     assert.equal(acmeBrief.brief.recommendation?.optionId, optEightyFive.id);
 
@@ -435,7 +435,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(docEvidence.assertion, "stated");
 
     // Set decision deadline (BP83-Lite)
-    await okHttp("decisions.time.set", {
+    await okHttp("projects.time.set", {
       decisionId: acmeDecision.id,
       deadlineAt: "2026-12-15T17:00:00.000Z",
     }, ada);
@@ -507,7 +507,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(wbTraceId, "CRM writeback traceparent must parse to valid W3C traceId");
 
     // Record confirmed business outcome (BP77)
-    const confirmedOutcome = await okHttp<{ step: { id: string; gradedOutcome: string } }>("decisions.outcome.recordStep", {
+    const confirmedOutcome = await okHttp<{ step: { id: string; gradedOutcome: string } }>("projects.outcome.recordStep", {
       decisionId: acmeDecision.id,
       stepKey: "paid",
       label: "Acme signed Q4 renewal contract at 85% tier and wired full annual prepayment.",
@@ -638,7 +638,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(beaconRequest.id);
 
     const reusedPrecedents = await okHttp<{ precedents: Array<{ decisionId: string; scope?: string }> }>(
-      "decisions.precedent.search",
+      "projects.precedent.search",
       { query: "Customer discount Acme Q4 renewal", typeId: "pricing-exception" },
       grace,
     );
@@ -679,19 +679,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // 1. Confirm ZERO AI model configured & default suites active
     assert.equal(ownerSession.modelsConfigured, false);
-    assert.deepEqual(ownerSession.enabledSuites, ["workspace.core", "automation.flows", "decisions.core"]);
+    assert.deepEqual(ownerSession.enabledSuites, ["workspace.core", "automation.flows", "projects.core"]);
 
     // 2. Member submits anonymous product feedback with edited PNG screenshot cleanly without any model
     const fb = await okHttp<ProductFeedbackIssue>(PRODUCT_FEEDBACK_CAPABILITIES.submit, {
       category: "suggestion",
       summary: "Model-free feedback works cleanly",
       description: "Verified zero AI model required for Send feedback.",
-      pagePath: "#/decisions?secret=dropme",
+      pagePath: "#/projects?secret=dropme",
       screenshotDataUrl: VALID_PNG_DATA_URL,
       screenshotEdited: true,
     }, member);
     assert.deepEqual(fb.labels, ["feedback", "suggestion"]);
-    assert.equal(fb.pagePath, "#/decisions");
+    assert.equal(fb.pagePath, "#/projects");
     assert.equal(fb.reporterUserId, null);
 
     // 3. Full model-free decision lifecycle (Stages 1–5) + OCEL 2.0 JSON & SQLite export
@@ -709,11 +709,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
       kind: "fact",
       quote: { exact: "Cedar confirmed upfront annual wire transfer." },
       anchor: {
-        resource: { workspace: "default", type: "decisions.decision", id: dec.id },
+        resource: { workspace: "default", type: "projects.decision", id: dec.id },
         anchor: { kind: "decision", decisionId: dec.id },
       },
     }, member);
-    await okHttp("decisions.time.set", { decisionId: dec.id, deadlineAt: "2026-12-20T17:00:00.000Z" }, owner);
+    await okHttp("projects.time.set", { decisionId: dec.id, deadlineAt: "2026-12-20T17:00:00.000Z" }, owner);
     await okHttp(DECISION_CAPABILITIES.decide, {
       decisionId: dec.id,
       optionId: dec.options[0]!.id,
@@ -721,7 +721,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       rationale: "Approved cleanly with zero AI models configured.",
       scope: "this_case_only",
     }, owner);
-    await okHttp("decisions.outcome.recordStep", {
+    await okHttp("projects.outcome.recordStep", {
       decisionId: dec.id,
       stepKey: "paid",
       label: "Contract signed and annual invoice paid.",

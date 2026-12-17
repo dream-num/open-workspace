@@ -24,8 +24,8 @@ Decision rights live inside the single authorization service and generalize orga
 
 - `capability:authorization.decisionRights.list`: lists the workspace decision-rights rules visible to the caller (all rules for organization-wide administrators; only in-scope department rules for department administrators).
 - `capability:authorization.decisionRights.get`: reads one decision-rights rule by id, including its conditions, decider/consulted/informed subjects, and `agentDecision` mode.
-- `capability:decisions.rights.whoDecides`: evaluates a draft decision or question against live rules, organization-role approval limits, and active out-of-office delegates, answering who decides and whether the caller may decide themselves.
-- `capability:authorization.goal.policy.get`: reads who may initiate Decision Goals in this organization (`everyone` or `scoped` to selected groups, departments, and individual users).
+- `capability:projects.rights.whoDecides`: evaluates a draft decision or question against live rules, organization-role approval limits, and active out-of-office delegates, answering who decides and whether the caller may decide themselves.
+- `capability:authorization.project.policy.get`: reads who may initiate Decision Goals in this organization (`everyone` or `scoped` to selected groups, departments, and individual users).
 
 ## Steps
 
@@ -33,7 +33,7 @@ Decision rights live inside the single authorization service and generalize orga
 2. **Create or update a rule.** Call `capability:authorization.decisionRights.upsert` with `decisionTypeId`, optional `departmentId` and `condition` (`minAmount`, `maxAmount`, `currency`, `sensitivityLabelIds`, `reversibilities`, `fieldMatchers`), `deciders`, `consulted`, `informed`, and `agentDecision` (`not_allowed` by default; `with_review` creates a pending change for human confirmation; `without_review` requires an organization-wide privileged administrator and explicit `agentWithoutReviewLimits`).
 3. **Export or bulk-import rules as CSV.** Call `capability:authorization.decisionRights.exportCsv` to export visible rules as formula-neutralized CSV. Before bulk changes, run `capability:authorization.decisionRights.importCsv` with `dryRun: true` to inspect row-level validation and department scope errors, then run again with `dryRun: false` after confirmation.
 4. **Remove an obsolete rule.** Ask first, then call `capability:authorization.decisionRights.delete` with the rule `id`.
-5. **Configure Decision Goal initiation policy.** Call `capability:authorization.goal.policy.get` to read the current `mode` (`everyone` or `scoped`) and `version`, confirm the intended eligibility list with the administrator, and call `capability:authorization.goal.policy.set` with `mode`, optional `groupIds`, `departmentIds`, `userIds`, and `expectedVersion`.
+5. **Configure Decision Goal initiation policy.** Call `capability:authorization.project.policy.get` to read the current `mode` (`everyone` or `scoped`) and `version`, confirm the intended eligibility list with the administrator, and call `capability:authorization.project.policy.set` with `mode`, optional `groupIds`, `departmentIds`, `userIds`, and `expectedVersion`.
 
 ## Outside the workspace
 
@@ -41,7 +41,7 @@ Decision rights live inside the single authorization service and generalize orga
 
 ## Verify
 
-- Call `capability:decisions.rights.whoDecides` with representative values (below and above thresholds, different departments, and an out-of-office decider) and confirm the resolved deciders, `agentDecision` mode, and plain-English explanation match intent.
+- Call `capability:projects.rights.whoDecides` with representative values (below and above thresholds, different departments, and an out-of-office decider) and confirm the resolved deciders, `agentDecision` mode, and plain-English explanation match intent.
 
 ## When it fails
 

@@ -336,8 +336,9 @@ function CalendarGrid({ app, route }: AppPageProps) {
   useEffect(() => {
     const [path, search] = route.split("?");
     const params = new URLSearchParams(search);
-    if (!calendarsReady || params.get("create") !== "meeting") return;
-    setDialog({ kind: "new", draft: { date: placeDateRef.current, addMeeting: true } });
+    const create = params.get("create");
+    if (!calendarsReady || (create !== "meeting" && create !== "event")) return;
+    setDialog({ kind: "new", draft: { date: placeDateRef.current, addMeeting: create === "meeting" } });
     params.delete("create");
     window.history.replaceState(null, "", "#" + path + (params.size ? "?" + params : ""));
     window.dispatchEvent(new Event("hashchange"));

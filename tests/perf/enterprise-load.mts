@@ -131,7 +131,7 @@ async function call<T>(node: Pick<Node, "address">, session: Session, operation:
 
 const reads = [
   "calendar.event.list", "todos.item.list", "forms.response.mine", "sites.project.get", "contacts.contact.list", "automation.decision.list",
-  ...(workflowsOnly ? [] : ["decisions.decision.list"]),
+  ...(workflowsOnly ? [] : ["projects.decision.list"]),
 ];
 async function exercise(node: Pick<Node, "address">, session: Session, operation: string) {
   const { person } = session;
@@ -148,7 +148,7 @@ async function exercise(node: Pick<Node, "address">, session: Session, operation
     assert.equal(result.id, person);
     assert(result.access.canEdit);
     assert.equal(result.version, session.expected);
-  } else if (operation === "decisions.decision.list") {
+  } else if (operation === "projects.decision.list") {
     const result = await call<{ decisions: { id: string; ownerId: string }[] }>(node, session, operation, { role: "owner" });
     assert.equal(result.decisions.length, session.expected);
     assert(result.decisions.every(row => row.ownerId === person && row.id.startsWith(person + "-")));

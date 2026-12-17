@@ -5,7 +5,7 @@ import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
-import { useDecisionIdentity } from "@open-workspace/client-core/decision-identity";
+import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -144,7 +144,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   const [bookmarkNote, setBookmarkNote] = useState("");
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [bookmarkSaved, setBookmarkSaved] = useState(false);
-  const decisionIdentity = useDecisionIdentity({ type: ["meet", "meeting"].join("."), id: meeting?.id ?? id });
+  const projectIdentity = useProjectIdentity({ type: ["meet", "meeting"].join("."), id: meeting?.id ?? id });
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -668,7 +668,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
-      {decisionIdentity.hasActiveCollectorIdentity && decisionIdentity.focusedGoal && (
+      {projectIdentity.hasActiveCollectorIdentity && projectIdentity.focusedGoal && (
         <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
           <button
             type="button"
@@ -684,20 +684,20 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
               style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
               onSubmit={(event) => {
                 event.preventDefault();
-                const goal = decisionIdentity.focusedGoal;
+                const goal = projectIdentity.focusedGoal;
                 const text = bookmarkNote.trim();
                 if (!goal || !text || bookmarkBusy) return;
                 setBookmarkBusy(true);
                 const startedAt = snapshot.call.startedAt ?? Date.now();
                 const elapsedSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-                void callCapability("decisions.goal.bind", {
-                  goalId: goal.id,
+                void callCapability("projects.project.bind", {
+                  projectId: goal.id,
                   resource: { type: ["meet", "meeting"].join("."), id: meeting?.id ?? id },
                   bindingRole: "meeting",
                   title: meeting?.title || snapshot.call.title || t("meet.decision.meetingFallback"),
                 }).catch(() => undefined).then(() =>
                   goal.primaryDecisionId
-                    ? callCapability("decisions.evidence.add", {
+                    ? callCapability("projects.evidence.add", {
                         decisionId: goal.primaryDecisionId,
                         kind: "fact",
                         assertion: "stated",

@@ -4,6 +4,8 @@ How `modules/approvals` is built. What it owns and where it stands is in [README
 
 ## Shape
 
+For reports, `approvals.request.list` accepts an inclusive `completedFrom` and exclusive `completedBefore` in epoch milliseconds. Using either bound orders requests by final resolution. In the sent view the repository filters by requester, state and completion interval before limiting the query. One extra visible request sets `hasMore` without including its data in the response.
+
 - **Dedicated operational store (B.4).** Approvals are stored in dedicated `approvals_*` tables (migrations `635`–`639`), never in a smart table, because Univer Bases permissions restrict editing only and do not hide records from readers.
 - **Strict record-level READ visibility.** An approval request and its discussion are readable ONLY by:
   1. the submitter (`requesterId`);

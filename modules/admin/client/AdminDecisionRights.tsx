@@ -6,11 +6,6 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import {
-  DECISION_GOAL_CAPABILITIES,
-  type GoalInitiationMode,
-  type GoalInitiationPolicy,
-} from "@open-workspace/core/decision-goals";
-import {
   AGENT_DECISION_MODES,
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES,
   DECISION_CAPABILITIES,
@@ -21,7 +16,7 @@ import {
   type DecisionRightsFieldMatcher,
   type DecisionRightsRule,
   type DecisionRightsSubject,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import type { Group } from "@open-workspace/core/organization";
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
@@ -69,8 +64,6 @@ interface CsvImportResponse {
   errors: { row: number; message: string; code: "forbidden" | "invalid_input" }[];
   rules: DecisionRightsRule[];
 }
-
-const MANAGER_VISIBILITY_SETTING = ["decisions", "managerVisibility"].join(".");
 
 interface MemberSummary {
   id: string;
@@ -155,16 +148,6 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
   const [testError, setTestError] = useState("");
   const [testResult, setTestResult] = useState<ResolvedRightsResult | undefined>();
 
-  // Decision Goal Initiation Policy + Manager Team Visibility (ADR 0117)
-  const [goalPolicy, setGoalPolicy] = useState<GoalInitiationPolicy | undefined>();
-  const [goalMode, setGoalMode] = useState<GoalInitiationMode>("everyone");
-  const [goalGroupIds, setGoalGroupIds] = useState<string[]>([]);
-  const [goalDepartmentIds, setGoalDepartmentIds] = useState<string[]>([]);
-  const [goalUserIds, setGoalUserIds] = useState<string[]>([]);
-  const [managerVisibility, setManagerVisibility] = useState(true);
-  const [managerVisibilityVersion, setManagerVisibilityVersion] = useState<number>(0);
-  const [goalSaving, setGoalSaving] = useState(false);
-
   // Determine if caller is a department-only admin (cannot edit org-wide rules or enable without_review).
   const isDepartmentOnlyAdmin = useMemo(() => {
     const hasDelegated = Boolean((delegatedScopes && delegatedScopes.length > 0) || (roleAssignments && roleAssignments.length > 0));
@@ -181,7 +164,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
     setLoading(true);
     setError("");
     try {
-      const [rulesRes, deptsRes, rolesRes, groupsRes, membersRes, goalPolicyRes, settingsRes] = await Promise.all([
+      const [rulesRes, deptsRes, rolesRes, groupsRes, membersRes] = await Promise.all([
         callCapability<{ rules: DecisionRightsRule[] }>(AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.list, {}),
         callCapability<{ departments: Department[] }>(departmentCapabilities.list.id, { includeArchived: false }).catch(() => ({
           departments: [] as Department[],
@@ -197,28 +180,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
           "organization.member.list",
           {},
         ).catch(() => []),
-        callCapability<{ policy: GoalInitiationPolicy }>(DECISION_GOAL_CAPABILITIES.policyGet, {}).catch(() => undefined),
-        callCapability<Array<{ key: string; value?: unknown; own?: { version: number; value?: unknown } }>>(
-          "admin.setting.list",
-          { scope: "organization" },
-        ).catch(() => []),
       ]);
-      const mgrSetting = Array.isArray(settingsRes)
-        ? settingsRes.find((s) => s.key === MANAGER_VISIBILITY_SETTING)
-        : undefined;
-      if (mgrSetting) {
-        const effVal = mgrSetting.own?.value ?? mgrSetting.value;
-        setManagerVisibility(typeof effVal === "boolean" ? effVal : true);
-        setManagerVisibilityVersion(mgrSetting.own?.version ?? 0);
-      }
-      if (goalPolicyRes?.policy) {
-        const policy = goalPolicyRes.policy;
-        setGoalPolicy(policy);
-        setGoalMode(policy.mode);
-        setGoalGroupIds(policy.groupIds ?? []);
-        setGoalDepartmentIds(policy.departmentIds ?? []);
-        setGoalUserIds(policy.userIds ?? []);
-      }
       setRules(rulesRes.rules);
       setDepartments(deptsRes.departments ?? []);
       setOrgRoles(rolesRes.roles ?? []);
@@ -264,43 +226,6 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
       return true;
     });
   }, [rules, typeFilter, deptFilter]);
-
-  function toggleSelection(list: string[], id: string, setter: (next: string[]) => void) {
-    setter(list.includes(id) ? list.filter((entry) => entry !== id) : [...list, id]);
-  }
-
-  async function handleSaveGoalPolicy() {
-    setError("");
-    setNotice("");
-    setGoalSaving(true);
-    try {
-      const savedRes = await callCapability<{ policy: GoalInitiationPolicy }>(DECISION_GOAL_CAPABILITIES.policySet, {
-        mode: goalMode,
-        groupIds: goalGroupIds,
-        departmentIds: goalDepartmentIds,
-        userIds: goalUserIds,
-        ...(goalPolicy ? { expectedVersion: goalPolicy.version } : {}),
-      });
-      const saved = savedRes.policy;
-      setGoalPolicy(saved);
-      setGoalMode(saved.mode);
-      setGoalGroupIds(saved.groupIds ?? []);
-      setGoalDepartmentIds(saved.departmentIds ?? []);
-      setGoalUserIds(saved.userIds ?? []);
-      await callCapability("admin.setting.change", {
-        key: MANAGER_VISIBILITY_SETTING,
-        value: managerVisibility,
-        expectedVersion: managerVisibilityVersion,
-      })
-        .then(() => { setManagerVisibilityVersion((v) => v + 1); })
-        .catch(() => undefined);
-      setNotice(t("admin.goalPolicy.saved"));
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setGoalSaving(false);
-    }
-  }
 
   async function handleDelete(rule: DecisionRightsRule) {
     setError("");
@@ -435,124 +360,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
         </p>
       )}
 
-      <section className="dr-panel-card" data-testid="admin-goal-initiation-policy">
-        <h2>{t("admin.goalPolicy.heading")}</h2>
-        <p className="ad-hint">{t("admin.goalPolicy.lead")}</p>
-        <div className="dr-filters" style={{ gap: "16px", alignItems: "center" }}>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-            <input
-              type="radio"
-              name="goal-initiation-mode"
-              value="everyone"
-              checked={goalMode === "everyone"}
-              onChange={() => setGoalMode("everyone")}
-              data-testid="goal-policy-mode-everyone"
-            />
-            <span>{t("admin.goalPolicy.modeEveryone")}</span>
-          </label>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-            <input
-              type="radio"
-              name="goal-initiation-mode"
-              value="scoped"
-              checked={goalMode === "scoped"}
-              onChange={() => setGoalMode("scoped")}
-              data-testid="goal-policy-mode-scoped"
-            />
-            <span>{t("admin.goalPolicy.modeScoped")}</span>
-          </label>
-        </div>
-
-        {goalMode === "scoped" && (
-          <div className="dr-filters" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px", marginTop: "12px" }}>
-            <div>
-              <strong>{t("admin.goalPolicy.groupsLabel")}</strong>
-              <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px", maxHeight: "140px", overflowY: "auto" }}>
-                {groups.length === 0 ? (
-                  <span className="ad-hint">{t("admin.goalPolicy.noneAvailable")}</span>
-                ) : groups.map((g) => (
-                  <label key={g.id} style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <input
-                      type="checkbox"
-                      checked={goalGroupIds.includes(g.id)}
-                      onChange={() => toggleSelection(goalGroupIds, g.id, setGoalGroupIds)}
-                      data-testid={`goal-policy-group-${g.id}`}
-                    />
-                    <span>{g.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div>
-              <strong>{t("admin.goalPolicy.departmentsLabel")}</strong>
-              <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px", maxHeight: "140px", overflowY: "auto" }}>
-                {departments.length === 0 ? (
-                  <span className="ad-hint">{t("admin.goalPolicy.noneAvailable")}</span>
-                ) : departments.map((d) => (
-                  <label key={d.id} style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <input
-                      type="checkbox"
-                      checked={goalDepartmentIds.includes(d.id)}
-                      onChange={() => toggleSelection(goalDepartmentIds, d.id, setGoalDepartmentIds)}
-                      data-testid={`goal-policy-dept-${d.id}`}
-                    />
-                    <span>{d.displayPath || d.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div>
-              <strong>{t("admin.goalPolicy.usersLabel")}</strong>
-              <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px", maxHeight: "140px", overflowY: "auto" }}>
-                {members.length === 0 ? (
-                  <span className="ad-hint">{t("admin.goalPolicy.noneAvailable")}</span>
-                ) : members.map((m) => (
-                  <label key={m.id} style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <input
-                      type="checkbox"
-                      checked={goalUserIds.includes(m.id)}
-                      onChange={() => toggleSelection(goalUserIds, m.id, setGoalUserIds)}
-                      data-testid={`goal-policy-user-${m.id}`}
-                    />
-                    <span>{m.name}{m.email ? ` (${m.email})` : ""}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div style={{ marginTop: "14px", paddingTop: "14px", borderTop: "1px solid var(--ow-color-outline-variant)" }}>
-          <label style={{ display: "flex", alignItems: "flex-start", gap: "10px", cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={managerVisibility}
-              disabled={isDepartmentOnlyAdmin}
-              data-testid="goal-policy-manager-visibility"
-              style={{ marginTop: "3px" }}
-              onChange={(e) => setManagerVisibility(e.target.checked)}
-            />
-            <span>
-              <strong style={{ display: "block", fontSize: "14px" }}>{t("admin.goalPolicy.managerVisibilityLabel")}</strong>
-              <span className="ad-hint" style={{ display: "block", marginTop: "2px" }}>
-                {t("admin.goalPolicy.managerVisibilityHint")}
-              </span>
-            </span>
-          </label>
-        </div>
-
-        <div className="ad-actions" style={{ marginTop: "14px" }}>
-          <button
-            type="button"
-            className="ad-button primary"
-            disabled={goalSaving || isDepartmentOnlyAdmin}
-            data-testid="goal-policy-save-btn"
-            onClick={() => void handleSaveGoalPolicy()}
-          >
-            {goalSaving ? t("admin.goalPolicy.saving") : t("admin.goalPolicy.save")}
-          </button>
-        </div>
-      </section>
+      {!isDepartmentOnlyAdmin && <p><a href="#/admin/p/projects.settings">{t("admin.goalPolicy.heading")}</a></p>}
 
       <div className="dr-toolbar">
         <div className="dr-toolbar-group">

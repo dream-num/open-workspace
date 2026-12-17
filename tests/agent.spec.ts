@@ -76,6 +76,76 @@ async function checkAgentLauncher(page: Page) {
 }
 const agentPage = (page: Page) => page.getByRole("main", { name: "Autonomous tasks" });
 
+test("Workbench hands an editable draft to the secretary without sending it", async ({ page }) => {
+  await page.goto("/#/workbench");
+  const draft = "Help me prepare for the renewal meeting.";
+  await page.getByRole("textbox", { name: "Ask the secretary", exact: true }).fill(draft);
+  await page.getByRole("button", { name: "Open draft with the secretary" }).click();
+  await expect(page.locator("textarea").filter({ visible: true }).first()).toHaveValue(draft);
+});
+
+test("Workbench prepares a weekly report from real links as an editable secretary draft", async ({ page, request }) => {
+  const call = ok(request);
+  const task = await call("todos.item.create", { title: "Confirm the service credit" });
+  await call("todos.item.complete", { item: task.id });
+  await page.goto("/#/workbench");
+  await page.getByRole("button", { name: "More drafts" }).click();
+  await page.getByRole("button", { name: "Draft weekly report" }).click();
+  const composer = page.locator("textarea").filter({ visible: true }).first();
+  await expect(composer).toHaveValue(/Draft weekly report/);
+  expect(await composer.inputValue()).toContain("Confirm the service credit · #/tasks/item/" + task.id);
+  expect(await composer.inputValue()).toContain("Tasks completed this period and still complete");
+  expect(await composer.inputValue()).not.toContain("Chats I posted in");
+});
+
+test("Workbench monthly drafts use final approval dates and separate reopened work", async ({ page, request }) => {
+  const call = ok(request);
+  const task = await call("todos.item.create", { title: "Confirm the signature" });
+  await call("todos.item.complete", { item: task.id });
+  await call("todos.item.reopen", { item: task.id });
+  const at = Date.now() - 500;
+  const old = at - 62 * 86400000;
+  const common = { kind: "template", requester: { id: "local-user" }, createdAt: old, updatedAt: at, status: "approved" };
+  await page.route("**/capabilities/approvals.request.list", route => route.fulfill({ json: { items: [
+    { ...common, id: "new", completedAt: at, title: "Annual discount", link: "/#/approvals/new" },
+    { ...common, id: "old", completedAt: old, title: "Previously approved", link: "/#/approvals/old" },
+  ] } }));
+  await page.goto("/#/workbench");
+  await page.getByRole("button", { name: "This month", exact: true }).click();
+  await page.getByRole("button", { name: "More drafts" }).click();
+  await page.getByRole("button", { name: "Draft monthly report" }).click();
+  const composer = page.locator("textarea").filter({ visible: true }).first();
+  await expect(composer).toHaveValue(/Annual discount · \/#\/approvals\/new/);
+  const draft = await composer.inputValue();
+  expect(draft).not.toContain("Previously approved");
+  expect(draft.indexOf("Current open items")).toBeGreaterThan(draft.indexOf("Annual discount"));
+  expect(draft.indexOf("Confirm the signature")).toBeGreaterThan(draft.indexOf("Current open items"));
+});
+
+test("Workbench shows 200+ only when more than 200 requests were approved in this period", async ({ page }) => {
+  let hasMore = false;
+  const at = Date.now() - 100;
+  const items = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i), title: "Release " + i, completedAt: at, status: "approved", requester: { id: "local-user" }, link: "/#/approvals/" + i,
+  }));
+  await page.route("**/capabilities/approvals.request.list", route => {
+    const input = route.request().postDataJSON();
+    expect(input.completedFrom).toBeLessThanOrEqual(at);
+    expect(input.completedBefore).toBeGreaterThan(at);
+    return route.fulfill({ json: { items, hasMore } });
+  });
+  await page.goto("/#/workbench");
+  await expect(page.getByText("My approved requests · 200", { exact: true })).toBeVisible();
+  hasMore = true;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByText("My approved requests · 200+", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "More drafts" }).click();
+  await page.getByRole("button", { name: "Draft weekly report" }).click();
+  const composer = page.locator("textarea").filter({ visible: true }).first();
+  await expect(composer).toHaveValue(/received final approval · 200\+/);
+  expect(await composer.inputValue()).not.toContain("192 more records");
+});
+
 test("an administrator chooses a calendar interval for the checks employees see on the Agent page", async ({ page, request }, info) => {
   await agentOf(request);
   const key = "copilot.agentWakeSchedule";

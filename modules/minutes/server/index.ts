@@ -26,7 +26,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
-import { DECISION_SOURCE_PORT } from "@open-workspace/server-core/decisions";
+import { DECISION_SOURCE_PORT } from "@open-workspace/server-core/projects";
 import { MEETING_SUMMARIES } from "./repository.ts";
 import { kind, meetingMinutes, use } from "./service.ts";
 import { actionProposals } from "./action-todos.ts";

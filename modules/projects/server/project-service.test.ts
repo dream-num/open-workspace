@@ -47,6 +47,7 @@ function buildHarness(
     onProfiles?: () => void;
     canDelete?: (app: string, id: string) => boolean;
     released?: string[];
+    copies?: string[];
     tasks?: Parameters<typeof createGoalWatchService>[0]["tasks"];
     canReadFile?: () => boolean;
     capabilities?: { execute(cap: string, input: Record<string, unknown>, context?: ExecutionContext): Promise<unknown> };
@@ -196,6 +197,10 @@ function buildHarness(
   } as unknown as Authorization;
   const goalsService = createProjectsService({
     authorization,
+    ...(extra?.copies ? {
+      savedIds: async () => extra.copies!,
+      async preserve(_context: ExecutionContext, binding: { id: string }) { extra.copies!.push(binding.id); },
+    } : {}),
     async retentionTarget(_context, binding) { return { app: "drive", resourceId: binding.resource.id }; },
     governanceRepository,
     retention: () => ({
@@ -469,6 +474,30 @@ describe("ProjectsService + Advisor + Post-Decision Watch (ADR 0122)", () => {
       assert.equal(await visible(), true);
       assert.deepEqual(released, []);
     }
+  });
+
+  it("checks holds on legacy pointers and fills missing copies only on an authorized re-link", async () => {
+    const copies: string[] = [];
+    let held = true;
+    const h = buildHarness(new Set(["ada"]), undefined, { copies, canDelete: app => app !== "drive" || !held });
+    const ada = ctx("ada");
+    const project = await h.goalsService.createGoal(ada, { title: "Renewal" });
+    const legacy = {
+      id: "pin", projectId: project.id, workspaceId: ada.workspace, resourceType: "drive.file", resourceId: "quote",
+      bindingRole: "supporting" as const, pinnedRevision: "collab:4", pinnedNativeRevision: 4,
+      title: null, addedAt: 1, addedBy: "ada",
+    };
+    const resource = { type: legacy.resourceType, id: legacy.resourceId, workspace: ada.workspace };
+    await h.goalsRepository.upsertBinding(legacy);
+    await assert.rejects(h.goalsService.unbindResource(ada, project.id, resource), { code: "conflict" });
+    held = false;
+    assert.deepEqual(await h.goalsService.unbindResource(ada, project.id, resource), { removed: true });
+    await h.goalsRepository.upsertBinding(legacy);
+    const link = () => h.goalsService.bindResource(ada, project.id, { resource, bindingRole: "supporting", pinnedNativeRevision: 4 });
+    assert.equal((await link()).id, legacy.id);
+    await link();
+    assert.deepEqual(copies, [legacy.id]);
+    assert.equal((await h.goalsService.getGoal(ada, project.id)).bindings[0].retained, true);
   });
 
   it("pins separate readable revisions and redacts revoked source data even in archives", async () => {

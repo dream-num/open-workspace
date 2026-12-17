@@ -12,6 +12,10 @@ import { startTestPostgres } from "./testing/postgres.ts";
 const before = workspaceMigrations.filter(step => step.id < 862);
 const seed = [
   "INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ('ws', 'Example', 'invitation', 1, 'ada')",
+  `INSERT INTO decision_goals (id, workspace_id, title, owner_id, created_by, created_at, updated_at)
+    VALUES ('renewal','ws','Renewal','ada','ada',1,1)`,
+  `INSERT INTO decision_goal_bindings (id, workspace_id, goal_id, resource_type, resource_id, binding_role, pinned_revision, pinned_native_revision, added_by, added_at)
+    VALUES ('pin','ws','renewal','drive.file','quote','supporting','collab:4',4,'ada',2)`,
   `INSERT INTO workspace_feature_suites VALUES
     ('ws', 'decisions.core', 0, 'ada', 5), ('ws', 'decisions.governance', 1, 'bob', 6), ('ws', 'policies', 0, 'ada', 7)`,
   `INSERT INTO config_values (scope, scope_id, key, value, version, changed_by, changed_at) VALUES
@@ -25,6 +29,9 @@ const seed = [
 ];
 
 async function verify(query: (sql: string) => Promise<unknown[]>) {
+  const [pin] = await query(`SELECT b.id, b.pinned_revision, m.binding_id FROM decision_goal_bindings b
+    LEFT JOIN project_material_versions m ON b.workspace_id = m.workspace_id AND b.id = m.binding_id WHERE b.id = 'pin'`);
+  assert.deepEqual({ ...pin as object }, { id: "pin", pinned_revision: "collab:4", binding_id: null });
   const suites = await query("SELECT suite_id, enabled, updated_by FROM workspace_feature_suites ORDER BY suite_id");
   assert.deepEqual(suites.map(item => ({ ...(item as object) })), [
     { suite_id: "policies", enabled: 0, updated_by: "ada" },

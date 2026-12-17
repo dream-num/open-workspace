@@ -702,12 +702,12 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     }
   }
 
-  function hasSavedContent(binding: StoredGoalBinding) {
+  function isMaterialPin(binding: StoredGoalBinding) {
     return binding.resourceType === COMMUNICATION || (binding.resourceType === "drive.file" && binding.pinnedRevision !== null);
   }
 
   async function release(context: ExecutionContext, binding: StoredGoalBinding) {
-    if (hasSavedContent(binding)) {
+    if (isMaterialPin(binding)) {
       await options.release?.(context, materializeGoalBinding(binding));
     }
   }
@@ -1094,20 +1094,24 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     const governance = options.governanceRepository;
     if (!retention || !governance) throw new WorkspaceError("unavailable", "Project retention could not be verified.");
     const workspace = context.workspace;
-    const [bindings, linked, findings, watches, reports] = await Promise.all([
+    const [bindings, linked, findings, watches, reports, savedIds] = await Promise.all([
       goalsRepository.listBindings(workspace, projectId),
       goalsRepository.listLinkedDecisionIds(workspace, projectId),
       selection ? [] : goalsRepository.listFindings(workspace, projectId),
       selection ? [] : goalsRepository.listWatches(workspace, { projectId }),
       goalsRepository.listReports(workspace, projectId),
+      options.savedIds?.(workspace, projectId),
     ]);
+    const saved = new Set(savedIds);
+    const referenceOnly = (binding: StoredGoalBinding) => binding.resourceType === "drive.file" && savedIds !== undefined && !saved.has(binding.id);
+    const retained = (binding: StoredGoalBinding) => isMaterialPin(binding) && !referenceOnly(binding);
     const held = () => new WorkspaceError("conflict", "This project or one of its records is subject to retention.");
     // Check the full project, not just the caller's visible rows. Removing the approval first must not
     // allow the next unlink to discard the material that accompanied it.
     const targets = selection ? [selection] : bindings;
     const approval = (item: StoredGoalBinding) => item.resourceType === "approvals.request";
-    if (bindings.some(hasSavedContent) && (reports.length || bindings.some(approval)) &&
-        targets.some(item => hasSavedContent(item) || approval(item))) throw held();
+    if (bindings.some(retained) && (reports.length || bindings.some(approval)) &&
+        targets.some(item => retained(item) || approval(item))) throw held();
     if ((await governance.listRetentionHolds(workspace, { projectId, activeOnly: true })).length) throw held();
     const userIds = [...new Set([goal.ownerId, goal.createdBy, ...participants.map(person => person.userId)])];
     const check = async (resourceId: string, createdAt?: number) => {
@@ -1120,10 +1124,15 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     if (!selection) for (const child of [...findings, ...watches, ...reports]) await check(child.id, child.createdAt);
     for (const binding of targets) {
       await check(binding.id, binding.addedAt);
-      if (!hasSavedContent(binding)) continue;
-      const source = binding.resourceType === COMMUNICATION
-        ? await options.communication?.retentionTarget(context, materializeGoalBinding(binding))
-        : await options.retentionTarget?.(context, materializeGoalBinding(binding));
+      if (!isMaterialPin(binding)) continue;
+      // Earlier clients stored only a revision pointer. It still carries source holds,
+      // but an absent historical payload is not itself a hold.
+      const ref = materializeGoalBinding(binding);
+      const source = referenceOnly(binding)
+        ? { app: "drive" as const, resourceId: binding.resourceId, containerId: undefined }
+        : binding.resourceType === COMMUNICATION
+          ? await options.communication?.retentionTarget(context, ref)
+          : await options.retentionTarget?.(context, ref);
       if (!source) throw held();
       const entry = source.app === "drive" ? await options.documents?.()?.entry(workspace, source.resourceId) : undefined;
       const custodian = "userId" in source ? source.userId : undefined;
@@ -1230,9 +1239,15 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     const existing = (await goalsRepository.listBindings(context.workspace, projectId)).find(item =>
       item.resourceType === resourceType && item.resourceId === resourceId && item.pinnedNativeRevision === binding.pinnedNativeRevision
       && item.pinnedRevision === binding.pinnedRevision);
-    if (existing?.bindingRole === binding.bindingRole) return materializeGoalBinding(existing);
-    if (existing) binding.id = existing.id;
-    const saved = await withPreserved(context, existing ? [] : [binding], () =>
+    const needsCopy = existing && resourceType === "drive.file" && options.savedIds && options.preserve
+      && !(await options.savedIds(context.workspace, projectId)).includes(existing.id);
+    if (existing?.bindingRole === binding.bindingRole && !needsCopy) return materializeGoalBinding(existing);
+    if (existing) {
+      binding.id = existing.id;
+      binding.addedBy = existing.addedBy;
+      binding.addedAt = existing.addedAt;
+    }
+    const saved = await withPreserved(context, existing && !needsCopy ? [] : [binding], () =>
       goalsRepository.atomically(async store => {
         const changed = await store.updateGoal({ ...goal, updatedAt: now() }, goal.version);
         await store.upsertBinding(binding);

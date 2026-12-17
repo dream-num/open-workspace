@@ -667,6 +667,20 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await list({ unreadOnly: true }), ["m3", "m1"]);
     assert.deepEqual(await list({ followedOnly: true, unreadOnly: true }), ["m1"]);
     assert.deepEqual(await store.threadRoots("default", "bob", "c1", 4, 100, {}, 10), []);
+    await store.putFollow({ ...room, user: "bob", thread: "m1", following: true, at: 60 });
+    const count = async (user: string) => (await store.unread("default", user, 100))[0].threadUnread;
+    assert.equal(await count("bob"), 0);
+    assert.equal(await count("grace"), 1);
+    await store.clearHistory("default", "c1", "grace", 11, 70);
+    await store.putMessage(message("late", 12, { thread: "m1" }));
+    await store.putMessage(message("expired-root", 13, { expiresAt: 100 }));
+    await store.putMessage(message("live-reply", 14, { thread: "expired-root" }));
+    await store.putFollow({ ...reader, thread: "expired-root", following: true, at: 80 });
+    assert.equal(await count("grace"), 0);
+    await store.putMessage(message("deleted-root", 15, { removedAt: 99, removedBy: "author" }));
+    await store.putMessage(message("still-visible", 16, { thread: "deleted-root" }));
+    await store.putFollow({ ...reader, thread: "deleted-root", following: true, at: 90 });
+    assert.equal(await count("grace"), 1);
   });
 
   test(`${name}: search batches thread state with a separate history floor and read marker for each room`, async () => {

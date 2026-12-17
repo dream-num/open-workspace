@@ -624,6 +624,20 @@ test("CHAT-031: marking all read covers this conversation's threads privately an
   assert.deepEqual((await unread("grace")).map(root => root.id), [first.id]);
 });
 
+test("CHAT-031: a reply to a cleared topic cannot leave an unreachable unread dot", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"]);
+  const topic = await setup.call<ChatMessage>("chat.message.send", { conversation, text: "Before clear" }, as("ada"));
+  const input = { conversation, thread: topic.id };
+  await setup.call("chat.thread.follow", { ...input, following: true }, as("grace"));
+  await setup.call("chat.conversation.clear", { conversation }, as("grace"));
+  await setup.call("chat.message.send", { ...input, text: "After clear" }, as("ada"));
+  const threads = await setup.call<ChatMessage[]>("chat.thread.list", { conversation, followedOnly: true, unreadOnly: true }, as("grace"));
+  assert.deepEqual(threads, []);
+  const view = await setup.call<ConversationView>("chat.conversation.get", { conversation }, as("grace"));
+  assert.equal(view.threadUnread, 0);
+});
+
 test("CHAT-031: mark all reaches unread threads beyond the first page", async () => {
   const setup = chatFor(homeserver.url, { "chat.messages.perMinute": 1000 });
   const { id: conversation } = await space(setup, ["grace"]);

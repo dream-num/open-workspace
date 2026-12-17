@@ -671,6 +671,9 @@ export function memoryChat(): ChatRepository {
           const mentions = messages.filter((entry) => mentionsOf(entry, user) && unreadFor(entry, user, readOf(workspace, user, member.conversation, entry.thread))).length;
           const followed = [...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === member.conversation && entry.following);
           const threadUnread = followed.filter((follow) => {
+            const root = t().messages.get(key(workspace, follow.thread));
+            if (!root || root.conversation !== member.conversation || root.thread || root.position < floor || root.notice
+              || root.removedBy === "expiry" || (now !== undefined && isMessageExpired(root, now))) return false;
             const threadRead = readEntryOf(workspace, user, member.conversation, follow.thread);
             return messages.some((entry) => entry.thread === follow.thread
               && unreadFor(entry, user, threadRead?.position ?? 0, Boolean(threadRead?.markedUnread)));

@@ -81,14 +81,27 @@ export function textParts(text: string, limit = materialBudget): string[] {
  * and the exact tail. Never use this representation for edits or verbatim reads.
  */
 export function compactEvidence(text: string): string {
+  return repeatedSentences(text, (sentence, copies) => {
+    const folded = sentence + " [" + copies + " identical occurrences]";
+    return copies > 1 && folded.length < sentence.length * copies ? folded : sentence.repeat(copies);
+  });
+}
+
+/** Sample a long run of identical sentences without inserting counts into the document.
+ * Validate every local suggestion against the complete, unmodified passage. */
+export function proofreadingSample(text: string) {
+  return repeatedSentences(text, (sentence, copies) =>
+    copies > 3 ? sentence : sentence.repeat(copies));
+}
+
+function repeatedSentences(text: string, render: (sentence: string, copies: number) => string) {
   if (text.length < 80) return text;
   const pieces: string[] = [];
   let start = 0;
   let prior = "";
   let copies = 0;
   function flush() {
-    const folded = prior + " [" + copies + " identical occurrences]";
-    pieces.push(copies > 1 && folded.length < prior.length * copies ? folded : prior.repeat(copies));
+    if (copies) pieces.push(render(prior, copies));
   }
   for (const boundary of text.matchAll(/[.!?](?:\s+|$)|[\n\u3002\uff01\uff1f]\s*/gu)) {
     const end = boundary.index + boundary[0].length;

@@ -440,6 +440,9 @@ test("BP25 group mail rules, effective access and reply recipients", async ({ br
     const scope = panel.getByRole("combobox", { name: "Apply to" });
     const save = panel.getByRole("button", { name: "Save changes" });
     await expect(panel.locator(".ml-routing-result")).toBeVisible();
+    for (const key of ["inbound", "domains", "outbound"]) {
+      await expect(admin.locator(`[data-setting-key="mail.external.${key}"]`)).toHaveCount(0);
+    }
     await panel.getByText("How to choose a scope or ask your assistant").click();
     await expect(panel.getByText("@admin-group-mail", { exact: false })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Copy request for assistant" })).toBeEnabled();

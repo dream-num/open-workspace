@@ -10,5 +10,6 @@ registerMessages("mail", { "en-US": () => import("./messages"), "zh-CN": () => i
  * the instance's address, its administrator and secret.
  */
 export const mailPages: AdminPage[] = [
-  { id: "mail.settings", section: "apps", name: "Mail", messages: "mail", order: 30, Page: lazy(() => import("./AdminMail")) },
+  { id: "mail.settings", section: "apps", name: "Mail", messages: "mail", order: 30, Page: lazy(() => import("./AdminMail")),
+    managedSettings: ["mail.external.inbound", "mail.external.domains", "mail.external.outbound"] },
 ];

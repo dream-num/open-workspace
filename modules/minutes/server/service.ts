@@ -250,7 +250,9 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       const repeated = new Map<string, string[]>();
       for (const segment of input) {
         const last = passages.at(-1);
-        if (last && last.language === segment.language && last.text === segment.text) {
+        if (last && last.sourceTrack === segment.sourceTrack && last.speaker.endpointId === segment.speaker.endpointId
+          && last.speaker.confirmedUserId === segment.speaker.confirmedUserId && last.speaker.label === segment.speaker.label
+          && last.language === segment.language && last.text === segment.text) {
           repeated.get(last.segmentId)!.push(segment.segmentId);
         } else {
           passages.push(segment);

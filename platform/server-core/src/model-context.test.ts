@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modelBatches, requestCost, textCost, textParts } from "./models.ts";
+import { excerpts, modelBatches, requestCost, textCost, textParts } from "./models.ts";
 
 test("material retains every record and unicode scalar across page boundaries", () => {
   const text = "a\u{1f310}\u6570".repeat(200);
@@ -21,8 +21,7 @@ test("the input estimate charges for tool schemas, images and structured output"
   assert.ok(requestCost({ messages: [{ role: "user", content: [{ type: "image", data: "AA==", mediaType: "image/png" }] }] }) > base);
 });
 
-test("evidence shares its budget and can find relevant text past a long introduction", async () => {
-  const { excerpts } = await import("./models.ts");
+test("evidence shares its budget and can find relevant text past a long introduction", () => {
   const result = excerpts(["notes ".repeat(500) + "invoice", "short"], "invoice", 100);
   assert.match(result[0], /invoice/);
   assert.equal(result[1], "short");

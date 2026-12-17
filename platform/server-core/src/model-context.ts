@@ -5,13 +5,17 @@ import type { GenerateInput } from "./models.ts";
 // Larger advertised windows still pay prefill latency. The broker checks the whole request again.
 export const materialBudget = 6_000;
 
+function tokenUnits(char: string) {
+  const code = char.codePointAt(0)!;
+  if (code > 0xffff) return 12;
+  if (code > 127) return 5;
+  return code <= 32 || /[a-zA-Z]/.test(char) ? 1 : 2;
+}
+
 /** Estimate mixed-language input without assuming four characters per token for non-English text. */
 export function textCost(text: string) {
   let units = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    units += code > 0xffff ? 12 : code > 127 ? 5 : code <= 32 || /[a-zA-Z]/.test(char) ? 1 : 2;
-  }
+  for (const char of text) units += tokenUnits(char);
   return Math.ceil(units / 3);
 }
 
@@ -50,19 +54,25 @@ export function modelBatches<T>(records: readonly T[], limit = materialBudget, d
 /** Split prose only, never serialized objects, addresses or tool call pairs. */
 export function textParts(text: string, limit = materialBudget): string[] {
   const parts: string[] = [];
-  let part = "";
+  let start = 0;
+  let boundary = 0;
   let used = 0;
+  let index = 0;
+  const capacity = 3 * limit;
   for (const char of text) {
-    const size = textCost(char);
-    if (used + size > limit && part) {
-      parts.push(part);
-      part = "";
-      used = 0;
+    const size = tokenUnits(char);
+    if (used + size > capacity && index > start) {
+      // Prefer the last complete sentence or paragraph in the second half of this window.
+      const end = boundary > start ? boundary : index;
+      parts.push(text.slice(start, end));
+      start = end;
+      used = textCost(text.slice(start, index)) * 3;
     }
-    part += char;
+    index += char.length;
     used += size;
+    if (used >= capacity / 2 && /[\n.!?\u3002\uff01\uff1f]/u.test(char)) boundary = index;
   }
-  if (part || !parts.length) parts.push(part);
+  if (start < text.length || !parts.length) parts.push(text.slice(start));
   return parts;
 }
 
@@ -70,7 +80,7 @@ export function textParts(text: string, limit = materialBudget): string[] {
 export function excerpts(values: readonly string[], query = "", limit = materialBudget) {
   if (values.reduce((total, value) => total + textCost(value), 0) <= limit) return values;
   const terms = [...new Set(query.toLowerCase().match(/[a-z0-9]{3,}|[\u3400-\u9fff]{2}/g))].slice(0, 32);
-  const size = Math.max(8, Math.floor(limit / values.length) - 6);
+  const size = Math.max(8, Math.floor(limit / values.length) - textCost("[excerpt] "));
   return values.map(value => {
     if (textCost(value) <= size) return value;
     const parts = textParts(value, size);

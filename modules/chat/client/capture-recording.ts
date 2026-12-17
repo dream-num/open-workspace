@@ -1,5 +1,6 @@
 import { captureSource, stopCapture, type CaptureProblem } from "@open-workspace/client-core/capture";
 import { SCREEN_BITS, startRecording, type ActiveRecording, type Recording } from "@open-workspace/client-core/recorder";
+import { conversationHref } from "./home-pane";
 
 /*
  * The composer's screen recording (CHAT-168). One recording at a time for the page, kept here and not in a composer:
@@ -8,7 +9,7 @@ import { SCREEN_BITS, startRecording, type ActiveRecording, type Recording } fro
  * sharing", it ends in a review: nothing is added to a message until the person says so.
  */
 
-export interface RecordingPlace { conversation: string; thread?: string }
+export interface RecordingPlace { conversation: string; thread?: string; inHome?: boolean }
 
 export type ScreenRecordingState =
   | { phase: "idle" }
@@ -50,7 +51,7 @@ export const screenRecording = {
 
   async start(options: ScreenRecordingOptions): Promise<StartOutcome> {
     if (state.phase !== "idle") return { started: false, problem: "recording" };
-    const place: RecordingPlace = { conversation: options.conversation, ...(options.thread ? { thread: options.thread } : {}) };
+    const place: RecordingPlace = { conversation: options.conversation, thread: options.thread, inHome: options.inHome };
     const starting = { phase: "starting", ...place } as const;
     set(starting);
     // Open the picker within the click. Waiting for microphone permission first can lose user activation.
@@ -149,8 +150,7 @@ export const screenRecording = {
 };
 
 /** Where a recording's conversation, or its thread, is. */
-export const recordingHref = (place: RecordingPlace) =>
-  `#/chat/c/${encodeURIComponent(place.conversation)}${place.thread ? `/t/${encodeURIComponent(place.thread)}` : ""}`;
+export const recordingHref = (place: RecordingPlace) => conversationHref(place, place.inHome);
 
 /** 75 seconds as "1:15". */
 export function clock(seconds: number): string {

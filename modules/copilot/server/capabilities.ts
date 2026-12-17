@@ -1,6 +1,7 @@
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { createHash } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { supportsPersonalAgent } from "@open-workspace/core/call";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { Calls } from "@open-workspace/server-core/calls";
 import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
@@ -267,7 +268,7 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       ...command, id: "copilot.meeting.ask", idempotent: true, effect: "external", openWorld: true,
       channels: ["http", "cli"], leftOut: { mcp: "A meeting command is spoken by the employee at their connected microphone.", automation: "A flow cannot speak for a meeting participant." },
       acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-      description: "Submit one addressed utterance from the employee's active meeting endpoint to their private Workspace Agent. Reuse the utterance ID when retrying. The answer and tool approvals stay in their private conversation.",
+      description: "Submit one addressed utterance from the employee's active Meet or Chat call endpoint to their private Workspace Agent. Reuse the utterance ID when retrying. The answer and tool approvals stay in their private conversation.",
       input: { type: "object", required: ["call", "endpoint", "utterance", "prompt"], additionalProperties: false, properties: {
         call: { type: "string", minLength: 1, maxLength: 100 }, endpoint: { type: "string", minLength: 1, maxLength: 100 },
         utterance: { type: "string", pattern: "^[A-Za-z0-9_-]{8,100}$" }, generation: { type: "integer", minimum: 0 },
@@ -279,8 +280,8 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       if (namesAgent(caller)) throw new WorkspaceError("forbidden", "Only a human participant on their own microphone may invoke copilot.meeting.ask.");
       if (!calls || !media) throw new WorkspaceError("not_enabled", "Meeting calls are not available.");
       const [call, person] = await Promise.all([calls.get(caller, input.call), calls.participant(caller, input.call)]);
-      if (call?.origin.type !== "meet.meeting" || call.state !== "active" || person?.admission !== "admitted" ||
-          person.kind === "agent" || person.user.id !== caller.actor.id || person.stopped.audio ||
+      if (!call || !supportsPersonalAgent(call.origin) || call.state !== "active" || person?.admission !== "admitted" ||
+          person.kind === "agent" || person.role === "guest" || person.user.id !== caller.actor.id || person.stopped.audio ||
           !person.endpoints.some(endpoint => endpoint.id === input.endpoint && endpoint.clientKind !== "agent" && endpoint.state === "connected" && endpoint.mode === "publish"))
         throw new WorkspaceError("forbidden", "Use your connected microphone in the active meeting.");
       const published = await media.tracks(caller.workspace, call.id);
@@ -290,7 +291,7 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       const generation = input.generation ?? 0;
       const key = [caller.workspace, caller.actor.id, input.call, input.endpoint, generation, input.utterance];
       const id = "meeting-" + createHash("sha256").update(JSON.stringify(key)).digest("hex");
-      return runs.start({ session: personalAgentSession(caller.actor.id), prompt: input.prompt, input: "voice" }, caller, undefined, undefined, { run: id, generation, callId: call.id, meetingId: call.origin.id });
+      return runs.start({ session: personalAgentSession(caller.actor.id), prompt: input.prompt, input: "voice" }, caller, undefined, undefined, { run: id, generation, callId: call.id, meetingId: call.origin.type === "meet.meeting" ? call.origin.id : undefined });
     }, {
       retainResult: false,
       availability: async (caller) => {

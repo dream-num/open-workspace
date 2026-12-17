@@ -270,6 +270,10 @@ export function register(univer: Univer, plugins: Entry[]) {
 /** Stashes the Univer instance for a call presentation mount so `registry.ts` can attach `PresentationBridge`. */
 const presentationTargets = new WeakMap<HTMLElement, { univer: Univer; kind: PresentableKind; fileId: string }>();
 
+export function registerPresentationTarget(container: HTMLElement, univer: Univer, kind: PresentableKind, fileId: string) {
+  presentationTargets.set(container, { univer, kind, fileId });
+}
+
 export function takePresentationTarget(container: HTMLElement) {
   const found = presentationTargets.get(container);
   presentationTargets.delete(container);
@@ -298,7 +302,7 @@ export async function prepare(univer: Univer, api: FUniver, kind: OfficeKind, op
     }
   }
   if (options.presentation && container && file && isPresentableKind(kind)) {
-    presentationTargets.set(container, { univer, kind, fileId: file.id });
+    registerPresentationTarget(container, univer, kind, file.id);
   }
   // A browser agent's page: every request of the collaboration client, its session's ticket first, carries the app's
   // token, so that the server sees the app the agent is and not the person whose browser it drives (AGP-053).

@@ -56,7 +56,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     ...(together ? { collaboration: true as const } : {}),
   });
 
-  const stopTheme = syncEditorTheme(univerAPI);
+  const stopTheme = syncEditorTheme(univerAPI, { darkMode: options.presentation?.darkMode });
   const isCommentEditor = dressComments(univer, univerAPI, container, locale);
 
   try {

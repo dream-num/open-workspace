@@ -2,7 +2,9 @@
   position: fixed;
   z-index: 80;
   inset-inline-end: max(16px, env(safe-area-inset-right));
-  bottom: max(16px, env(safe-area-inset-bottom));
+  top: max(min(72px, 12dvh), env(safe-area-inset-top));
+  max-height: calc(88dvh - 16px);
+  overflow: auto;
   width: min(340px, calc(100vw - 32px));
   box-sizing: border-box;
   display: grid;

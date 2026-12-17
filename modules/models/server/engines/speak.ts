@@ -1,7 +1,8 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_generateSpeech as generateSpeech } from "ai";
 import type { SpokenFormat } from "@open-workspace/server-core/models";
-import { failureOf, ProviderFailure, retryAfterOf, type Endpoint } from "../providers/index.ts";
+import { httpFailure } from "../providers/failures.ts";
+import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
 import { pcmOf, resampler, wavOf } from "./audio.ts";
 
 /*
@@ -51,19 +52,6 @@ export interface SynthesisEngine {
 export const OPENAI_PCM_RATE = 24_000;
 
 const trimmed = (address: string) => address.replace(/\/+$/, "");
-
-function httpFailure(response: Response): ProviderFailure {
-  const status = response.status;
-  if (status === 429) {
-    const headers: Record<string, string | undefined> = {};
-    response.headers.forEach((value, key) => { headers[key] = value; });
-    return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(headers) });
-  }
-  if (status === 401) return new ProviderFailure("refused", "The provider refused the key (401).", { status });
-  if (status === 403) return new ProviderFailure("refused", "The provider denied access (403).", { status });
-  if (status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
-  return new ProviderFailure("failed", `The provider failed (${status}).`, { status, temporary: status >= 500 });
-}
 
 function parsePcmRate(mimeType: string | undefined): number {
   const match = mimeType && /(?:^|;)\s*rate\s*=\s*(\d+)/i.exec(mimeType);

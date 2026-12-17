@@ -1,4 +1,4 @@
-import { chatRoute, digestDeliveries, type ConversationView, type DigestView } from "@open-workspace/chat-contracts";
+import { digestDeliveries, type ConversationView, type DigestView } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -7,6 +7,7 @@ import { Lock, MessageCircleReply } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import { useEffect, useState } from "react";
 import { chatApi } from "./api";
+import { conversationHref, useHomePane } from "./home-pane";
 
 /*
  * A space agent's digest in "About this agent" (CA5; AGH-241, HAT-89). The managers set it daily or weekly, posted in
@@ -15,8 +16,9 @@ import { chatApi } from "./api";
  * feature is off, a manager's choices are shown disabled with the server's reason.
  */
 
-export function DigestSection({ conversation, manages }: { conversation: ConversationView; manages: boolean }) {
+export function DigestSection({ conversation, manages, onClose }: { conversation: ConversationView; manages: boolean; onClose(): void }) {
   const t = useT();
+  const inHome = useHomePane();
   const locale = useLocale();
   const [view, setView] = useState<DigestView>();
   const [usable, setUsable] = useState<Availability | null>();
@@ -75,7 +77,7 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
     {latest && <div className="ch-catchup-card" role="group" aria-label={t("chat.digest.mine", { period: latest.period })}>
       <header><h3>{t("chat.digest.mine", { period: latest.period })}</h3><span className="ch-catchup-private"><Lock size={14}/>{t("chat.catchUp.private")}</span></header>
       <ul>{latest.items.map((item, index) => <li key={index}><span className="ch-digest-kind">{t(`chat.digest.kind.${item.kind}`)}</span> {item.text}
-        <a className="ch-catchup-link" href={`#${chatRoute({ conversation: conversation.id, thread: item.thread })}`} aria-label={t("chat.digest.openThread")}><MessageCircleReply size={16}/></a></li>)}</ul>
+        <a className="ch-catchup-link" onClick={onClose} href={conversationHref({ conversation: conversation.id, thread: item.thread }, inHome)} aria-label={t("chat.digest.openThread")}><MessageCircleReply size={16}/></a></li>)}</ul>
       <footer><small>{displayDate(latest.at, locale, { dateStyle: "medium", timeStyle: "short" })}</small></footer>
     </div>}
     {error && <p className="ch-error" role="alert">{error}</p>}

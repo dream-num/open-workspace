@@ -1,3 +1,4 @@
+import type { MountOptions } from "@open-workspace/client-core/editor/session";
 import { TOKENS_CHANGED } from "@open-workspace/client-core/brand";
 import { themeFromTokens } from "@open-workspace/client-core/theme";
 import { defaultTheme, type Theme } from "@univerjs/themes";
@@ -21,8 +22,11 @@ export function editorTheme(root: HTMLElement = document.documentElement) {
  */
 export function syncEditorTheme(
   target: EditorThemeTarget,
-  root: HTMLElement = document.documentElement,
-  events: Pick<EventTarget, "addEventListener" | "removeEventListener"> = window,
+  { darkMode, root = document.documentElement, events = window }: {
+    darkMode?: NonNullable<MountOptions["presentation"]>["darkMode"];
+    root?: HTMLElement;
+    events?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  } = {},
 ): () => void {
   const initial = editorTheme(root);
   let lastTheme = JSON.stringify(target.getCurrentTheme ? target.getCurrentTheme() : initial.theme);
@@ -35,19 +39,27 @@ export function syncEditorTheme(
       lastTheme = nextTheme;
       target.setTheme(next.theme);
     }
-    if (next.darkMode !== lastDark) {
-      lastDark = next.darkMode;
-      target.toggleDarkMode(next.darkMode);
+    const dark = darkMode?.getSnapshot() ?? next.darkMode;
+    if (dark !== lastDark) {
+      lastDark = dark;
+      target.toggleDarkMode(dark);
     }
   };
 
   // Reconcile once on attach so any dark-mode or brand change during async mount takes effect immediately.
   apply();
+  const unsubscribe = darkMode?.subscribe(apply);
   events.addEventListener(TOKENS_CHANGED, apply);
   const observer = typeof MutationObserver === "function" ? new MutationObserver(apply) : undefined;
   observer?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-palette", "data-brand-color"] });
   return () => {
     events.removeEventListener(TOKENS_CHANGED, apply);
     observer?.disconnect();
+    unsubscribe?.();
+    // The SDK sets this class in a React layout effect. Its last effect cannot
+    // run after unmount, so release a private override synchronously.
+    if (darkMode && darkMode.getSnapshot() !== undefined) {
+      root.classList.toggle("univer-dark", root.dataset.theme === "dark");
+    }
   };
 }

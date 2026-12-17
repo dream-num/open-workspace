@@ -462,7 +462,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
 
   async function view(
     context: ExecutionContext,
-    input: { call: string; file: string; operation: PresentationViewOperation; memberID?: string },
+    input: { call: string; file: string; operation: PresentationViewOperation; initial?: boolean; memberID?: string },
   ): Promise<{ view: PresentationViewState }> {
     bindLate();
     await requireActiveAgentIfAgent(context, input.call);
@@ -479,9 +479,13 @@ export function createPresentationService(options: PresentationServiceOptions) {
     if (!consumeRateLimit(existing)) {
       throw new WorkspaceError("rate_limited", "Too many presentation view updates. Wait a moment and try again.");
     }
+    // The editor can finish mounting after a lecture has already advanced the shared position.
+    if (input.initial && existing.view) return { view: { ...existing.view, operations: { ...existing.view.operations } } };
     const prevPageId = activePresentationPageId(existing.file.kind, existing.view);
     const nextPageId = pageSwitchTarget(checked.operation);
-    if (nextPageId && nextPageId !== prevPageId && (existing.lecture || (existing.activeNarration && existing.activeNarration.pageId !== nextPageId))) {
+    const leavingPlayback = checked.operation.id === "slide.operation.set-active-slide"
+      && existing.view?.operations["slide.operation.presentation.go-to-slide"];
+    if (leavingPlayback || (nextPageId && nextPageId !== prevPageId && (existing.lecture || (existing.activeNarration && existing.activeNarration.pageId !== nextPageId)))) {
       // Switching to another slide/page immediately yields the previous slide's narration (AGH-133).
       await cancelNarration(existing, "slide_changed", true, context);
     }
@@ -826,8 +830,12 @@ export function createPresentationService(options: PresentationServiceOptions) {
 
     // If navigating to a different slide/sheet/PDF page, broadcast the whitelisted Univer view operation first so
     // every follower sees the target slide/page as the narration begins (AGH-130, AGH-132).
-    if (page.id !== currentPageId) {
-      const navOp = navigationOperationForPage(entry.file.kind, entry.file.id, page.id);
+    const playing = entry.view?.operations["slide.operation.presentation.go-to-slide"];
+    const playSlide = entry.file.kind === "slide" && (lecture || playing);
+    if (page.id !== currentPageId || (playSlide && !playing)) {
+      const navOp = playSlide
+        ? { id: "slide.operation.presentation.go-to-slide", params: { slideId: page.id } }
+        : navigationOperationForPage(entry.file.kind, entry.file.id, page.id);
       if (navOp) {
         const checked = validatePresentationOperation(entry.file.kind, entry.file.id, navOp);
         if (checked.ok) {

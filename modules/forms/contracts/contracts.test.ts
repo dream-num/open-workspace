@@ -307,3 +307,26 @@ test("required checkboxes rejects whitespace-only string arrays", () => {
   assert.ok(blankOnly.issues.length > 0, "required checkboxes must reject whitespace-only arrays");
   assert.match(blankOnly.issues[0].message, /required/i);
 });
+
+test("Forms keeps text formatting separate from answer values and only accepts safe presentation data", () => {
+  const sections = [{ id: "s", title: "Section", order: 0, nextAction: { kind: "submit" as const } }];
+  const question: FormQuestion = {
+    id: "q", sectionId: "s", title: "Name", type: "short_answer", order: 0, required: true,
+    titleFormat: [{ runs: [{ end: 4, italic: true, link: "https://example.com" }] }],
+    description: "First\nLast", descriptionFormat: [
+      { list: "ol", runs: [{ end: 5, bold: true }] },
+      { list: "ol", runs: [{ end: 4, underline: true }] },
+    ],
+    image: { url: "https://example.com/image.png" },
+    attachments: [{ id: "guide", name: "Guide" }],
+  };
+  const validate = (patch: Partial<FormQuestion>) => validateFormStructure({ sections, questions: [{ ...question, ...patch }] });
+  assert.deepEqual(validate({}), []);
+  assert.ok(validate({ titleFormat: [{ runs: [{ end: 4, link: "javascript:alert(1)" }] }] }).length);
+  assert.ok(validate({ titleFormat: [{ list: "ol", runs: [] }] }).length);
+  assert.ok(validate({ titleFormat: [{ runs: [{ end: 3 }, { end: 2 }] }] }).length);
+  assert.ok(validate({ image: { data: "data:image/svg+xml;base64,PHN2Zz4=" } }).length);
+  assert.ok(validate({ attachments: [{ id: "", name: "" }] }).length);
+  assert.ok(validate({ options: [{ id: "o", label: "One", image: { url: "file:///map" } }] }).length);
+  assert.equal(validateQuestionAnswer(question, "Ann").value, "Ann");
+});

@@ -105,6 +105,15 @@ test("the host appoints their agent before the meeting; it hosts as a co-host ma
     await page.getByRole("button", { name: "Host controls" }).click();
     const controls = page.locator(".mh-controls");
     await expect(controls.getByRole("heading", { name: "Hosting agent" })).toBeVisible();
+    await expect(controls.getByRole("button", { name: "Take over" })).toBeInViewport();
+    const avatar = await box(page, ".mh-host-agent .mp-person > :first-child");
+    expect(avatar.width).toBe(avatar.height);
+    const skill = controls.locator("summary");
+    await expect(skill).toBeVisible();
+    await expect(controls.locator("textarea")).toBeHidden();
+    await skill.click();
+    await expect(controls.locator("textarea")).toBeVisible();
+    await skill.click();
     await controls.getByRole("button", { name: "Take over" }).click();
     await expect(tile.getByRole("status")).toHaveText("A host took over", { timeout: 5000 });
     await info.attach("hosting-agent-held", { body: await page.screenshot(), contentType: "image/png" });

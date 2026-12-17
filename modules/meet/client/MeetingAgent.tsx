@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { createPortal } from "react-dom";
 import { appById, type AppIdentity, type AppMarkProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
@@ -15,7 +16,7 @@ import { listenForWakeName } from "./call/wake-name";
 
 type Phase = "off" | "starting" | "listening" | "transcribing";
 
-interface Microphone { call: string; endpoint: string; track?: MediaStreamTrack; onLectureFile?(title: string): void }
+interface Microphone { anchor: HTMLElement | null; call: string; endpoint: string; track?: MediaStreamTrack; onLectureFile?(title: string): void }
 
 export function MeetingAgent(props: Microphone) {
   const app = appById("agent");
@@ -24,7 +25,7 @@ export function MeetingAgent(props: Microphone) {
   return <Identity>{identity => <Listener key={identity?.id} {...props} identity={identity} Mark={Mark}/>}</Identity>;
 }
 
-function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
+function Listener({ anchor, call, endpoint, track, onLectureFile, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
   const t = useT(), session = useSession();
   const workspace = session?.principal?.workspace?.id;
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -34,6 +35,7 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
   const listeningName = useRef<string>(undefined);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState("");
+  const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<MeetingRun>();
   const picker = useRef(onLectureFile);
   picker.current = onLectureFile;
@@ -41,11 +43,24 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
   const forget = useCallback(() => setSubmitted(undefined), []);
   const lease = useRef(0);
   const cancel = useRef<(() => void) | undefined>(undefined);
+  // The listener belongs to the endpoint, never to either window that displays its controls.
+  useLayoutEffect(() => {
+    stop();
+    if (!track) return;
+    track.addEventListener("ended", stop);
+    track.addEventListener("mute", stop);
+    return () => {
+      track.removeEventListener("ended", stop);
+      track.removeEventListener("mute", stop);
+    };
+  }, [track]);
+  useLayoutEffect(() => { setToolsOpen(false); }, [anchor]);
   function stop() {
     ++lease.current;
     listeningName.current = undefined;
     cancel.current?.();
     cancel.current = undefined;
+    setSending(false);
     setPhase("off");
   }
   useLayoutEffect(() => {
@@ -70,7 +85,10 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
         callCapability<{ generation?: number }>("copilot.agent.conversation.get", { includeNotices: false }),
         callCapability<VoiceState>("models.voice.get", { use: COPILOT_VOICE_USE, recognizers: [] }),
       ]);
-      if (!active()) return;
+      if (!active()) {
+        if (current === lease.current) stop();
+        return;
+      }
       if (voice.state !== "ready") throw Error(voice.reason || t("meet.agent.unavailable"));
       cancel.current = listenForWakeName({
         name, now: Date.now, waiting: setWaiting,
@@ -82,11 +100,15 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
           forget();
           const title = lectureFileTitle(prompt);
           if (title && picker.current) {
+            setSending(false);
             picker.current(title);
             return;
           }
+          setSending(true);
           const run = await callCapability<Pick<MeetingRun, "id" | "session">>("copilot.meeting.ask", { call, endpoint, utterance, prompt, generation: conversation.generation ?? 0 });
-          if (active() && turn === latestTurn.current) setSubmitted({ id: run.id, session: run.session, generation: conversation.generation ?? 0 });
+          if (!active() || turn !== latestTurn.current) return;
+          setSending(false);
+          setSubmitted({ id: run.id, session: run.session, generation: conversation.generation ?? 0 });
         },
         phase: setPhase,
         failed(detail) { if (current === lease.current) { stop(); setProblem(detail || t("meet.agent.failed")); } },
@@ -103,10 +125,16 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
   const hint = !identity?.active ? t("meet.agent.unavailable") : track ? undefined : t("meet.agent.micNeeded");
   const disclosure = t("meet.agent.disclosure");
   const face = <Mark size={20} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/>;
-  return <div className="mc-private">
-    <Popover open={toolsOpen} onOpenChange={setToolsOpen} triggerLabel={label} triggerClassName={enabled ? "mc-listening" : ""}
+  if (!anchor) return null;
+  if (sending) status = t("meet.agent.working");
+  else if (name && !waiting && phase === "listening" && anchor.closest(".mc-float, .mc-window")) {
+    status = t("meet.agent.listeningShort", { name });
+  }
+  const ownerDocument = anchor.ownerDocument;
+  return createPortal(<div className="mc-private">
+    <Popover ownerDocument={ownerDocument} open={toolsOpen} onOpenChange={setToolsOpen} triggerLabel={label} triggerClassName={enabled ? "mc-listening" : ""}
       trigger={<>{face}<span>{name}</span><ChevronDown size={18}/></>} className="mc-private-tools">
-      {name && identity?.active && workspace && <button type="button" onClick={() => { setToolsOpen(false); setSearchOpen(true); }}>
+      {ownerDocument === document && name && identity?.active && workspace && <button type="button" onClick={() => { setToolsOpen(false); setSearchOpen(true); }}>
         <Search size={20}/>{t("workspace.search.meetingAction", { name })}
       </button>}
       <button type="button" aria-pressed={enabled} disabled={!!hint} aria-description={disclosure} onClick={() => {
@@ -125,7 +153,7 @@ function Listener({ call, endpoint, track, onLectureFile, identity, Mark }: Micr
       {enabled && <><span role="status">{status}</span>
         <button type="button" className="mc-agent-disclosure" aria-label={action} onClick={stop}>{t("meet.agent.stopNow")}</button></>}
       {problem && <span role="alert">{problem}</span>}
-      {submitted && <MeetingAgentReply key={submitted.id} task={submitted} forget={forget}/>}
+      {submitted && <MeetingAgentReply ownerDocument={ownerDocument} key={submitted.id} task={submitted} forget={forget}/>}
     </div>}
-  </div>;
+  </div>, anchor);
 }

@@ -181,12 +181,36 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(gracePanel.getByText(/send the quote/i)).toHaveCount(0);
       await test.info().attach(`space-tasks-pending-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
 
+      if (viewport.width === 1440) {
+        await bob.goto(href + "?pane=home");
+        await bob.setViewportSize({ width: 800, height: 800 });
+        const tasks = bob.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true });
+        await tasks.click();
+        await pending.getByRole("link", { name: "Source message" }).click();
+        await expect(bobPanel).toBeHidden();
+        await expect(bob.locator(`[id="message-${commitment.id}"].highlighted`)).toBeInViewport();
+        await bob.setViewportSize(viewport);
+        await expect(bob.getByRole("region", { name: "Home", exact: true })).toBeVisible();
+        await bob.goto(href);
+        await tasks.click();
+      }
+
       // Bob confirms -> live on both Bob's and Grace's space task boards.
       await pending.getByRole("button", { name: "Confirm" }).click();
       await expect(pending).toHaveCount(0);
       await expect(bobPanel.getByText(/send the quote/i)).toBeVisible();
       await expect(gracePanel.getByText(/send the quote/i)).toBeVisible({ timeout: 15_000 });
       await expect(gracePanel.getByRole("button", { name: /Mark .*send the quote.* done/i })).toBeDisabled();
+      if (viewport.width === 1440) {
+        await grace.goto(href + "?pane=home");
+        await grace.setViewportSize({ width: 800, height: 800 });
+        await grace.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
+        await gracePanel.getByRole("link", { name: "Thread", exact: true }).click();
+        await expect(gracePanel).toBeHidden();
+        await expect(grace.locator(`[id="message-${commitment.id}"].highlighted`)).toBeInViewport();
+        await grace.setViewportSize(viewport);
+        await expect(grace.getByRole("region", { name: "Home", exact: true })).toBeVisible();
+      }
 
       // HAT-85 & HAT-86 (AGH-232, AGH-234): Advance clock to Friday 09:00 -> reminder card appears in the thread.
       await command("holdReminder");

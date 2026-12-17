@@ -27,6 +27,7 @@ import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, u
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } from "./Capture";
+import { useHomePane } from "./home-pane";
 import { sameRecordingPlace, screenRecording } from "./capture-recording";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { ConversationFileAccess } from "./Dialogs";
@@ -599,6 +600,7 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
   const form = useFormFactor();
   const recordingState = useSyncExternalStore(screenRecording.subscribe, screenRecording.state);
   const calling = useSyncExternalStore(watchInCall, inCall);
+  const inHome = useHomePane();
   const place = useMemo(() => ({ conversation: conversation.id, ...(thread ? { thread } : {}) }), [conversation.id, thread]);
   const recordingHere = recordingState.phase !== "idle" && sameRecordingPlace(recordingState, place) ? recordingState : undefined;
   // While this composer is shown, a recording made here is seen in its panel; elsewhere it stands in the dock (CAP-003).
@@ -716,7 +718,7 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
   async function startScreenRecording(options: { narrate: boolean; sound: boolean }) {
     setRecordingOptions(false);
     setError("");
-    const outcome = await screenRecording.start({ ...place, ...options, maxSeconds: allowed?.screenRecordingSeconds ?? SCREEN_RECORDING_SECONDS });
+    const outcome = await screenRecording.start({ ...place, inHome, ...options, maxSeconds: allowed?.screenRecordingSeconds ?? SCREEN_RECORDING_SECONDS });
     if (!outcome.started) {
       if (outcome.problem && outcome.problem !== "recording") setError(t(`chat.capture.problem.${outcome.problem}`));
       return;
@@ -1012,7 +1014,7 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
     onDrop={onDrop}
   >
     {!editing && quoteId && <div className="ch-draft-quote">
-      {quotePreview && <Quote quote={quotePreview} conversation={conversation.id} me={me}/>}
+      {quotePreview && <Quote quote={quotePreview} me={me}/>}
       <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setQuotePreview(undefined); focusEditor(); }}><X size={16}/></button>
     </div>}
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}

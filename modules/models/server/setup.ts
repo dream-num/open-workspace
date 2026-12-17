@@ -9,7 +9,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { isReasoningEffort, type ModelKind, type ReasoningEffort, type TranscriptResult } from "@open-workspace/server-core/models";
 import type { SetupProbes } from "@open-workspace/server-core/setup";
 import type { Calls } from "./calls.ts";
-import { entryOf, geminiLiveTranscriber, scribeRealtime, serves } from "./catalog.ts";
+import { entryOf, geminiLiveTranscriber, qwenAsr, scribeRealtime, serves } from "./catalog.ts";
 import { speechEngineFor as sdkSpeech, type SpeechEngine } from "./engines/index.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import { presetOf, presets } from "./presets.ts";
@@ -290,8 +290,9 @@ export function setupCapabilitiesOf(options: {
         });
       } catch (error) {
         const failure = failureOf(error);
+        const route = preset.id === "qwen" && qwenAsr.test(targetModelId) ? "/chat/completions" : "/audio/transcriptions";
         const hint = failure.status === 404
-          ? ` The provider does not expose an OpenAI-compatible /audio/transcriptions endpoint or does not recognize model "${targetModelId}".`
+          ? ` The provider does not expose an OpenAI-compatible ${route} endpoint or does not recognize model "${targetModelId}".`
           : failure.status === 400 || failure.status === 422
             ? ` Check that model "${targetModelId}" is a valid speech-to-text model for ${preset.name}.`
             : "";

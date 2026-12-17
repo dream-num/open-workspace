@@ -141,18 +141,18 @@ test("new forms keep the creator's Chinese content when the display language cha
   await setLanguage(request, "zh-CN");
   await page.goto("/#/forms");
   await page.getByRole("button", { name: /活动报名/ }).click();
-  await expect(page.getByLabel("表单说明")).toHaveValue(/收集参会人信息/);
-  await expect(page.getByLabel("分节标题").first()).toHaveValue("参会人信息");
-  await expect(page.getByLabel("题目标题").first()).toHaveValue("姓名");
+  await expect(page.getByLabel("表单说明")).toHaveText(/收集参会人信息/);
+  await expect(page.getByLabel("分节标题").first()).toHaveText("参会人信息");
+  await expect(page.getByLabel("题目标题").first()).toHaveText("姓名");
   await setLanguage(request, "en-US");
   await page.reload();
-  await expect(page.getByLabel("Question title").first()).toHaveValue("姓名");
+  await expect(page.getByLabel("Question title").first()).toHaveText("姓名");
   await setLanguage(request, "zh-CN");
   await page.goto("/#/forms");
   await page.reload();
   await page.getByRole("button", { name: /空白表单/ }).click();
-  await expect(page.getByLabel("分节标题").first()).toHaveValue("第 1 节");
-  await expect(page.getByLabel("题目标题").first()).toHaveValue("未命名题目");
+  await expect(page.getByLabel("分节标题").first()).toHaveText("第 1 节");
+  await expect(page.getByLabel("题目标题").first()).toHaveText("未命名题目");
 });
 
 test("a prefill error without a server message uses the current language", async ({ page, request }) => {
@@ -223,9 +223,9 @@ test("the Forms rail imports selected questions and persists media in the active
   await dialog.getByRole("checkbox", { name: /How will you attend/ }).check();
   await dialog.getByRole("button", { name: "Insert selected (1)" }).click();
   const second = page.locator("[data-section-id]").nth(1);
-  await expect(second.getByLabel("Question title")).toHaveValue("How will you attend?");
+  await expect(second.getByLabel("Question title")).toHaveText("How will you attend?");
   await tool("Add title and description").click();
-  await second.getByPlaceholder("Block heading").fill("Programme");
+  await second.getByLabel("Block heading").fill("Programme");
   await tool("Add image").click();
   await dialog.getByLabel("Image URL").fill("javascript:alert(1)");
   await expect(dialog.getByRole("button", { name: "Insert" })).toBeDisabled();
@@ -384,7 +384,7 @@ test("AI suggestions use saved edits, let the editor retry, and insert only sele
   await expect(page.getByRole("button", { name: "Summarize with AI" })).toBeDisabled();
   await page.getByRole("tab", { name: "Questions" }).click();
   await page.reload();
-  await expect(page.getByLabel("Question title").last()).toHaveValue("Rate the location");
+  await expect(page.getByLabel("Question title").last()).toHaveText("Rate the location");
   await expect(page.getByLabel("Question type").last()).toHaveValue("rating");
 });
 
@@ -423,7 +423,7 @@ test("dragging a question scrolls at both edges, clears selection and saves a cr
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(preview).toBeHidden();
-  await expect(first.getByLabel("Question title").first()).toHaveValue("Prompt 1");
+  await expect(first.getByLabel("Question title").first()).toHaveText("Prompt 1");
 
   await handle.hover();
   await page.mouse.down();
@@ -432,11 +432,11 @@ test("dragging a question scrolls at both edges, clears selection and saves a cr
   const saved = page.waitForResponse((response) => response.url().endsWith("/forms.form.update") && response.ok());
   await page.mouse.up();
   await saved;
-  await expect(last.getByLabel("Question title").last()).toHaveValue("Prompt 1");
+  await expect(last.getByLabel("Question title").last()).toHaveText("Prompt 1");
   await expect(first.getByLabel("Question title")).toHaveCount(5);
   await expect(page.locator(".fm-topbar-save-state")).toContainText("All changes saved");
   await page.reload();
-  await expect(last.getByLabel("Question title").last()).toHaveValue("Prompt 1");
+  await expect(last.getByLabel("Question title").last()).toHaveText("Prompt 1");
   await expect(last.getByLabel("Question title")).toHaveCount(7);
 });
 
@@ -470,11 +470,11 @@ test("dragging past a card midpoint moves a block after it and leaves text edita
   const title = question.getByLabel("Question title");
   await title.selectText();
   await page.keyboard.type("Preferred name");
-  await expect(title).toHaveValue("Preferred name");
+  await expect(title).toHaveText("Preferred name");
   await question.getByRole("button", { name: "More options" }).click();
   await page.getByRole("button", { name: "Move question down" }).click();
   await expect(page.locator(".fm-card-question").first()).toHaveAttribute("data-block-id", "intro");
-  await expect(title).toHaveValue("Preferred name");
+  await expect(title).toHaveText("Preferred name");
 });
 
 test("an AI preview can be discarded or regenerated without creating files, then accepted exactly once", async ({ page, request }) => {
@@ -524,7 +524,7 @@ test("an AI preview can be discarded or regenerated without creating files, then
   expect(creates).toBe(0);
   expect(await driveFiles()).toEqual(before);
   await dialog.getByRole("button", { name: "Create form" }).click();
-  await expect(page.getByLabel("Form title")).toHaveValue("Practice quiz 3");
+  await expect(page.getByLabel("Form title")).toHaveText("Practice quiz 3");
   expect(drafts).toBe(3);
   expect(creates).toBe(1);
   const saved = await request.post("/workspace-api/capabilities/forms.form.get", { data: { id: page.url().split("/").at(-1) } });
@@ -644,7 +644,7 @@ test("the editor can preview a new form or suggest questions at the end without 
   expect((await read.json()).form.version).toBe(original.version);
   await button("Suggest questions").click();
   await button("Insert (1)").click();
-  await expect(page.getByLabel("Question title").last()).toHaveValue("Diet");
+  await expect(page.getByLabel("Question title").last()).toHaveText("Diet");
 });
 
 test("late options cannot appear on a different card or overwrite manual edits", async ({ page, request }) => {
@@ -706,4 +706,174 @@ test("moving a branching question removes only routes that would loop back to it
   await page.getByRole("radio", { name: "In person" }).check();
   await button("Submit").click();
   await expect(page.getByRole("status")).toContainText("You are registered");
+});
+
+test("formatted prompts, lists, theme sizes and single-section instructions survive saving and publishing", async ({ page, request }) => {
+  const created = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Retreat", sections: [{
+      id: "one", title: "Registration", description: "Before Friday", order: 0, nextAction: { kind: "submit" },
+      layoutBlocks: [{ id: "notice", kind: "description", title: "Travel details", order: 1 }],
+    }],
+    questions: ["Your name", "Your flight"].map((title, order) => ({
+      id: `q${order}`, sectionId: "one", title, order, type: "short_answer", required: false,
+    })),
+  } });
+  const { id } = await created.json();
+  await page.goto(`/#/forms/${id}`);
+  const prompt = page.getByLabel("Question title").first();
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting" });
+  const tool = (name: string) => toolbar.getByRole("button", { name, exact: true });
+  await prompt.click();
+  await prompt.press("End");
+  await prompt.press("Shift+ArrowLeft");
+  await prompt.press("Shift+ArrowLeft");
+  await prompt.press("Shift+ArrowLeft");
+  await prompt.press("Shift+ArrowLeft");
+  await tool("Bold").click();
+  await tool("Underline").click();
+  await expect(prompt.locator("b")).toHaveText("name");
+  await expect(prompt.locator("u")).toHaveText("name");
+  await tool("Insert link").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Link URL").fill("javascript:alert(1)");
+  await expect(dialog.getByRole("button", { name: "Insert" })).toBeDisabled();
+  await dialog.getByLabel("Link URL").fill("https://example.com/help");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await expect(prompt.getByRole("link")).toHaveText("name");
+  const description = page.getByLabel("Form description");
+  await description.fill("Passport");
+  await description.selectText();
+  await tool("Numbered list").click();
+  await expect(description.locator("li")).toHaveText("Passport");
+  await description.press("ArrowRight");
+  await description.press("Enter");
+  await page.keyboard.type("Ticket");
+  await expect(description.locator("li")).toHaveText(["Passport", "Ticket"]);
+  await page.getByRole("button", { name: "Customize theme" }).click();
+  await page.getByLabel("Question font size").selectOption("20");
+  await expect(prompt).toHaveCSS("font-size", "20px");
+  await expect(page.locator(".fm-topbar-save-state")).toContainText("All changes saved");
+  await page.reload();
+  await expect(prompt.getByRole("link")).toHaveText("name");
+  await expect(description.locator("li")).toHaveText(["Passport", "Ticket"]);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await dialog.getByRole("button", { name: "Publish form" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Form published.");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await page.getByRole("link", { name: "Preview" }).click();
+  await expect(page.getByRole("heading", { name: "Registration" })).toBeVisible();
+  await expect(page.getByText("Before Friday")).toBeVisible();
+  await expect(page.locator(".fm-card-header li")).toHaveText(["Passport", "Ticket"]);
+  const question = page.locator('[data-question-id="q0"]');
+  await expect(question.locator(".fm-q-title")).toHaveCSS("font-size", "20px");
+  await expect(question.locator("a")).toHaveAttribute("href", "https://example.com/help");
+  await expect(question.locator("b")).toHaveText("name");
+  await expect(question.locator("u")).toHaveText("name");
+  await expect(page.locator(".fm-card-question, .fm-card:has(h3)")).toHaveText(["Your name", "Travel details", "Your flight"]);
+});
+
+test("question and option pictures and a Drive attachment remain visible on mobile", async ({ page }) => {
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  await page.getByLabel("Question type").selectOption("multiple_choice");
+  const card = page.locator("[data-builder-question-id]");
+  const dialog = page.getByRole("dialog");
+  await card.getByRole("button", { name: "Insert image" }).first().click();
+  const picture = { name: "map.png", mimeType: "image/png", buffer: await card.screenshot() };
+  await dialog.locator('input[type="file"]').setInputFiles(picture);
+  await dialog.getByLabel("Alternative text").fill("Venue");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await expect(card.getByRole("img", { name: "Venue" })).toBeVisible();
+  await card.getByRole("button", { name: "Attach files" }).click();
+  await dialog.getByRole("tab", { name: "Upload" }).click();
+  await dialog.locator('input[type="file"]').setInputFiles(picture);
+  await expect(dialog.getByRole("list", { name: "Uploads" })).toContainText("Uploaded");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await expect(card.getByRole("link", { name: "map.png" })).toHaveAttribute("href", /^#\/file\//);
+  await card.locator(".fm-option-row").first().getByRole("button", { name: "Insert image" }).click();
+  await dialog.getByRole("button", { name: "Choose from Drive" }).click();
+  await dialog.getByRole("option", { name: /map.png/ }).click();
+  await dialog.getByRole("button", { name: "Select", exact: true }).click();
+  await dialog.getByLabel("Alternative text").fill("North gate");
+  await dialog.getByRole("button", { name: "Insert" }).click();
+  await expect(card.getByRole("img", { name: "North gate" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect(page.locator(".fm-floating-rail")).toBeInViewport({ ratio: 1 });
+  const option = card.locator(".fm-clean-option").first();
+  await option.fill("Garden path");
+  expect(await option.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Question title").click();
+  expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await dialog.getByRole("button", { name: "Publish form" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Form published.");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await page.getByRole("link", { name: "Preview" }).click();
+  await expect(page.getByRole("img", { name: "Venue" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "North gate" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "map.png" })).toBeVisible();
+});
+
+test("formatting can be cleared without changing the title or the question description list", async ({ page }) => {
+  await page.goto("/#/forms");
+  await page.getByRole("button", { name: /Blank form/ }).click();
+  const title = page.getByLabel("Form title");
+  await title.fill("Workshop");
+  await title.selectText();
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting" });
+  await expect(toolbar.getByRole("button")).toHaveCount(5);
+  await toolbar.getByRole("button", { name: "Italic" }).click();
+  await expect(title.locator("i")).toHaveText("Workshop");
+  await toolbar.getByRole("button", { name: "Clear formatting" }).click();
+  await expect(title.locator("i")).toHaveCount(0);
+  await page.getByRole("button", { name: "More options", exact: true }).click();
+  await page.getByRole("switch", { name: "Show description" }).check();
+  await page.keyboard.press("Escape");
+  const description = page.getByLabel("Question description");
+  await description.fill("Bring a laptop");
+  await description.selectText();
+  await expect(toolbar.getByRole("button")).toHaveCount(7);
+  await toolbar.getByRole("button", { name: "Bulleted list" }).click();
+  await expect(description.locator("ul li")).toHaveText("Bring a laptop");
+  await page.getByRole("tab", { name: /Responses/ }).click();
+  await page.getByRole("tab", { name: "Questions" }).click();
+  await expect(title).toHaveText("Workshop");
+  await expect(title.locator("i")).toHaveCount(0);
+  await expect(description.locator("ul li")).toHaveText("Bring a laptop");
+});
+
+test("restoring a cleared title keeps its formatting and plain replacements discard stale links", async ({ page, request }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const created = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "  Art day  ", description: "Welcome",
+    theme: { header: {
+      titleFormat: [{ runs: [{ end: 2 }, { end: 5, italic: true }, { end: 11 }] }],
+      descriptionFormat: [{ runs: [{ end: 7, link: "https://example.com/" }] }],
+    } },
+  } });
+  const { id } = await created.json();
+  await page.goto(`/#/forms/${id}`);
+  const title = page.getByLabel("Form title");
+  await expect(title.locator("i")).toHaveText("Art");
+  await expect(title).toHaveCSS("font-synthesis", "weight style");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/forms.form.update") && response.ok());
+  await title.fill("");
+  await title.blur();
+  await saved;
+  await expect(title).toHaveText("Art day");
+  await expect(title.locator("i")).toHaveText("Art");
+  await page.reload();
+  await expect(title.locator("i")).toHaveText("Art");
+  await expect(page.getByLabel("Form description").getByRole("link")).toHaveText("Welcome");
+  const updated = await request.post("/workspace-api/capabilities/forms.form.update", { data: {
+    id, title: "New name", description: "New copy",
+  } });
+  expect(updated.ok()).toBeTruthy();
+  await page.reload();
+  await expect(title).toHaveText("New name");
+  await expect(title.locator("i")).toHaveCount(0);
+  await expect(page.getByLabel("Form description").getByRole("link")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

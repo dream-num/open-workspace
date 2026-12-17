@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appById } from "@open-workspace/client-core/apps";
@@ -35,7 +35,7 @@ const LISTEN_SET = capability("meet.listening.set");
 
 async function listeningAvailability(): Promise<string | undefined> {
   const availability = await capabilityAvailability(LISTEN_SET);
-  return availability?.state === "ready" ? undefined : availability?.reason ?? "";
+  return availability?.state === "ready" ? undefined : availability?.state === "not_configured" ? "" : availability?.reason ?? "";
 }
 
 export interface HostingAgent {
@@ -65,7 +65,16 @@ export function useHostingAgent(which: { call?: string; meeting?: string } | und
   }, [call, meeting]);
   useEffect(read, [read, tick]);
   useLiveEvents(["meet.agent.*", "meet.listening.*", "workspace.request.*"], read, read);
-  return { agent, refresh: read };
+  const t = useT();
+  const localized = useMemo(() => {
+    const person = agent?.participant;
+    const owner = person?.agent?.forName;
+    const identity = agent?.delegation?.agent;
+    if (!person || !owner || !identity || person.user.id !== identity.id) return agent;
+    const name = t("meet.hosting.owner", { name: identity.name, owner });
+    return { ...agent, participant: { ...person, user: { ...person.user, name } } };
+  }, [agent, t]);
+  return { agent: localized, refresh: read };
 }
 
 /** The face of a state, as the copilot's face component draws it. */
@@ -230,7 +239,7 @@ export function AgentPerson({ person, state, call, host, summary, hasFloor, onFl
 /** That an agent hosts the call, at the top of the stage for everyone: Meet's status pills (AGH-005, AGH-102). */
 export function AgentPill({ agent }: { agent?: HostingAgent }) {
   const t = useT();
-  if (!agent?.participant || !agent.delegation) return null;
+  if (!agent?.participant || !agent.delegation || agent.state === "held") return null;
   return <div className="mc-agent-pill" role="status"><AgentMark/>{t("meet.hosting.pill", { name: agent.participant.user.name })}</div>;
 }
 
@@ -478,17 +487,43 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
   return <section className="mh-controls" aria-labelledby="mh-title">
     <h3 id="mh-title">{t("meet.hosting.title")}</h3>
     {person && agent?.delegation ? <>
-      <div className="mp-person mp-agent">
-        <AgentFaceOf person={person} size={32} state={agent.state} still/>
-        <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
-          <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining"))}</small></span>
+      <div className="mh-host-agent" data-held={held}>
+        <div className="mp-person mp-agent">
+          <AgentFaceOf person={person} size={32} state={agent.state} still/>
+          <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
+            <small>{said(agent.state, person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining"))}</small></span>
+        </div>
+        <div className="mh-hearing">
+          <label className="mh-toggle" title={listenDisabledReason}>
+            <span>{t("meet.hosting.hearLabel")}</span>
+            <input type="checkbox" role="switch" checked={isListening} disabled={busy || !!listenDisabledReason}
+              aria-label={t("meet.hosting.hearLabel")}
+              onChange={(event) => void act(() => callCapability("meet.listening.set", { call, on: event.target.checked }))}/>
+          </label>
+          {listenDisabledReason && <p className="mh-why">{listenDisabledReason}</p>}
+          <label className="mh-toggle" title={notAppointer}>
+            <span>{t("meet.hosting.notesLabel")}</span>
+            <input type="checkbox" role="switch" checked={notesOn} disabled={busy || !!notAppointer}
+              aria-label={t("meet.hosting.notesLabel")}
+              onChange={(event) => void act(() => callCapability("meet.agent.update", { call, revision: agent.delegation!.revision, notes: event.target.checked }))}/>
+          </label>
+          <p className="mh-hint">{t("meet.hosting.notesHint")}</p>
+        </div>
+        <div className="mh-actions">
+          {held
+            ? <button type="button" className="mh-action" disabled={busy || !!notAppointer} title={notAppointer} onClick={() => void act(() => callCapability("meet.agent.resume", { call }))}><Play size={20}/>{t("meet.hosting.resume")}</button>
+            : <button type="button" className="mh-action" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.hold", { call }))}><CirclePause size={20}/>{t("meet.hosting.hold")}</button>}
+          <button type="button" className="mh-action mh-stop" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.stop", { call }))}><StopCircle size={20}/>{t("meet.hosting.stop")}</button>
+        </div>
+        {held && notAppointer && <p className="mh-why">{notAppointer}</p>}
       </div>
-      {agent.skill && <div className="mh-skill">
-        <div className="mh-skill-active">
+      {agent.skill && <details className="mh-skill">
+        <summary className="mh-skill-active">
           <span>{t("meet.hosting.skillLabel")}</span>
           <strong>{agent.skill.name}</strong>
           <small>{agent.skill.source === "organization" ? t("meet.hosting.skillOrg") : t("meet.hosting.skillShipped")}</small>
-        </div>
+          <ChevronDown size={18}/>
+        </summary>
         {!notAppointer && <>
           {availableSkills.length > 0 && <label className="mh-field">
             <span>{t("meet.hosting.skillChoose")}</span>
@@ -514,30 +549,7 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
             })}>{t("meet.hosting.skillSave")}</button>
           {skillSaved && <p className="mh-hint" role="status">{t("meet.hosting.skillSaved")}</p>}
         </>}
-      </div>}
-      <div className="mh-hearing">
-        <label className="mh-toggle" title={listenDisabledReason}>
-          <span>{t("meet.hosting.hearLabel")}</span>
-          <input type="checkbox" role="switch" checked={isListening} disabled={busy || !!listenDisabledReason}
-            aria-label={t("meet.hosting.hearLabel")}
-            onChange={(event) => void act(() => callCapability("meet.listening.set", { call, on: event.target.checked }))}/>
-        </label>
-        {listenDisabledReason && <p className="mh-why">{listenDisabledReason}</p>}
-        <label className="mh-toggle" title={notAppointer}>
-          <span>{t("meet.hosting.notesLabel")}</span>
-          <input type="checkbox" role="switch" checked={notesOn} disabled={busy || !!notAppointer}
-            aria-label={t("meet.hosting.notesLabel")}
-            onChange={(event) => void act(() => callCapability("meet.agent.update", { call, revision: agent.delegation!.revision, notes: event.target.checked }))}/>
-        </label>
-        <p className="mh-hint">{t("meet.hosting.notesHint")}</p>
-      </div>
-      <div className="mh-actions">
-        {held
-          ? <button type="button" className="mh-action" disabled={busy || !!notAppointer} title={notAppointer} onClick={() => void act(() => callCapability("meet.agent.resume", { call }))}><Play size={20}/>{t("meet.hosting.resume")}</button>
-          : <button type="button" className="mh-action" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.hold", { call }))}><CirclePause size={20}/>{t("meet.hosting.hold")}</button>}
-        <button type="button" className="mh-action mh-stop" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.stop", { call }))}><StopCircle size={20}/>{t("meet.hosting.stop")}</button>
-      </div>
-      {held && notAppointer && <p className="mh-why">{notAppointer}</p>}
+      </details>}
       <div className="mh-perms">
         <h4>{t("meet.hosting.perm.title")}</h4>
         {CONFIGURABLE_HOST_ACTS.map(({ capability: cap, labelKey }) => {

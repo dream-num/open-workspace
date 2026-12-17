@@ -20,7 +20,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { BlurOn, BookOpen, ChartColumn, Check, ChevronDown, ChevronUp, ClipboardList, Copy, EllipsisVertical, FileText, Hand, Image as BackgroundIcon, Info, Lock, Maximize, MessageSquare, Mic, MicOff, Minus, Monitor, PhoneOff, PictureInPicture, ScreenRecord, ScreenShare, Search, Settings, ShieldCheck, SwitchCamera, UserPlus, Users, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
+import { actionOfSource, hosts, supportsPersonalAgent, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
@@ -53,7 +53,7 @@ import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionTranslationControl, useCallCaptions } from "./Captions";
 import { LIVE_TRANSLATION_BOUNDS } from "@open-workspace/core/call-translation";
 import { ActivitiesPanel, BreakoutBanner, ReactionsButton, ReactionsOverlay, useCallBreakout, useCallReactions } from "./Interaction";
-import { PresentationStage, PresentFileDialog, usePresentedFile } from "./Presentation";
+import { createFileAppearance, PresentationStage, PresentFileDialog, usePresentedFile } from "./Presentation";
 import { AgentHostActBanner, AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, LobbyListening, PendingHostConfirmations, useHostingAgent, type HostingAgent } from "./AgentTile";
 import { AfterMeetingControls, MinutesPosts } from "./AfterMeeting";
 import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
@@ -126,7 +126,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   const account = useSession();
   const [meeting, setMeeting] = useState<MeetingView>();
   const [joined, setJoined] = useState<JoinAnswer>();
-  const [snapshot, setSnapshot] = useState<CallSnapshot & { stage: boolean }>();
+  const [roster, setSnapshot] = useState<CallSnapshot & { stage: boolean }>();
   const [problem, setProblem] = useState<string>();
   const [ended, setEnded] = useState<string>();
   const compact = placed && !!dismiss;
@@ -219,12 +219,19 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   // The agent that hosts the call, where one does (MA1): read again with every change of the call.
   const [revision, setRevision] = useState(0);
   const hosting = useHostingAgent(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
+  const hostParticipant = hosting.agent?.participant;
+  const snapshot = useMemo(() => {
+    if (!roster || !hostParticipant) return roster;
+    const participants = roster.participants.map(person => person.id === hostParticipant.id
+      ? { ...person, user: { ...person.user, name: hostParticipant.user.name } } : person);
+    return { ...roster, participants };
+  }, [roster, hostParticipant]);
   const agendaState = useCallAgenda(kind === "meeting" && joined?.admission.outcome === "admit" && !ended ? { call } : undefined, revision);
   const refreshHosting = hosting.refresh;
   // Live listening state and agent states pushed over the call's signaling channel, beside the snapshot (MA1, MA2).
   const [liveListening, setLiveListening] = useState<ListeningState[]>();
   const [liveAgentStates, setLiveAgentStates] = useState<Record<string, AgentState>>({});
-  const [listeningChange, setListeningChange] = useState<string>();
+  const [listeningChange, setListeningChange] = useState<{ entry: ListeningState; stopped: boolean }>();
   const previousListening = useRef<ListeningState[] | undefined>(undefined);
   const stage = kind === "meeting" && panel !== "people" && panel !== "activities" && panel !== "host";
   const requestedStage = useRef(stage);
@@ -283,6 +290,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   // Away from its page, a room that is not in a call has nothing to keep: the shell lets go of it.
   useEffect(() => { if (keptKey && !placed && !activeCall) release(CALL_SLOT, keptKey); }, [keptKey, placed, activeCall]);
   const presenting = usePresentedFile(kind === "meeting" ? activeCall : undefined, snapshot?.call.presenting);
+  const fileAppearance = useMemo(createFileAppearance, [activeCall]);
   const captions = useCallCaptions(activeCall, setProblem);
   const reactions = useCallReactions(activeCall, setProblem);
   const breakout = useCallBreakout(activeCall);
@@ -345,25 +353,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
     if (!prev) return;
     const prevBy = new Map(prev.map((entry) => [entry.participant, entry]));
     const nextBy = new Map(currentListening.map((entry) => [entry.participant, entry]));
-    const nameFor = (entry: ListeningState) => snapshot.participants.find((p) => p.id === entry.participant)?.user.name ?? entry.name ?? t("meet.hosting.mark");
-    let noticeText: string | undefined;
-    for (const entry of currentListening) {
+    const started = currentListening.find(entry => {
       const before = prevBy.get(entry.participant);
-      if (!before || (!before.notes && entry.notes)) {
-        noticeText = t(entry.notes ? "meet.hosting.listeningStartedNotes" : "meet.hosting.listeningStarted", { name: nameFor(entry) });
-        break;
-      }
-    }
-    if (!noticeText) {
-      for (const entry of prev) {
-        if (!nextBy.has(entry.participant)) {
-          noticeText = t("meet.hosting.listeningStopped", { name: nameFor(entry) });
-          break;
-        }
-      }
-    }
-    if (!noticeText) return;
-    setListeningChange(noticeText);
+      return !before || (!before.notes && entry.notes);
+    });
+    const change = started ?? prev.find(entry => !nextBy.has(entry.participant));
+    if (!change) return;
+    // The localized host identity may arrive after the listening event. Resolve it at render time.
+    setListeningChange({ entry: change, stopped: !started });
     if (listeningTimer.current !== undefined) window.clearTimeout(listeningTimer.current);
     listeningTimer.current = window.setTimeout(() => { setListeningChange(undefined); listeningTimer.current = undefined; }, 8000);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -399,6 +396,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   // options, and by itself on a tab switch or on sharing a window or a screen, as the person chose. Closing it never
   // leaves the call; the call's end closes it.
   const [floating, setFloating] = useState<Floating>();
+  const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
+  const [agentFloat, setAgentFloat] = useState<HTMLDivElement | null>(null);
   const floatingNow = useRef<Floating | undefined>(undefined);
   floatingNow.current = floating;
   const [floatingProblem, setFloatingProblem] = useState<string>();
@@ -508,9 +507,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   const state = media.state;
   const assistant = appById("copilot");
   const chat = appById("chat");
-  const isMeetingMember = kind === "meeting" && self && self.role !== "guest" && self.user.id === account?.principal?.user.id;
-  const mayOpenChat = Boolean(isMeetingMember && account.principal?.workspace?.role !== "guest" && chat && !turnedOff(chat, account.servicesOff));
-  const mayAsk = isMeetingMember && assistant && !turnedOff(assistant, account.servicesOff) && endpointId;
+  const isCallMember = self && self.role !== "guest" && self.user.id === account?.principal?.user.id;
+  const mayOpenChat = Boolean(kind === "meeting" && isCallMember && account.principal?.workspace?.role !== "guest" && chat && !turnedOff(chat, account.servicesOff));
+  const mayAsk = isCallMember && supportsPersonalAgent(snapshot.call.origin) && assistant && !turnedOff(assistant, account.servicesOff) && endpointId;
   const agentMic = state?.phase === "live" && own.microphone === "on" && !own.suspended.includes("microphone")
     && !self?.stopped.audio && may("media.publishAudio") && self?.endpoints.some(e => e.id === endpointId && e.state === "connected")
     ? own.tracks.microphone : undefined;
@@ -634,11 +633,24 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
       {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20} filled/></span>}
     </div>;
   });
+  const PanelIcon = panel && panelIcons[panel];
+  const moderation = panel === "host" && host && <Host snapshot={snapshot} meeting={meeting} reactionsEnabled={reactions.enabled} onReactionsToggle={(next) => void reactions.setEnabled(next)} onMeetingChanged={loadMeeting}/>;
+  const agentSlot = mayAsk && placed && <div ref={setAgentHeader} className="mc-agent-slot"/>;
+  const micHint = !ringing && snapshot.call.mode === "direct" && people.length > 1 && state?.phase === "live"
+    && own.microphone === "off" && !whyNot("media.publishAudio") && !own.busy.includes("microphone") &&
+    <button type="button" className="mc-call-muted" onClick={() => void local.toggle("microphone")}>{t("meet.call.unmuteHint")}</button>;
   return <>
+    {mayAsk && (placed || floating) && <MeetingAgent key={endpointId} call={snapshot.call.id} endpoint={endpointId!} track={agentMic}
+      anchor={agentFloat ?? agentHeader} onLectureFile={host && kind === "meeting" ? title => {
+        floatingNow.current?.close();
+        window.focus();
+        showLecture(title);
+      } : undefined}/>}
     {placed && !compact && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
     <div className={placed && !(compact && floating) ? "mc" : "mc mc-away"}>
     {compact ? <header className="mc-window-head">
       <span>{snapshot.call.title || t("meet.call.title")}</span>
+      {agentSlot}
       <button type="button" aria-label={t("meet.float.open")} title={t(canFloat() ? "meet.float.open" : "meet.float.unsupported")}
         disabled={!canFloat() || !!floating} onClick={() => void openFloat()}><PictureInPicture size={20}/></button>
       <button type="button" aria-label={t("meet.window.minimize")} title={t("meet.window.minimize")} onClick={dismiss}><Minus size={20}/></button>
@@ -647,9 +659,10 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
       <span>{meeting?.title || meeting?.code || t("meet.call.title")}</span>
       {panelButton("info")}
       {panelButton("people")}
-      {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic} onLectureFile={host && kind === "meeting" ? showLecture : undefined}/>}
+      {agentSlot}
     </div>}
     <div className="mc-stage-pills">
+      {!floating && micHint}
       <RecordingPill status={recording.status}/>
       {own.camera === "on" && panel !== "effects" && <BackgroundStatus effects={effects}/>}
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
@@ -732,7 +745,12 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
     </div>
     <PendingHostConfirmations agent={hosting.agent} refresh={refreshAll}/>
     <AgentHostActBanner activity={hosting.agent?.activity} me={account?.principal?.user.id}/>
-    {listeningChange && <p className="mc-banner mc-listening-change" role="status">{listeningChange}</p>}
+    {listeningChange && <p className="mc-banner mc-listening-change" role="status">
+      {t(listeningChange.stopped ? "meet.hosting.listeningStopped"
+        : listeningChange.entry.notes ? "meet.hosting.listeningStartedNotes" : "meet.hosting.listeningStarted", {
+        name: nameOf(listeningChange.entry.participant) || listeningChange.entry.name || t("meet.hosting.mark"),
+      })}
+    </p>}
     {notice && <div className="mc-banner mc-media-notice" role="status">{t(notice)}</div>}
     {stoppedByHost && <p className="mc-banner" role="status">{t("meet.call.stoppedByHost")}</p>}
     {own.suspended.map((source) => <p key={source} className="mc-banner" role="status">{t(source === "camera" ? "meet.camera.paused" : "meet.microphone.paused")}</p>)}
@@ -755,12 +773,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
         key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}:${presenting.viewOnly ? "ro" : "rw"}`}
         call={snapshot.call.id}
         presenting={presenting}
+        appearance={fileAppearance}
         isPresenter={isPresentingFile}
         host={host}
         phone={phone}
         hostingAgent={hosting.agent?.delegation ? {
           appointed: true,
           held: hosting.agent.state === "held",
+          state: hostParticipant ? agentState(hostParticipant.id) : hosting.agent.state,
           isAppointer: hosting.agent.delegation.appointedBy === account?.principal?.user.id,
         } : undefined}
         onChanged={() => void refresh()}
@@ -776,9 +796,10 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
       style={{ "--mc-columns": Math.max(1, Math.ceil(Math.sqrt(tiles.length))) } as CSSProperties}>{tiles}</div>}
     {panel === "effects" && <BackgroundPanel effects={effects} prefs={mediaPrefs.prefs} onChange={patch => void mediaPrefs.update(patch)}
       track={own.suspended.includes("camera") ? undefined : own.tracks.camera} mirror={own.facing !== "environment"} onClose={() => setPanel(undefined)}/>}
-    {panel && panel !== "effects" && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
+    {panel && panel !== "effects" && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header>
+      <h2>{PanelIcon && <PanelIcon size={22}/>} {t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
-      <div className="mc-panel-body">
+      <div key={panel} className="mc-panel-body">
         {panel === "assistant" && kind === "meeting" && <AssistantPanel call={snapshot.call.id} agent={hosting.agent}/>}
         {panel === "agenda" && kind === "meeting" && (
           <AgendaPanel
@@ -796,8 +817,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
         {panel === "sources" && <SourcesPanel call={snapshot.call.id} agent={hosting.agent} tick={sourcesTick}/>}
         {panel === "activities" && <ActivitiesPanel call={snapshot.call.id} host={host} snapshot={snapshot} breakout={breakout.breakout} onBreakoutChanged={breakout.refresh}/>}
         {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
-        {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting} reactionsEnabled={reactions.enabled} onReactionsToggle={(next) => void reactions.setEnabled(next)} onMeetingChanged={loadMeeting}/>}
+        {!delegation && moderation}
         {panel === "host" && host && kind === "meeting" && <HostingAgentControls call={snapshot.call.id} meeting={meeting?.id} agent={hosting.agent} listening={currentListening} me={account?.principal?.user.id} refresh={refreshAll}/>}
+        {delegation && moderation}
         {panel === "host" && host && kind === "meeting" && meeting && <AfterMeetingControls meeting={meeting} call={snapshot.call.id} delegationRevision={hosting.agent?.delegation?.revision} onMeetingChanged={setMeeting}/>}
         {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested} defaultQuality={mediaPrefs.prefs.recordingQuality} onQualityChange={mediaPrefs.setRecordingQuality}/>}
       </div>
@@ -878,6 +900,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   </div>
   {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}
   {floating && createPortal(<FloatingCall
+    agent={mayAsk && <div ref={setAgentFloat} className="mc-agent-slot"/>} micHint={micHint}
     title={ringing ? t("meet.people.ringing") : meeting?.title || meeting?.code || snapshot.call.title || t("meet.call.title")}
     tiles={ringing ? [{ key: ringing.id, name: ringing.name, user: ringing }] : floatingTiles()}
     caption={(() => {

@@ -1831,6 +1831,24 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   search.forEach(({ result }, index) => assert.ok(evidence[index].includes(result), evidence[index]));
   assert.doesNotMatch(evidence.join(" "), /unshared forecast|unshared patent rights/);
   assert.equal((await cap("copilot.run.read", { id: lookup.id }, member)).status, 404);
+  for (const huddle of [false, true]) {
+    const { call } = await ok("chat.call.start", { conversation: direct.id, huddle });
+    const joined = await ok("rtc.call.join", { call: call.id });
+    await ok("rtc.call.join", { call: call.id }, admin);
+    const request = { ...task, call: call.id, endpoint: joined.endpoint, utterance: randomUUID() };
+    assert.equal((await ask(employee, request)).status, 403);
+    const peer = await signalingClient(t, port, employee, { callId: call.id, endpointId: joined.endpoint, mediaEpoch: joined.call.mediaEpoch });
+    await peer.ok("session.open", { grant: joined.grant });
+    const { send } = await peer.transports(device(opus));
+    await peer.ok("producer.create", { transport: send, source: "microphone", rtpParameters: track(opus) });
+    await script([{ text: "Review the budget first." }]);
+    const reply = await ok("copilot.meeting.ask", request);
+    assert.equal(reply.session, session);
+    assert.equal((await until({ capability: cap }, reply.id, ended)).state, "done");
+    assert.equal((await cap("copilot.run.read", { id: reply.id }, admin)).status, 404);
+    await ok("rtc.call.end", { call: call.id });
+    assert.equal((await ask(employee, request)).status, 403);
+  }
   await cap("copilot.session.remove", { id: session });
   assert.equal((await ask()).status, 409);
   await cap("rtc.call.end", { call: task.call });

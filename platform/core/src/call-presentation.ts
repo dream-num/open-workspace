@@ -233,6 +233,7 @@ export function applyPresentationOperation(
     if (pointer && pointer.params.subUnitId !== nextSlide) delete operations["slides-ui.operation.set-pointer"];
   } else if (operation.id === "slide.operation.presentation.go-to-slide") {
     const nextSlide = operation.params.slideId as string;
+    delete operations["slide.operation.set-active-slide"];
     const pointer = operations["slides-ui.operation.set-pointer"];
     if (pointer && pointer.params.subUnitId !== nextSlide) delete operations["slides-ui.operation.set-pointer"];
   } else if (operation.id === "sheet.operation.set-worksheet-active") {
@@ -623,7 +624,7 @@ export const presentationCapabilities = {
     idempotent: false,
     requires: { scopes: ["write"] },
     acts: [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }],
-    description: "Sends a validated absolute Univer view operation (active slide, pointer, active sheet, scroll, zoom or PDF page; never a mutation) from the call's current presenter to all followers over the file's collaboration room and updates the latest view snapshot for late joiners.",
+    description: "Sends a validated absolute Univer view operation (set-active-slide for editing, presentation.go-to-slide for playback, pointer, active sheet, scroll, zoom or PDF page; never a mutation) from the call's current presenter to all followers over the file's collaboration room and updates the latest view snapshot for late joiners.",
     input: {
       type: "object",
       required: ["call", "file", "operation"],
@@ -632,6 +633,7 @@ export const presentationCapabilities = {
         call: callField,
         file: fileField,
         operation: presentationViewOperationSchema,
+        initial: { type: "boolean", description: "Seed the view only if no position has been published since the editor started loading." },
         memberID: { type: "string", minLength: 1, maxLength: 128, description: "Optional Univer collaboration memberID of the sender's own tab so the broadcast skips echoing to it." },
       },
     },

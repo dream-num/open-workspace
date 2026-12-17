@@ -1,4 +1,4 @@
-import { chatRoute, type ChatPerson, type ConversationView, type SpaceTodoBoardItem, type SpaceTodoBoardView } from "@open-workspace/chat-contracts";
+import type { ChatPerson, ConversationView, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { ConfirmDialog } from "./Dialogs";
 import { Avatar } from "./Message";
 import { chatApi } from "./api";
+import { conversationHref, useHomePane } from "./home-pane";
 
 /*
  * A space's shared task board inside Chat (CA4; requirements-agent-host, AGH-230 to AGH-234). Every member sees the
@@ -18,11 +19,11 @@ import { chatApi } from "./api";
  * Calendar's Tasks view and with check-mark reactions.
  */
 
-function sourceHref(item: SpaceTodoBoardItem, conversation: string): string | undefined {
+function sourceHref(item: SpaceTodoBoardItem, conversation: string, inHome: boolean): string | undefined {
   if (!item.source?.available || item.source.type !== "chat.conversation" || item.source.id !== conversation) return undefined;
   const anchor = item.source.anchor;
   if (!anchor || anchor.kind !== "message") return undefined;
-  return "#" + chatRoute({ conversation, ...(anchor.thread ? { thread: anchor.thread } : {}), message: anchor.id });
+  return conversationHref({ conversation, thread: anchor.thread, message: anchor.id }, inHome);
 }
 
 export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, onMention }: {
@@ -30,6 +31,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   onClose(): void; onMention?(person: ChatPerson, title: string): void;
 }) {
   const t = useT();
+  const inHome = useHomePane();
   const locale = useLocale();
   // Due dates are calendar days and should never shift with the viewer's time zone.
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(locale, {
@@ -95,7 +97,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
     const mine = item.owner.id === me && item.access === "manage";
     const finished = item.state === "done";
     const waiting = item.state === "pending";
-    const href = sourceHref(item, conversation.id);
+    const href = sourceHref(item, conversation.id, inHome);
     const owner = item.assignedTo ?? item.owner;
     const person = people.find((entry) => entry.id === owner.id);
     const name = person?.name ?? owner.name ?? owner.id;
@@ -114,7 +116,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
             : <span className="ch-task-title">{item.title}</span>}
           {item.notes && <small>{item.notes}</small>}
           {waiting && <small>{t("chat.tasks.waiting", { name })}</small>}
-          {href && <a className="ch-task-source" href={href}><LinkIcon size={16}/>{t("chat.tasks.thread")}</a>}
+          {href && <a className="ch-task-source" href={href} onClick={inHome ? onClose : undefined}><LinkIcon size={16}/>{t("chat.tasks.thread")}</a>}
         </div>
         <div className="ch-task-date">{item.due && <time dateTime={item.due.date} title={item.due.date} className={item.overdue ? "overdue" : ""}>
           {dateFormat.format(Date.parse(item.due.date))} {item.due.time}
@@ -169,13 +171,13 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
           {!pending.some(item => item.assignedTo) && <span className="ch-tasks-private"><Lock size={14} aria-hidden/>{t("chat.tasks.onlyYou")}</span>}
         </div>
         <ul>{pending.map((item) => {
-          const href = sourceHref(item, conversation.id);
+          const href = sourceHref(item, conversation.id, inHome);
           return <li key={item.id} className="ch-task-pending-row">
             <div className="ch-task-info">
               <strong>{item.title}</strong>
               <span className="ch-task-meta">
                 {item.due?.date && <span className="ch-task-due"><Clock3 size={16} aria-hidden/>{item.due.date}</span>}
-                {href && <a className="ch-task-source" href={href}><LinkIcon size={16} aria-hidden/>{t("chat.tasks.sourceMessage")}</a>}
+                {href && <a className="ch-task-source" href={href} onClick={inHome ? onClose : undefined}><LinkIcon size={16} aria-hidden/>{t("chat.tasks.sourceMessage")}</a>}
               </span>
             </div>
             <div className="ch-task-pending-actions">

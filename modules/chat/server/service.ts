@@ -1222,9 +1222,18 @@ export function createChat(deps: ChatDeps) {
     }
     const forwardSources = new Map(await Promise.all(origins.map(async ({ message, origin }) => {
       const { conversationName, authorName, sentAt } = origin;
-      const link = { conversation: origin.conversation, message: origin.message };
-      const located = await service.locate(context, link);
-      return [message, { conversationName, authorName, sentAt, ...(origin.platform && { platform: origin.platform }), ...(located.message === "ok" ? { source: link } : {}) }] as const;
+      const attribution = { conversationName, authorName, sentAt, ...(origin.platform && { platform: origin.platform }) };
+      try {
+        const { conversation, member } = await within(context, origin.conversation);
+        const original = await oneMessage(context, conversation, member, origin.message);
+        if (!original.removedAt && original.removedBy !== "expiry") {
+          const source = { conversation: conversation.id, message: original.id, ...(original.thread && { thread: original.thread }) };
+          return [message, { ...attribution, source }] as const;
+        }
+      } catch (error) {
+        if (!(error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden"))) throw error;
+      }
+      return [message, attribution] as const;
     })));
     const changed = reused.size ? stored.filter(row => !reused.has(row.id)) : stored;
     return changed.map((message): ChatMessage => {

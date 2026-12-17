@@ -6,7 +6,8 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_streamTranscribe as streamTranscribe, transcribe } from "ai";
 import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
 import type { ModelEntry } from "../repository.ts";
-import { geminiLiveTranscriber, scribeRealtime } from "../catalog.ts";
+import { transcribeQwen } from "./qwen-asr.ts";
+import { geminiLiveTranscriber, qwenAsr, scribeRealtime } from "../catalog.ts";
 import { liveTranscription } from "./live-transcription.ts";
 import { resampler, secondsOf, wavOf } from "./audio.ts";
 
@@ -169,8 +170,10 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
       let original: Record<string, unknown>[] | undefined;
       const send: typeof fetch | undefined = openRouter && !live ? (url, init) => openRouterRecording(endpoint.transport?.send ?? fetch, url, init, segments => { original = segments; }) : undefined;
       try {
+        const audio = "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file;
+        if (endpoint.preset === "qwen" && qwenAsr.test(request.model)) return await transcribeQwen(endpoint, request, audio, language);
         const answer = await transcribe({
-          model: model(request.model, send), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,
+          model: model(request.model, send), audio, maxRetries: 0, abortSignal: request.signal,
           ...("file" in request && !live ? { timestampGranularities: ["segment" as const] } : {}),
           ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
         });

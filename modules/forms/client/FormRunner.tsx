@@ -19,7 +19,9 @@ import {
   type PublicChallengeSubmission,
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
-import { FormMedia, sectionItems } from "./FormMedia";
+import { FormText } from "./FormText";
+import { showSection, typography } from "./FormTypography";
+import { Attachments, Picture, FormMedia, sectionItems } from "./FormMedia";
 import { formsApi, type FormDepartmentOption, type SubmitResult } from "./api";
 import "./forms.css";
 
@@ -65,7 +67,7 @@ export function FormRunner({
   onBack,
 }: FormRunnerProps) {
   const t = useT();
-  const sections = useMemo(() => orderedSectionsOf(form.sections), [form.sections]);
+  const sections = useMemo<RespondentFormView["sections"]>(() => orderedSectionsOf(form.sections), [form.sections]);
 
   const [answers, setAnswers] = useState<FormAnswers>(() => {
     if (initialAnswers) return structuredClone(initialAnswers);
@@ -225,6 +227,7 @@ export function FormRunner({
   };
 
   const style = {
+    ...typography(form.theme),
     "--fm-accent": form.theme.accentColor || "#673ab7",
     "--fm-bg": form.theme.backgroundColor || "#f0ebf8",
   } as CSSProperties;
@@ -236,7 +239,7 @@ export function FormRunner({
       <div className="fm-shell" style={style}>
         <div className="fm-canvas">
           <div className="fm-card fm-card-header fm-col">
-            <h1 style={{ margin: 0, fontSize: 24 }}>{form.title}</h1>
+            <h1 style={{ margin: 0, fontSize: 24 }}><FormText text={form.title} format={form.theme.header?.titleFormat} /></h1>
             <div className="fm-banner fm-banner-success" role="status">
               <Check size={16} /> {submitted.confirmationMessage}
             </div>
@@ -316,14 +319,15 @@ export function FormRunner({
             <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />
           )}
           <div className="fm-row" style={{ justifyContent: "space-between" }}>
-            <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>{form.title}</h1>
+            <h1 style={{ margin: 0, fontWeight: 500 }}><FormText text={form.title} format={form.theme.header?.titleFormat} /></h1>
             {onBack && (
               <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" onClick={onBack}>
                 <ChevronLeft size={16} /> {t("forms.action.back")}
               </button>
             )}
           </div>
-          {form.description && <p className="fm-q-desc" style={{ marginBottom: 4 }}>{form.description}</p>}
+          {form.description && <div className="fm-q-desc"><FormText text={form.description} format={form.theme.header?.descriptionFormat} /></div>}
+          <Attachments files={form.theme.header?.attachments} />
           {hasRequiredQuestions && <p className="fm-required-legend">{t("forms.runner.requiredLegend")}</p>}
           {form.aiDisclosure?.containsAiGenerated && <div className="fm-banner fm-ai-banner" data-testid="published-ai-disclosure-banner" role="note">{t("forms.aiDisclosure.banner")}</div>}
           {form.anonymousInternal && <div className="fm-banner">{t("forms.runner.anonymousBanner")}</div>}
@@ -345,22 +349,24 @@ export function FormRunner({
           </div>
         )}
 
-        {currentSection && sections.length > 1 && (
+        {currentSection && showSection(currentSection, sections.length) && (
           <div className="fm-section-wrap">
-            <div className="fm-section-tab">
+            {sections.length > 1 && <div className="fm-section-tab">
               {t("forms.builder.sectionIndex", { current: String(currentIdx + 1), total: String(sections.length) })}
-            </div>
+            </div>}
             <div className="fm-card fm-card-section">
-              <h2 style={{ margin: "0 0 4px", fontSize: 19, fontWeight: 500 }}>{currentSection.title}</h2>
-              {currentSection.description && <p className="fm-q-desc" style={{ marginBottom: 0 }}>{currentSection.description}</p>}
+              <h2 style={{ margin: "0 0 4px", fontWeight: 500 }}><FormText text={currentSection.title} format={currentSection.titleFormat} /></h2>
+              {currentSection.description && <div className="fm-q-desc"><FormText text={currentSection.description} format={currentSection.descriptionFormat} /></div>}
+              <Attachments files={currentSection.attachments} />
             </div>
           </div>
         )}
 
         {sectionItems(sectionQuestions, currentSection?.layoutBlocks).map((q) => "kind" in q ? (
           <div key={q.id} className="fm-card">
-            {q.title && <h3 style={{ margin: "0 0 4px" }}>{q.title}</h3>}
-            {q.description && <p className="fm-q-desc">{q.description}</p>}
+            {q.title && <h3 style={{ margin: "0 0 4px" }}><FormText text={q.title} format={q.titleFormat} /></h3>}
+            {q.description && <div className="fm-q-desc"><FormText text={q.description} format={q.descriptionFormat} /></div>}
+            <Attachments files={q.attachments} />
             <FormMedia block={q} />
           </div>
         ) : (
@@ -491,15 +497,17 @@ function QuestionInputCard({
     <div className="fm-card fm-card-question" data-question-id={q.id}>
       <div className="fm-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
         <label className="fm-q-title" htmlFor={inputId}>
-          {q.title}
+          <FormText text={q.title} format={q.titleFormat} />
           {q.required && <span className="fm-required">*</span>}
         </label>
         {showPoints && q.quiz && q.quiz.points > 0 && (
           <span className="fm-badge">{t("forms.quiz.pointsBadge", { points: String(q.quiz.points) })}</span>
         )}
       </div>
-      {q.description && <p className="fm-q-desc">{q.description}</p>}
+      {q.description && <div className="fm-q-desc"><FormText text={q.description} format={q.descriptionFormat} /></div>}
+      <Attachments files={q.attachments} />
 
+      {q.image && <Picture image={q.image} />}
       {q.type === "short_answer" && (
         <input
           id={inputId}
@@ -673,7 +681,7 @@ function QuestionInputCard({
                   onChange(opt.label);
                 }}
               />
-              <span>{opt.label}</span>
+              <span>{opt.label}{opt.image && <Picture image={opt.image} />}</span>
             </label>
           ))}
           {q.allowOther && (
@@ -767,7 +775,7 @@ function QuestionInputCard({
                       onChange(next);
                     }}
                   />
-                  <span>{opt.label}</span>
+                  <span>{opt.label}{opt.image && <Picture image={opt.image} />}</span>
                 </label>
               );
             })}

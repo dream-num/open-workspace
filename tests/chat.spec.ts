@@ -1706,6 +1706,8 @@ test("RTC-008, RTC-014: a silent huddle is joinable from Chat navigation, header
   try {
     const floating = await opened;
     await expect(floating.getByTestId("floating-call")).toBeVisible();
+    await floating.getByRole("button", { name: /^Private agent tools/ }).click();
+    await expect(floating.getByRole("button", { name: /listen to my microphone/ })).toBeInViewport();
     await floating.close();
     const card = timeline(grace).getByRole("group", { name: "Huddle" });
     await expect(card).toContainText("Started a huddle");
@@ -1820,6 +1822,7 @@ test("RTC-014, RTC-063, RTC-064: Chat keeps one call across picture-in-picture, 
     await expect(stage).toHaveCSS("display", "flex");
     await expect(stage).toContainText("Ringing");
     await expect(stage).toContainText("Grace Hopper");
+    await expect(stage.getByRole("button", { name: /^Private agent tools/ })).toBeInViewport();
     await expect(ada.locator(".mc-window")).toBeHidden();
     await expect(composer).toHaveText("Unsent during call");
     await floating.setViewportSize({ width: 340, height: 280 });

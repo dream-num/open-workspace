@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import type { ParticipantView } from "@open-workspace/core/call";
@@ -34,7 +34,9 @@ function TileVideo({ track, mirror }: { track: MediaStreamTrack; mirror?: boolea
   return <video ref={video} className={mirror ? "mirror" : undefined} muted playsInline autoPlay/>;
 }
 
-export function FloatingCall({ title, tiles, caption, onBack, controls }: {
+export function FloatingCall({ agent, micHint, title, tiles, caption, onBack, controls }: {
+  agent?: ReactNode;
+  micHint?: ReactNode;
   title: string;
   tiles: FloatingTile[];
   /** The latest caption, with who said it, while captions are on. */
@@ -46,8 +48,10 @@ export function FloatingCall({ title, tiles, caption, onBack, controls }: {
   return <div className="mc-float" data-testid="floating-call">
     <header className="mc-float-head">
       <span className="mc-float-title" title={title}>{title}</span>
+      {agent}
       <button type="button" className="mc-float-back" onClick={onBack}>{t("meet.float.back")}</button>
     </header>
+    {micHint}
     <div className="mc-float-stage">
       {tiles.map((tile) => <figure key={tile.key} className={`mc-float-tile${tile.speaking ? " speaking" : ""}${tile.presenting ? " presenting" : ""}`} data-participant={tile.name}>
         {tile.track ? <TileVideo track={tile.track} mirror={tile.mirror}/> : <Avatar user={tile.user ?? { name: tile.name }} size={48} className="mc-float-initial"/>}

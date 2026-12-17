@@ -14,6 +14,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Owns
 
 - Form definitions, sections, conditional branching rules, themes, quiz answer keys, publishing audiences, and post-submit settings (`forms_definitions`).
+- Formatted titles and descriptions, typography by text role, question and option images, ordered media cards and Drive attachments in the [builder and respondent view](../../docs/ui/forms.md).
 - Response index, anonymous internal keyed HMAC-SHA256 deduplication (`forms_dedup_keys`, `forms_responses`), manual quiz grades, and respondent own-response access.
 - Public unauthenticated link tokens, trusted-proxy rate limits, and single-use local challenges (`forms_public_rate_limits`, `forms_public_challenges`).
 - Form file-upload tracking (`forms_response_uploads`) and linked spreadsheet synchronization state (`forms_sheet_sync_state`).

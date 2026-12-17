@@ -78,7 +78,7 @@ function notify() {
  * Opens an editor's file for collaboration on the workspace server (W8): its unit is made from what the server keeps,
  * or from `initial` for a file with nothing yet. Answers the unit's newest revision.
  */
-export async function openForCollaboration(id: string, initial?: unknown): Promise<{ revision: number }> {
+export async function openForCollaboration(id: string, initial?: unknown): Promise<{ revision: number; presentedSlides?: unknown }> {
   const response = await fetch(window.location.origin + routes.fileUnit(id), {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(initial === undefined ? {} : { initial }),
   });

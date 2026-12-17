@@ -51,3 +51,16 @@ export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure
   }
   return new ProviderFailure("failed", "The provider could not complete the request.");
 }
+
+export function httpFailure(response: Response): ProviderFailure {
+  const status = response.status;
+  if (status === 429) {
+    const headers: Record<string, string | undefined> = {};
+    response.headers.forEach((value, key) => { headers[key] = value; });
+    return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(headers) });
+  }
+  if (status === 401) return new ProviderFailure("refused", "The provider refused the key (401).", { status });
+  if (status === 403) return new ProviderFailure("refused", "The provider denied access (403).", { status });
+  if (status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
+  return new ProviderFailure("failed", `The provider failed (${status}).`, { status, temporary: status >= 500 });
+}

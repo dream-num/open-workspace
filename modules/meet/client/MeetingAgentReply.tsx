@@ -19,18 +19,20 @@ const ended = agentEvent("run.ended");
 const conversationChanged = agentEvent("agent.conversation.changed");
 const denied = (error: unknown) => error instanceof CapabilityRefusal && ["not_found", "forbidden", "unauthenticated", "not_enabled"].includes(error.code);
 
-function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
+function Answer({ task, forget, ownerDocument }: { task: MeetingRun; forget(): void; ownerDocument: Document }) {
   const t = useT();
   const [answer, setAnswer] = useState<Reply>();
   const [failed, setFailed] = useState(false);
   const refresh = useRef<() => void>(() => {});
   useLayoutEffect(() => {
+    const view = ownerDocument.defaultView;
+    if (!view) return;
     let revision = 0;
     let timer: number | undefined;
     function read() {
       const current = ++revision;
       window.clearTimeout(timer);
-      if (document.hidden) { setAnswer(undefined); return; }
+      if (ownerDocument.hidden) { setAnswer(undefined); return; }
       void callCapability<{ run: Reply }>("copilot.run.read", { id: task.id }).then(({ run }) => {
         if (current !== revision) return;
         if (run.id !== task.id || run.session !== task.session) { forget(); return; }
@@ -48,15 +50,15 @@ function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
     function recheck() { setAnswer(undefined); setFailed(false); read(); }
     refresh.current = recheck;
     read();
-    window.addEventListener("focus", recheck);
-    document.addEventListener("visibilitychange", recheck);
+    view.addEventListener("focus", recheck);
+    ownerDocument.addEventListener("visibilitychange", recheck);
     return () => {
       ++revision;
       window.clearTimeout(timer);
-      window.removeEventListener("focus", recheck);
-      document.removeEventListener("visibilitychange", recheck);
+      view.removeEventListener("focus", recheck);
+      ownerDocument.removeEventListener("visibilitychange", recheck);
     };
-  }, [task, forget]);
+  }, [task, forget, ownerDocument]);
   useLiveEvents([ended, agentEvent("policy.changed"), "authorization.access.changed"], event => {
     if (event.type !== ended || event.subject === task.session) refresh.current();
   }, () => refresh.current());
@@ -73,7 +75,7 @@ function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
   </section>;
 }
 
-export function MeetingAgentReply({ task, forget }: { task: MeetingRun; forget(): void }) {
+export function MeetingAgentReply({ task, forget, ownerDocument }: { task: MeetingRun; forget(): void; ownerDocument: Document }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<"ready" | "checking" | "failed">("ready");
@@ -99,8 +101,8 @@ export function MeetingAgentReply({ task, forget }: { task: MeetingRun; forget()
   return <>
     <button type="button" className="mc-agent-disclosure" aria-expanded={open}
       onClick={() => setOpen(!open)}>{t(open ? "meet.agent.hideAnswer" : "meet.agent.showAnswer")}</button>
-    {open && access === "ready" && <Answer task={task} forget={forget}/>}
+    {open && access === "ready" && <Answer ownerDocument={ownerDocument} task={task} forget={forget}/>}
     {open && access === "failed" && <button type="button" className="mc-agent-disclosure" onClick={verify}>{t("workspace.tryAgain")}</button>}
-    <a href="#/chat/agent" target="_blank" rel="noopener noreferrer">{t("meet.agent.privateReply")}</a>
+    {(open || ownerDocument === document) && <a href="#/chat/agent" target="_blank" rel="noopener noreferrer">{t("meet.agent.privateReply")}</a>}
   </>;
 }

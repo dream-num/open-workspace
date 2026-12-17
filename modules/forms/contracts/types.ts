@@ -7,16 +7,16 @@ import {
   type FormAnswers,
   type FormAnswerValue,
   type FormBranchTarget,
-  type FormChoiceOption,
-  type FormLayoutBlock,
+  type FormChoiceOption as BaseFormChoiceOption,
+  type FormLayoutBlock as BaseFormLayoutBlock,
   type FormLayoutBlockKind,
   type FormLineItemColumn,
-  type FormQuestion,
+  type FormQuestion as BaseFormQuestion,
   type FormQuestionQuiz,
   type FormQuestionType,
   type FormQuestionValidation,
-  type FormSection,
-  type FormTheme,
+  type FormSection as BaseFormSection,
+  type FormTheme as BaseFormTheme,
   type LineItemsAnswer,
 } from "@open-workspace/core/forms";
 
@@ -28,16 +28,11 @@ export {
   type FormAnswers,
   type FormAnswerValue,
   type FormBranchTarget,
-  type FormChoiceOption,
-  type FormLayoutBlock,
   type FormLayoutBlockKind,
   type FormLineItemColumn,
-  type FormQuestion,
   type FormQuestionQuiz,
   type FormQuestionType,
   type FormQuestionValidation,
-  type FormSection,
-  type FormTheme,
   type LineItemsAnswer,
 };
 
@@ -46,6 +41,49 @@ export {
  * (shared with BP55 Approvals, Part C.3) and adds Forms-specific quizzes, 4-audience publishing settings,
  * post-submit actions, responses, and analytics summary shapes.
  */
+
+/** End positions are exclusive UTF-16 offsets in one line of the corresponding plain text. */
+export interface FormRun {
+  end: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  link?: string;
+}
+
+export type FormFormat = { list?: "ol" | "ul"; runs: FormRun[] }[];
+export interface FormAttachment { id: string; name: string }
+export interface FormImage { url?: string; data?: string; alt?: string }
+
+interface FormCopy {
+  titleFormat?: FormFormat;
+  descriptionFormat?: FormFormat;
+  attachments?: FormAttachment[];
+}
+
+export interface FormChoiceOption extends BaseFormChoiceOption {
+  image?: FormImage;
+}
+
+export interface FormQuestion extends BaseFormQuestion, FormCopy {
+  image?: FormImage;
+  options?: FormChoiceOption[];
+}
+
+export interface FormLayoutBlock extends BaseFormLayoutBlock, FormCopy {
+  data?: string;
+}
+
+export interface FormSection extends BaseFormSection, FormCopy {
+  layoutBlocks?: FormLayoutBlock[];
+}
+
+export const textSizes = [10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36] as const;
+export type TextRole = "header" | "question" | "body";
+export interface FormTheme extends BaseFormTheme {
+  header?: FormCopy;
+  typography?: Partial<Record<TextRole, { font?: BaseFormTheme["fontStyle"]; size?: number }>>;
+}
 
 export const FORM_KIND = "form";
 export const FORM_RESOURCE_TYPE = "forms.form";

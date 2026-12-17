@@ -243,6 +243,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await notice.click();
       await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
       await expect(grace.getByText(salesAnswer)).toHaveCount(0);
+      if (viewport.width === 1440) {
+        await grace.goto(href + "/t/" + message.id + "?pane=home");
+        await notice.click();
+        const home = grace.getByRole("region", { name: "Home", exact: true });
+        const detailsPane = grace.getByRole("region", { name: "Task details" });
+        await expect(detailsPane).toContainText("Completed");
+        await expect(home).toBeVisible();
+        await detailsPane.getByRole("link", { name: "Back to conversation" }).click();
+        await expect(notice).toBeVisible();
+        await expect(home).toBeVisible();
+      }
       expect((await command("calls")).calls).toEqual([["ada", "list_opportunities"], ["ada", "create_task"]]);
 
       // My agents lists the granted outside agent and shows both Chat mention tasks with their source (AGP-087).

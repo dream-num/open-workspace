@@ -24,6 +24,11 @@ export const LOBBY_RESOURCE = "rtc.lobby";
 /** What a call was started from, by the module that owns it: `meet.meeting`, `meet.call`, `chat.conversation`. */
 export interface CallOrigin { type: string; id: string }
 
+/** Origins that support private voice requests from a participant's own microphone. */
+export function supportsPersonalAgent(origin: CallOrigin): boolean {
+  return origin.type === "meet.meeting" || origin.type === "chat.conversation";
+}
+
 /** A call between two people, among several who were rung, or a meeting people join by its link. */
 export const callModes = ["direct", "group", "meeting"] as const;
 export type CallMode = (typeof callModes)[number];

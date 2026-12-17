@@ -62,3 +62,22 @@ test("a wake name alone accepts only the next utterance begun before the window 
   assert.deepEqual(waiting, [true, false, true, false]);
   assert.deepEqual(prompts, ["Read today's events"]);
 });
+
+test("a late submission failure cannot stop a newer conversation turn", async () => {
+  const turns: Parameters<WakeDependencies["capture"]>[0][] = [];
+  const prompts: string[] = [];
+  let failures = 0;
+  const stop = listenForWakeName({
+    name: "Robin", now: () => 0, id: () => String(turns.length + 1),
+    capture(events) { turns.push(events); return { stop() {}, cancel() {} }; },
+    submit(_id, prompt) { prompts.push(prompt); return prompts.length === 1 ? Promise.reject(Error("timeout")) : Promise.resolve(); },
+    phase() {}, waiting() {}, failed() { failures++; },
+  });
+  turns[0].result("Robin, first task", "send");
+  turns[1].result("Robin, second task", "send");
+  await Promise.resolve();
+  turns[2].result("Robin, third task", "send");
+  stop();
+  assert.equal(failures, 0);
+  assert.deepEqual(prompts, ["first task", "second task", "third task"]);
+});

@@ -32,10 +32,17 @@ const branchTargetSchema: JsonSchema = {
   },
 };
 
+const copyProperties = {
+  titleFormat: { type: "array", items: { type: "object" }, description: "Lines of runs with exclusive UTF-16 end offsets, bold, italic, underline and HTTP(S) link." },
+  descriptionFormat: { type: "array", items: { type: "object" }, description: "Like titleFormat, with optional ol or ul list per line." },
+  attachments: { type: "array", items: { type: "object" }, description: "Drive links with id and name. Sharing stays unchanged." },
+} as const;
+
 const sectionSchema: JsonSchema = {
   type: "object",
   required: ["id", "title", "order", "nextAction"],
   properties: {
+    ...copyProperties,
     id: { type: "string", description: "Unique section id." },
     title: { type: "string", description: "Section heading shown at the top of the page." },
     description: { type: "string", description: "Optional section description." },
@@ -49,6 +56,8 @@ const questionSchema: JsonSchema = {
   type: "object",
   required: ["id", "sectionId", "order", "type", "title", "required"],
   properties: {
+    ...copyProperties,
+    image: { type: "object", description: "Question illustration with alt and either an HTTP(S) url or raster data URL in data. Choice options accept the same image." },
     id: { type: "string", description: "Stable question id." },
     sectionId: { type: "string", description: "Section id containing this question." },
     order: { type: "integer", description: "Display order within the section." },
@@ -226,7 +235,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           tableId: { type: "string", description: "Optional table id or name inside baseFileId." },
           templateId: { type: "string", description: "Optional starter template id from forms.templates.list." },
           fromAiDraft: { type: "boolean", description: "Record AI disclosure when creating a form from an accepted forms.ai.draft preview." },
-          theme: { type: "object", description: "Optional theme accentColor, backgroundColor, headerImageUrl, and fontStyle." },
+          theme: { type: "object", description: "Theme colors, headerImageUrl, fontStyle, header (titleFormat, descriptionFormat, attachments) and typography (header, question and body font and size)." },
           sections: { type: "array", items: sectionSchema, description: "Optional initial sections and branching rules." },
           questions: { type: "array", items: questionSchema, description: "Optional initial questions across any of the 19 supported types." },
           quizConfig: { type: "object", description: "Optional quiz mode configuration (enabled, releaseMode, showMissedQuestions, showCorrectAnswers, showPointValues)." },
@@ -322,7 +331,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           expectedVersion: { type: "integer", minimum: 1, description: "Optional optimistic concurrency version from forms.form.get." },
           title: { type: "string", minLength: 1, maxLength: 160, description: "Updated form title." },
           description: { type: "string", description: "Updated form description." },
-          theme: { type: "object", description: "Updated theme settings." },
+          theme: { type: "object", description: "Theme settings including header (titleFormat, descriptionFormat, attachments) and typography (header, question and body font and size)." },
           sections: { type: "array", items: sectionSchema, description: "Updated ordered sections and branching rules." },
           questions: { type: "array", items: questionSchema, description: "Updated questions mapped 1:1 to smart table fields." },
           quizConfig: { type: "object", description: "Updated quiz configuration." },

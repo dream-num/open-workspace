@@ -2,6 +2,8 @@ import { Popover as BasePopover } from "@base-ui/react/popover";
 import type { ReactNode } from "react";
 
 export interface PopoverProps {
+  /** For controls rendered in a document picture-in-picture window. */
+  ownerDocument?: Document;
   trigger: ReactNode;
   triggerLabel?: string;
   triggerClassName?: string;
@@ -17,6 +19,7 @@ export interface PopoverProps {
 
 /** Shared anchored popover (U7a) built on Base UI `Popover`, with automatic viewport collision avoidance. */
 export function Popover({
+  ownerDocument = typeof document === "undefined" ? undefined : document,
   trigger,
   triggerLabel,
   triggerClassName = "",
@@ -34,14 +37,14 @@ export function Popover({
       <BasePopover.Trigger className={`ow-ui-popover-trigger ${triggerClassName}`.trim()} aria-label={triggerLabel}>
         {trigger}
       </BasePopover.Trigger>
-      <BasePopover.Portal>
+      <BasePopover.Portal container={ownerDocument?.body}>
         <BasePopover.Positioner
           className="ow-ui-popover-positioner"
           positionMethod="fixed"
           side={side}
           align={align}
           sideOffset={sideOffset}
-          collisionBoundary={typeof document !== "undefined" ? document.documentElement : undefined}
+          collisionBoundary={ownerDocument?.documentElement}
           collisionPadding={8}
         >
           <BasePopover.Popup className={`ow-ui-popover ${className}`.trim()} aria-label={triggerLabel}>

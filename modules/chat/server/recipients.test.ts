@@ -313,6 +313,22 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
   assert.deepEqual(sent, []);
 });
 
+test("a forwarded reply links to its thread only for readers who can still open the original", async () => {
+  const { call } = withDirectory();
+  const own = await call<ConversationView>("chat.conversation.self", {}, as("ada"));
+  const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const root = await call<ChatMessage>("chat.message.send", { conversation: own.id, text: "Notes" }, as("ada"));
+  const reply = await call<ChatMessage>("chat.message.send", { conversation: own.id, thread: root.id, text: "Next steps" }, as("ada"));
+  const input = { conversation: own.id, message: reply.id, recipients: [{ recipient: { kind: "conversation", id: direct.id } }] };
+  const { preview } = await call<ForwardPreview>("chat.forward.preview", input, as("ada"));
+  const { deliveries } = await call<{ deliveries: { message: string }[] }>("chat.message.forward", { ...input, preview, operation: "forward-reply" }, as("ada"));
+  const copy = (user: string) => call<ChatMessage>("chat.message.get", { conversation: direct.id, message: deliveries[0].message }, as(user));
+  assert.deepEqual((await copy("ada")).forwarded?.source, { conversation: own.id, thread: root.id, message: reply.id });
+  assert.equal((await copy("grace")).forwarded?.source, undefined);
+  await call("chat.message.remove", { conversation: own.id, message: reply.id }, as("ada"));
+  assert.equal((await copy("ada")).forwarded?.source, undefined);
+});
+
 test("an edit during native fan-out prevents the next recipient from receiving the earlier approved text", async () => {
   const { call, chat, repository, registry, settings } = withDirectory();
   const own = await call<ConversationView>("chat.conversation.self", {}, as("ada"));

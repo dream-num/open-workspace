@@ -655,11 +655,100 @@ test("RT1: a dedicated Live sweep reserves one of four pages and shares duplicat
   assert.equal(started, 513);
 });
 
+function holdChecks() {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return { held, release };
+}
+
+test("RT1: periodic renewals take the oldest due credentials in bounded waves", async t => {
+  let time = 0;
+  const { hub } = workspace({ credentialPages: 2, now: () => time });
+  t.after(() => hub.close());
+  const order: number[] = [];
+  for (let i = 130; i >= 0; i--) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", checkedAt: i, credentials: String(i), async again() {
+      order.push(i);
+      return principal;
+    } });
+  }
+  time = 1999;
+  await hub.recheck("due");
+  assert.deepEqual(order, []);
+  time = 2200;
+  await hub.recheck("due");
+  assert.deepEqual(order, Array.from({ length: 128 }, (_, i) => i));
+  await hub.recheck("due");
+  assert.deepEqual(order.slice(128), [128, 129, 130]);
+  await hub.recheck("due");
+  assert.equal(order.length, 131);
+  await hub.recheck();
+  assert.equal(order.length, 262);
+});
+
+test("RT1: a due device revokes a younger sibling and a failing page yields the next tick", async t => {
+  let time = 0;
+  const { hub, connect } = workspace({ credentialPages: 2, now: () => time });
+  t.after(() => hub.close());
+  let failures = 0;
+  for (let i = 0; i < 128; i++) {
+    hub.open(person(String(i)), peer(), { channel: "page", credentials: String(i), async again() {
+      failures++;
+      throw Error("Provider unavailable");
+    } });
+  }
+  const ada = connect(person("ada"));
+  time = 2000;
+  const sibling = connect(person("ada"));
+  ada.now.principal = undefined;
+  await hub.recheck("due");
+  assert.equal(failures, 128);
+  assert.equal(hub.size(), 130);
+  time += 125;
+  await hub.recheck("due");
+  assert.equal(failures, 128);
+  assert.ok(ada.end.state.closed && sibling.end.state.closed);
+  assert.equal(hub.size(), 128);
+  time += 1000;
+  await hub.recheck("due");
+  assert.equal(failures, 256);
+});
+
+test("RT1: a stalled broadcast leaves room for both a private lookup and revocation", async t => {
+  let time = 0;
+  const { hub, publish, readable, connect } = workspace({ credentialPages: 3, now: () => time });
+  const { held, release } = holdChecks();
+  t.after(() => { release(); hub.close(); });
+  let checks = 0;
+  for (let i = 0; i < 1024; i++) {
+    const principal = person(String(i));
+    const reader = hub.open(principal, peer(), { channel: "page", credentials: String(i), async again() {
+      checks++;
+      await held;
+      return principal;
+    } });
+    reader!.receive(JSON.stringify({ type: "subscribe", types: ["notes.note.*"] }));
+  }
+  const owner = connect(person("ada"));
+  owner.say({ type: "subscribe", types: ["notes.inbox.*"] });
+  const revoked = connect(person("grace"));
+  revoked.now.principal = undefined;
+  readable.add("ada:ada");
+  time = 5001;
+  await publish("ada", "notes.note.changed", "large", "large");
+  await t.waitFor(() => assert.ok(checks > 0));
+  await publish("grace", "notes.inbox.changed", "private", "ada");
+  await t.waitFor(() => assert.deepEqual(owner.end.events(), ["private"]));
+  void hub.recheck("due");
+  await t.waitFor(() => assert.ok(revoked.end.state.closed));
+  assert.equal(checks, 128);
+});
+
 test("RT1: a blocked sweep promotes a waiting reader without duplicating its credential", async t => {
   let time = 0;
   const { hub, readable, publish } = workspace({ credentialPages: 2, now: () => time });
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
+  const { held, release } = holdChecks();
   t.after(() => { release(); hub.close(); });
   let checked = 0;
   for (let i = 0; i < 256; i++) {
@@ -1014,6 +1103,7 @@ test("RT1: a private delivery proceeds while a multi-page broadcast awaits its d
   const gate = new Promise<void>(resolve => { resume = resolve; });
   const sizes: number[] = [];
   const { hub, publish, connect } = workspace({
+    credentialPages: 2,
     async readBatch(resource, readers) {
       if (resource.id === "large") {
         sizes.push(readers.length);
@@ -1032,6 +1122,7 @@ test("RT1: a private delivery proceeds while a multi-page broadcast awaits its d
   await publish("grace", "notes.inbox.changed", "private", "ada");
   await t.waitFor(() => assert.deepEqual(owner.end.events(), ["private"]));
   assert.deepEqual(readers[0].end.events(), []);
+  assert.equal(sizes.length, 1);
   resume();
   await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 1)));
   assert.equal(sizes.reduce((sum, size) => sum + size, 0), readers.length);

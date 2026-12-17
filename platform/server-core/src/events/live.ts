@@ -93,7 +93,7 @@ export interface LiveHub {
    */
   open(principal: Principal | undefined, peer: LivePeer, how: { channel: ExecutionContext["channel"]; credentials: string; checkedAt?: number; again(): Promise<Principal | undefined> }): LiveConnection | undefined;
   /** Asks again who each connection is, and closes those that may no longer read the organization's events. */
-  recheck(): Promise<void>;
+  recheck(mode?: "due"): Promise<void>;
   /** A person's connections in an organization, with what each was sent. Empty unless the hub records. */
   records(user: string, workspace: string): LiveRecord[];
   /** How many connections are open. */
@@ -138,6 +138,7 @@ interface Connection {
   id: string;
   identityKey: string;
   checkedAt: number;
+  retryAfter?: number;
   peer: LivePeer;
   principal: Principal;
   context: ExecutionContext;
@@ -246,24 +247,38 @@ export function createLiveHub(options: {
   let stopListening: (() => void) | undefined;
   type IdentityCheck = { principal: Principal | undefined; checkedAt: number };
   const confirming = new Map<string, Promise<IdentityCheck>>();
-  type Start = (background: boolean) => void;
+  type Lane = "point" | "broadcast" | "refresh";
+  type Start = (lane: Lane) => void;
   const foreground = new Map<string, Start>();
+  const broadcastsDue = new Map<string, Start>();
   const refreshes = new Map<string, Start>();
   const pages = Math.max(1, Math.min(4, Math.floor(options.credentialPages ?? 1)));
-  const credentialWindow = CREDENTIAL_BATCH * pages;
-  // Keep a page available for a delivery or replay even when a sweep has
-  // thousands of credentials to renew. A single-page hub keeps its old bound.
-  const refreshLimit = Math.max(CREDENTIAL_BATCH, credentialWindow - CREDENTIAL_BATCH);
+  // The private authority takes two primary batches in one session request.
+  const cohort = options.remoteReads && pages > 1 ? CREDENTIAL_BATCH * 2 : CREDENTIAL_BATCH;
+  const credentialWindow = cohort * pages;
+  const refreshLimit = Math.max(cohort, credentialWindow - cohort);
   let identifying = 0;
   let refreshing = 0;
+  let broadcasting = 0;
   let refill: NodeJS.Immediate | undefined;
   let tail: NodeJS.Timeout | undefined;
 
+  // Reserve the last page for point delivery and replay. With three or more
+  // pages a dense broadcast and a revocation sweep can both make progress.
+  function available() {
+    return Math.min(credentialWindow - identifying, refreshLimit - refreshing - broadcasting);
+  }
+
+  function broadcastSlots() {
+    return Math.min(available(), refreshLimit - cohort - broadcasting);
+  }
+
   function scheduleCredentials() {
     if (refill || identifying >= credentialWindow) return;
-    if (!foreground.size && (!refreshes.size || refreshing >= refreshLimit)) return;
-    const available = Math.min(credentialWindow - identifying, refreshLimit - refreshing);
-    if (!foreground.size && refreshes.size >= CREDENTIAL_BATCH && available < CREDENTIAL_BATCH && pages > 1) {
+    const canRefresh = refreshes.size && available() > 0;
+    const canBroadcast = broadcastsDue.size && broadcastSlots() > 0;
+    if (!foreground.size && !canBroadcast && !canRefresh) return;
+    if (!foreground.size && !broadcastsDue.size && refreshes.size >= cohort && available() < cohort && pages > 1) {
       tail ??= setTimeout(refillCredentials, 4);
       return;
     }
@@ -272,73 +287,75 @@ export function createLiveHub(options: {
     refill = setImmediate(refillCredentials);
   }
 
-  function admit(queue: Map<string, Start>, count: number) {
+  function admit(queue: Map<string, Start>, lane: Lane, count: number) {
     for (const [key, start] of queue) {
       if (count-- <= 0) break;
       queue.delete(key);
-      start(queue === refreshes);
+      start(lane);
     }
   }
 
   function refillCredentials() {
     refill = undefined;
     tail = undefined;
-    // Under sustained traffic reserve progress for revocation checks as
-    // well. A queued credential can move lanes, an active one never restarts.
-    if (pages > 1 && refreshing < CREDENTIAL_BATCH) {
-      admit(refreshes, Math.min(CREDENTIAL_BATCH - refreshing, credentialWindow - identifying));
-    }
-    admit(foreground, credentialWindow - identifying);
-    admit(refreshes, Math.min(refreshLimit - refreshing, credentialWindow - identifying));
+    if (pages > 1) admit(refreshes, "refresh", Math.min(cohort - refreshing, available()));
+    if (pages > 2) admit(broadcastsDue, "broadcast", Math.min(cohort - broadcasting, available()));
+    admit(foreground, "point", credentialWindow - identifying);
+    admit(broadcastsDue, "broadcast", broadcastSlots());
+    admit(refreshes, "refresh", available());
   }
 
-  function confirm(connection: Connection, sweep = false) {
+  function confirm(connection: Connection, lane: Lane = "point") {
     const key = connection.credentials;
-    if (pages === 1) sweep = false;
+    if (pages === 1 || (pages === 2 && lane === "broadcast")) lane = "point";
+    const queue = lane === "refresh" ? refreshes : lane === "broadcast" ? broadcastsDue : foreground;
     const pending = confirming.get(key);
     if (pending) {
-      const queued = !sweep && refreshes.get(key);
+      // Promote queued work once. An active lookup stays in its original lane.
+      const queued = lane !== "refresh" && (refreshes.get(key) ?? (lane === "point" && broadcastsDue.get(key)));
       if (queued) {
         refreshes.delete(key);
-        foreground.set(key, queued);
+        broadcastsDue.delete(key);
+        queue.set(key, queued);
         scheduleCredentials();
       }
       return pending;
     }
-    const enqueuedAt = delivery.hasSubscribers ? now() : 0;
+    const enqueuedAt = now();
     const check = new Promise<IdentityCheck>((resolve, reject) => {
       const timeout = setTimeout(() => {
-        if (foreground.delete(key) || refreshes.delete(key)) confirming.delete(key);
+        if (foreground.delete(key) || broadcastsDue.delete(key) || refreshes.delete(key)) confirming.delete(key);
         reject(new Error("The live credential check timed out."));
       }, LIVE_PING_SECONDS * 1000);
       timeout.unref();
-      function start(background: boolean) {
+      function start(active: Lane) {
         identifying++;
-        if (background) refreshing++;
+        if (active === "refresh") refreshing++;
+        if (active === "broadcast") broadcasting++;
         const checkedAt = now();
         if (delivery.hasSubscribers) {
-          observe("identify", connection, undefined, foreground.size + refreshes.size);
-          observe(background ? "refreshWait" : "deliveryWait", connection, undefined, checkedAt - enqueuedAt);
+          observe("identify", connection, undefined, foreground.size + broadcastsDue.size + refreshes.size);
+          observe(active === "refresh" ? "refreshWait" : "deliveryWait", connection, undefined, checkedAt - enqueuedAt);
+          if (active !== "refresh") observe(active === "point" ? "pointWait" : "bulkWait", connection, undefined, checkedAt - enqueuedAt);
         }
         // A timed-out provider retains its slot until its actual work ends.
-        const lane = pages === 1 ? true : background ? "refresh" : "delivery";
-        void checkingLiveCredentials.run(lane, async () => connection.again()).then(
+        const priority = pages === 1 ? true : active === "refresh" ? "refresh" : "delivery";
+        void checkingLiveCredentials.run(priority, async () => connection.again()).then(
           principal => resolve({ principal, checkedAt }), reject,
         ).finally(() => {
           if (delivery.hasSubscribers) observe("identified", connection, undefined, now() - checkedAt);
           clearTimeout(timeout);
           confirming.delete(key);
-          if (background) refreshing--;
+          if (active === "refresh") refreshing--;
+          if (active === "broadcast") broadcasting--;
           identifying--;
           scheduleCredentials();
         });
       }
-      if (identifying < credentialWindow && (sweep
-        ? !refreshes.size && !foreground.size && refreshing < refreshLimit
-        : !foreground.size && !refreshes.size)) {
-        start(sweep);
-      } else {
-        (sweep ? refreshes : foreground).set(key, start);
+      const room = lane === "point" ? credentialWindow - identifying : lane === "broadcast" ? broadcastSlots() : available();
+      if (room > 0 && !foreground.size && !broadcastsDue.size && !refreshes.size) start(lane);
+      else {
+        queue.set(key, start);
         scheduleCredentials();
       }
     });
@@ -354,6 +371,7 @@ export function createLiveHub(options: {
       close(connection, { type: "reset", reason: "This session works in another organization now. Reload, and connect again." }, CLOSE.normal);
     } else {
       connection.checkedAt = checkedAt;
+      connection.retryAfter = undefined;
       connection.principal = principal!;
       connection.identityKey = principalKey(principal!);
       const context = contextFor(principal!, connection.channel);
@@ -380,7 +398,7 @@ export function createLiveHub(options: {
   let preparing = 0;
   const MAX_VIEWS = 32;
   /** A refresh cannot extend an earlier read decision. Write in the same turn that checks both deadlines. */
-  async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string) {
+  async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string, dense = false) {
     const deadline = now() + LIVE_PING_SECONDS * 1000;
     const queue = connection.peer.queued;
     const reserve = queue ? Math.min(MAX_IDENTITY_AGE_MS / 2, Math.max(0, queue.transitMs)) : 0;
@@ -399,7 +417,7 @@ export function createLiveHub(options: {
       if (refreshIdentity || !fresh(connection) || (queue && now() + reserve >= connection.checkedAt + MAX_IDENTITY_AGE_MS)) {
         refreshIdentity = false;
         try {
-          const { principal, checkedAt } = await confirm(connection);
+          const { principal, checkedAt } = await confirm(connection, dense ? "broadcast" : "point");
           applyIdentity(connection, principal, checkedAt);
         } catch (error) {
           log(error);
@@ -538,17 +556,21 @@ export function createLiveHub(options: {
     if (remote && remote.length !== groups.length) throw new Error("Incomplete Live decisions.");
     const batch = remote ?? authorization.readBatch?.(ref, contexts);
     const checks = batch ? await batch : authorization.readChecks?.(ref, contexts);
+    const unfinished: Promise<void>[] = [];
     for (const [index, [key, group]] of groups.entries()) {
       const check = checks ? checks[index] : authorization.check(contexts[index], ref, "read").then(() => true);
       const complete = (allowed: boolean) => {
         for (const { connection, answer } of group) answer(allowed && connection.identityKey === key);
       };
       if (typeof check === "boolean") complete(check);
-      else void check.then(complete, error => {
+      else unfinished.push(check.then(complete, error => {
         for (const request of group) request.answer(false);
         if (!isWorkspaceError(error)) log(error);
-      });
+      }));
     }
+    // Readers complete independently, but a fallback with pending checks
+    // still occupies its broadcast slot.
+    if (unfinished.length) await Promise.all(unfinished);
   }
 
   // Independent small rooms reach this shard in different socket callbacks.
@@ -565,6 +587,22 @@ export function createLiveHub(options: {
     for (const flush of ready) flush();
   }
 
+  // Limit in-flight dense audience pages across events, including devices
+  // already draining a queue. Small rooms never wait behind this FIFO.
+  const pendingPages: (() => void)[] = [];
+  let activePages = 0;
+  async function decideBroadcast(event: EventEnvelope, ready: Read[]) {
+    if (activePages < pages - 1) activePages++;
+    else await new Promise<void>(resume => pendingPages.push(resume));
+    try {
+      await checkingLiveCredentials.run("audience", () => decide(event, ready));
+    } finally {
+      const next = pendingPages.shift();
+      if (next) next();
+      else activePages--;
+    }
+  }
+
   function readsFor(event: EventEnvelope, audience = 0) {
     let pending: Read[] = [];
     let requested = 0;
@@ -575,7 +613,10 @@ export function createLiveHub(options: {
       collecting = undefined;
       const ready = pending.splice(0, READ_BATCH);
       if (delivery.hasSubscribers) delivery.publish({ step: "page", event: event.id, value: ready.length });
-      const decision = pages > 1 ? checkingLiveCredentials.run("audience", () => decide(event, ready)) : decide(event, ready);
+      let decision: Promise<void>;
+      if (pages === 1) decision = decide(event, ready);
+      else if (audience >= READ_BATCH) decision = decideBroadcast(event, ready);
+      else decision = checkingLiveCredentials.run("audience", () => decide(event, ready));
       void decision.catch(error => {
         for (const request of ready) request.answer(false);
         log(error);
@@ -836,7 +877,7 @@ export function createLiveHub(options: {
     const read = readsFor(event, interested.length);
     let encoded: string | undefined;
     const encode = () => encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
-    const work: Delivery = connection => deliverReadable(connection, event, read, encode);
+    const work: Delivery = connection => deliverReadable(connection, event, read, encode, dense);
     if (event.subject && interested.length >= CREDENTIAL_BATCH) work.broadcast = { event, read, encode };
     // A backlog shared by a whole audience is server overload. Keep writable sockets open
     // and order a reload after the active delivery, as for missed broker history. A lone
@@ -1051,22 +1092,48 @@ export function createLiveHub(options: {
         },
       };
     },
-    async recheck() {
+    async recheck(mode) {
+      const due = mode === "due";
+      // Bound both the outstanding work and the new wave. Leave time to
+      // retry before the hard five-second check at the socket.
+      const limit = due ? Math.min(refreshLimit, 2 * refreshLimit - refreshing - refreshes.size) : Infinity;
+      if (limit <= 0) return;
+      const at = now();
+      const before = at - 2_000;
       const groups = new Map<string, Connection[]>();
       for (const connection of connections) {
+        if (due && (connection.checkedAt > before || (connection.retryAfter ?? 0) > at || confirming.has(connection.credentials))) continue;
         const group = groups.get(connection.credentials);
-        if (group) group.push(connection);
-        else groups.set(connection.credentials, [connection]);
+        if (!group) groups.set(connection.credentials, [connection]);
+        else if (connection.checkedAt < group[0].checkedAt) group.unshift(connection);
+        else group.push(connection);
       }
       async function refresh(group: Connection[]) {
         try {
-          const { principal, checkedAt } = await confirm(group[0], true);
+          const { principal, checkedAt } = await confirm(group[0], "refresh");
           for (const connection of group) applyIdentity(connection, principal, checkedAt);
         } catch (error) {
+          // A repeatedly failing page must not occupy every tick. A delivery
+          // or explicit recheck ignores this delay and still verifies identity.
+          if (due) {
+            const retryAfter = now() + 1_000;
+            for (const connection of group) connection.retryAfter = retryAfter;
+          }
           log(error);
         }
       }
-      await Promise.all([...groups.values()].map(refresh));
+      const candidates = [...groups.values()];
+      if (due) {
+        candidates.sort((a, b) => a[0].checkedAt - b[0].checkedAt);
+        candidates.length = Math.min(candidates.length, limit);
+        // Apply a revocation to every device sharing the credential, including
+        // a sibling that connected after the due device last authenticated.
+        const selected = new Map(candidates.map(group => [group[0].credentials, group]));
+        for (const connection of connections) {
+          if (connection.checkedAt > before || (connection.retryAfter ?? 0) > at) selected.get(connection.credentials)?.push(connection);
+        }
+      }
+      await Promise.all(candidates.map(refresh));
     },
     records(user, workspace) {
       return [...connections].filter((connection) => connection.sent && connection.principal.user.id === user && connection.workspace === workspace)

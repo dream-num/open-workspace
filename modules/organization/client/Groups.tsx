@@ -3,9 +3,10 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
-import type { ExpandedGroupMember } from "@open-workspace/core/groups";
+import { collaborationGroup, type ExpandedGroupMember } from "@open-workspace/core/groups";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
 import { DynamicGroupDialog, type DynamicGroupDetail } from "./DynamicGroupRuleEditor";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
@@ -30,21 +31,43 @@ function GroupList() {
   const t = useT();
   const reader = useReader();
   const groups = useAnswer<Group[]>("organization.group.list");
+  const [purpose, setPurpose] = useState("collaboration");
+  const [query, setQuery] = useState("");
+  const [source, setSource] = useState("");
+  const filtered = groups.answer?.filter(group => {
+    if (purpose === "departments" ? group.kind !== "department" : group.kind === "department") return false;
+    if (Boolean(group.policyOnly) !== (purpose === "policy")) return false;
+    if (source && (group.kind ?? "standard") !== source) return false;
+    return [group.name, group.email, group.description].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  });
   const [creating, setCreating] = useState(false);
   const [creatingDynamic, setCreatingDynamic] = useState(false);
   return <>
-    <Heading title={t("organization.groups.title")} lead={t("organization.groups.lead")}>
-      {reader.administers && <>
+    <Heading title={t("organization.groups.title")} lead={t(`organization.groups.guide.${purpose}`)}>
+      {reader.administers && purpose === "departments" && <a className="ad-button" href="#/admin/p/organization.units">{t("organization.groups.manageDepartments")}</a>}
+      {reader.administers && purpose !== "departments" && <>
         <button type="button" className="ad-button" onClick={() => setCreatingDynamic(true)}><Bolt size={16}/>{t("organization.dynamic.createAction")}</button>
         <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><GroupIcon size={16}/>{t("organization.groups.create")}</button>
       </>}
     </Heading>
+    <div className="og-inline">
+      {["collaboration", "policy", "departments"].map(kind => kind === "departments" && !groups.answer?.some(group => group.kind === "department") ? null :
+        <button key={kind} className={purpose === kind ? "ad-button primary" : "ad-button"} aria-pressed={purpose === kind}
+          onClick={() => { setPurpose(kind); setSource(""); }}>{t(`organization.groups.${kind}`)}</button>)}
+      <input className="ad-input" type="search" aria-label={t("organization.groups.app.searchPlaceholder")}
+        placeholder={t("organization.groups.app.searchPlaceholder")} value={query} onChange={e => setQuery(e.target.value)}/>
+      {purpose !== "departments" && <SelectControl className="ad-input" aria-label={t("organization.groups.source")} value={source} onChange={e => setSource(e.target.value)}>
+        <option value="">{t("organization.groups.source")}</option>
+        <option value="standard">{t("organization.groups.manual")}</option>
+        <option value="dynamic">{t("organization.groups.rule")}</option>
+      </SelectControl>}
+    </div>
     <Failure text={groups.failure}/>
     {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-    {groups.answer && (groups.answer.length === 0 ? <p className="ad-message">{t("organization.groups.none")}</p>
+    {filtered && (filtered.length === 0 ? <p className="ad-message">{t("organization.groups.none")}</p>
       : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.title")}>
-        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.members")}</th><th>{t("organization.description")}</th></tr></thead>
-        <tbody>{groups.answer.map((group) => <tr key={group.id}>
+        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.members")}</th><th>{t("organization.groups.source")}</th><th>{t("organization.description")}</th></tr></thead>
+        <tbody>{filtered.map((group) => <tr key={group.id}>
           <td className="ad-record-title">
             <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
             {group.kind === "department" && <span className="og-dept-badge og-dept-group-badge">
@@ -59,6 +82,7 @@ function GroupList() {
           </td>
           <td data-label={t("organization.email")}>{group.email ?? "—"}</td>
           <td data-label={t("organization.groups.members")}>{group.memberCount}</td>
+          <td data-label={t("organization.groups.source")}>{t(group.kind === "department" ? "organization.groups.sync" : group.kind === "dynamic" ? "organization.groups.rule" : "organization.groups.manual")}</td>
           <td>
             {group.description ?? ""}
             {group.kind === "dynamic" && group.ruleExpression && (
@@ -67,23 +91,25 @@ function GroupList() {
           </td>
         </tr>)}</tbody>
       </table></div>)}
-    {creating && <GroupDialog onClose={() => setCreating(false)} onSaved={(saved) => { location.hash = `${here}/${encodeURIComponent(saved.id)}`; }}/>}
-    {creatingDynamic && <DynamicGroupDialog onClose={() => setCreatingDynamic(false)} onSaved={(saved) => { location.hash = `${here}/${encodeURIComponent(saved.id)}`; }}/>}
+    {creating && <GroupDialog policy={purpose === "policy"} onClose={() => setCreating(false)} onSaved={(saved) => { location.hash = `${here}/${encodeURIComponent(saved.id)}`; }}/>}
+    {creatingDynamic && <DynamicGroupDialog policy={purpose === "policy"} onClose={() => setCreatingDynamic(false)} onSaved={(saved) => { location.hash = `${here}/${encodeURIComponent(saved.id)}`; }}/>}
   </>;
 }
 
-function GroupDialog({ group, onClose, onSaved }: { group?: Group; onClose: () => void; onSaved: (group: Group) => void }) {
+function GroupDialog({ group, onClose, onSaved, policy }: { policy?: boolean; group?: Group; onClose: () => void; onSaved: (group: Group) => void }) {
   const t = useT();
   const [name, setName] = useState(group?.name ?? "");
+  const [policyOnly, setPolicyOnly] = useState(group?.policyOnly ?? policy ?? false);
   const [email, setEmail] = useState(group?.email ?? "");
   const [description, setDescription] = useState(group?.description ?? "");
   return <FormDialog title={group ? t("organization.groups.edit") : t("organization.groups.create")} action={group ? t("organization.save") : t("organization.create")}
     disabled={!name.trim()} onClose={onClose}
     onSubmit={() => capability<Group>("organization.group.save", {
-      ...(group ? { id: group.id } : {}), name: name.trim(), ...(email.trim() ? { email: email.trim() } : {}), ...(description.trim() ? { description: description.trim() } : {}),
+      ...(group ? { id: group.id } : { policyOnly }), name: name.trim(), ...(!policyOnly && email.trim() ? { email: email.trim() } : {}), ...(description.trim() ? { description: description.trim() } : {}),
     }).then(onSaved)}>
     <label className="og-field">{t("organization.name")}<input value={name} onChange={(event) => setName(event.target.value)} autoFocus required/></label>
-    <label className="og-field">{t("organization.groups.address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)}/></label>
+    {!group && <label className="og-check"><input type="checkbox" checked={policyOnly} onChange={e => setPolicyOnly(e.target.checked)}/>{t("organization.groups.policyOnly")}</label>}
+    {!policyOnly && <label className="og-field">{t("organization.groups.address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)}/></label>}
     <label className="og-field">{t("organization.description")}<textarea rows={3} value={description} onChange={(event) => setDescription(event.target.value)}/></label>
   </FormDialog>;
 }
@@ -132,7 +158,8 @@ function GroupPage({ id }: { id: string }) {
           <Building size={16}/>{t("organization.groups.openDepartment")}
         </a>
       )}
-      {group && <a className="ad-button" href={`#/groups/${encodeURIComponent(group.id)}`}>{t("organization.groups.openInGroups")}</a>}
+      {group && <a className="ad-button" href={`#/admin/p/organization.accessReview/group/${encodeURIComponent(group.id)}`}>{t("organization.groups.access")}</a>}
+      {group && collaborationGroup(group) && <a className="ad-button" href={`#/groups/${encodeURIComponent(group.id)}`}>{t("organization.groups.openInGroups")}</a>}
       {reader.administers && group && isDynamicGroup && <>
         <button type="button" className="ad-button" onClick={openDynamicEditor}><Bolt size={16}/>{t("organization.dynamic.editAction")}</button>
         <button type="button" className="ad-button" onClick={() => act(capability("organization.group.dynamic.recompute", { id }))}><RefreshCw size={16}/>{t("organization.dynamic.recomputeAction")}</button>
@@ -144,6 +171,8 @@ function GroupPage({ id }: { id: string }) {
       </>}
     </Heading>
     <Failure text={groups.failure || members.failure || failure}/>
+    {group && <p className="og-hint">{t("organization.groups.purpose")} · {t(group.policyOnly ? "organization.groups.policy" : isDepartmentGroup ? "organization.groups.departments" : "organization.groups.collaboration")}</p>}
+    {reader.administers && group?.kind === "department" && group.includeDescendants && <DepartmentMail key={group.email} group={group} saved={reload}/>}
     {isDepartmentGroup && <div className="og-info-banner" role="status">
       <Building size={16}/>
       <span>{t("organization.groups.departmentManaged")}</span>
@@ -209,4 +238,24 @@ function GroupPage({ id }: { id: string }) {
       <p>{t("organization.groups.deleteLead")}</p>
     </FormDialog>}
   </>;
+}
+
+function DepartmentMail({ group, saved }: { group: Group; saved: () => void }) {
+  const t = useT();
+  const [address, setAddress] = useState(group.email ?? "");
+  const [error, setError] = useState("");
+  const refusal = useRefusal();
+  return <form className="og-inline" onSubmit={event => {
+    event.preventDefault();
+    setError("");
+    void capability("organization.group.settings.update", { id: group.id, email: address.trim() || null })
+      .then(saved, cause => setError(refusal(cause)));
+  }}>
+    <label className="og-field">{t("organization.groups.departmentMail")}
+      <input type="email" value={address} onChange={e => setAddress(e.target.value)}/>
+    </label>
+    <button className="ad-button" disabled={address.trim() === (group.email ?? "")}>{t("organization.save")}</button>
+    <p className="og-hint">{t("organization.groups.departmentHelp")}</p>
+    <Failure text={error}/>
+  </form>;
 }

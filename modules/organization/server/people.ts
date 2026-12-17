@@ -106,7 +106,7 @@ export function groupSight(repository: OrganizationRepository) {
 export async function visibleDirectoryGroups(repository: OrganizationRepository, context: ExecutionContext, departments?: Set<string>, ids?: string[]) {
   if (!context.role || context.role === "guest" || context.actor.kind === "system") return [];
   const groups = (await repository.groups(context.workspace, ids)).filter(group =>
-    group.kind !== "department" || !group.departmentId || !departments || departments.has(group.departmentId));
+    !group.policyOnly && (group.kind !== "department" || !group.departmentId || !departments || departments.has(group.departmentId)));
   if (isOrgAdmin(context) || !groups.length) return groups;
   const settings = await repository.allGroupSettings(context.workspace);
   if (!groups.some(group => settings.get(group.id)?.discoverable === false)) return groups;
@@ -325,7 +325,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const members = await people(context, seen, asked);
     const visibleDepts = seen.organization ? await sources.visibleDepartments?.(context) : undefined;
     const groups = seen.organization ? await visibleDirectoryGroups(repository, context, visibleDepts) : [];
-    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    const groupNames = new Map(groups.filter(group => group.kind !== "department").map((group) => [group.id, group.name]));
     // Groups are the directory's: a guest sees none of them (decision 0020), and nobody asks what they may see of them.
     const sees = seen.organization ? await sightOfGroups(context) : undefined;
 

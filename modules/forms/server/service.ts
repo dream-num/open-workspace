@@ -646,23 +646,24 @@ export function createFormsService(options: FormsServiceOptions) {
     return result.updated;
   }
 
-  async function ensureClosedNotExpired(form: StoredForm, context: ExecutionContext): Promise<void> {
-    if (form.status !== "published" || !form.publishing.acceptingResponses) {
-      throw new WorkspaceError("forbidden", "This form is not currently accepting responses.");
-    }
-    const ts = now();
-    if (form.publishing.closingAt && ts >= form.publishing.closingAt) {
-      // Lock records read-only once closing date passes (BP56 C.3).
-      await lockClosedFormRecordsIfNeeded(form, context).catch(() => undefined);
-      throw new WorkspaceError("forbidden", "This form has passed its closing date and is no longer accepting responses.");
-    }
+  async function responseClosure(form: StoredForm) {
+    if (form.status !== "published" || !form.publishing.acceptingResponses) return "paused";
+    if (form.publishing.closingAt && now() >= form.publishing.closingAt) return "expired";
     if (form.publishing.maxResponses && form.publishing.maxResponses > 0) {
       const count = await repository.countResponses(form.workspaceId, form.id);
-      if (count >= form.publishing.maxResponses) {
-        await lockClosedFormRecordsIfNeeded(form, context).catch(() => undefined);
-        throw new WorkspaceError("forbidden", "This form has reached its maximum number of responses.");
-      }
+      if (count >= form.publishing.maxResponses) return "full";
     }
+    return undefined;
+  }
+
+  async function ensureClosedNotExpired(form: StoredForm, context: ExecutionContext): Promise<void> {
+    const reason = await responseClosure(form);
+    if (!reason) return;
+    if (reason === "paused") throw new WorkspaceError("forbidden", "This form is not currently accepting responses.");
+    // Only the submission path locks records. Access review must be read-only.
+    await lockClosedFormRecordsIfNeeded(form, context).catch(() => undefined);
+    if (reason === "expired") throw new WorkspaceError("forbidden", "This form has passed its closing date and is no longer accepting responses.");
+    throw new WorkspaceError("forbidden", "This form has reached its maximum number of responses.");
   }
 
   /** Syncs questions 1:1 to Univer Bases smart table fields and returns questions populated with `baseFieldId`. */
@@ -688,6 +689,17 @@ export function createFormsService(options: FormsServiceOptions) {
   }
 
   return {
+    async publicForms(workspace: string) {
+      const result = [];
+      for (const form of await repository.listForms(workspace)) {
+        if (!form.publicToken || form.status !== "published" || form.publishing.audience.kind !== "public") continue;
+        if (evaluateSignInRequirement(form).required) continue;
+        if (!(await effectivePolicy(workspace, form.createdBy)).publicAllowed.value) continue;
+        if (await checkNoExternalSharingLabel(workspace, form.baseFileId)) continue;
+        result.push({ id: form.id, name: form.title, fileId: form.fileId, closed: Boolean(await responseClosure(form)) });
+      }
+      return result;
+    },
     coverPages: {
       async draftVersion(workspace: string, id: string) {
         return (await coverableForm(workspace, id))?.version;

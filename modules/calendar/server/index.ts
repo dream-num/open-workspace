@@ -704,6 +704,7 @@ export const calendar: ServerModule = {
       addresses: () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ? services.find(ACCOUNT_ADDRESSES) : undefined,
       meetings: () => services.find(APPOINTMENT_MEETINGS), meetingSync: () => services.find(MEET_ATTENDEE_SYNC),
       mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
+    services.find(AUTHORIZATION)?.registerPublications?.(publishedBookings.publicPages);
     publicBookingRoutes(context, publishedBookings);
     const personalTime: BusyTime = { register: source => { busySources.push(source); } };
     // Merge connected outside calendars' minimal busy spans into two-way workspace free/busy & scheduling (BP81; CL.1, AC 17).

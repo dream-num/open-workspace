@@ -87,6 +87,25 @@ for (const engine of engines) test(`${engine}: department policy inheritance, lo
   assert.equal(leeFromSales.source, "department");
   assert.equal(leeFromSales.sourceDepartment, sales.id);
 
+  // Drafts are evaluated for the real members. A rollback must restore both the primary and secondary groups.
+  const assignment = { primaryDepartmentId: engineering.id, secondaryDepartmentIds: [] };
+  const preview = await ok<{ settings: (SettingRow & { next: { value: unknown } })[]; groups: string[]; nextGroups: string[] }>(
+    "admin.setting.member", { userId: "lee", assignment }, ada);
+  const budget = preview.settings.find(row => row.key === "copilot.agentDailyBudget")!;
+  assert.equal(budget.effective.value, 250);
+  assert.equal(budget.next.value, 900);
+  assert.ok(preview.groups.length > preview.nextGroups.length);
+  assert.equal((await capability("admin.setting.member", { userId: "lee" }, grace)).status, 403);
+  await ok("authorization.review.byPerson", { userId: "lee", assignment }, ada);
+  const current = await ok<{ groups: string[] }>("admin.setting.member", { userId: "lee" }, ada);
+  assert.deepEqual(current.groups.sort(), preview.groups.sort());
+  assert.equal((await userEffective(lee, "copilot.agentDailyBudget")).value, 250);
+  const impact = await ok<{ impact: { changed: number; evaluated: number } }>("admin.setting.preview", {
+    departmentId: sales.id, key: "copilot.agentDailyBudget", value: 275, expectedVersion: 1, includeImpact: true,
+  }, ada);
+  assert.equal(impact.impact.evaluated, 3);
+  assert.equal(impact.impact.changed, 3);
+
   // Closer ancestor EMEA overrides Sales to 150.
   await ok("admin.setting.change", { departmentId: emea.id, key: "copilot.agentDailyBudget", value: 150, expectedVersion: 0 }, ada);
   const leeFromEmea = await userEffective(lee, "copilot.agentDailyBudget");
@@ -114,6 +133,12 @@ for (const engine of engines) test(`${engine}: department policy inheritance, lo
   assert.equal((await capability("organization.group.admin.add", { groupId: "g", userId: "grace" }, ada)).status, 404);
   assert.equal((await capability("organization.group.admin.groups", {}, grace)).status, 404);
 
+  const managed = await ok<Group>("organization.group.save", { name: "IT only", policyOnly: true }, ada);
+  await ok("organization.group.add", { id: managed.id, kind: "user", member: "lee" }, ada);
+  assert.equal((await ok<Group[]>("organization.group.list", {}, lee)).some(group => group.id === managed.id), false);
+  assert.equal((await capability("organization.group.get", { id: managed.id }, lee)).status, 404);
+  assert.equal((await capability("organization.group.members.expanded", { id: managed.id }, lee)).status, 404);
+  await ok("organization.group.members.expanded", { id: managed.id }, ada);
   const vip = await ok<Group>("organization.group.save", { name: "VIP" }, ada);
   const pilot = await ok<Group>("organization.group.save", { name: "Pilot" }, ada);
   await ok("organization.group.add", { id: vip.id, kind: "user", member: "lee" }, ada);
@@ -152,7 +177,8 @@ for (const engine of engines) test(`${engine}: department policy inheritance, lo
   // Non-IT user cannot change membership of an IT-locked group and sees why.
   const lockedAdd = await capability("organization.group.add", { id: vip.id, kind: "user", member: "maya" }, grace);
   assert.equal(lockedAdd.status, 403);
-  assert.match(String((lockedAdd.body as { message?: string }).message ?? ""), /copilot\.agentDailyBudget/);
+  assert.match(String((lockedAdd.body as { message?: string }).message ?? ""), /locked to IT administrators/);
+  assert.doesNotMatch(String((lockedAdd.body as { message?: string }).message ?? ""), /copilot\.agentDailyBudget/);
 
   // Removing the last exception unlocks membership.
   await ok("admin.setting.change", { groupId: vip.id, key: "copilot.agentDailyBudget", expectedVersion: 1 }, ada);
@@ -425,7 +451,8 @@ for (const engine of engines) test(`${engine}: delegated admin security boundari
   // Non-IT member sees transitive lock reason on NestedChild.
   const memberBlocked = await capability("organization.group.add", { id: childGroup.id, kind: "user", member: "target" }, dAdmin);
   assert.equal(memberBlocked.status, 403);
-  assert.match(String((memberBlocked.body as { message?: string }).message ?? ""), /copilot\.agentDailyBudget/);
+  assert.match(String((memberBlocked.body as { message?: string }).message ?? ""), /locked to IT administrators/);
+  assert.doesNotMatch(String((memberBlocked.body as { message?: string }).message ?? ""), /copilot\.agentDailyBudget/);
 
   // Guest gets generic guest refusal with zero disclosure of group existence or setting key.
   const guestAdd = await capability("organization.group.add", { id: parentGroup.id, kind: "user", member: "target" }, guest);

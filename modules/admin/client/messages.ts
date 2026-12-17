@@ -1,5 +1,6 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.policyImpact": "Effective value or lock changes for {changed} of {count} members. Up to 10 shown.",
   "admin.reports.private": "Report hidden for privacy",
   "admin.reports.threshold": "Fewer than {count} people are in this group. The report will be available when the minimum is reached.",
   "admin.ocr.title": "Scan and image recognition",

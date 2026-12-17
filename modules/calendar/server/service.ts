@@ -265,6 +265,9 @@ export function eventCapabilities(options: {
         && memberships.groupMemberUsers
         && await memberships.groupExists(context.workspace, rawGroupId)
       ) {
+        if ((await memberships.groupInfo?.(context.workspace, rawGroupId))?.policyOnly) {
+          throw new WorkspaceError("not_found", "There is no such group in this organization.");
+        }
         if (memberships.canSeeGroupMembers && !await memberships.canSeeGroupMembers(context, rawGroupId)) {
           throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to organization administrators.");
         }

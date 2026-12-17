@@ -114,6 +114,17 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     });
     authorization.register({
       type: CALENDAR,
+      async reviewCatalog(context, id) {
+        const calendars = id ? [await calendar(context.workspace, id)] : await repository.workspaceCalendars(context.workspace);
+        const placements = new Map<string, Placement>();
+        const names = new Map<string, string>();
+        for (const record of calendars) {
+          if (!record) continue;
+          placements.set(record.id, calendarPlacement(context, record));
+          names.set(record.id, record.name);
+        }
+        return { placements, names, organizationRead: true };
+      },
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {

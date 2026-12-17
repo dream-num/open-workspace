@@ -288,7 +288,7 @@ export async function resolveApprovalChain(
         notes: [],
       });
     } else if (target.kind === "group") {
-      const members = memberships?.groupMemberUsers
+      const members = memberships?.groupMemberUsers && !(await memberships.groupInfo?.(workspaceId, target.groupId))?.policyOnly
         ? await memberships.groupMemberUsers(workspaceId, target.groupId).catch(() => [])
         : [];
       const valid = await activeNonGuest(members);

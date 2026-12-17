@@ -372,6 +372,22 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   const token = pub.form.publicToken!;
   assert.ok(token);
 
+  const inspect = () => ok<{ publications: { id: string; action: string }[]; entries: { resource: { id: string } }[] }>(
+    "authorization.review.byPerson", { userId: "bob" }, ada);
+  const review = await inspect();
+  assert.ok(review.publications.some(link => link.id === form.id && link.action === "respond"));
+  assert.ok(!review.entries.some(entry => entry.resource.id === form.baseFileId));
+  assert.ok(!JSON.stringify(review).includes(token));
+  for (const format of ["csv", "json"]) {
+    const exported = await ok<{ content: string }>("authorization.review.export", { mode: "by_person", userId: "bob", format }, ada);
+    assert.ok(exported.content.includes(form.id));
+    assert.ok(exported.content.includes("respond"));
+    assert.ok(!exported.content.includes(token));
+  }
+  const byFile = await ok<{ publication?: { id: string } }[]>("authorization.review.resource", { type: "drive.file", id: form.fileId }, ada);
+  assert.ok(byFile.some(row => row.publication?.id === form.id));
+  assert.ok(!JSON.stringify(byFile).includes(token));
+
   // Unauthenticated GET returns sanitized view (no baseFileId, no createdBy)
   const getPub = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
   assert.equal(getPub.status, 200);
@@ -420,6 +436,10 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   }, ipHeaders2);
   assert.equal(replay.status, 412);
 
+  await ok("forms.form.update", { id: form.id, publishing: { acceptingResponses: false } }, ada);
+  assert.ok((await inspect()).publications.some(link => link.id === form.id && link.action === "view_closed_form"));
+  await ok("forms.form.update", { id: form.id, publishing: { acceptingResponses: true } }, ada);
+
   // Adding a file_upload question makes the form REQUIRE SIGN-IN immediately!
   const withUpload = await ok<FormDefinition>("forms.form.update", {
     id: form.id,
@@ -430,6 +450,7 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   }, ada);
   const pubGetBlockedUpload = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
   assert.equal(pubGetBlockedUpload.status, 403);
+  assert.ok(!(await inspect()).publications.some(link => link.id === form.id));
   assert.equal(pubGetBlockedUpload.body.detail?.reason, "sign_in_required");
   const pubPostBlockedUpload = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, {
     answers: { q1: "Blocked upload" },
@@ -468,6 +489,7 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
     audience: { kind: "public" },
   }, ada);
   assert.equal(pubBlockedLabel.status, 403);
+  assert.ok(!(await inspect()).publications.some(link => link.id === form.id));
   assert.match(String(pubBlockedLabel.body.message), /label|external/i);
 });
 

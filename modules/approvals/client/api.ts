@@ -208,6 +208,9 @@ export const approvalsApi = {
   }) => callCapability<{ delegation: ApprovalAgentDelegationView }>("approvals.agent.delegation.set", input),
 
   // Directory helpers for designer dropdowns
+  listGroups: () =>
+    callCapability<{ id: string; name: string; policyOnly?: boolean }[]>("organization.group.list", {}).catch(() => []),
+
   listDepartments: () =>
     callCapability<{ departments: DepartmentOption[] }>("organization.department.list", {}).catch(() => ({ departments: [] })),
 

@@ -158,6 +158,15 @@ for (const engine of engines) {
     );
     assert.deepEqual(recipients.recipients.map((r) => r.email).sort(), ["ada@acme.example", "bob@acme.example", "carol@acme.example"]);
 
+    // Personal delivery preferences affect mail only. Direct and nested memberships are unchanged.
+    await ok("organization.group.preference.update", { id: engAll.id, subscription: "none", favorite: true }, bob);
+    const muted = await ok<{ recipients: { userId: string }[] }>("organization.group.recipients", { id: engAll.id }, bob);
+    assert.equal(muted.recipients.some(member => member.userId === "bob"), false);
+    const detail = await ok<GroupDetail>("organization.group.get", { id: engAll.id }, bob);
+    assert.equal(detail.preference?.favorite, true);
+    assert.equal(detail.isMember, true);
+    await ok("organization.group.preference.update", { id: engAll.id, subscription: "each" }, bob);
+
     // === 3. Self-service joining (open, ask, invited_only) & business role hierarchy ===
     // Bob requests to join Grace's `product` group (joinPolicy: "ask").
     const joinReq = await tool<{ joined: boolean; status: string; request?: GroupJoinRequest }>(bobApp.headers, "organization.group.join", { id: product.id, message: "I lead product analytics" });
@@ -237,11 +246,13 @@ for (const engine of engines) {
     await ok("organization.group.member.add", { id: engCore.id, kind: "user", member: "grace", role: "owner" }, ada);
     const coreDetail = await ok<GroupDetail>("organization.group.get", { id: engCore.id }, grace);
     assert.equal(coreDetail.membershipLocked, true, "nested child inherits parent IT lock");
-    assert.deepEqual(coreDetail.membershipLockSettings, ["copilot.agentDailyBudget"]);
+    assert.equal(coreDetail.membershipLockSettings, undefined, "Hide policy names from collaboration managers");
+    const adminDetail = await ok<GroupDetail>("organization.group.get", { id: engCore.id }, ada);
+    assert.deepEqual(adminDetail.membershipLockSettings, ["copilot.agentDailyBudget"]);
 
     // Non-IT owner (Grace) CANNOT add/remove members or open self-joining on IT-locked `engCore`!
     const lockErr = await failStatus("organization.group.member.add", { id: engCore.id, kind: "user", member: "bob" }, grace, 403, "owner blocked on IT-locked group");
-    assert.match(String(lockErr.message), /copilot\.agentDailyBudget/);
+    assert.doesNotMatch(String(lockErr.message), /copilot\.agentDailyBudget/);
     await failStatus("organization.group.member.remove", { id: engCore.id, kind: "user", member: "carol" }, grace, 403, "owner remove blocked on IT-locked group");
     await failStatus("organization.group.settings.update", { id: engCore.id, settings: { joinPolicy: "open" } }, grace, 403, "owner cannot open self-join on IT-locked group");
     await failStatus("organization.group.join", { id: engAll.id }, grace, 403, "self-join blocked on IT-locked group");

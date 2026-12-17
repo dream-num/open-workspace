@@ -1,3 +1,4 @@
+import { assignmentSchema, type DepartmentAssignment } from "@open-workspace/core/access-review";
 import { adminRoleEvents, privilegeCoversSettingKey } from "@open-workspace/core/admin-roles";
 import { directoryProfileSettingKeys } from "@open-workspace/core/audit-families";
 import { directorySettingKeys } from "@open-workspace/core/directory-admin";
@@ -174,10 +175,23 @@ const definitions: CapabilityDefinition[] = [{
   },
   output: { type: "array", items: settingSchema },
 }, {
+  ...query, id: "admin.setting.member", kind: "query", effect: "none", idempotent: true,
+  acts: [{ act: "read", resource: "admin.setting" }],
+  description: "Shows an active member's policy sources and optionally previews a department transfer. Organization administrators only.",
+  input: {
+    type: "object", required: ["userId"], additionalProperties: false,
+    properties: { userId: { type: "string", minLength: 1 }, assignment: assignmentSchema },
+  },
+  output: { type: "object", required: ["settings", "names", "groups"], properties: {
+    settings: { type: "array", items: { type: "object" } }, names: { type: "object" },
+    groups: { type: "array", items: { type: "string" } }, nextGroups: { type: "array", items: { type: "string" } },
+  } },
+}, {
   ...query, id: "admin.setting.preview", kind: "query", effect: "none", idempotent: true,
   acts: [{ act: "read", resource: "admin.setting" }],
   description: "Checks a change of an organization, department or group setting as admin.setting.change would, and answers with the value that would be in effect, without keeping anything.",
-  input: changeInput, output: effectiveSchema,
+  input: { ...changeInput, properties: { ...changeInput.properties as Record<string, JsonSchema>, includeImpact: { type: "boolean" } } },
+  output: { ...effectiveSchema, properties: { ...effectiveSchema.properties as Record<string, JsonSchema>, impact: { type: "object" } } },
 }, {
   ...query, id: "admin.setting.change", kind: "command", effect: "write", idempotent: false,
   acts: [{ act: "change", resource: "workspace.setting" }],
@@ -402,7 +416,30 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
         (scope === "organization" || scope === "department" || scope === "group") && definition.scopes.includes(scope)
           ? await configuration.stored(definition.key, scope, at) : undefined, labels)));
     },
-    "admin.setting.preview": async (input: Change, context: ExecutionContext) => {
+    "admin.setting.member": async ({ userId, assignment }: { userId: string; assignment?: DepartmentAssignment }, context: ExecutionContext) => {
+      const workspace = context.workspace;
+      if (!isUnrestrictedOrgAdmin(context)) throw new WorkspaceError("forbidden", "Only organization administrators can inspect member policies.");
+      if (!configuration.inspectMember || !memberships?.memberProfiles) throw new WorkspaceError("not_configured", "Member policies require the organization directory.");
+      const members = await memberships.memberProfiles(workspace, [userId]);
+      if (!members.has(userId)) throw new WorkspaceError("not_found", "Select an active organization member.");
+      const at = placesOf(workspace, userId);
+      const groups = await memberships.groupsOf(workspace, userId);
+      const departments = await memberships.departmentChain?.(workspace, { user: userId }) ?? [];
+      const next = assignment ? await memberships.previewDepartments?.(workspace, userId, assignment) : undefined;
+      if (assignment && !next) throw new WorkspaceError("not_configured", "Transfer previews are unavailable.");
+      const names = new Map(await memberships.groupNames?.(workspace, [...new Set([...groups, ...next?.groups ?? []])]));
+      for (const dept of await memberships.listDepartments?.(workspace) ?? []) names.set(dept.id, dept.displayPath);
+      const settings = [];
+      for (const def of configuration.definitions()) {
+        if (def.type === "secret" || !(def.scopes.includes("department") || def.scopes.includes("group"))) continue;
+        const current = await configuration.inspectMember(def.key, at, { groups, departments });
+        const proposed = next ? await configuration.inspectMember(def.key, at, next) : undefined;
+        settings.push({ key: def.key, label: def.label, translations: def.translations, floor: def.floor,
+          ...current, ...(proposed ? { next: proposed.effective } : {}) });
+      }
+      return { groups, names: Object.fromEntries(names), settings, ...(next ? { nextGroups: next.groups } : {}) };
+    },
+    "admin.setting.preview": async (input: Change & { includeImpact?: boolean }, context: ExecutionContext) => {
       const { scope, at } = await target(input, context);
       settable(input.key, scope);
       if (input.key === MINIMUM_GROUP_SIZE_SETTING_KEY) {
@@ -428,7 +465,26 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
           }
         }
       }
-      return configuration.preview(input.key, scope, at, request(input, context));
+      const change = request(input, context);
+      const preview = await configuration.preview(input.key, scope, at, change);
+      if (!input.includeImpact || !isUnrestrictedOrgAdmin(context) || !memberships?.memberProfiles
+          || configuration.definition(input.key)?.type === "secret") return preview;
+      const people = await memberships.memberProfiles(context.workspace);
+      let evaluated = 0;
+      let changed = 0;
+      const sample = [];
+      for (const person of people.values()) {
+        if (input.groupId && !(await memberships.groupsOf(context.workspace, person.userId)).includes(input.groupId)) continue;
+        if (input.departmentId && !(await memberships.departmentChain?.(context.workspace, { user: person.userId }))?.includes(input.departmentId)) continue;
+        evaluated++;
+        const member = placesOf(context.workspace, person.userId);
+        const before = await configuration.resolve(input.key, member);
+        const after = await configuration.preview(input.key, scope, at, change, member);
+        if (JSON.stringify([before.value, before.locked]) === JSON.stringify([after.value, after.locked])) continue;
+        changed++;
+        if (sample.length < 10) sample.push({ name: person.name, before, after });
+      }
+      return { ...preview, impact: { evaluated, changed, sample } };
     },
     "admin.setting.change": async (input: Change, context: ExecutionContext) => {
       const { scope, at, adminScope } = await target(input, context);
@@ -597,7 +653,7 @@ export const admin: ServerModule = {
         description: "Reads and exports workspace audit logs and cross-app access reviews organization-wide or scoped to assigned departments.",
         acts: ["read", "export"],
         resourceKinds: ["admin.audit"],
-        capabilities: ["authorization.review.byPerson", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan", "admin.role.list", "organization.privacy.get"],
+        capabilities: ["authorization.review.byPerson", "authorization.review.resource", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan", "admin.role.list", "organization.privacy.get"],
         crossModule: true,
         departmentScopable: true,
       },

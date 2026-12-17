@@ -192,7 +192,10 @@ export function Composer({
       void searchAddressBook({ query: acToken, sources: ["directory", "contact", "other", "external", "group", "label"], limit: 10 })
         .then(({ results }) => {
           if (live) {
-            setAcResults(results.filter(entry => Boolean(entry.email || (entry.kind === "label" && entry.memberEmails?.length))));
+            const deliverable = results.filter(entry => entry.email || (entry.kind === "label" && entry.memberEmails?.length));
+            setAcResults(["person", "group", "label"].flatMap(kind => deliverable.filter(entry => entry.kind === kind)
+              .map(entry => entry.kind === "group" && entry.id.startsWith("dept-group:")
+                ? { ...entry, name: entry.name.replace(/ and below$/, "") } : entry)));
             setAcActive(0);
           }
         }, () => { if (live) setAcResults([]); });

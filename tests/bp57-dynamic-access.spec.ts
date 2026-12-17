@@ -175,12 +175,27 @@ test("BP57 Steps C & D + Part S.1: dynamic group rule builder & preview, cross-a
     await expect(hedy.getByRole("region", { name: "People analytics privacy" }).getByRole("spinbutton", { name: "Minimum people per cohort" })).toHaveValue("6");
 
     // Verify zh-CN translations render cleanly on Directory settings & Access review!
-    await hedy.locator("button.ph-language").click();
-    await expect(hedy.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(hedy.getByRole("heading", { name: "人员分析隐私保护" })).toBeVisible();
-    await visit(hedy, "#/admin/p/organization.accessReview");
-    await expect(hedy.getByRole("heading", { name: "访问审查", level: 1 })).toBeVisible();
-    await hedy.locator("button.ph-language").click();
+    // The Slack shell does not provide the Google header language button.
+    const setLocale = async (value: string) => {
+      if (process.env.WORKSPACE_E2E_PACK !== "slack") {
+        await hedy.locator("button.ph-language").click();
+        return;
+      }
+      const { preferences } = await call<{ preferences: { uiLocale: { version: number } } }>(hedy, "localization.preferences.get");
+      await call(hedy, "localization.preferences.update", {
+        changes: { uiLocale: { value, expectedVersion: preferences.uiLocale.version } },
+      });
+      await hedy.reload();
+    };
+    await setLocale("zh-CN");
+    try {
+      await expect(hedy.locator("html")).toHaveAttribute("lang", "zh-CN");
+      await expect(hedy.getByRole("heading", { name: "人员分析隐私保护" })).toBeVisible();
+      await visit(hedy, "#/admin/p/organization.accessReview");
+      await expect(hedy.getByRole("heading", { name: "访问审查", level: 1 })).toBeVisible();
+    } finally {
+      await setLocale("en-US");
+    }
   } finally {
     for (const ctx of extraContexts) await ctx.close().catch(() => {});
     await closeAccounts(pages);

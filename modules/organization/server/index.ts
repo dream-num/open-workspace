@@ -63,7 +63,7 @@ import {
   assertNoGroupNestingDynamicCycle, createDynamicGroups, dynamicGroupReferencedAttributes,
   findSelfJoinGroupInSubtree, isGroupReferencedByDynamicRule, syncDynamicGroups, transitiveGroupIdsAffectingLocks,
 } from "./dynamic-groups.ts";
-import { createGroupsBusiness, groupBusinessSettings } from "./groups-business.ts";
+import { createGroupsBusiness, groupBusinessSettings, targetAudiencesForUser } from "./groups-business.ts";
 import { createOrganizationRoles } from "./org-roles.ts";
 import { createPrivacySettings, privacySettings } from "./privacy.ts";
 import { createScimDirectory } from "./scim-directory.ts";
@@ -141,6 +141,7 @@ const groupSchema: JsonSchema = {
   type: "object", required: ["id", "workspace", "name", "createdAt", "memberCount"],
   properties: {
     id: { type: "string" }, workspace: { type: "string" }, name: { type: "string" }, email: { type: "string" }, description: { type: "string" }, createdAt: { type: "number" }, memberCount: { type: "number" },
+    policyOnly: { type: "boolean" },
     kind: { enum: ["standard", "department", "dynamic"], description: "Whether this is a standard group, an automatic department group (DEP-022), or a rule-computed dynamic group (BP57 Step C)." },
     departmentId: { type: "string", description: "For department groups: the department id this group tracks." },
     includeDescendants: { type: "boolean", description: "For department groups: true for 'this department and below', false for direct members only." },
@@ -425,6 +426,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return {
         id: group.id,
         kind: group.kind ?? "standard",
+        policyOnly: group.policyOnly,
         ...(group.departmentId ? { departmentId: group.departmentId } : {}),
         ...(group.kind === "department" ? { includeDescendants: Boolean(group.includeDescendants) } : {}),
       };
@@ -432,6 +434,40 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
     departmentExists: async (workspace, departmentId) => {
       const dept = await repository.department(workspace, departmentId);
       return Boolean(dept && dept.state === "active");
+    },
+    async previewDepartments(workspace, userId, assignment) {
+      // Run the same materializers as a move. Roll back even on success, before exposing the projection.
+      const rollback = new Error("Preview complete");
+      let result: { departments: string[]; groups: string[]; direct: string[]; audiences: string[] } | undefined;
+      try {
+        await repository.atomically(async store => {
+          const member = await store.member(workspace, userId);
+          if (member?.state !== "active" || member.role === "guest") throw new WorkspaceError("invalid_input", "Select an active member.");
+          const { primaryDepartmentId: primary, secondaryDepartmentIds: secondary } = assignment;
+          if (!primary && secondary.length) throw new WorkspaceError("invalid_input", "Secondary departments need a primary department.");
+          const next = primary ? [primary, ...secondary] : secondary;
+          if (new Set(next).size !== next.length) throw new WorkspaceError("invalid_input", "A department may be selected only once.");
+          const departments = await store.departments(workspace, { includeArchived: false });
+          const byId = new Map(departments.map(d => [d.id, d]));
+          if (next.some(id => !byId.has(id))) throw new WorkspaceError("invalid_input", "Select active departments in this organization.");
+          const before = await store.memberDepartments(workspace, userId);
+          const touched = [...new Set([...next, ...before.secondaryDepartmentIds, ...(before.primaryDepartmentId ? [before.primaryDepartmentId] : [])])];
+          const now = Date.now();
+          await store.setMemberDepartments(workspace, userId, primary, secondary, now);
+          if (touched.length) await syncDepartmentGroups(store, workspace, touched, now);
+          await syncDynamicGroups(store, workspace, now);
+          const groups = await store.groupsOf(workspace, userId);
+          const direct = (await store.allGroupMemberEdges(workspace))
+            .filter(e => e.memberKind === "user" && e.memberId === userId).map(e => e.groupId);
+          result = { departments: primary ? ancestorIdsOf(byId.get(primary)!.path) : [], groups, direct,
+            audiences: await targetAudiencesForUser(store, workspace, userId) };
+          throw rollback;
+        });
+      } catch (error) {
+        if (error !== rollback) throw error;
+      }
+      if (!result) throw new WorkspaceError("conflict", "Could not preview the transfer.");
+      return result;
     },
     departmentChain: async (workspace, target) => {
       let departmentId = target.department;
@@ -531,7 +567,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   };
   const group = async (context: ExecutionContext, id: string, store = repository) => {
     const found = await store.group(context.workspace, id);
-    if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
+    if (!found || (found.policyOnly && !isOrgAdmin(context))) throw new WorkspaceError("not_found", "There is no such group in this organization.");
     return found;
   };
   const transitiveGroupExceptions = async (workspace: string, id: string, store = repository): Promise<string[]> => {
@@ -566,7 +602,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     if (existing) {
       const locks = await transitiveGroupExceptions(context.workspace, input.id);
       if (locks.length > 0) {
-        return `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`;
+        return `This group's membership is locked to IT administrators because it carries policy exceptions.`;
       }
     }
     return undefined;
@@ -936,14 +972,20 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       ]);
       const visible = await visibleDepartmentIdsFor(repository, options.configuration, context, allDepartments);
       const filtered = list.filter((entry) => entry.kind !== "department" || !entry.departmentId || !visible || visible.has(entry.departmentId));
+      if (!isOrgAdmin(context)) {
+        const settings = await repository.allGroupSettings(context.workspace);
+        const own = new Set(await repository.groupsOf(context.workspace, context.actor.id));
+        return filtered.filter(entry => !entry.policyOnly && (settings.get(entry.id)?.discoverable !== false || own.has(entry.id)))
+          .map(({ ruleExpression, membershipLockSettings, ...entry }) => entry);
+      }
       return Promise.all(filtered.map((entry) => enrichGroup(context.workspace, entry)));
     }),
-    capability<{ id?: string; name: string; email?: string; description?: string }>({
+    capability<{ id?: string; name: string; email?: string; description?: string; policyOnly?: boolean }>({
       ...command, ...admin, id: "organization.group.save", acts: [{ act: "edit", resource: "organization.group" }], idempotent: true,
       description: "Makes a group, or changes the name, address or description of one when its id is given. Automatic department groups cannot be edited manually.",
-      input: { type: "object", required: ["name"], additionalProperties: false, properties: { id: groupId, name: { type: "string" }, email: { type: "string" }, description: { type: "string" } } },
+      input: { type: "object", required: ["name"], additionalProperties: false, properties: { policyOnly: { type: "boolean" }, id: groupId, name: { type: "string" }, email: { type: "string" }, description: { type: "string" } } },
       output: groupSchema,
-    }, async ({ id, name, email, description }, context) => {
+    }, async ({ id, name, email, description, policyOnly }, context) => {
       check.administering(context);
       const existing = id ? await group(context, id) : undefined;
       if (existing?.kind === "department") {
@@ -951,6 +993,10 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       }
       if (email && !EMAIL.test(email.trim())) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
       const normalizedEmail = email?.trim().toLowerCase() || undefined;
+      if (existing && policyOnly !== undefined && policyOnly !== Boolean(existing.policyOnly)) {
+        throw new WorkspaceError("invalid_input", "Existing groups keep their original purpose.");
+      }
+      if ((policyOnly || existing?.policyOnly) && normalizedEmail) throw new WorkspaceError("invalid_input", "Policy groups have no mail address.");
       if (normalizedEmail) {
         const taken = await repository.groupByEmail(context.workspace, normalizedEmail);
         if (taken && taken.id !== existing?.id) {
@@ -961,6 +1007,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         id: existing?.id ?? randomUUID(), workspace: context.workspace, name: named(name), createdAt: existing?.createdAt ?? Date.now(),
         ...(normalizedEmail ? { email: normalizedEmail } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
         ...(existing?.kind ? { kind: existing.kind } : {}),
+        ...(policyOnly || existing?.policyOnly ? { policyOnly: true } : {}),
       };
       await repository.putGroup(saved);
       noteAudit(context, {
@@ -1040,7 +1087,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (existing) {
           const locks = await transitiveGroupExceptions(context.workspace, id);
           if (locks.length > 0) {
-            throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+            throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions.`);
           }
         }
         check.administering(context);
@@ -1056,7 +1103,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         if (kind === "user" && !await store.member(context.workspace, member)) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
         if (kind === "group") {
-          await group(context, member, store);
+          const child = await group(context, member, store);
+          if (child.policyOnly && !existing.policyOnly) throw new WorkspaceError("invalid_input", "Policy groups cannot be nested in collaboration groups.");
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
           await assertNoGroupNestingDynamicCycle(store, context.workspace, id, member);
           if (await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
@@ -1108,7 +1156,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (existing) {
           const locks = await transitiveGroupExceptions(context.workspace, id);
           if (locks.length > 0) {
-            throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+            throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions.`);
           }
         }
         check.administering(context);
@@ -1751,6 +1799,10 @@ export const organization: ServerModule = {
       seats: seatManagement,
       chatSpaces, adminPrivileges, log,
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...departed.capabilities, ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
+    const digestTimer = context.config.worker === "off" ? undefined : setInterval(() => {
+      void groupsBusiness.sendDigests(Date.now()).catch(log);
+    }, 60 * 60_000);
+    digestTimer?.unref();
+    return { close() { if (digestTimer) clearInterval(digestTimer); }, capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...departed.capabilities, ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
   },
 };

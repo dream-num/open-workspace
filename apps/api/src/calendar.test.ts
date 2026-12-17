@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AccessReviewByPersonResult, AccessReviewGrant } from "@open-workspace/core/access-review";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CALENDAR_REPOSITORY, type CalendarRepository } from "@open-workspace/calendar-server/repository";
 import { installed } from "./modules.ts";
@@ -54,7 +55,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   };
 
   test(`${engine}: the organizer publishes, updates and withdraws a versioned appointment schedule over HTTP and MCP`, async (t) => {
-    const { app, grace, ada, http, mcp, published } = await start(t);
+    const { app, hedy, grace, ada, http, mcp, published } = await start(t);
     const calendar = "primary:grace";
     const settings = { title: "Office hours", timeZone: NEW_YORK, durationMinutes: 30, minimumLeadMinutes: 240,
       advanceDays: 14, bufferMinutes: 10, dailyLimit: 2, reminderMinutes: [1440, 10, 0],
@@ -73,6 +74,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const draft = await http<{ version: number }>("calendar.appointment.update", { ...target, expectedVersion: 1, settings: { ...settings, title: "Public office hours" } });
     const live = await mcp<{ publicId: string; version: number }>("calendar.appointment.publish", { ...target, expectedVersion: draft.version });
     assert.match(live.publicId, /^[0-9a-f-]{36}$/);
+    const review = () => http<{ publications: { id: string; action: string }[] }>(
+      "authorization.review.byPerson", { userId: "ada" }, hedy);
+    const publishedAccess = await review();
+    assert.ok(publishedAccess.publications.some(link => link.id === created.id && link.action === "book"));
+    assert.ok(!JSON.stringify(publishedAccess).includes(live.publicId));
+    const open = await http<{ id: string }>("calendar.calendar.create", {
+      name: "Shared calendar", timeZone: NEW_YORK, kind: "team", organization: "read",
+    }, hedy);
+    const calendarAccess = (userId: string) => http<AccessReviewByPersonResult>("authorization.review.byPerson", {
+      userId, resourceType: "calendar.calendar",
+    }, hedy).then(result => result.entries.find(entry => entry.resource.id === open.id));
+    const ownerAccess = await calendarAccess("hedy");
+    assert.equal(ownerAccess?.owner, true);
+    assert.ok(ownerAccess?.sources.some(source => source.via === "owner"));
+    const sharedAccess = await calendarAccess("ada");
+    assert.equal(sharedAccess?.role, "viewer");
+    assert.ok(sharedAccess?.sources.some(source => source.via === "organization"));
+    const rows = await http<AccessReviewGrant[]>("authorization.review.resource", { type: "calendar.calendar", id: open.id }, hedy);
+    assert.ok(rows.some(row => row.kind === "owner" && row.people?.some(person => person.userId === "hedy" && person.owner)));
+    assert.ok(rows.some(row => row.kind === "organization" && row.people?.some(person => person.userId === "ada" && person.role === "viewer")));
     const other = await http<{ id: string }>("calendar.calendar.create", { name: "Unrelated calendar", timeZone: NEW_YORK });
     const grant = kindGrant("calendar.calendar", "read", "write_draft");
     const editor = await app.app("Schedule editor", grace, { items: [{ ...grant, resource: { ...grant.resource, id: calendar } }] });
@@ -85,6 +106,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await app.capability("calendar.appointment.withdraw", { ...target, expectedVersion: live.version }, grace)).status, 409);
     const withdrawn = await http<{ version: number; publicId?: string }>("calendar.appointment.withdraw", { ...target, expectedVersion: updated.version });
     assert.equal(withdrawn.publicId, undefined);
+    assert.ok(!(await review()).publications.some(link => link.id === created.id));
     const again = await http<{ publicId: string }>("calendar.appointment.publish", { ...target, expectedVersion: withdrawn.version });
     assert.notEqual(again.publicId, live.publicId);
     assert.deepEqual(await published("calendar.appointment.changed"), ["create", "update", "publish", "update", "withdraw", "publish"]

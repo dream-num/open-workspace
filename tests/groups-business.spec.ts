@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, sessionUserId, visit, workIn } from "./support/accounts";
 
 /*
  * BP25 — Groups for Business (ALL 10 D4 parity rows; GRP-001 to GRP-012, GRP-AT-01 to GRP-AT-10).
@@ -50,7 +50,7 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
 
     // 1. Grace (member, not org admin) opens #/groups and creates a member-owned Collaborative Inbox group with moderation!
     await visit(grace.page, "#/groups");
-    await expect(grace.page.getByRole("heading", { name: "Groups", exact: true })).toBeVisible();
+    await expect(grace.page.getByRole("heading", { name: /My groups/ })).toBeVisible();
     await assertNoHorizontalOverflow(grace.page, 1440, 900);
 
     await grace.page.getByRole("button", { name: "Create group" }).click();
@@ -58,9 +58,11 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
     await dialog.getByLabel("Name").fill("Support Inbox");
     await dialog.getByLabel("Group email").fill(`support.${stamp}@example.com`);
     await dialog.getByLabel("Description").fill("Customer support collaborative inbox");
+    await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByLabel("Who can join").selectOption("ask");
     await dialog.getByLabel("Message moderation").selectOption("all_messages");
     await dialog.getByLabel("Enable Collaborative Inbox").check();
+    await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
 
     await expect(grace.page.getByRole("heading", { name: "Support Inbox" })).toBeVisible();
@@ -69,8 +71,9 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
 
     // 2. Bob browses All Groups in #/groups, searches for Support Inbox, and requests to join.
     await visit(bob.page, "#/groups");
+    await bob.page.getByRole("link", { name: "All groups" }).click();
     await bob.page.getByRole("searchbox", { name: "Search groups" }).fill("Support Inbox");
-    const card = bob.page.locator("article.grp-card").filter({ hasText: "Support Inbox" });
+    const card = bob.page.getByRole("article").filter({ hasText: "Support Inbox" });
     await expect(card).toBeVisible();
     await card.getByRole("button", { name: "Request to join" }).click();
     await expect(bob.page.getByText("Join request sent to Support Inbox.")).toBeVisible();
@@ -162,7 +165,7 @@ test("GRP-AT-05, GRP-AT-06, GRP-AT-07: nested groups expansion, configuration-gr
     // 2. Apply IT policy exception on parent group `All Engineering` -> transitively IT-locks nested child `Core Systems`!
     await call(hedy, "admin.setting.change", { groupId: engAll.id, key: "copilot.agentDailyBudget", value: 30, expectedVersion: 0 });
     await visit(grace.page, `#/groups/${encodeURIComponent(core.id)}`);
-    const lockBanner = grace.page.getByRole("status").filter({ hasText: "copilot.agentDailyBudget" });
+    const lockBanner = grace.page.getByRole("status").filter({ hasText: "Membership is managed by your organization." });
     await expect(lockBanner).toBeVisible();
     await grace.page.getByRole("tab", { name: /Members/ }).click();
     // Non-IT owner sees membership add picker hidden and remove buttons disabled on IT-locked nested child!
@@ -248,4 +251,282 @@ test("GRP-AT-08, GRP-AT-09, GRP-AT-10: admin-managed preset target audiences sel
     await Promise.all(extraContexts.map((ctx) => ctx.close()));
     await closeAccounts(pages);
   }
+});
+
+async function withGroupMembers(browser: Browser, names: string[], run: (page: Page, users: Awaited<ReturnType<typeof inviteAndSignIn>>[]) => Promise<void>) {
+  const pages = await prepareAccounts(browser);
+  const [admin] = pages;
+  const users: Awaited<ReturnType<typeof inviteAndSignIn>>[] = [];
+  try {
+    const stamp = Date.now();
+    const org = await call<{ id: string }>(admin, "organization.organization.create", { name: `Group integration ${stamp}` });
+    await workIn(admin, org.id);
+    for (const name of names) {
+      users.push(await inviteAndSignIn(browser, admin, `${name.toLowerCase()}.${stamp}@example.com`, `Test ${name}`));
+    }
+    await run(admin, users);
+  } finally {
+    await Promise.all(users.map(user => user.context.close()));
+    await closeAccounts(pages);
+  }
+}
+
+test("Nested groups across Chat, mail delivery, Drive revocation and Calendar invitations", async ({ browser }) => {
+  await withGroupMembers(browser, ["Direct", "Nested", "Outside"], async (page, [direct, nested, outside]) => {
+    const owner = await sessionUserId(page);
+    const expected = [direct.id, nested.id, owner].sort();
+    const group = await call<{ id: string }>(page, "organization.group.create", { name: "Research Lab", email: "research@example.com" });
+    const child = await call<{ id: string }>(page, "organization.group.create", { name: "Core", email: "core@example.com" });
+    const policy = await call<{ id: string }>(page, "organization.group.save", { name: "Research private policy", policyOnly: true });
+    await call(page, "organization.group.add", { id: policy.id, kind: "user", member: outside.id });
+    // One member has two independent paths into Research Lab.
+    for (const [id, member] of [[group.id, direct.id], [child.id, direct.id], [child.id, nested.id]]) {
+      await call(page, "organization.group.member.add", { id, kind: "user", member, role: "member" });
+    }
+    await call(page, "organization.group.member.add", { id: group.id, kind: "group", member: child.id });
+    const dialog = page.getByRole("dialog");
+    const button = (name: string) => page.getByRole("button", { name, exact: true }).first();
+    const denied = async (actor: Page, action: string, data: object, status: number) => {
+      const response = await actor.request.post(api(`capabilities/${action}`), { data });
+      expect(response.status(), action).toBe(status);
+    };
+
+    await test.step("Create a space and compare membership from separate sessions", async () => {
+      await visit(page, "#/chat");
+      await button("New chat").click();
+      await button("Create a space").click();
+      const name = "Research review";
+      await dialog.getByLabel("Space name").fill(name);
+      await dialog.getByRole("textbox", { name: "Add people by name or email" }).fill("Research");
+      const match = dialog.getByRole("option", { name: /Research Lab/ });
+      await expect(match).toBeVisible();
+      await expect(dialog).not.toContainText("Research private policy");
+      await match.click();
+      await expect(dialog).toContainText(nested.name);
+      await dialog.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+      const conversation = decodeURIComponent(/#\/chat\/c\/([^/]+)/.exec(page.url())![1]);
+      for (const actor of [page, direct.page, nested.page]) {
+        const members = await call<{ id: string }[]>(actor, "chat.member.list", { conversation });
+        expect(members.map(person => person.id).sort()).toEqual(expected);
+      }
+      const spaces = await call<{ id: string }[]>(outside.page, "chat.conversation.list");
+      expect(spaces.map(space => space.id)).not.toContain(conversation);
+    });
+
+    await test.step("Muting mail preserves Drive access until the last membership is removed", async () => {
+      const recipients = async () => {
+        const result = await call<{ recipients: { userId: string }[] }>(page, "organization.group.recipients", { id: group.id });
+        return result.recipients.map(person => person.userId).sort();
+      };
+      expect(await recipients()).toEqual(expected);
+      await call(direct.page, "organization.group.preference.update", { id: group.id, subscription: "none" });
+      expect(await recipients()).toEqual([owner, nested.id].sort());
+      const folder = await call<{ id: string }>(page, "drive.folder.create", { name: "Research notes" });
+      const grant = (id: string) => ({ id: folder.id, subject: { kind: "group", id }, role: "viewer" });
+      const read = (actor: Page) => call<string>(actor, "drive.file.read", { id: folder.id });
+      await call(page, "drive.access.grant", grant(group.id));
+      expect(await read(nested.page)).toContain("Research notes");
+      expect(await read(direct.page)).toContain("Research notes");
+      await denied(outside.page, "drive.file.read", { id: folder.id }, 404);
+      await call(page, "organization.group.member.remove", { id: group.id, kind: "user", member: direct.id });
+      expect(await read(direct.page)).toContain("Research notes");
+      await call(page, "organization.group.member.remove", { id: child.id, kind: "user", member: direct.id });
+      await denied(direct.page, "drive.file.read", { id: folder.id }, 404);
+      expect(await read(nested.page)).toContain("Research notes");
+      await denied(page, "drive.access.grant", grant(policy.id), 400);
+      await denied(outside.page, "drive.file.read", { id: folder.id }, 404);
+    });
+
+    await test.step("Invite the updated membership and verify the saved event as the nested guest", async () => {
+      await denied(page, "calendar.event.create", {
+        title: "Policy exclusion",
+        time: { kind: "zoned", start: "2027-03-03T10:00", end: "2027-03-03T11:00", timeZone: "UTC" },
+        attendees: [policy.id],
+      }, 404);
+      await visit(page, "#/calendar/week/2027-03-03");
+      await button("Create").click();
+      await page.getByRole("menuitem", { name: "Event", exact: true }).click();
+      await dialog.getByLabel("Add title").fill("Updated attendees");
+      await dialog.getByLabel("Add guests").fill("Research");
+      await dialog.getByText("Research Lab", { exact: true }).click();
+      const created = page.waitForResponse(response => response.url().endsWith("/calendar.event.create"));
+      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      const response = await created;
+      expect(response.ok(), await response.text()).toBe(true);
+      const { id } = await response.json();
+      const event = await call<{ attendees: { id: string }[] }>(nested.page, "calendar.event.get", { event: id });
+      expect(event.attendees.map(person => person.id).filter(id => id !== owner)).toEqual([nested.id]);
+    });
+  });
+});
+
+test("Publish an approval template and route a request to a group member", async ({ browser }) => {
+  await withGroupMembers(browser, ["Requester", "Reviewer", "Other"], async (page, [requester, reviewer, other]) => {
+    const team = await call<{ id: string }>(page, "organization.group.save", { name: "Project Leads" });
+    await call(page, "organization.group.add", { id: team.id, kind: "user", member: reviewer.id });
+    await call(page, "organization.group.save", { name: "Project private policy", policyOnly: true });
+    await visit(page, "#/approvals/templates");
+    await page.locator(".ap-starter", { hasText: "Expense claim" }).getByRole("button", { name: "Customize" }).click();
+    await page.getByLabel("Approver rule").first().selectOption("group");
+    await page.getByRole("combobox", { name: "Group approvers" }).first().fill("Project");
+    const option = page.getByRole("option", { name: /Project Leads/ }).first();
+    await expect(option).toBeVisible();
+    await expect(page.getByRole("option", { name: /Project private policy/ })).toHaveCount(0);
+    await option.click();
+    await page.getByRole("button", { name: "Save and publish", exact: true }).click();
+    await expect(page.getByText("Template version published.")).toBeVisible();
+
+    await visit(requester.page, "#/approvals");
+    await requester.page.getByRole("button", { name: "New request" }).first().click();
+    const modal = requester.page.getByRole("dialog");
+    const name = "Research trip";
+    await modal.getByLabel(/Expense title/).fill(name);
+    const row = modal.locator(".ap-line-row").first();
+    await row.getByLabel("Description").fill("Train");
+    await row.getByLabel("Category").fill("Travel");
+    await row.getByLabel("Amount").fill("90");
+    await expect(modal).toContainText(reviewer.name);
+    await modal.getByRole("button", { name: "Submit request" }).click();
+    await expect(requester.page.locator(".ap-step-active")).toContainText(reviewer.name);
+
+    await visit(other.page, "#/approvals");
+    await expect(other.page.getByRole("heading", { name: "Awaiting me" })).toBeVisible();
+    await expect(other.page.getByRole("link", { name })).toHaveCount(0);
+    await visit(reviewer.page, "#/approvals");
+    await reviewer.page.getByRole("link", { name }).click();
+    await reviewer.page.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(reviewer.page.locator(".ap-pill-status-approved").first()).toBeVisible();
+    await requester.page.reload();
+    await expect(requester.page.locator(".ap-pill-status-approved").first()).toBeVisible();
+  });
+});
+
+test("Effective access matches each reader, inherited changes and public form availability", async ({ browser }) => {
+  await withGroupMembers(browser, ["Analyst", "Colleague", "Outside"], async (admin, [analyst, colleague, outsider]) => {
+    const capture = async (name: string) => {
+      await expect.poll(() => admin.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+      if (!process.env.GOUT) return;
+      await admin.mouse.move(1, 1);
+      await admin.evaluate(() => document.fonts.ready);
+      await admin.screenshot({ animations: "disabled", path: `${process.env.GOUT}/screens/${process.env.WORKSPACE_E2E_PACK}/${name}.png` });
+    };
+    const create = (id: string, input: object) => call<{ id: string }>(admin, id, input);
+    const team = await create("organization.group.create", { name: "Product Planning" });
+    const group = await create("organization.group.create", { name: "Research Lab" });
+    await call(admin, "organization.group.member.add", { id: group.id, kind: "user", member: analyst.id });
+    await call(admin, "organization.group.member.add", { id: team.id, kind: "group", member: group.id });
+    const root = await create("drive.folder.create", { name: "Research" });
+    const parent = await create("drive.folder.create", { name: "Field studies", folder: root.id });
+    const file = await create("drive.folder.create", { name: "Interview notes", folder: parent.id });
+    const direct = { kind: "user", id: analyst.id };
+    const inherited = { kind: "group", id: team.id };
+    await call(admin, "drive.access.grant", { id: file.id, subject: direct, role: "viewer" });
+    await call(admin, "drive.access.grant", { id: root.id, subject: inherited, role: "editor" });
+    await call(admin, "drive.access.grant", { id: parent.id, subject: { kind: "user", id: colleague.id }, role: "commenter" });
+    await call(admin, "drive.access.settings.update", { id: root.id, key: "take_out", value: "manager", expectedVersion: 0 });
+    const inspect = async (userId: string) => {
+      await visit(admin, "#/admin/p/organization.accessReview/person/" + encodeURIComponent(userId));
+      await expect(admin.getByRole("heading", { name: "Reachable resources across apps" })).toBeVisible();
+    };
+    const actual = (page: Page) => call<import("@open-workspace/core/access").AccessExplanation>(page, "drive.access.explain", { id: file.id });
+    const compare = async (page: Page) => {
+      const review = await call<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+        admin, "authorization.review.byPerson", { userId: await sessionUserId(page) });
+      const entry = review.entries.find(row => row.resource.id === file.id)!;
+      const live = await actual(page);
+      expect(entry.role).toBe(live.role);
+      expect(entry.owner).toBe(live.owner);
+      expect(entry.actions).toEqual(live.actions);
+    };
+    for (const page of [admin, analyst.page, colleague.page]) await compare(page);
+    expect((await actual(analyst.page)).actions.download.allowed).toBe(false);
+    await call(analyst.page, "drive.file.update", { id: file.id, name: "Interview notes v2" });
+    const denied = await outsider.page.request.post(api("capabilities/drive.file.read"), { data: { id: file.id } });
+    expect(denied.status()).toBe(404);
+
+    // The public runner is separate from the form editor, its source table and the Drive file.
+    await call(admin, "admin.setting.change", { key: "forms.public.allowed", value: true, expectedVersion: 0 });
+    const form = await create("forms.form.create", {
+      title: "Research sign-up",
+      sections: [{ id: "s1", title: "Details", order: 0, nextAction: { kind: "submit" } }],
+      questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Topic", required: true }],
+      publishing: { collectIdentity: "do_not_collect", limitOneResponse: false, allowEditAfterSubmit: false, anonymousInternal: false },
+    });
+    const published = await call<{ form: { publicToken: string } }>(admin, "forms.form.publish", { id: form.id, audience: { kind: "public" } });
+    const anonymous = await browser.newContext();
+    const url = api("forms/public/" + encodeURIComponent(published.form.publicToken));
+    try {
+      expect((await anonymous.request.get(url)).status()).toBe(200);
+      await admin.setViewportSize({ width: 1440, height: 960 });
+      await inspect(analyst.id);
+      const table = admin.getByRole("table", { name: "Reachable resources across apps" });
+      const row = table.getByRole("row").filter({ hasText: file.id });
+      await expect(row.locator(".og-review-role")).toContainText("Editor");
+      await expect(row).toContainText("Research Lab → Product Planning");
+      await expect(row).toContainText("Research → Field studies → Interview notes v2");
+      await expect(row).toContainText("Direct grant");
+      const links = admin.getByRole("region", { name: "Public links" });
+      await expect(links).toContainText("Research sign-up");
+      await expect(table).not.toContainText("Research sign-up");
+      await expect(admin.locator("body")).not.toContainText(published.form.publicToken);
+      await table.scrollIntoViewIfNeeded();
+      await capture("38-person");
+      await row.getByText("View actions").click();
+      await expect(row.locator(".og-review-checks li").filter({ hasText: "Download" })).toContainText("Blocked");
+      await expect(row.locator(".og-review-checks li").filter({ hasText: "Download" })).toContainText("Inherited from · Research");
+      await row.scrollIntoViewIfNeeded();
+      await capture("39-actions");
+      await row.getByText("View actions").click();
+      await admin.setViewportSize({ width: 390, height: 844 });
+      await row.scrollIntoViewIfNeeded();
+      await capture("40-mobile-access");
+      await admin.setViewportSize({ width: 1440, height: 960 });
+      await row.getByRole("button", { name: "Interview notes v2" }).click();
+      const people = admin.getByRole("table", { name: "People who gain access" });
+      await expect(people.getByRole("row").filter({ hasText: analyst.name })).toContainText("Editor");
+      await expect(people.getByRole("row").filter({ hasText: colleague.name })).toContainText("Commenter");
+      await expect(people).toContainText("Owner");
+      await expect(people).not.toContainText(outsider.name);
+      await capture("41-sources");
+      await inspect(outsider.id);
+      await expect(links).toContainText("Research sign-up");
+      await links.getByRole("button", { name: "Research sign-up" }).click();
+      await expect(links).toContainText("Open the public form");
+      await capture("42-public");
+      await call(admin, "forms.form.update", { id: form.id, publishing: { acceptingResponses: false } });
+      await inspect(outsider.id);
+      await expect(links).toContainText("View form only · Responses closed");
+      await call(admin, "forms.form.unpublish", { id: form.id });
+      expect((await anonymous.request.get(url)).status()).toBe(404);
+      await inspect(outsider.id);
+      await expect(links).not.toContainText("Research sign-up");
+
+      await call(admin, "drive.access.revoke", { id: root.id, subject: inherited });
+      await compare(analyst.page);
+      await inspect(analyst.id);
+      await expect(row.locator(".og-review-role")).toContainText("Viewer");
+      await expect(row).not.toContainText("Product Planning");
+      expect((await analyst.page.request.post(api("capabilities/drive.file.update"), { data: { id: file.id, name: "Refused" } })).status()).toBe(403);
+      await capture("43-revoked");
+      await call(admin, "drive.access.revoke", { id: file.id, subject: direct });
+      await inspect(analyst.id);
+      await expect(admin.locator("body")).not.toContainText(file.id);
+      expect((await analyst.page.request.post(api("capabilities/drive.file.read"), { data: { id: file.id } })).status()).toBe(404);
+
+      await create("calendar.calendar.create", {
+        name: "Research milestones", timeZone: "Asia/Tokyo", kind: "team", organization: "read",
+      });
+      await inspect(analyst.id);
+      const calendar = table.getByRole("row").filter({ hasText: "Research milestones" });
+      await expect(calendar).toContainText("Organization-wide read access");
+      await calendar.getByRole("button", { name: "Research milestones" }).click();
+      await expect(people).toContainText("Owner");
+      await expect(people.getByRole("row").filter({ hasText: analyst.name })).toContainText("Viewer");
+      await expect(links).not.toContainText("Research milestones");
+      await capture("44-calendar");
+    } finally {
+      await anonymous.close();
+    }
+  });
 });

@@ -745,10 +745,11 @@ export function createDynamicGroups(options: {
       definition: dynamicGroupCapabilities.create,
       run: async (rawInput, context) => {
         requireAdmin(context);
-        const input = rawInput as { name: string; email?: string; description?: string; rule?: DynamicGroupRule; expression?: string };
+        const input = rawInput as { name: string; policyOnly?: boolean; email?: string; description?: string; rule?: DynamicGroupRule; expression?: string };
         const name = typeof input.name === "string" ? input.name.trim() : "";
         if (!name) throw new WorkspaceError("invalid_input", "A dynamic group name is required.");
         const normalizedEmail = input.email?.trim().toLowerCase() || undefined;
+        if (input.policyOnly && normalizedEmail) throw new WorkspaceError("invalid_input", "Policy groups have no address.");
         if (normalizedEmail && !EMAIL.test(normalizedEmail)) {
           throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
         }
@@ -770,6 +771,7 @@ export function createDynamicGroups(options: {
             ...(normalizedEmail ? { email: normalizedEmail } : {}),
             ...(input.description?.trim() ? { description: input.description.trim() } : {}),
             createdAt: timestamp,
+            ...(input.policyOnly ? { policyOnly: true } : {}),
             kind: "dynamic",
           });
           await store.putDynamicGroupRule({
@@ -848,6 +850,7 @@ export function createDynamicGroups(options: {
             : input.email === null || !input.email.trim()
               ? undefined
               : input.email.trim().toLowerCase();
+          if (existing.policyOnly && nextEmail) throw new WorkspaceError("invalid_input", "Policy groups have no address.");
           if (nextEmail && !EMAIL.test(nextEmail)) {
             throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
           }
@@ -879,6 +882,7 @@ export function createDynamicGroups(options: {
             name: nextName,
             ...(nextEmail ? { email: nextEmail } : {}),
             ...(nextDescription ? { description: nextDescription } : {}),
+            ...(existing.policyOnly ? { policyOnly: true } : {}),
             createdAt: existing.createdAt,
             kind: "dynamic",
           });

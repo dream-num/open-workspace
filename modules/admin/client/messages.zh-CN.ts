@@ -1,5 +1,6 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.policyImpact": "已核对 {count} 位成员，{changed} 位的生效值或锁定状态会变化。最多展示 10 位。",
   "admin.reports.private": "为保护隐私，暂不显示统计数据",
   "admin.reports.threshold": "当前统计范围内不足 {count} 人。达到最低人数后，这里会显示报告。",
   "admin.ocr.title": "扫描件与图片识别",

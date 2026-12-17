@@ -487,3 +487,43 @@ p.og-lock-banner, p.og-info-banner { display: block; }
   .og-copy-row { flex-wrap: wrap; }
   .og-copy-row .ad-button { width: 100%; }
 }
+
+/* Access review keeps a person's effective role separate from the individual grants and public releases. */
+.og-effective.ad-table { table-layout: fixed; width: 100%; min-width: 0; }
+.og-effective.ad-table :is(th, td) { vertical-align: top; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.og-effective.ad-table th:first-child { width: 31%; }
+.og-effective.ad-table th:nth-child(2) { width: 27%; }
+button.og-link { background: transparent; color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); border: 0; padding: 0; cursor: pointer; }
+button.og-link:hover { text-decoration: underline; }
+button.og-link:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 3px; }
+.og-effective .og-link, .og-publication .og-link { white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.og-effective small { display: block; margin-top: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.og-effective small .ad-code { font: inherit; white-space: normal; overflow-wrap: anywhere; }
+.og-review-role summary, .og-source-list summary, .og-policy-list summary { cursor: pointer; padding-block: 6px; }
+.og-review-role summary { color: var(--ow-color-primary); font-size: var(--ow-font-size-13); }
+.og-review-checks { list-style: none; margin: 0; padding: 0; font-size: var(--ow-font-size-12); }
+.og-review-checks li { display: flex; justify-content: space-between; flex-wrap: wrap; padding-block: 5px; gap: 4px; border-top: 1px solid var(--ow-color-outline-variant); }
+.og-review-checks li > strong { font-weight: var(--ow-font-weight-medium); }
+.og-review-checks li > span { color: var(--ow-color-on-surface-variant); }
+.og-review-checks li > .og-allowed { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.og-publications .ad-hint { margin-bottom: 12px; }
+.og-publications .ad-hint:last-child { margin-bottom: 0; }
+.og-publications, .og-source-list { margin-block-start: 24px; }
+.og-publications { border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); padding: 16px 20px; }
+.og-publication, .og-source-list details { padding-block: 10px; border-top: 1px solid var(--ow-color-outline-variant); overflow-wrap: anywhere; }
+.og-publication { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; align-items: center; }
+.og-publication:last-child { padding-block-end: 0; }
+.og-resource-query { align-items: end; margin-top: 16px; }
+.og-resource-query .og-field { flex: 1 1 180px; min-width: 0; margin: 0; }
+.og-resource-query .og-field:nth-child(2) { flex-grow: 2; }
+.og-resource-query .ad-input { max-width: none; min-width: 0; }
+.og-policy-list .ad-input { width: min(100%, 440px); margin-block: 8px; }
+.og-policy-list details details { padding: 4px 12px; border-inline-start: 2px solid var(--ow-color-outline-variant); }
+.og-policy-list { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .og-effective.ad-table :is(tbody, tr, td) { display: block; }
+  .og-effective.ad-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .og-effective.ad-table tr { padding-block: 10px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+  .og-effective.ad-table td { padding: 5px 12px; border: 0; }
+  .og-publications { padding: 12px; }
+}

@@ -5,6 +5,8 @@ import {
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
 } from "@open-workspace/core/access";
 import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
+import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
+import type { ReviewCatalog, ReviewPublications } from "@open-workspace/server-core/authorization";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -53,6 +55,7 @@ export interface AuthorizationOptions {
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   departmentsOf?(workspace: string, userId: string): Promise<string[]>;
   /** Whether someone is a member of the organization at all, for a grant that names them. */
+  canGrantGroup?(workspace: string, groupId: string): Promise<boolean>;
   isMember(workspace: string, userId: string): Promise<boolean>;
   /** A member's role in the organization, for a decision made for somebody who is not asking. Absent: an ordinary member. */
   roleOf?(workspace: string, userId: string): Promise<ExecutionContext["role"]>;
@@ -96,7 +99,9 @@ const agentRefusal = (verb: string, limit: AgentLimit) => new WorkspaceError("fo
   { detail: { access: limit.access, ...(limit.rule && limit.level ? { resolution: "forbidden_by_policy", rule: limit.rule, level: limit.level } : {}) } });
 const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 // Keep removals of default grants apart from the grants that confer a role.
-const removedDefaults = (type: string) => `${type}/removed-default-grants`;
+const removalSuffix = "/removed-default-grants";
+const removedDefaults = (type: string) => type + removalSuffix;
+export const isRemovalMarker = (type: string) => type.endsWith(removalSuffix);
 
 function searchSubject(workspace: string, subject: Subject) {
   switch (subject.kind) {
@@ -148,10 +153,28 @@ export interface AudienceReads {
 /** What the access review asks beside the port: the kinds of parts modules registered (decision 0095), to say what a grant on one is inside. */
 export interface PartReads { partTypes(): readonly PartKind[] }
 
-export function createAuthorization(options: AuthorizationOptions): Authorization & AudienceReads & PartReads {
+interface ReviewProjection { departments: string[]; groups: string[]; audiences: string[] }
+
+export interface ReviewReads {
+  reviewTypes(): string[];
+  publications: ReviewPublications;
+  reviewSession(): ReviewDecisions;
+}
+
+export type ReviewDecisions = (context: ExecutionContext, type: string, id?: string, projection?: ReviewProjection) => Promise<{
+  origins?: Map<string, string>;
+  organizationRead?: boolean;
+  names: Map<string, string>;
+  placements: Map<string, Placement>;
+  decisions: Map<string, AccessExplanation>;
+  grants: Map<string, GrantRow[]>;
+}>;
+
+export function createAuthorization(options: AuthorizationOptions): Authorization & AudienceReads & PartReads & ReviewReads {
   const { repository } = options;
   const now = options.now ?? Date.now;
   const resolvers = new Map<string, ResourceResolver>();
+  const publications: ReviewPublications[] = [];
   const transactionReads = new AsyncLocalStorage<true>();
   const grantChanges = new AsyncLocalStorage<AccessRepository>();
   let invalidateSearch: ((resource: ResourceRef) => Promise<void>) | undefined;
@@ -503,6 +526,9 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       throw placement.restrictions.refusal?.("share") ?? new WorkspaceError("forbidden", "This file's sensitivity label does not allow external sharing.");
     }
     if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
+    if (subject.kind === "group" && options.canGrantGroup && !await options.canGrantGroup(context.workspace, subject.id)) {
+      throw new WorkspaceError("invalid_input", "Choose a group available for sharing.");
+    }
     if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id) && !await options.isServiceAccount?.(context.workspace, subject.id)) {
       throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
     }
@@ -863,6 +889,49 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     });
   }
 
+  /** Request-local caches. Only the catalog itself and the raw rules can be shared across readers. */
+  function reviewSession(): ReviewDecisions {
+    const shared = new Map<string, { catalog: ReviewCatalog; rules: ReturnType<typeof resourceFacts> }>();
+    const evaluated = new Map<string, Awaited<ReturnType<ReviewDecisions>>>();
+    const read: ReviewDecisions = async (context, type, id, projection) => {
+      const key = JSON.stringify([context.workspace, type, id, id ? undefined : context.actor.id]);
+      // A person review evaluates a whole catalog once, including any dependent app's source files.
+      if (!id && evaluated.has(key)) return evaluated.get(key)!;
+      const cached = shared.get(key);
+      const catalog = cached?.catalog ?? await resolver(type).reviewCatalog!(context, id, projection?.departments, async (kind, sourceId) => {
+        const base = await read(context, kind, id ? sourceId : undefined, projection);
+        const resolved = base.decisions.get(sourceId);
+        return { name: base.names.get(sourceId), owner: base.placements.get(sourceId)?.owner, capabilities: resolved && capabilitiesOf(resolved.actions) };
+      });
+      const { placements, names, origins } = catalog;
+      const rules = cached?.rules ?? resourceFacts(context.workspace, type, [...placements.keys()], [...placements.values()]);
+      if (id && !cached && catalog.readerIndependent) shared.set(key, { catalog, rules });
+      const data = await forReader(context, rules, true);
+      if (projection) {
+        // Replace only the membership sets materialized by the transfer preview. No live grants change.
+        const keys = new Set(data.subjects.filter(subject => subject.kind !== "group"
+          && subject.kind !== "organization.department" && subject.kind !== TARGET_AUDIENCE_SUBJECT).map(subjectKey));
+        for (const group of projection.groups) keys.add(subjectKey({ kind: "group", id: group }));
+        for (const dept of projection.departments) keys.add(subjectKey({ kind: "organization.department", id: dept }));
+        for (const audience of projection.audiences) keys.add(subjectKey({ kind: TARGET_AUDIENCE_SUBJECT, id: audience }));
+        data.subjectKeys = keys;
+      }
+      const decisions = new Map<string, AccessExplanation>();
+      for (const [key, placement] of placements) {
+        const resolved = roleOf(context, key, placement, data);
+        if (!resolved.role) continue;
+        const decision = decide(context, key, placement, data, resolved);
+        if (!decision.answers.read.allowed) continue;
+        const owner = decision.owner || Boolean(catalog.organizationRead && placement.owner === context.actor.id);
+        decisions.set(key, { role: resolved.role, owner, sources: decision.sources, actions: decision.answers });
+      }
+      const result = { names, placements, origins, organizationRead: catalog.organizationRead, decisions, grants: data.grants };
+      if (!id) evaluated.set(key, result);
+      return result;
+    };
+    return read;
+  }
+
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
     withGrantChanges: readInTransaction && (work => repository.atomically(store =>
@@ -880,6 +949,14 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       const data = await loaded(context, target.type, placements, !transactionReads.getStore());
       return decide(context, target.id, placement, data).answers.read.allowed;
     },
+    registerPublications(read) { publications.push(read); },
+    async publications(workspace) {
+      const rows = [];
+      for (const read of publications) rows.push(...await read(workspace));
+      return rows;
+    },
+    reviewTypes: () => [...resolvers.values()].filter(resolver => resolver.reviewCatalog).map(resolver => resolver.type),
+    reviewSession,
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);

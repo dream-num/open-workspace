@@ -300,6 +300,7 @@ export interface CalendarRepository {
   businessCalendarVersion(workspace: string, calendar: string, version: number): Promise<BusinessCalendarVersion | undefined>;
   /** A calendar's versions, newest first. */
   businessCalendarVersions(workspace: string, calendar: string): Promise<BusinessCalendarVersion[]>;
+  publishedSchedules(workspace: string): Promise<AppointmentScheduleRecord[]>;
   appointmentSchedules(workspace: string, calendar: string): Promise<AppointmentScheduleRecord[]>;
   appointmentSchedule(workspace: string, id: string): Promise<AppointmentScheduleRecord | undefined>;
   publishedSchedule(publicId: string): Promise<AppointmentScheduleRecord | undefined>;

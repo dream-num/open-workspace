@@ -157,6 +157,7 @@ export async function syncDepartmentGroups(
     const displayPath = displayPaths.get(dept.id) ?? `/${dept.name}`;
     await store.putGroup({
       id: subtreeId,
+      email: (await store.group(workspace, subtreeId))?.email,
       workspace,
       name: `${dept.name} and below`,
       description: `Automatic department group for ${displayPath} and sub-departments.`,

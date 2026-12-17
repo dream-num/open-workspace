@@ -313,8 +313,26 @@ export const forms: ServerModule = {
       return "viewer";
     };
 
+    function formPlacement(id: string, owner: string, capabilities: Parameters<typeof roleFromBase>[0]): Placement {
+      const role = roleFromBase(capabilities);
+      return { owner, parents: [], boundary: { id, role, actions: { delete: Boolean(capabilities?.canEdit), trash: false, move: false } } };
+    }
     authorization?.register({
       type: FORM_RESOURCE_TYPE,
+      async reviewCatalog(context, id, _departments, source) {
+        const forms = id ? [await repository.getForm(context.workspace, id)] : await repository.listForms(context.workspace);
+        const names = new Map<string, string>();
+        const origins = new Map<string, string>();
+        const placements = new Map<string, Placement>();
+        for (const form of forms) {
+          if (!form) continue;
+          const base = await source("drive.file", form.baseFileId);
+          names.set(form.id, form.title);
+          origins.set(form.id, base.name ?? form.baseFileId);
+          placements.set(form.id, formPlacement(form.id, base.owner ?? form.createdBy, base.capabilities));
+        }
+        return { names, origins, placements };
+      },
       async resolve(workspace, ids, authContext) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
@@ -325,16 +343,7 @@ export const forms: ServerModule = {
             ? undefined
             : await authorization.check(authContext, { workspace, type: "drive.file", id: form.baseFileId }, "read")
               .then((reach) => reach.capabilities, () => undefined);
-          const role = roleFromBase(baseCaps);
-          placed.set(id, {
-            owner: baseEntry?.accessOwner ?? form.createdBy,
-            parents: [],
-            boundary: {
-              id,
-              ...(role ? { role } : {}),
-              actions: { delete: Boolean(baseCaps?.canEdit), trash: false, move: false },
-            },
-          });
+          placed.set(id, formPlacement(id, baseEntry?.accessOwner ?? form.createdBy, baseCaps));
         }
         return placed;
       },
@@ -401,6 +410,12 @@ export const forms: ServerModule = {
       now: context.now,
     });
 
+    authorization?.registerPublications?.(async workspace => {
+      if (!await context.isOn(workspace)) return [];
+      return (await service.publicForms(workspace)).map(form => ({
+        type: FORM_RESOURCE_TYPE, id: form.id, name: form.name, action: form.closed ? "view_closed_form" : "respond", related: { type: "drive.file", id: form.fileId },
+      }));
+    });
     services.provide(FORM_COVER_PAGES, service.coverPages);
     services.provide(FORMS_RETENTION_SWEEP, (workspaceId, atMs) => service.sweepRetention(workspaceId, atMs));
     services.find(RESOURCE_LINKS)?.register(formsResourceLinkResolver({

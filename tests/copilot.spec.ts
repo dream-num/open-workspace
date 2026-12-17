@@ -126,6 +126,7 @@ test("sending a selected Site heading revises only that element in the draft", a
   const frame = page.frameLocator("iframe.ss-frame");
   await frame.locator("h1[data-ow-site-part]").press("Enter");
   await expect(panel(page).getByText("Selected element · Schedule")).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "Pin context", exact: true })).toHaveCount(0);
   await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue("Change the selected heading to Agenda.");
   await panel(page).getByRole("button", { name: "Send", exact: true }).click();
@@ -692,6 +693,13 @@ test("a call that leaves the workspace waits for Allow; moving to another app ke
   await expect(ask).toContainText("modelsfixture.text.summarize");
   await expect(ask).toContainText("This sends information outside the workspace.");
   await expect(step(page, "modelsfixture.text.summarize")).toContainText("Waiting for you");
+
+  // Reopening a running conversation must restore the question even if its event stream was already open.
+  await side.getByRole("button", { name: "New conversation" }).click();
+  await expect(ask).toHaveCount(0);
+  await side.getByRole("button", { name: "Conversations" }).click();
+  await side.getByRole("button", { name: /^Summarize this budget/ }).click();
+  await expect(ask).toContainText("modelsfixture.text.summarize");
 
   // The person moves to Sites meanwhile: the panel stays, sees the new app, and the task still works on the sheet.
   await page.evaluate(() => { location.hash = "#/sites"; });

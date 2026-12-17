@@ -15,6 +15,17 @@ export interface Binding {
   file?: RunAttachment;
 }
 
+/** A reply belongs to one timeline, even when several threads share the same conversation resource. */
+export function matchesPage(binding: Binding, page: SurfaceDescription | ResolvedContext) {
+  const pinned = binding.surface;
+  if (pinned.providerId !== page.providerId || pinned.surfaceId !== page.surfaceId || page.resources.length !== 1) return false;
+  const source = pinned.resources[0];
+  const current = page.resources[0];
+  const ref = "ref" in current ? current.ref : current;
+  if (!source || source.workspace !== ref.workspace || source.type !== ref.type || source.id !== ref.id) return false;
+  return pinned.moduleId !== "chat" || pinned.contentRefs?.[0]?.input.thread === page.contentRefs?.[0]?.input.thread;
+}
+
 function pageBinding(context: Checked): Binding | undefined {
   const { pinned, providerId, moduleId, surfaceId, resources } = context;
   if (!pinned) return;

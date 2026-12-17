@@ -40,7 +40,7 @@ import { attend, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro, AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
-import { pinPage, type Binding } from "./conversation-context";
+import { matchesPage, pinPage, type Binding } from "./conversation-context";
 import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
@@ -454,7 +454,11 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const turnSources = useTurnSources(scope, picking || hasSources || draft.includes("@"));
   const { setSelected } = turnSources;
   const limited = turnSources.selected.length > 0;
-  const active = useActiveContext(!setupStore && !privateThread && !limited);
+  const page = useActiveContext(!setupStore && !privateThread && !limited);
+  // Only offer actions that can use this conversation's source. A pin can outlive the page it came from.
+  const active = conversation.binding && page.resolved && !matchesPage(conversation.binding, page.resolved)
+    ? { ...page, resolved: undefined, provider: undefined, selection: undefined }
+    : page;
   // A presentation from instructions (BP19), in a presentation: offered where the person may edit it and it is saved on
   // the collaboration service, and shown disabled with the reason otherwise. The form, once open, keeps the
   // presentation it was opened on, whatever the panel resolves meanwhile, so that editing the deck loses no plan.
@@ -1006,9 +1010,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   };
   // Names likely to be said, for engines that take hints: what is open (VOI-009).
   const hints = conversation.binding ? [conversation.binding.name.slice(0, VOICE_LIMITS.hintLength)] : (active.resolved?.resources ?? []).flatMap((entry) => entry.name ? [entry.name.slice(0, VOICE_LIMITS.hintLength)] : []).slice(0, VOICE_LIMITS.hints);
-  const suggestion = (key: string) => key === "summarizeChat" && active.resolved?.surfaceId === "chat:thread"
+  const suggestion = (key: string) => key === "summarizeChat" && page.resolved?.surfaceId === "chat:thread"
     ? t("copilot.suggest.summarizeThread") : t(`copilot.suggest.${key}`);
-  const chatShortcuts = active.resolved?.moduleId === "chat" ? suggestionsFor(active.resolved).filter(key => surfaceAction(key)?.field === "chatAction") : [];
+  // Summaries open their own history, while a reply draft writes to the current one.
+  const chatShortcuts = page.resolved?.moduleId === "chat" ? suggestionsFor(page.resolved).filter(key =>
+    surfaceAction(key)?.field === "chatAction" && (key !== "draftChatReply" || active.resolved)) : [];
+  const suggestions = setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : chatShortcuts.length ? chatShortcuts : suggestionsFor(active.resolved);
   const first = who?.principal?.user.name.split(" ")[0];
   const voiceSelection = going ? [] : turnSources.selected;
   const privateRecorder = privateThread && !submitting && (going || turnSources.ready)
@@ -1220,7 +1227,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
           </>}
         </div>}
         {!blocked && !limited && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
-          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(suggestion(key), "text", surfaceAction(key)?.action)}>
+          {suggestions.map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(suggestion(key), "text", surfaceAction(key)?.action)}>
             {suggestion(key)}</button>)}
         </div>}
         {!blocked && !limited && !setupStore && starterSkills.length > 0 && <div className="cp-skill-starters" role="group" aria-label={t("copilot.skills.starterLabel")}>

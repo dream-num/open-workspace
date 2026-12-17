@@ -8,7 +8,7 @@ import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/sur
 import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunAttachment, type RunSourceSelection, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { capability } from "./availability";
 import { answered, recheckSpokenSource, stopReading } from "./speech";
-import { historyBinding, rememberPin, summarySession, type Binding } from "./conversation-context";
+import { historyBinding, matchesPage, rememberPin, summarySession, type Binding } from "./conversation-context";
 import { visibleAnswers } from "./visible-answers";
 
 /*
@@ -190,7 +190,8 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     if (!text || (mode === "private" && (!state.session || action)) || (action && surfaceGeneration() !== checkedGeneration)) return;
     const chatSummary = action === "summarizeChat" || action === "summarizeChatWithDocuments" || action === "summarizeUnreadChat" ? action : undefined;
     const lookup = mode === "regular" && !options?.refresh && (summaryRequest || chatSummary);
-    if (lookup) startOver();
+    // A shortcut invoked by another page must not write that page's content into a pinned history.
+    if (lookup || (action && !options?.refresh && state.binding && !matchesPage(state.binding, describeSurface()))) startOver();
     const revision = generation;
     // A new prompt ends whatever answer is being read aloud, at once.
     stopReading();
@@ -250,7 +251,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
         ...(sourceSelection && { sourceSelection }),
         ...(attachments ? { attachments: attachments.map((item) => item.id) } : {}),
         ...(session ? { session } : {}),
-        ...(context && (fixed || chatSummary) && { pinContext: true }),
+        ...(context && (state.binding || chatSummary) && { pinContext: true }),
         ...(context ? { context } : {}),
       });
       if (revision !== generation) return;
@@ -322,6 +323,9 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const current = mode === "private" || turn.sourceSelection?.length ? state.turns.find(each => each.run.id === turn.id) : undefined;
       if (turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
       if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
+      // Reopening a run needs its earlier events, including a pending confirmation.
+      following.get(turn.id)?.close();
+      following.delete(turn.id);
       return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
     });
     // A typed or spoken turn may have been accepted while the private thread was reloading.

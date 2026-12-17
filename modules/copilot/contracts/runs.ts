@@ -213,6 +213,8 @@ export type ChatAction = typeof chatActions[number];
 export function pinnedContext(context: ResolvedContext, action?: ChatAction) {
   const main = context.resources[0];
   if (!main || context.resources.length !== 1 || context.refused.length || main.protected || !main.may.read || context.moduleId === "admin") return;
+  // A selected HTML element is addressed by its offset in a specific draft revision.
+  if (context.providerId === "sites.part") return;
   if (context.moduleId === "chat" && !context.contentRefs.some(ref => ref.capability === "chat.message.list")) return;
   const view = context.viewState;
   const chatName = context.moduleId === "chat" && view && typeof view === "object" && "conversationName" in view

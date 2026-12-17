@@ -491,18 +491,22 @@ test("CHAT-134, COP-03: reopen separate Chat and file summaries and follow up in
       const original = starts.length;
       await open();
       const summarize = panel.getByText("总结当前会话", { exact: true });
+      const draftReply = panel.getByText("起草聊天回复，供我审阅", { exact: true });
       await expect(summarize).toBeVisible();
+      await expect(draftReply).toBeVisible();
       await capture(pack + "-summary-actions");
       expect(starts).toHaveLength(original);
       await script(JSON.stringify({ context: plan, latest: update }));
       await summarize.click();
       await expect(panel.locator(".cp-text")).toContainText(update, { timeout: 15000 });
+      await expect(draftReply).toBeVisible();
       await capture(pack + "-summary-chat");
       const chatId = starts.at(-1)?.session;
       expect(chatId).toBeTruthy();
       await script(brief);
       await fileButton.click();
       await expect(panel.locator(".cp-text")).toHaveText(brief, { timeout: 15000 });
+      await expect(draftReply).toHaveCount(0);
       await expect(panel.locator(".cp-turn-att-card")).toHaveAttribute("href", "#/file/" + file);
       await capture(pack + "-summary-file");
       const fileId = starts.at(-1)?.session;
@@ -607,6 +611,7 @@ test("CHAT-134, COP-03: reopen separate Chat and file summaries and follow up in
       await navigate(other.id);
       await expect(page.getByText("请查阅活动流程。").first()).toBeVisible();
       await expect(sourceBar).toContainText("已固定 · " + name);
+      await expect(draftReply).toHaveCount(0);
       await ask("彩排时间有调整吗？", "没有调整，仍是周四下午三点。");
       expect(starts.at(-1)?.context?.resources[0].id).toBe(room.id);
       await capture(pack + "-page-pinned");
@@ -617,6 +622,7 @@ test("CHAT-134, COP-03: reopen separate Chat and file summaries and follow up in
       await history.click();
       await entry("打开的是哪个群？").first().click();
       await expect(sourceBar).toContainText("跟随页面 · " + other.name);
+      await expect(draftReply).toBeVisible();
       await ask("现在看的是哪个群？", other.name);
       expect(starts.at(-1)?.context?.resources[0].id).toBe(other.id);
 

@@ -123,7 +123,7 @@ scenario("the compact MCP and CLI adapters discover one schema and read one skil
   assert.equal((await call("POST", "/workspace-api/capabilities", {}, { "x-workspace-client": "cli" })).status, 401);
 });
 
-const memberSkills = ["core", "decision-brief", "projects", "documents", "host-a-meeting", "manage-a-space", "sheets", "studio-flows"];
+const memberSkills = ["core", "decision-brief", "documents", "host-a-meeting", "manage-a-space", "projects", "sheets", "studio-flows"];
 
 scenario("the skills come with the server's version, by the skills extension, as resources and as a tool reading the same bytes (AGF-018)", async (context, variables) => {
   const { mcp, person, app } = await accountsServer(context, variables);

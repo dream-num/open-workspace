@@ -183,7 +183,8 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         if (!reason) continue;
         // Only read blocks once per shared post, and only if somebody would be alerted.
         if (!app && (conversation.kind === "group" || conversation.kind === "space")) {
-          blockedBy ??= new Set((await store.directBlocks(workspace, sender)).filter(row => row.peer === sender).map(row => row.user));
+          blockedBy ??= new Set(deps.stage ? deps.stage.snapshot.blockedBy
+            : (await store.directBlocks(workspace, sender)).filter(row => row.peer === sender).map(row => row.user));
           if (blockedBy.has(member.user)) continue;
         }
         const at = deps.now();

@@ -232,6 +232,7 @@ export interface PendingRead {
 export interface PostSnapshot {
   conversation: StoredConversation;
   members: Awaited<ReturnType<ChatRepository["projectionMembers"]>>;
+  blockedBy: string[];
   candidates?: string[];
 }
 

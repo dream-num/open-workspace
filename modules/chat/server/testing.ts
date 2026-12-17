@@ -550,10 +550,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putPause(workspace, "grace", 501);
     await store.putPause(workspace, "lee", 500);
     const deps = { roles: async () => new Map(users.map(user => [user, "member"])), now: () => 500 };
-    const scope = { kind: "post" as const, conversation: room.id, message: "post", event: "$post" };
+    const scope = { kind: "post" as const, conversation: room.id, message: "post", event: "$post", sender: "ada" };
     const send = (rollback = false) => scopedWrite(store, workspace, scope, async writer => {
       const posted = await project(writer, deps, room, {
-        type: "message", room: "!room", eventId: scope.event, at: 500, sender: "ada",
+        type: "message", room: "!room", eventId: scope.event, at: 500, sender: scope.sender,
         message: { id: scope.message, text: "hello", mentions: [], everyone: false, files: [] },
       }, systemContext(workspace));
       if (rollback) throw new Error("abort plain post");

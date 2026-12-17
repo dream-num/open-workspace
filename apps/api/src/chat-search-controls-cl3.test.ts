@@ -220,8 +220,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const list = await okHttp<ChatMessage[]>("chat.thread.list", filters, bob);
       assert.deepEqual(list.map(row => row.id), [root.id]);
       assert.deepEqual(await okMcp("chat.thread.list", filters, bobMcp.headers), list);
-      const found = await okHttp<{ results: (ChatMessage & { threadMatch?: { id: string; text: string } })[] }>("chat.message.search", search, bob);
-      assert.deepEqual(found.results.map(row => [row.id, row.threadMatch]), [[root.id, { id: hit.id, text: hit.text }]]);
+      const found = await okHttp<{ results: (ChatMessage & { threadMatch?: { id: string; text: string; sender?: string } })[] }>("chat.message.search", search, bob);
+      assert.deepEqual(found.results.map(row => [row.id, row.threadMatch]), [[root.id, { id: hit.id, text: hit.text, sender: "ada" }]]);
       assert.deepEqual(await okMcp("chat.message.search", search, bobMcp.headers), found);
       const resolved = await okHttp<SearchResultView>("chat.message.search", { conversation, query: "CA11needle", groupBy: "thread", resolution: "resolved" }, bob);
       assert.deepEqual(resolved.results.map(row => row.id), [done.id]);

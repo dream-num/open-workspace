@@ -104,7 +104,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await mcpOk("chat.preference.update", { ...direct, blocked: true }, grace);
     assert.equal((await ok<{ may: { post: { allowed: boolean } } }>("chat.conversation.get", direct)).may.post.allowed, false);
     const shared = await ok<ConversationView>("chat.conversation.create", { kind: "space", name: "Shared", people: [idOf("ada"), graceId] }, linus);
-    await ok("chat.message.send", { conversation: shared.id, text: "Shared before leaving" }, ada);
+    for (const user of [grace, linus]) await ok("chat.preference.update", { conversation: shared.id, notify: "all" }, user);
+    const post = await ok<{ id: string }>("chat.message.send", { conversation: shared.id, text: "Shared before leaving" }, ada);
+    const alerted = async (user: Headers) => (await ok<{ message: string }[]>("chat.notification.list", {}, user)).some(row => row.message === post.id);
+    assert.equal(await alerted(grace), false);
+    assert.equal(await alerted(linus), true);
     await ok("chat.conversation.leave", { conversation: shared.id }, ada);
     const afterLeave = await ok("chat.conversation.get", { conversation: shared.id }, grace);
     assert.deepEqual(afterLeave.blockedSenders, [idOf("ada")]);

@@ -107,11 +107,13 @@ async function preparePosts(on: Queryable, workspace: string, items: Request[], 
       ) END AS audience
     FROM chat_conversations c WHERE c.workspace_id = $1 AND c.id = ANY($6::text[])
   ) SELECT c.*, asked.ordinal,
+    ARRAY(SELECT user_id FROM chat_members WHERE workspace_id = $1 AND blocked_peer = asked.sender
+      AND c.kind IN ('group', 'space') AND c.recipients IS NOT NULL) AS blocked_by,
     EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND id = asked.message)
       OR EXISTS (SELECT 1 FROM chat_messages WHERE workspace_id = $1 AND event_id = asked.event) AS duplicate
-    FROM unnest($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS asked(room, message, event, ordinal)
+    FROM unnest($2::text[], $3::text[], $4::text[], $7::text[]) WITH ORDINALITY AS asked(room, message, event, sender, ordinal)
     JOIN snapshots c ON c.id = asked.room ORDER BY asked.ordinal`,
-  [workspace, items.map(i => i.scope.conversation), items.map(i => i.scope.message), items.map(i => i.scope.event), limit + 1, rooms]);
+  [workspace, items.map(i => i.scope.conversation), items.map(i => i.scope.message), items.map(i => i.scope.event), limit + 1, rooms, items.map(i => i.scope.sender)]);
   const outcomes = new Map<Request, Outcome>();
   const staged = new Map<Request, PreparedPost>();
   for (const row of rows) {
@@ -127,7 +129,7 @@ async function preparePosts(on: Queryable, workspace: string, items: Request[], 
       user, notify, muted: Boolean(Number(muted)), ...(paused_until === null ? {} : { conversationPausedUntil: Number(paused_until) }),
     }));
     const candidates: string[] | undefined = row.audience?.length <= limit ? row.audience : undefined;
-    const post = await item.prepare({ conversation, members, candidates });
+    const post = await item.prepare({ conversation, members, candidates, blockedBy: row.blocked_by });
     if (!post) continue;
     if (post.entry.conversation !== item.scope.conversation || post.entry.id !== item.scope.message
       || post.entry.eventId !== item.scope.event || post.entry.thread) throw new Error("Post outside its declared scope.");

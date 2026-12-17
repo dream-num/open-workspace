@@ -7,6 +7,28 @@ import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresMail(database: PostgresDatabase): MailRepository {
   return repositoryOf<MailRepository>(database, {
+    async groupRoutes(on, workspace) {
+      return (await on.query<{ record: string }>("SELECT record FROM mail_group_routes WHERE workspace_id = $1", [workspace])).rows.map(row => JSON.parse(row.record));
+    },
+    async groupRoute(on, address) {
+      const [row] = (await on.query<{ record: string }>("SELECT record FROM mail_group_routes WHERE address = $1", [address])).rows;
+      return row && JSON.parse(row.record);
+    },
+    async putGroupRoute(on, route, expected) {
+      const { workspace, groupId, address, version } = route;
+      if (!expected) return (await on.query("INSERT INTO mail_group_routes VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+        [workspace, groupId, address, version, JSON.stringify(route)])).rowCount === 1;
+      return (await on.query("UPDATE mail_group_routes SET address=$3, version=$4, record=$5 WHERE workspace_id=$1 AND group_id=$2 AND version=$6",
+        [workspace, groupId, address, version, JSON.stringify(route), expected])).rowCount === 1;
+    },
+    async replyRoute(on, workspace, address, messageId) {
+      const [row] = (await on.query<{ record: string }>("SELECT record FROM mail_reply_routes WHERE workspace_id=$1 AND address=$2 AND message_id=$3", [workspace, address, messageId])).rows;
+      return row && JSON.parse(row.record);
+    },
+    async putReplyRoute(on, route) {
+      return (await on.query("INSERT INTO mail_reply_routes VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+        [route.workspace, route.address, route.messageId, JSON.stringify(route), route.createdAt])).rowCount === 1;
+    },
     async hold(on, workspace, send) {
       const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_send_holds WHERE workspace_id=$1 AND id=$2", [workspace, send]);
       return rows[0] && JSON.parse(rows[0].record);
@@ -116,6 +138,7 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       return (await on.query<MailSendRow>(sql.replace(/\?/g, () => `$${++index}`), values)).rows.map(sendRow);
     },
     async pruneSends(on, workspace, before) {
+      await on.query("DELETE FROM mail_reply_routes WHERE workspace_id = $1 AND created_at < $2", [workspace, before]);
       await on.query("DELETE FROM mail_send_holds WHERE workspace_id=$1 AND undo_until < $2 AND state IN ('cancelled','finished')", [workspace, before]);
       await on.query("DELETE FROM mail_delivery WHERE workspace_id = $1 AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = $1 AND created_at < $2 AND NOT EXISTS (SELECT 1 FROM mail_send_holds h WHERE h.workspace_id=mail_sends.workspace_id AND h.id=mail_sends.id AND h.state='sending'))", [workspace, before]);
       return (await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND created_at < $2 AND NOT EXISTS (SELECT 1 FROM mail_send_holds h WHERE h.workspace_id=mail_sends.workspace_id AND h.id=mail_sends.id AND h.state='sending')", [workspace, before])).rowCount ?? 0;

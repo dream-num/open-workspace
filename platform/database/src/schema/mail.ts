@@ -278,7 +278,21 @@ export const mailExternalSyncMigration: Migration = {
   sqlite: externalSync("INTEGER"), postgres: externalSync("BIGINT"),
 };
 
-export const mailTables = ["mail_send_holds", "mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items", "mail_external_sync"] as const;
+const mailRoutes = `CREATE TABLE mail_group_routes (
+  workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+  group_id TEXT NOT NULL, address TEXT NOT NULL UNIQUE, version INTEGER NOT NULL, record TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, group_id),
+  FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE
+);
+CREATE TABLE mail_reply_routes (
+  workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+  address TEXT NOT NULL, message_id TEXT NOT NULL, record TEXT NOT NULL, created_at BIGINT NOT NULL,
+  PRIMARY KEY (workspace_id, address, message_id)
+);
+CREATE INDEX mail_reply_routes_expiry ON mail_reply_routes(workspace_id, created_at);`;
+export const mailRoutesMigration: Migration = { id: 861, name: "group mail identities and verified reply references", sqlite: mailRoutes, postgres: mailRoutes };
+
+export const mailTables = ["mail_group_routes", "mail_reply_routes", "mail_send_holds", "mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items", "mail_external_sync"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {

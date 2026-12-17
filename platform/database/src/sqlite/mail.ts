@@ -109,6 +109,28 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     atomically: (change) => target.atomically((inside) => change(attachVerify(inside))),
   });
   return attachVerify(repositoryOf<BaseMailRepository>(database, {
+    groupRoutes(workspace) {
+      return (sql("SELECT record FROM mail_group_routes WHERE workspace_id = ?").all(workspace) as { record: string }[]).map(row => JSON.parse(row.record));
+    },
+    groupRoute(address) {
+      const row = sql("SELECT record FROM mail_group_routes WHERE address = ?").get(address) as { record: string } | undefined;
+      return row && JSON.parse(row.record);
+    },
+    putGroupRoute(route, expected) {
+      const { workspace, groupId, address, version } = route;
+      if (!expected) return sql("INSERT INTO mail_group_routes VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+        .run(workspace, groupId, address, version, JSON.stringify(route)).changes > 0;
+      return sql("UPDATE mail_group_routes SET address=?, version=?, record=? WHERE workspace_id=? AND group_id=? AND version=?")
+        .run(address, version, JSON.stringify(route), workspace, groupId, expected).changes > 0;
+    },
+    replyRoute(workspace, address, messageId) {
+      const row = sql("SELECT record FROM mail_reply_routes WHERE workspace_id=? AND address=? AND message_id=?").get(workspace, address, messageId) as { record: string } | undefined;
+      return row && JSON.parse(row.record);
+    },
+    putReplyRoute(route) {
+      return sql("INSERT INTO mail_reply_routes VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+        .run(route.workspace, route.address, route.messageId, JSON.stringify(route), route.createdAt).changes > 0;
+    },
     hold(workspace, send) {
       const row = hold.get(workspace, send) as { record: string } | undefined;
       return row && JSON.parse(row.record);
@@ -165,7 +187,12 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
       const { sql: text, values } = deliverySearchSql(workspace, search);
       return (database.prepare(text).all(...values as (string | number)[]) as MailSendRow[]).map(sendRow);
     },
-    pruneSends: (workspace, before) => { pruneHolds.run(workspace, before); pruneDeliveries.run(workspace, workspace, before); return pruneSends.run(workspace, before).changes; },
+    pruneSends: (workspace, before) => {
+      sql("DELETE FROM mail_reply_routes WHERE workspace_id = ? AND created_at < ?").run(workspace, before);
+      pruneHolds.run(workspace, before);
+      pruneDeliveries.run(workspace, workspace, before);
+      return pruneSends.run(workspace, before).changes;
+    },
     aliases: (workspace, mailbox) => ((mailbox === undefined ? allAliases.all(workspace) : aliasesOf.all(workspace, mailbox)) as MailAliasRow[]).map(aliasRow),
     alias: (workspace, aliasAddress) => { const row = oneAlias.get(workspace, aliasAddress) as MailAliasRow | undefined; return row && aliasRow(row); },
     addAlias: (record) => addAlias.run(...aliasValues(record)).changes > 0,

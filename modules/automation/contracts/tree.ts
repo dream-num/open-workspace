@@ -438,6 +438,14 @@ export function starterVariables(document: FlowDocument, eventData?: Record<stri
     found.push({ reference: { variable: "workflow", path: ["input", 0, "subject"] }, label: "Starter › subject", schema: { type: "string" } });
     return found;
   }
+  if (document.schedule && ("cron" in document.schedule || "every" in document.schedule || "after" in document.schedule)) {
+    for (const day of ["yesterday", "today", "tomorrow"]) {
+      for (const edge of ["start", "end"]) {
+        found.push({ reference: { variable: "workflow", path: ["input", "schedule", day, edge] },
+          label: `Starter › schedule › ${day} › ${edge}`, schema: { type: "string", format: "date-time" } });
+      }
+    }
+  }
   const schema = (document as { input?: { schema?: { document?: Record<string, unknown> } } }).input?.schema?.document;
   if (startsOnIncomingWebhook(document)) {
     found.push({ reference: { variable: "workflow", path: ["input"] }, label: "Starter", schema: schema ?? { type: "object" } });

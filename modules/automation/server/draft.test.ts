@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import { aiSteps, aiUses, type FlowPlan } from "@open-workspace/automation-contracts/ai";
-import { piecesOf } from "@open-workspace/automation-contracts/expression";
+import { calendarOffsetOf } from "@open-workspace/automation-contracts/calendar";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import { piecesOf, resolve } from "@open-workspace/automation-contracts/expression";
 import { readFlow, walk } from "@open-workspace/automation-contracts/tree";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -82,7 +84,7 @@ test("a manual plan asks for its values, a schedule keeps its zone, and two step
   assert.deepEqual([timed.schedule, timed.document.metadata], [{ cron: "0 9 * * 1" }, { schedule: { timeZone: "Europe/Berlin" } }]);
 });
 
-function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[]; entries?: CatalogEntry[]; graph?: () => unknown } = {}) {
+function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[]; entries?: CatalogEntry[]; events?: EventDefinition[]; calendars?: object[]; graph?: () => unknown; proactive?: boolean; lookup?(id: string): unknown } = {}) {
   const asked: GenerateInput[] = [];
   const verified: FlowDocument[] = [];
   const models = {
@@ -91,10 +93,17 @@ function drafts(answers: unknown[], more: { allowed?: boolean; blocked?: string[
   } as unknown as ModelService;
   const registry = {
     catalog: async (context: ExecutionContext) => { assert.equal(context.channel, "automation"); return more.entries ?? entries; },
-    execute: async (id: string) => { assert.equal(id, "knowledge.graph.context"); return more.graph?.(); },
+    execute: async (id: string, _input: object, context: ExecutionContext) => {
+      assert.equal(context.actor.id, ada.actor.id);
+      if (id === "knowledge.graph.context" && more.graph) return more.graph();
+      if (more.lookup) return more.lookup(id);
+      assert.equal(id, "calendar.calendar.list");
+      return more.calendars ?? [];
+    },
   } as unknown as CapabilityRegistry;
   const made = startDrafts({
-    models, registry, proactive: async () => Boolean(more.graph), events: () => events, blocked: async () => more.blocked ?? ["secret"], allowed: async () => more.allowed ?? true, limits: async () => ({ steps: 500 }),
+    proactive: async () => Boolean(more.graph) || more.proactive === true,
+    models, registry, events: () => more.events ?? events, blocked: async () => more.blocked ?? ["secret"], allowed: async () => more.allowed ?? true, limits: async () => ({ steps: 500 }),
     verify: async (_context, definition) => { verified.push(definition); return { findings: [{ severity: "error", code: "input_missing", message: "Add row needs table.", fix: "Fill in table.", pointer: "/do/1/addRow/with/table" }] }; },
   });
   return { ...made, asked, verified };
@@ -110,7 +119,7 @@ test("business context promotes authorized catalog entries without adding privat
       reads: ["orders.detail", "secret.vault.read"], events: ["secret.vault.opened"], actions: [],
     }),
   });
-  await draft("Record invoices and tell me in Chat", ada);
+  await draft("When mail arrives, extract invoices, add a row to sheets and tell me in Chat", ada);
   const prompt = JSON.stringify(asked[0].messages);
   assert.match(prompt, /orders\.detail/);
   assert.doesNotMatch(prompt, /Confidential record|private-id|secret\.vault|org\.Deal/);
@@ -149,7 +158,9 @@ test("manual drafts keep relevant actions in a bounded catalog, even past thousa
   const { draft, asked } = drafts([{ name: "Report", starter: { kind: "event", event: "manual" }, steps: [
     { kind: "step", name: "write", function: "automation.ai.ask", input: { prompt: "Write." } },
     { kind: "step", name: "approve", function: "automation.decision.ask", input: { message: "${ $context.write.text }" } },
-  ] }, invoices], { entries: [...large, ...entries] });
+  ] }, { name: "Locate", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "locate", function: "rare.telescope.locate" },
+  ] }], { entries: [...large, ...entries] });
   const result = await draft("手动启动，用 AI 提问润色简报，然后请求我本人审批", ada);
   assert.equal(result.definition.schedule, undefined);
   const system = String(asked[0].messages[0].content);
@@ -257,4 +268,306 @@ test("localized starter inputs keep editable variable chips in the flow editor",
     assert.deepEqual(piecesOf(input("brief").name), [brief, { variable: "workflow", path: ["input", "topic"] }]);
     assert.deepEqual(piecesOf(input("new-file").text), [alert, { variable: "workflow", path: ["input", 0, "data", "name"] }]);
   }
+});
+
+test("a manual review keeps the incoming event and never fills a deferred chat destination on a branch", async () => {
+  const plan = structuredClone(invoices);
+  const branch = plan.steps[2];
+  assert.ok(branch.kind === "checkIf");
+  const tell = branch.yes.steps[0];
+  assert.ok(tell.kind === "step");
+  tell.input = { conversation: "${ $workflow.input[0].data.id }", text: "Invoice: ${ $workflow.input[0].data.id }" };
+  const { draft, asked } = drafts([{ ...plan, starter: { kind: "manual" } }, plan]);
+  const { definition } = await draft("When an email arrives, request manual approval and notify a space chosen later", ada);
+  assert.equal(asked.length, 2);
+  assert.equal(definition.schedule?.on?.one?.with?.type, "mail.message.received");
+  const call = [...walk(readFlow(definition))].find(step => step.name === "tell");
+  assert.ok(call?.kind === "call" && "with" in call.task);
+  assert.deepEqual(call.task.with, { text: '${ "Invoice: \\($workflow.input[0].data.id)" }' });
+});
+
+test("numeric manual values become text when used directly as an approval message", async () => {
+  const { draft } = drafts([{ name: "Cost", starter: { kind: "manual", values: [{ name: "amount", type: "number" }] }, steps: [
+    { kind: "step", name: "review", function: "automation.decision.ask", input: { message: "${ $workflow.input.amount }" } },
+  ] }], { entries: [entry("automation.decision.ask")] });
+  const { definition } = await draft("手动输入金额并让我审批", ada);
+  const review = definition.do[0].review;
+  assert.ok("with" in review);
+  assert.deepEqual(review.with, { message: "${ $workflow.input.amount | tostring }" });
+});
+
+test("a required manual input stays in Ask material without becoming an instruction", async () => {
+  const { draft } = drafts([{ name: "Questions", starter: { kind: "manual", values: [{ name: "topic", type: "string" }] }, steps: [
+    { kind: "step", name: "prepare", function: aiSteps.ask.id, input: { prompt: "Ask about ${ $workflow.input.topic }.", material: "${ $workflow.input.topic }" } },
+  ] }], { entries: [entry(aiSteps.ask.id)] });
+  const { definition } = await draft("Start manually, ask about a required text input topic", ada);
+  assert.deepEqual(definition.input?.schema?.document?.required, ["topic"]);
+  const prepare = definition.do[0].prepare;
+  assert.ok("with" in prepare);
+  assert.deepEqual(prepare.with, { prompt: "Ask about the supplied material.", material: "${ $workflow.input.topic }" });
+});
+
+test("a scheduled calendar lookup uses live bounds and keeps explicit time zones and date ranges", async () => {
+  const ask = async (description: string, timeZone: string) => {
+    const { draft } = drafts([{ name: "Agenda", starter: { kind: "schedule", cron: "0 9 * * *", timeZone }, steps: [
+      { kind: "step", name: "events", function: "calendar.event.list", input: { from: "a", to: "b" } },
+    ] }], { entries: [entry("calendar.event.list")] });
+    const { definition } = await draft(description, ada);
+    const list = definition.do[0].events;
+    assert.ok("with" in list);
+    return [definition.document.metadata?.schedule, list.with];
+  };
+  assert.deepEqual(await ask("每天上午九点列出今天的日程", "UTC"), [undefined,
+    { from: "${ $workflow.input.schedule.today.start }", to: "${ $workflow.input.schedule.today.end }" }]);
+  assert.deepEqual(await ask("Daily at nine UTC list tomorrow's events", "UTC"), [{ timeZone: "UTC" },
+    { from: "${ $workflow.input.schedule.tomorrow.start }", to: "${ $workflow.input.schedule.tomorrow.end }" }]);
+  assert.deepEqual(await ask("Daily at nine list events from yesterday to tomorrow", "UTC"), [undefined, { from: "a", to: "b" }]);
+});
+
+test("meeting drafts resolve the caller's readable primary calendar and preserve the signed deadline", async () => {
+  const shared = { id: "other", name: "primary", primary: true, owner: { id: "other" }, access: "read" };
+  const own = { ...shared, id: "own", owner: ada.actor };
+  const propose = async (description: string, calendars: object[]) => {
+    const { draft } = drafts([{ name: "Meeting", starter: { kind: "event", event: calendarOccurrenceDue.type, calendarOffset: { calendar: "primary" } },
+      steps: [{ kind: "step", name: "details", function: "calendar.event.get" }] }],
+    { events: [calendarOccurrenceDue], entries: [entry("calendar.event.get")], calendars });
+    return (await draft(description, ada)).definition;
+  };
+  const before = await propose("在主日历每场会议开始前15分钟，读取日程", [shared, own]);
+  assert.deepEqual(calendarOffsetOf(before), { calendar: "own", anchor: "start", minutes: -15 });
+  assert.equal(before.schedule?.on?.one?.with.subject, undefined);
+  const after = await propose("2 hours after every meeting ends on my primary calendar, read the event", [own]);
+  assert.deepEqual(calendarOffsetOf(after), { calendar: "own", anchor: "end", minutes: 120 });
+  const unavailable = await propose("在主日历每场会议开始前15分钟，读取日程", [shared, { ...own, access: "freeBusy" }]);
+  assert.equal(calendarOffsetOf(unavailable), undefined);
+});
+
+test("a nested approval reads the incoming message's own subject unless the thread was requested", async () => {
+  const propose = async (subject: string, message = "${ $context.thread.subject }") => {
+    const { draft } = drafts([{ name: "Approve", starter: { kind: "event", event: "mail.message.arrived" }, steps: [
+      { kind: "forEach", in: "${ $workflow.input[0].data.messages }", steps: [
+        { kind: "step", name: "thread", function: "mail.thread.get", input: { message: "${ $item }" } },
+        { kind: "checkIf", when: "${ true }", yes: { steps: [
+          { kind: "step", name: "review", function: "automation.decision.ask", input: { message } },
+        ] }, otherwise: { steps: [] } },
+      ] },
+    ] }], { events: [{ ...events[0], type: "mail.message.arrived" }], entries: [entry("mail.thread.get"), entry("automation.decision.ask")] });
+    const { definition } = await draft("When mail arrives, approve its " + subject, ada);
+    const review = [...walk(readFlow(definition))].find(step => step.name === "review");
+    assert.ok(review?.kind === "call" && "with" in review.task);
+    const thread = { subject: "Old", messages: [{ id: "a", subject: "Old" }, { id: "b", subject: "New" }] };
+    return resolve(review.task.with, { input: null, variables: { item: "b", context: { thread } } });
+  };
+  assert.deepEqual(await propose("subject"), { message: "New" });
+  assert.deepEqual(await propose("thread subject"), { message: "Old" });
+  assert.deepEqual(await propose("subject", '${ "Approve: " + $context.thread.subject }'), { message: "Approve: New" });
+  assert.deepEqual(await propose("subject", '${ "Approve: \\($context.thread.subject)" }'), { message: "Approve: New" });
+  assert.deepEqual(await propose("subject", '${ "Use $context.thread.subject" }'), { message: "Use $context.thread.subject" });
+});
+
+test("one unambiguous daily or weekly wall time wins over invented minutes and seconds", async () => {
+  const cronFor = async (description: string) => {
+    const { draft } = drafts([{ name: "Agenda", starter: { kind: "schedule", cron: "0 30 14 * * 5" },
+      steps: [{ kind: "step", name: "list", function: "calendar.calendar.list" }] }], { entries: [entry("calendar.calendar.list")] });
+    return (await draft(description, ada)).definition.schedule?.cron;
+  };
+  assert.equal(await cronFor("每周五下午2点，列出日历"), "0 14 * * 5");
+  assert.equal(await cronFor("每周日上午8点05分，列出日历"), "5 8 * * 0");
+  assert.equal(await cronFor("每个工作日早上9点，列出日历"), "0 9 * * 1-5");
+  assert.equal(await cronFor("每天上午8点和下午2点，列出日历"), "0 30 14 * * 5", "never turn multiple times into a single deadline");
+});
+
+test("a repeated approval evaluates the item title, and a quoted condition tests the current input", async () => {
+  const { draft } = drafts([{ name: "Review", starter: { kind: "manual", values: [{ name: "topic" }] }, steps: [
+    { kind: "checkIf", when: "${ $workflow.input.topic | contains('report') }", yes: { steps: [
+      { kind: "forEach", in: "${ [] }", steps: [{ kind: "step", name: "review", function: "automation.decision.ask",
+        input: { message: "Approve ${ $item.title }?" } }] },
+    ] }, otherwise: { steps: [] } },
+  ] }], { entries: [entry("automation.decision.ask")] });
+  const { definition } = await draft("Manually review each title for reports", ada);
+  const [branch, loop, review] = walk(readFlow(definition));
+  assert.ok(branch.kind === "branch" && loop.kind === "loop" && review.kind === "call" && "with" in review.task);
+  const scope = { input: null, variables: { workflow: { input: { topic: "Daily report" } }, item: { title: "A" } } };
+  assert.equal(resolve(branch.paths[0].when, scope), true);
+  assert.deepEqual(resolve(review.task.with, scope), { message: "Approve A?" });
+});
+
+test("plural incoming emails cannot silently become a notification trigger", async () => {
+  const plan = { name: "New mail", steps: [{ kind: "step", name: "read", function: "mail.thread.get" }] };
+  const { draft, asked } = drafts(["notifications.notification.read", "mail.message.arrived"].map(event => ({
+    ...plan, starter: { kind: "event", event },
+  })), { entries: [entry("mail.thread.get")], events: ["notifications.notification.read", "mail.message.arrived"].map(type => ({ ...events[0], type })) });
+  const { definition } = await draft("When new emails arrive, read them", ada);
+  assert.equal(asked.length, 2);
+  assert.equal(definition.schedule?.on?.one?.with.type, "mail.message.arrived");
+});
+
+test("a standalone extraction preserves quoted text without inventing a parameter", async () => {
+  const plan = { name: "Dates", starter: { kind: "manual", values: [{ name: "text", type: "string" }] }, steps: [
+    { kind: "step", name: "extract", function: aiSteps.extract.id, input: { text: "${ $workflow.input.text }", fields: { due: { type: "string" } } } },
+  ] };
+  const { draft } = drafts([structuredClone(plan), structuredClone(plan)]);
+  const fixed = await draft("手动启动，从“周三交付”中提取时间", ada);
+  assert.equal(fixed.definition.input, undefined);
+  const extract = fixed.definition.do[0].extract;
+  assert.ok("with" in extract);
+  assert.deepEqual(extract.with, { text: "周三交付", fields: { due: { type: "string" } } });
+  const variable = await draft("Start manually and extract a date from the input text", ada);
+  assert.ok(variable.definition.input);
+});
+
+test("separate resource verbs survive competing actions and reject a substituted write inside a branch", async () => {
+  const entries = [
+    ...Array.from({ length: 100 }, (_, index) => entry(`warehouse.bin${index}.create`)),
+    entry("warehouse.parcel.create"), entry("warehouse.label.create"), entry("fleet.truck.get", { effect: "none" }),
+  ];
+  const plan = (id: string) => ({
+    name: "Dispatch", starter: { kind: "manual" }, steps: [
+      { kind: "step", name: "truck", function: "fleet.truck.get" },
+      { kind: "checkIf", when: "true", yes: { steps: [{ kind: "step", name: "parcel", function: id }] }, otherwise: { steps: [] } },
+    ],
+  });
+  const { draft, asked, verified } = drafts([plan("warehouse.label.create"), plan("warehouse.parcel.create")], { entries });
+  await draft("Manually get a fleet truck, then create a warehouse parcel", ada);
+  assert.equal(verified.length, 1);
+  assert.match(String(asked[0].messages[0].content), /"id":"fleet.truck.get"/);
+  assert.match(String(asked[0].messages[0].content), /"id":"warehouse.parcel.create"/);
+  assert.match(String(asked[1].messages[1].content), /Use warehouse.parcel.create/);
+});
+
+test("read-only plans reject nested effects and ignore commands quoted as data", async () => {
+  const plan = { name: "Lookup", starter: { kind: "manual" }, steps: [
+    { kind: "forEach", in: "[]", steps: [{ kind: "step", name: "post", function: "journal.note.create" }] },
+  ] };
+  const entries = [entry("journal.note.create"), entry("journal.note.list", { effect: "none" })];
+  const { draft, asked, verified } = drafts([plan, plan], { entries });
+  await assert.rejects(draft('Read-only lookup of "create a journal note"', ada), /side effects/);
+  assert.doesNotMatch(String(asked[0].messages[0].content), /journal.note.create/);
+  assert.equal(verified.length, 0);
+});
+
+test("event paths bind to the declared envelope and array roots do not grow a wrapper", async () => {
+  const entries = [entry("lab.batch.scan", { effect: "none", output: { type: "array", items: {
+    type: "object", properties: { code: { type: "string" } }, additionalProperties: false,
+  } } }), entry("lab.result.get", { effect: "none" })];
+  const labEvents = [{ ...events[0], type: "lab.batch.ready" }];
+  const plan = (list: string) => ({ name: "Lab", starter: { kind: "event", event: "lab.batch.ready" }, steps: [
+    { kind: "step", name: "scan", function: "lab.batch.scan", input: { text: "${ $workflow.input.id }" } },
+    { kind: "forEach", in: list, steps: [{ kind: "step", name: "read", function: "lab.result.get", input: { text: "${ $item.code }" } }] },
+  ] });
+  const { draft, asked } = drafts([plan("$context.scan.rows"), plan("$context.scan")], { entries, events: labEvents });
+  const { definition } = await draft("Whenever a lab batch is ready, scan it and get each result", ada);
+  assert.match(String(asked[1].messages[1].content), /Loop over the array itself/);
+  const scan = definition.do[0].scan;
+  assert.ok("with" in scan);
+  assert.deepEqual(scan.with, { text: "${ $workflow.input[0].data.id }" });
+});
+
+test("several mandatory inputs compose into a single evaluated value without executable fragments", async () => {
+  const plan = (text: string) => ({
+    name: "Lookup", starter: { kind: "manual", values: [{ name: "first" }, { name: "last" }] },
+    steps: [{ kind: "step", name: "lookup", function: "directory.member.get", input: { text } }],
+  });
+  const { draft, asked } = drafts([plan("Member ${ $workflow.input.first | tostring }"), plan("${ $workflow.input.last }, ${ $workflow.input.first }")],
+    { entries: [entry("directory.member.get", { effect: "none" })] });
+  const { definition } = await draft("Manually look up a directory member by first and last name, both required", ada);
+  assert.equal(asked.length, 2);
+  assert.deepEqual(definition.input?.schema?.document?.required, ["first", "last"]);
+  const lookup = definition.do[0].lookup;
+  assert.ok("with" in lookup);
+  assert.deepEqual(resolve(lookup.with, { input: null, variables: { workflow: { input: { first: "Ada", last: "A" } } } }), { text: "A, Ada" });
+});
+
+test("an excluded operation cannot reappear inside an otherwise valid plan", async () => {
+  const entries = [entry("archive.record.get", { effect: "none" }), entry("archive.record.delete", { effect: "destructive" })];
+  const plan = { name: "Review", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "read", function: "archive.record.get" },
+    { kind: "step", name: "remove", function: "archive.record.delete" },
+  ] };
+  const { draft, verified } = drafts([plan, plan], { entries });
+  await assert.rejects(draft("Get an archive record. Never delete it.", ada), /explicitly excludes/);
+  assert.equal(verified.length, 0);
+});
+
+test("an observed creation is never a required action, even with the trigger after the action", async () => {
+  const entries = [entry("lab.sample.create"), entry("depot.package.create")];
+  const triggers = [{ ...events[0], type: "lab.sample.created" }];
+  const response = { name: "Ship", starter: { kind: "event", event: "lab.sample.created" },
+    steps: [{ kind: "step", name: "ship", function: "depot.package.create" }] };
+  for (const goal of ["Create a depot package, whenever staff create a lab sample", "Once staff create a lab sample, create a depot package"]) {
+    const { draft, asked } = drafts([structuredClone(response)], { entries, events: triggers });
+    await draft(goal, ada);
+    assert.match(String(asked[0].messages[0].content), /Required creation actions: depot.package.create\./);
+  }
+});
+
+test("resource names resolve once as the caller, duplicate names never pick a destination", async () => {
+  const entries = [entry("contacts.contact.list", { effect: "none", input: { type: "object", properties: { labelId: { type: "string" } } } }), entry("contacts.label.list", { effect: "none" })];
+  const plan = { name: "Read", starter: { kind: "manual" }, steps: ["east", "west"].map(name =>
+    ({ kind: "step", name, function: "contacts.contact.list", input: { labelId: "Staff" } })) };
+  for (const count of [1, 2]) {
+    let reads = 0;
+    const { draft, asked } = drafts([structuredClone(plan), structuredClone(plan)], { entries, lookup(id) {
+      assert.equal(id, "contacts.label.list");
+      reads++;
+      return { labels: Array.from({ length: count }, (_, index) => ({ name: "Staff", id: `private-${index}` })) };
+    } });
+    const result = draft("Manually list contacts labelled Staff", ada);
+    if (count === 1) {
+      const first = (await result).definition.do[0].east;
+      assert.ok("with" in first);
+      assert.equal(first.with?.labelId, "private-0");
+    } else await assert.rejects(result, /accessible resource/);
+    assert.equal(reads, 1);
+    assert.doesNotMatch(JSON.stringify(asked), /private-0/);
+  }
+});
+
+test("the planner separates a variable from AI instructions and repairs only unambiguous schema inputs", async () => {
+  const plan = { name: "Edit", starter: { kind: "manual", values: [{ name: "notes" }] }, steps: [
+    { kind: "step", name: "edit", function: aiSteps.write.id, input: { instructions: "Polish ${ $workflow.input.notes }", text: "${ $workflow.input.notes }" } },
+  ] };
+  const { draft, asked } = drafts([plan], { entries: [entry(aiSteps.write.id, { input: aiSteps.write.input })] });
+  const first = (await draft("Manually edit my notes", ada)).definition.do[0].edit;
+  assert.ok("with" in first);
+  assert.deepEqual(first.with, { instructions: "Polish the supplied material", material: "${ $workflow.input.notes }" });
+  assert.equal(asked.length, 1);
+});
+
+test("a published type can rank a ready read locally, with no graph text or records in the prompt", async () => {
+  const entries = [...Array.from({ length: 40 }, (_, i) => entry(`sample.index${i}.list`)),
+    entry("knowledge.ontology.describe", { effect: "none" }),
+    entry("lab.sample.get", { effect: "none", acts: [{ act: "read", resource: "lab.sample" }] })];
+  for (const enabled of [true, false]) {
+    let reads = 0;
+    const { draft, asked } = drafts([{ name: "Read", starter: { kind: "manual" }, steps: [{ kind: "step", name: "read", function: "lab.sample.get" }] }], { entries, proactive: enabled, lookup(id) {
+      assert.equal(id, "knowledge.ontology.describe");
+      reads++;
+      return { types: [{ id: "org.specimen", resources: ["lab.sample"], description: "never-include-this" }], relations: [] };
+    } });
+    await draft("list org.specimen", ada);
+    assert.equal(reads, Number(enabled));
+    assert.equal(JSON.stringify(asked).includes("lab.sample.get"), enabled);
+    assert.doesNotMatch(JSON.stringify(asked), /never-include-this/);
+  }
+});
+
+test("a proactive review checks the same entity and reason again before adding a reminder", async () => {
+  const risk = { entity: "subject", reason: "watchState" };
+  const { discover, asked } = drafts([], {
+    entries: [entry("knowledge.graph.context", { effect: "none" }), entry("todos.item.create")],
+    graph: () => ({ risks: [risk] }),
+  });
+  const result = await discover({ ...ada, actor: { ...ada.actor, agent: { id: "agent", name: "Ada's agent", onItsOwn: true } } });
+  const review = result.templates.find(template => template.id === "business-review");
+  assert.ok(review?.definition);
+  const [read, branch] = walk(readFlow(review.definition));
+  assert.ok(read.kind === "call" && "with" in read.task && branch.kind === "branch");
+  assert.deepEqual(read.task.with, { entity: risk.entity });
+  const needed = (risks: object[]) => resolve(branch.paths[0].when, { input: null, variables: { context: { review: { risks } } } });
+  assert.equal(needed([{ ...risk, type: "Order" }]), true);
+  assert.equal(needed([{ ...risk, entity: "neighbor" }]), false);
+  assert.equal(needed([{ ...risk, reason: "overdue" }]), false);
+  assert.equal(needed([]), false);
+  assert.deepEqual(asked, []);
 });

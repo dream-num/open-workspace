@@ -1,4 +1,5 @@
 import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
+import { AUTOMATION_EXTERNAL_REF_CAPABILITIES, TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatStarter, isReactionEvent, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
@@ -19,7 +20,7 @@ import { startsOnTable } from "@open-workspace/automation-contracts/tables";
 import { isOfficeSource, isSheetRangeEvent, matchesSheet, sheetWatch, type SheetChange } from "@open-workspace/automation-contracts/sheet-ranges";
 import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
-import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
+import { addDays, createTimeService, dateOf, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { StageTimeClass } from "@open-workspace/core/outcomes-stages";
 import { parseTraceparent } from "@open-workspace/core/trace-propagation";
 import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
@@ -207,9 +208,23 @@ export function startRunner(options: RunnerOptions) {
   const DAY_LIMIT = 30;
   const sheets = sheetSubscriptions(registry);
   const folders = folderSubscriptions(options.documents);
-  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || Boolean(events.definition(type)?.flowSubjectRead);
+  const observation = TRACE_REFS_DRIVERS_EVENTS.externalRefObserved;
+  const scopedSource = (type: string) => type === observation || isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || Boolean(events.definition(type)?.flowSubjectRead);
   const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
     const definition = events.definition(event.type);
+    if (event.type === observation) {
+      // The subject is a reference, not a connection. Its reader checks both the connection
+      // and the linked decision, including on resume after a grant has changed.
+      const data = event.data as { id?: string; connectionId?: string; decisionId?: string } | undefined;
+      if (event.workspace !== context.workspace || event.module !== "automation" || !event.subject || data?.id !== event.subject) return false;
+      try {
+        const live = await registry.execute(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: event.subject }, context) as typeof data;
+        return Boolean(live.connectionId && live.connectionId === data.connectionId && live.decisionId === data.decisionId);
+      } catch (error) {
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(error.code)) return false;
+        throw error;
+      }
+    }
     if (definition?.flowSubjectRead) {
       if (event.workspace !== context.workspace || event.resourcetype !== definition.resource || !event.subject || !definition.resource || !options.authorization) return false;
       try { await options.authorization.check(context, { workspace: context.workspace, type: definition.resource, id: event.subject }, "read"); }
@@ -538,11 +553,24 @@ export function startRunner(options: RunnerOptions) {
       const waitDays = (await options.waitDays?.(run.workspace)) ?? DAY_LIMIT;
       const zone = await zoneOf(run, definition);
 
+      // Derive calendar bounds once per run attempt from the planned instant, even on late delivery or resume.
+      // Keep the saved input unchanged. A test run has no occurrence and uses its own start time.
+      let expressionInput = workflowInput;
+      if (definition.schedule && ("cron" in definition.schedule || "every" in definition.schedule || "after" in definition.schedule)) {
+        const input = workflowInput as { schedule?: { timeZone?: string } };
+        const plannedZone = occurrence && input.schedule?.timeZone;
+        const localZone = plannedZone && time.isZone(plannedZone) ? plannedZone : zone;
+        const today = dateOf(time.toLocal(occurrence ?? instant(run.at), localZone));
+        expressionInput = { ...input, schedule: { ...input.schedule,
+          yesterday: time.dayBounds(addDays(today, -1), localZone), today: time.dayBounds(today, localZone),
+          tomorrow: time.dayBounds(addDays(today, 1), localZone),
+        } };
+      }
       const scopeOf = (variables: Record<string, unknown>, input: unknown): Scope => ({
         input,
         variables: {
           context: state.context, input,
-          workflow: { id: run.id, input: workflowInput, definition: { document: definition.document }, startedAt: { epoch: { ms: run.at } } },
+          workflow: { id: run.id, input: expressionInput, definition: { document: definition.document }, startedAt: { epoch: { ms: run.at } } },
           runtime: { name: "Open Workspace", version: "1.0.0" }, secrets: {},
           ...variables,
         },
@@ -591,7 +619,7 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent || offset || (trigger && (isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
+          if (personalEvent || offset || (trigger && (trigger.type === observation || isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
@@ -1033,7 +1061,7 @@ export function startRunner(options: RunnerOptions) {
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
       const sheet = sheetWatch(revision.definition);
-      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type) || events.definition(event.type)?.flowSubjectRead;
+      const afterActivation = personal || event.type === observation || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type) || events.definition(event.type)?.flowSubjectRead;
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;

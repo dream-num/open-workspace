@@ -1,4 +1,7 @@
 export const englishStarterWords = {
+  overdue: "An open task is overdue. Check weekly and create a personal task only if it remains overdue.",
+  watchState: "An external record reached a watched state. Check weekly and create a personal task only if it still needs attention.",
+  openFollowThrough: "A follow-up is outstanding. Check weekly and create a personal task only if it remains open.",
   reviewName: "Review work that needs attention",
   reviewDescription: "Suggested because the graph found overdue work or a watched status. Create a personal review task only if the weekly check finds a signal.",
   reviewTask: "Review overdue tasks and watched business records",

@@ -1,3 +1,5 @@
+import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
+import { offeredFunction, offeredStarter } from "./flow-catalog.ts";
 import { onCalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import type { TaskOwners } from "./task-owners.ts";
 import { sheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
@@ -8,7 +10,6 @@ import { DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP } from "@open
 import { findFlowNodeUpgrades, inspectSyncNowFlow } from "./data-sync.ts";
 import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
-import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { inputValidators, workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,6 @@ import {
   checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowExportView, type FlowFinding, type FlowFunction,
   type FlowCallFilter, type FlowImportResult, type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
-import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
 import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { readFlow, requiresOrganizationReview, stepCount, walk } from "@open-workspace/automation-contracts/tree";
 import { isExpression } from "@open-workspace/automation-contracts/expression";
@@ -325,7 +325,7 @@ export function documentCapabilities(options: DocumentOptions) {
     }
     // A flow on its agent's judgment is started by its watch, never by an event alone (WA4).
     const starterEvent = definition.schedule && "on" in definition.schedule && !startsOnAgent(definition) ? definition.schedule.on?.one?.with?.type : undefined;
-    const trackActivation = personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent) || (starterEvent && events.definition(starterEvent)?.flowSubjectRead);
+    const trackActivation = personal || addressed || starterEvent === TRACE_REFS_DRIVERS_EVENTS.externalRefObserved || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent) || (starterEvent && events.definition(starterEvent)?.flowSubjectRead);
     // A schedule's zone, policy and calendar version are fixed here, as whoever turns it on, and its first occurrence planned (GLB-015, GLB-032).
     const schedule = await options.schedules?.arm(definition, revision, context);
     const scheduledAssistant = !serviceAccount && isScheduledAssistantFlow(definition);
@@ -478,7 +478,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function functions(context: ExecutionContext): Promise<FlowFunction[]> {
     const blocked = new Set(await settings.blocked(context.workspace));
     return (await registry.catalog({ ...context, channel: "automation" }))
-      .filter((entry) => entry.channels.includes("automation") && !blocked.has(entry.module) && entry.id !== "automation.approvals.step")
+      .filter((entry) => offeredFunction(entry, blocked))
       .map((entry) => ({
         name: flowFunctionName(entry), id: entry.id, version: entry.version, description: entry.description, input: entry.input, output: entry.output as Record<string, unknown>,
         effect: entry.effect, ...(entry.preview ? { preview: true as const } : {}), availability: entry.availability,
@@ -858,8 +858,8 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       description: "The events a flow may start on, for the caller: each kind of event an installed module publishes, with what it means and the JSON Schema of its data, whose fields a starter filters on and the steps after it read. The organization's blocked modules are left out.",
     }, async (_input, context) => {
       const blocked = new Set(await options.settings.blocked(context.workspace));
-      // Automation's own events are of flows, not starters, apart from a record added to a table (F4).
-      return options.events.definitions().filter((event) => event.type !== chatPlatformEvents.mention.type && !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
+      // The picker and the planner share the same event and blocked-module filters.
+      return options.events.definitions().filter((event) => offeredStarter(event.type, blocked))
         .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
     }),
     capability<{ id: string; revision?: number; format?: "yaml" | "json" }>({

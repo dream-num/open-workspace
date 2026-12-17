@@ -100,6 +100,7 @@ export function sample(schema: Record<string, unknown> | undefined): unknown {
   if (type === "array") return Array.from({ length: Number(schema.minItems ?? 0) }, () => sample(schema.items as Record<string, unknown>));
   if (type === "number" || type === "integer") return typeof schema.minimum === "number" ? schema.minimum : 1;
   if (type === "boolean") return false;
+  if (schema.format === "date-time") return "2000-01-01T00:00:00.000Z";
   const length = Number(schema.minLength ?? 1);
   return "x".repeat(Math.max(1, length));
 }

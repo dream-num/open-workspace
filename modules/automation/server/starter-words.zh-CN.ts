@@ -7,15 +7,32 @@ export const draftActionNames = {
 
 /** Vocabulary for matching a description against the English capability and event catalog. */
 export const draftKeywords: Record<string, string> = {
+  关联: "related graph", 关系: "graph", 业务对象: "entity graph", 风险: "risk graph", 确认: "approval", 重新打开: "reopened",
+  外部: "external", 观测: "observed", 状态: "status", 添加: "add create", 读回: "get", 编号: "id", 标题: "title", 备注: "notes",
+  过目: "approval decision", 同意: "approval decision", 字段: "extract fields", 正文: "body thread", 聊天空间: "chat message send",
+  新建: "created", 云端硬盘: "file", 电子表格: "spreadsheet", 工作日: "weekdays", 参会人: "calendar event attendees",
+  日历事件: "calendar event", 列出: "list", 会议开始: "calendar occurrence due", 会议结束: "calendar occurrence due",
   审批: "decision ask", 审核: "decision ask", 批准: "decision ask", 提问: "ai ask", 润色: "ai write", 总结: "ai summarize", 摘要: "ai summarize",
   提取: "ai extract", 分类: "ai classify", 判断: "ai decide", 翻译: "translate", 技能: "skills", 邮件: "mail message", 邮箱: "mail",
-  发送: "send", 收到: "received", 回复: "reply", 附件: "attachment", 通知: "notify", 消息: "message", 群聊: "chat", 聊天: "chat",
-  表格: "sheet", 单元格: "sheet range", 新增行: "row add", 编辑: "edited", 更新: "update", 更改: "changed", 添加: "add", 移动: "move",
+  发送: "send", 收到: "received", 回复: "reply", 附件: "attachment", 消息: "message", 群聊: "chat", 聊天: "chat",
+  表格: "sheet", 单元格: "sheet range", 新增行: "row add", 编辑: "edited", 更新: "update", 更改: "changed", 移动: "move",
   文件: "file", 文件夹: "folder", 文档: "doc", 表单: "form", 提交: "submitted", 日历: "calendar", 日程: "calendar event",
-  会议: "meeting", 纪要: "minutes", 任务: "task", 创建: "create", 联系人: "contact", 提醒: "reminder", 搜索: "search",
+  会议: "meeting", 纪要: "minutes", 任务: "task todo", 创建: "create", 联系人: "contact", 提醒: "reminder", 搜索: "search",
+  待办: "todo task", 清单: "list", 列表: "list", 项目: "project", 标签: "label", 笔记: "note", 笔记本: "notebook",
+  知识库: "knowledge", 云盘: "drive file", 网盘: "drive file", 通讯录: "contact", 群组: "group", 频道: "channel",
+  答卷: "response", 答复: "response", 回答: "answer", 问卷: "form", 记录: "record", 申请: "request", 站点: "site",
+  录音: "recording", 转录: "transcript", 评论: "comment", 链接: "link", 空间: "space", 会话: "conversation",
+  数量: "count", 统计: "count", 未读: "unread count", 通知: "notification notify", 版本: "version", 历史: "history",
+  加星: "star starred", 星标: "starred", 重复: "duplicate", 查重: "duplicate", 筛选: "filter search", 筛出: "search",
+  查找: "find search", 检索: "search", 查询: "get list", 读取: "get read", 详情: "get", 详细: "get", 查看: "get",
+  完成: "completed complete", 就绪: "ready", 发布: "publish published", 归档: "archive", 删除: "delete", 分享: "share",
+  保存: "save", 生成: "generate", 建: "create", 撰写: "write", 写: "write", 来信: "mail message", 转成: "to",
 };
 
 export const chineseStarterWords: typeof englishStarterWords = {
+  overdue: "有一条未完成的待办已逾期。每周复查，仍逾期才添加个人待办。",
+  watchState: "外部记录进入了关注状态。每周复查，仍需关注才添加个人待办。",
+  openFollowThrough: "有一项跟进工作仍未交付。每周复查，仍未完成才添加个人待办。",
   reviewName: "每周检查需关注的工作",
   reviewDescription: "知识图谱发现了逾期任务或需关注的业务状态。每周检查时仍有相关事项，才会创建个人待办。",
   reviewTask: "检查逾期任务和需关注的业务记录",
@@ -33,3 +50,68 @@ export const chineseStarterWords: typeof englishStarterWords = {
   brief: "简报：",
   spreadsheet: "新建了一个电子表格：",
 };
+
+/** Only the trigger clause is evidence for an automatic start. */
+export const quotedMaterial = /"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』/gu;
+export const clauseBreak = /[，。；、]|然后|接着|随后|并且/u;
+export const negativeAction = /^(?:请)?(?:无需|不用|别|不要|不需要|禁止|不得|不再|不允许)/u;
+export const readOnlyRequest = /只读|仅读取|仅查看/u;
+export const createObject = /(?:创建|新建|添加|建)(?!议|筑|设|立)/u;
+export const allRequired = /(?:均|都|全部|两项|所有字段)(?:为|是)?必填/u;
+export const eventClause = /^(?:请)?(?:每当|一旦|每次|只要|当(?!我|天|前)|有新|在.+时)|(?:时|之后|后)$/u;
+export const eventBoundary = /(?<=时|之后|以后)(?=就|请|自动|立即|再|将|把)/u;
+export const automaticStart = /^(?:请|帮我|自动|在|当|每当|每次|一旦)*(?:收到|接收|有新).{0,12}(?:邮件|来信)|^(?:请|帮我)?(?:每当|当|每次|一旦)[^，。]{0,12}(?:新建|创建)/u;
+export const meetingStart = /^(?:请|帮我|在|每当|当|每次)*[^，。]{0,18}会议(?:开始|结束)(?:前|后)/u;
+export const manualStart = /^(?:请|帮我|由我|我|当我|在)?(?:手动|手工|点击?运行|启动时输入|运行时(?:由我)?(?:填|输入))/u;
+export const recurringStart = /^(?:请|帮我|在|于)*(?:每个?工作日|每天|每日|每周|每月|每隔)/u;
+
+export const deferredChat = /(?:聊天空间|群聊|会话|收件人|接收人|发送目标|空间)[^，。]{0,12}(?:稍后|之后|后续|待选|待填|留空)|(?:稍后|之后|后续)[^，。]{0,6}(?:选择|指定)(?:聊天空间|群聊|会话|收件人)/u;
+export const numericCondition = /(?:大于|小于|超过|低于|不少于|不超过)\s*\d/u;
+export const approvalRequest = /(?:发起|提交|进行|等待|请求|交给|交由|请|向).{0,14}(?:审批|批准|确认|过目)|人工审批/u;
+export const requiredInput = /必填|(?:输入|填写)(?:一个)?必填(?:的)?(?:文本|数字|字段|参数)/u;
+export const suppliedMaterial = "所提供的材料";
+
+export const calendarDays = {
+  yesterday: /昨天|昨日/u, today: /今天|今日|当天/u, tomorrow: /明天|明日/u,
+};
+export const dayRange = /从.+到|到(?:明天|明日)|(?:今天|明天|昨天|当日|今日|明日|昨日)(?:的)?(?:早上|上午|下午|晚上|中午|\d+点)|未来|过去/u;
+export const primaryCalendar = /主日历|我的默认日历/u;
+export const allMeetings = /(?:每场|每个|所有|全部)(?:的)?(?:会议|日程|活动)/u;
+export const threadSubject = /(?:会话|邮件串)(?:的)?主题/u;
+const meetingOffset = /(?:会议|日程|活动)(?<anchor>开始|结束)(?<direction>前|后)\s*(?<value>\d+)\s*(?<unit>分钟|小时)/u;
+export function chineseMeetingOffset(text: string) {
+  const match = meetingOffset.exec(text)?.groups;
+  if (!match) return;
+  return {
+    anchor: match.anchor === "结束" ? "end" as const : "start" as const,
+    minutes: Number(match.value) * (match.unit === "小时" ? 60 : 1) * (match.direction === "前" ? -1 : 1),
+  };
+}
+
+/** One explicit recurring wall time. Do not infer a cron from a range, a list or a second deadline. */
+export function chineseSchedule(text: string) {
+  const clause = text.split(/[,，。;；\n]/, 1)[0].trim();
+  const match = /^(?:请|帮我)?(?:在)?(每月([0-9一二三四五六七八九十两]{1,3})[号日]|每天|每日|每个?工作日|每周[一二三四五六日天])\s*(早上|上午|下午|晚上)?\s*([0-9一二三四五六七八九十两]{1,3})(?:点(?:([0-9一二三四五六七八九十两]{1,3})分|半|整)?|[:：](\d{2}))$/.exec(clause);
+  if (!match) return;
+  const [, frequency, day, period, hours, minutes, clockMinutes] = match;
+  const number = (part: string) => {
+    if (/^[0-9]+$/.test(part)) return Number(part);
+    const digit = (word: string) => "一二三四五六七八九".indexOf(word.replace("两", "二")) + 1;
+    const pieces = /^([一二三四五六七八九两]?)十([一二三四五六七八九]?)$/.exec(part);
+    if (pieces) return (pieces[1] ? digit(pieces[1]) : 1) * 10 + (pieces[2] ? digit(pieces[2]) : 0);
+    return part.length === 1 && digit(part) ? digit(part) : NaN;
+  };
+  const monthDay = day ? number(day) : undefined;
+  let hour = number(hours);
+  const minute = clause.endsWith("半") ? 30 : number(minutes ?? clockMinutes ?? "0");
+  if (monthDay !== undefined && !(monthDay >= 1 && monthDay <= 31)) return;
+  if (!Number.isFinite(hour + minute)) return;
+  if (hour > 23 || minute > 59 || (period && (hour < 1 || hour >= 12))) return;
+  if (period === "下午" || period === "晚上") hour += 12;
+  let weekday = "*";
+  if (frequency.endsWith("工作日")) weekday = "1-5";
+  if (frequency.startsWith("每周")) weekday = String("日一二三四五六".indexOf(frequency[2].replace("天", "日")));
+  return `${minute} ${hour} ${monthDay ?? "*"} * ${weekday}`;
+}
+
+export const extractLiteral = /从\s*[“"]([^”"]+)[”"]\s*(?:中)?提取/u;

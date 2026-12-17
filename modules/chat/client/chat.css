@@ -770,9 +770,12 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-filters button[aria-selected="true"] { background: var(--ow-color-secondary-container); border-color: transparent; }
 .ch-side > :is(.ch-filters, .ch-member-actions) { padding: 12px 16px; gap: 8px; }
 .ch-side > ul { margin: 0 16px 16px; padding: 4px 0; list-style: none; overflow-y: auto; border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); }
-.ch-person, .ch-side-threads li > a { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.ch-person > .ch-person-card { display: block; }
+.ch-person > .ch-person-card > .pc-trigger, .ch-side-threads li > a { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.ch-person > .ch-person-card > .pc-trigger { width: 100%; border-radius: 0; }
+.ch-person > .ch-person-card > .pc-trigger:focus-visible { outline-offset: -2px; }
 .ch-side > ul:not(.ch-side-files) > li + li { border-top: 1px solid var(--ow-color-divider-subtle); }
-.ch-side-threads li > a:hover, .ch-pin-row > a:hover { background: var(--ow-color-state-hover); }
+.ch-person > .ch-person-card > .pc-trigger:is(:hover, :focus-visible), .ch-side-threads li > a:hover, .ch-pin-row > a:hover { background: var(--ow-color-state-hover); }
 .ch-side-info { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
 .ch-side-info strong { font-weight: var(--ow-font-weight-medium); }
 .ch-side small { color: var(--ow-color-on-surface-variant); }
@@ -827,12 +830,17 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-app-list { display: grid; gap: 12px; }
 .ch-app-list p { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); }
 .ch-app-list .text-button { justify-self: start; }
+.app-dialog.ch-members-dialog { overflow: visible; }
 .ch-people-found, .ch-members { max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .ch-people-found li { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--ow-radius-8); cursor: pointer; }
 .ch-people-found li:hover { background: var(--ow-color-secondary-container); }
 .ch-people-found span, .ch-member-name { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .ch-people-found small, .ch-member-name small { color: var(--ow-color-on-surface-variant); }
-.ch-members li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.ch-members > li { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.ch-member-person { display: flex; flex: 1; min-width: 0; }
+.ch-member-person > .pc-trigger { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 4px 6px; border-radius: var(--ow-radius-8); }
+.ch-member-person > .pc-trigger:is(:hover, :focus-visible) { background: var(--ow-color-state-hover); }
+.ch-member-person .ch-avatar { flex: none; }
 .ch-members:has(.ch-member-sources) { max-height: min(440px, 55dvh); }
 .ch-member-name:has(.ch-member-sources) { overflow-wrap: anywhere; }
 .ch-side-info > .ch-member-sources { grid-column: 1 / -1; }
@@ -846,8 +854,8 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 }
 .ow-slack-root .ch-member-sources small { border-radius: var(--ow-radius-sm); }
 @media (max-width: 540px) {
-  .ch-members li:has(.ch-member-sources) { flex-wrap: wrap; gap: 8px; }
-  .ch-member-name:has(.ch-member-sources) { flex-basis: 70%; }
+  .ch-members > li:has(.ch-member-sources) { flex-wrap: wrap; gap: 8px; }
+  .ch-member-person:has(.ch-member-sources) { flex-basis: 70%; }
 }
 
 /* Admin */
@@ -1179,8 +1187,8 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-tasks-pref { padding: 0 24px 16px; }
 .ch-tasks-list, .ch-tasks-done { background: var(--ow-color-surface-container); border-radius: 20px; overflow: hidden; }
 .ch-tasks-pending, .ch-tasks-list { margin-block-end: 12px; }
-.ch-tasks ul { margin: 0; padding: 0; list-style: none; overflow: visible; }
-.ch-tasks li { padding: 0; }
+.ch-tasks-list > ul, .ch-tasks-done > ul { margin: 0; padding: 0; list-style: none; overflow: visible; }
+.ch-tasks-list > ul > li, .ch-tasks-done > ul > li { padding: 0; }
 .ch-task-headings, .ch-task-row {
   display: grid; align-items: center; column-gap: 12px; padding: 12px 16px;
   grid-template-columns: 20px minmax(0, 1fr) minmax(102px, 18%) minmax(112px, 21%) 72px;
@@ -1190,7 +1198,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-task-headings strong:first-child { grid-column: 2; }
 .ch-task-row { min-height: 54px; }
 .ch-task-row:hover, .ch-task-row:focus-within { background: var(--ow-color-state-hover-variant); }
-.ch-task-actions, .ch-tasks .ch-task-person, .ch-task-new, .ch-task-date time {
+.ch-task-actions, .ch-tasks .ch-task-person > .pc-trigger, .ch-task-new, .ch-task-date time {
   display: inline-flex; align-items: center; color: inherit; background: transparent; border: none; padding: 0; font: inherit;
 }
 .ch-task-actions { justify-content: end; }
@@ -1199,15 +1207,14 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-task-row:not(:hover, :focus-within) .ch-task-actions { opacity: 0; }
 }
 .ch-task-new { cursor: pointer; gap: 12px; padding: 14px 16px; width: 100%; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
-.ch-task-new:hover, .ch-task-person:enabled:hover { background: var(--ow-color-state-hover); }
+.ch-task-new:hover, .ch-tasks .ch-task-person > .pc-trigger:is(:hover, :focus-visible) { background: var(--ow-color-state-hover); }
 .ch-task-info button { background: none; border: none; text-align: start; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .ch-task-info small { overflow-wrap: anywhere; white-space: pre-wrap; }
-.ch-tasks .ch-task-person, .ch-task-date time { width: fit-content; min-width: 0; max-width: 100%; gap: 6px; padding: 3px 9px; border-radius: var(--ow-radius-pill); border: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-12); }
-.ch-tasks .ch-task-person { padding-inline-start: 3px; }
-.ch-tasks button.ch-task-person:disabled { opacity: 1; color: var(--ow-color-on-surface-variant); }
-.ch-task-person > :first-child { flex: none; }
-.ch-task-person:enabled { cursor: pointer; color: var(--ow-color-primary); }
-.ch-task-person > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-tasks .ch-task-person { display: inline-flex; align-items: center; width: fit-content; min-width: 0; max-width: 100%; }
+.ch-tasks .ch-task-person > .pc-trigger, .ch-task-date time { width: fit-content; min-width: 0; max-width: 100%; gap: 6px; padding: 3px 9px; border-radius: var(--ow-radius-pill); border: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-12); }
+.ch-tasks .ch-task-person > .pc-trigger { padding-inline-start: 3px; color: var(--ow-color-on-surface-variant); }
+.ch-tasks .ch-task-person > .pc-trigger > :first-child { flex: none; }
+.ch-tasks .ch-task-person > .pc-trigger > .ch-task-person-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-task-date time.overdue { color: var(--ow-color-error); }
 .ch-tasks-done > button { margin: 8px 16px; }
 .ch-tasks-form { display: flex; flex-direction: column; gap: 10px; background: var(--ow-color-surface); margin: 8px; padding: 16px; border-radius: 16px; }

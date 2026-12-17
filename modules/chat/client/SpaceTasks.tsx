@@ -1,6 +1,7 @@
 import type { ChatPerson, ConversationView, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -8,7 +9,7 @@ import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { Check, CircleCheck, EllipsisVertical, MessageSquare, Trash2, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, X } from "@open-workspace/client-core/ui/icons";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ConfirmDialog } from "./Dialogs";
-import { Avatar } from "./Message";
+import { Avatar, personCardOf } from "./Message";
 import { chatApi } from "./api";
 import { conversationHref, useHomePane } from "./home-pane";
 
@@ -102,6 +103,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
     const owner = item.assignedTo ?? item.owner;
     const person = people.find((entry) => entry.id === owner.id);
     const name = person?.name ?? owner.name ?? owner.id;
+    const assignee = person ?? { id: owner.id, name };
     const edit = () => { onAdding(false); setEditing(item); };
     return <li key={item.id} data-todo={item.id} data-state={item.state}>
       {editing?.id === item.id && !adding ? editor(editing) : <div className={finished ? "ch-task-row done" : "ch-task-row"}>
@@ -122,10 +124,10 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
         <div className="ch-task-date">{item.due && <time dateTime={item.due.date} title={item.due.date} className={item.overdue ? "overdue" : ""}>
           {dateFormat.format(Date.parse(item.due.date))} {item.due.time}
         </time>}</div>
-        <button className="ch-task-person" type="button" disabled={!mine || finished || waiting} onClick={edit} title={name}>
-          <Avatar person={person ?? { id: owner.id, name }} size={24}/>
-          <span>{owner.id === me ? t("chat.tasks.mine") : name}</span>
-        </button>
+        <PersonName fitViewport defer id={owner.id} entry={{ name }} fallbackCard={personCardOf(assignee)} className="ch-task-person">
+          <Avatar person={assignee} size={24}/>
+          <span className="ch-task-person-name">{owner.id === me ? t("chat.tasks.mine") : name}</span>
+        </PersonName>
         <div className="ch-task-actions">
           {onMention && person && <button type="button" className="ch-icon-button" title={t("chat.tasks.discuss")} aria-label={t("chat.tasks.discuss")}
             onClick={() => onMention(person, item.title)}><MessageSquare size={18}/></button>}

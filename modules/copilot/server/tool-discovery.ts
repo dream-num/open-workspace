@@ -1,4 +1,4 @@
-import { CONVERSATION_TOOLS, rankTools } from "@open-workspace/server-core/agent-access";
+import { rankTools } from "@open-workspace/server-core/agent-access";
 import type { AgentTool } from "./agent.ts";
 
 export { CONVERSATION_TOOLS, FIND_TOOLS } from "@open-workspace/server-core/agent-access";
@@ -22,5 +22,6 @@ export function matchingTools(tools: readonly AgentTool[], query: string, descri
     const searches = requestedSearches(query);
     if (searches.size) return tools.filter(tool => searches.has(tool.capability)).map(tool => tool.name);
   }
-  return rankTools(tools, query, descriptions).slice(0, CONVERSATION_TOOLS - 1);
+  if (descriptions && query === "*") return tools.map(tool => tool.name);
+  return rankTools(tools, query, descriptions);
 }

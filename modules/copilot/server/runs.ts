@@ -1,4 +1,4 @@
-import { contextRecords, READ_CONTEXT, type ContextSources } from "@open-workspace/server-core/agent-access";
+import { contextRecords, pageBudget, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, FIND_TOOLS, matchingTools, requestedSearches } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
@@ -851,10 +851,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     let listed = false;
     if (studio.length || server.length) pages.skills = async () => {
       listed = true;
-      return [
-        ...studio.map(({ id, name, description }) => ({ text: JSON.stringify({ name, description, source: "skill/" + id }) })),
-        ...server.map(({ name, description }) => ({ text: JSON.stringify({ name, description, tool: "workspace_skills_get" }) })),
-      ];
+      return skillRecords([
+        ...studio.map(({ id, name, description }) => ({ name, description, source: "skill/" + id })),
+        ...server.map(({ name, description }) => ({ name, description, tool: "workspace_skills_get" })),
+      ]);
     };
     for (const { id } of studio) {
       pages["skill/" + id] = async () => {
@@ -1152,7 +1152,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: t("copilot.attachment.noText"), isError: true, incompleteSource: true };
           }
           const serialized = JSON.stringify(material ?? null);
-          if (live.contextSources && textCost(serialized) > 3000) {
+          if (live.contextSources && textCost(serialized) > pageBudget) {
             const source = "result/" + randomUUID();
             const rows = contextRecords(material);
             live.contextSources[source] = async () => rows;

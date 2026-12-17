@@ -1,5 +1,5 @@
 import { textCost, type Message } from "@open-workspace/server-core/models";
-import { READ_CONTEXT, type ContextSources } from "@open-workspace/server-core/agent-access";
+import { pageBudget, READ_CONTEXT, type ContextSources } from "@open-workspace/server-core/agent-access";
 
 /** Keep the latest evidence inline. Replace heavy older results without orphaning any tool calls. */
 export function pageResults(messages: Message[], sources: ContextSources) {
@@ -10,7 +10,7 @@ export function pageResults(messages: Message[], sources: ContextSources) {
       if (part.type !== "tool-result" || part.error || typeof part.output !== "string") continue;
       const text = part.output;
       const cost = textCost(text);
-      if (cost <= remaining && cost <= 3000) {
+      if (cost <= remaining && cost <= pageBudget) {
         remaining -= cost;
         continue;
       }

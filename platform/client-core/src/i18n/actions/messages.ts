@@ -263,6 +263,7 @@ export default {
   "workspace.capability.automation.stages.record": "Record a flow stage",
   "workspace.capability.automation.stages.summary": "View flow stage statistics",
   "workspace.capability.automation.starter.list": "List triggers",
+  "workspace.capability.automation.step.suggest": "Suggest a flow step",
   "workspace.capability.automation.sync.freshness.get": "View data freshness",
   "workspace.capability.automation.sync.now": "Sync data now",
   "workspace.capability.automation.table.find": "Find table",

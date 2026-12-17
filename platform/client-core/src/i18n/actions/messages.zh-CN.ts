@@ -263,6 +263,7 @@ export default {
   "workspace.capability.automation.stages.record": "记录流程阶段",
   "workspace.capability.automation.stages.summary": "查看流程阶段统计",
   "workspace.capability.automation.starter.list": "列出触发器",
+  "workspace.capability.automation.step.suggest": "推荐流程步骤",
   "workspace.capability.automation.sync.freshness.get": "查看同步数据时效性",
   "workspace.capability.automation.sync.now": "立即同步数据",
   "workspace.capability.automation.table.find": "查找表格",

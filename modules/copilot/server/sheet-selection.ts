@@ -28,7 +28,7 @@ export function sheetLookup(prompt: string) {
 
 /** Render a direct read from the authorized snapshot. Never ask a model to
  * reconstruct values from a handle, a truncated preview or another sheet. */
-export function sheetReadback(prompt: string, output: unknown, limit: number): string | undefined {
+export function sheetReadback(prompt: string, output: unknown, limit: number): string | null | undefined {
   if (!output || typeof output !== "object") return;
   const { range, values, note } = output as { range?: string; values?: unknown[][]; note?: string };
   const start = /^([a-z]+)([1-9]\d*)(?::[a-z]+[1-9]\d*)?$/i.exec(range ?? "");
@@ -38,7 +38,8 @@ export function sheetReadback(prompt: string, output: unknown, limit: number): s
   const first = Number(start[2]);
   if (lookup !== "rows") {
     const value = values[lookup.row - first]?.[lookup.column - column(start[1])];
-    if (value === undefined || value === null) return;
+    // A verified blank needs no re-read. Missing coordinates still need a matching range.
+    if (value === undefined || value === null) return value;
     const text = typeof value === "string" ? value : JSON.stringify(value);
     const answer = /[\\[\]<>`~\n]/.test(text) ? "~~~\n" + JSON.stringify(text).replaceAll("~", "\\u007e") + "\n~~~" : text;
     if (answer.length <= limit && text.trim()) return answer;

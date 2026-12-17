@@ -26,3 +26,10 @@ test("only the complete selected worksheet result fits at the serialized input b
     assert.doesNotMatch(refused.text, /Crates|Inventory|5\+2/);
   }
 });
+
+test("a confirmed blank is distinct from an omitted or partial cell", () => {
+  const read = { range: "AA5:AB5", values: [[0, null]] };
+  assert.equal(sheetReadback("Read cell AB5", read, 100), null);
+  assert.equal(sheetReadback("Read cell AA6", read, 100), undefined);
+  assert.equal(sheetReadback("Read cell AB5", { ...read, note: "Partial" }, 100), undefined);
+});

@@ -23,3 +23,15 @@ test("a sample, a different column or the wrong reducer cannot satisfy a numeric
   assert.equal(nodeReadback(prompt, { aggregate: { ...aggregate, operation: "count" } }), undefined);
   assert.equal(nodeReadback(prompt, { aggregate: { ...aggregate, column: "price" } }), undefined);
 });
+
+test("a filtered literal must match the entire result and the requested parameter", () => {
+  const prompt = "What is the status for department Sales? Give only the status.";
+  const page = { rowCount: 1, offset: 0, sampleRows: [{ status: "Ready", id: "private" }] };
+  const parameters = { department: "Sales" };
+  assert.equal(nodeReadback(prompt, page, undefined, parameters), "Ready");
+  assert.equal(nodeReadback(prompt, page, undefined, { department: "IT" }), undefined);
+  assert.equal(nodeReadback(prompt, page, undefined, { department: "Sales", year: "2025" }), undefined);
+  for (const changes of [{ offset: 1 }, { rowCount: 2 }, { next: 1 }, { truncated: true }, { sampleRows: [] }]) {
+    assert.equal(nodeReadback(prompt, { ...page, ...changes }, undefined, parameters), undefined);
+  }
+});

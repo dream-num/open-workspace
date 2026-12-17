@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lookupSources, searchCalls, searchPlan, sourceQuotes } from "./search-evidence.ts";
+import { exactResult, lookupSources, searchCalls, searchPlan, sourceQuotes } from "./search-evidence.ts";
 
 test("only plain multi-source lookups can return quotes and a plan cannot introduce another API", () => {
   assert.equal(lookupSources("Find notes in Drive and mail")?.size, 2);
@@ -25,4 +25,44 @@ test("a missing response cannot be presented as an empty search and quoted recor
   assert.equal(sourceQuotes("mail.message.search", {
     messages: [{ subject: "Forecast", preview: "Report\n**delayed**", private: "internal" }],
   }), "    Forecast — Report **delayed**");
+});
+
+test("literal search answers require a matching query, source and safe value", () => {
+  const ask = "What is the title of the first climate search result from Example? Only the title.";
+  const page = { connector: "Example", outsideOrg: true, data: [{ title: "Forecast" }], sentArguments: { query: "climate" } };
+  const read = (change: object, prompt = ask) => exactResult(prompt, "automation.connection.read", { ...page, ...change });
+  assert.equal(read({}), "Forecast");
+  for (const change of [
+    { connector: "Another" }, { sentArguments: { query: "markets" } }, { injectionFlagged: true }, { requiresDetailReview: true },
+    { data: [{ title: "[link](url)" }] }, { data: [{ title: "word\n# Heading" }] }, { failed: true }, { error: "Unavailable" },
+  ]) assert.equal(read(change), undefined);
+  assert.equal(read({}, ask + " Explain why."), undefined);
+  const prompt = "What does the README in the org/app repository say? Show the exact contents.";
+  const file = { path: "README.md", excerpt: "Hello!\n", size: 7 };
+  const doc = { sourceType: "github", repository: "org/app", files: [file] };
+  assert.equal(read({ data: doc }, prompt), file.excerpt);
+  assert.equal(read({ data: { ...doc, files: [{ ...file, size: 8000 }] } }, prompt), undefined);
+  assert.equal(read({ data: { ...doc, repository: "other/app" } }, prompt), undefined);
+});
+
+test("a single name needs one complete matching Drive result", () => {
+  const prompt = "\u544a\u8bc9\u6211\u5b8c\u6574\u7684\u6587\u4ef6\u540d";
+  const files = [{ name: "Rain.pdf" }];
+  const read = (result: object) => exactResult(prompt, "drive.file.search", result, "Rain");
+  assert.equal(read({ files }), "Rain.pdf");
+  assert.equal(read({ files, next: 1 }), undefined);
+  assert.equal(read({ files: [...files, ...files] }), undefined);
+  assert.equal(read({ files: [{ name: "Cloud.pdf" }] }), undefined);
+});
+
+test("a prefix match requires one literal file name across the whole authorized list", () => {
+  const prompt = "Which file in my Drive starts with Minutes-? Reply with the full file name.";
+  const files = [{ name: "Minutes-April" }, { name: "Copy-Minutes-May" }];
+  const read = (rows: unknown[], input = {}) => exactResult(prompt, "drive.file.list", rows, "Minutes-", input);
+  assert.equal(read(files), "Minutes-April");
+  assert.equal(read([...files, { name: "Minutes-June" }]), undefined);
+  assert.equal(read([{ name: "Minutes-Folder", kind: "folder" }]), undefined);
+  assert.equal(read(files, { folder: "somewhere" }), undefined);
+  assert.equal(exactResult(prompt, "drive.file.search", { files }, "Minutes-", { query: "other" }), undefined);
+  assert.equal(exactResult(prompt, "drive.file.search", { files, nextCursor: "more" }, "Minutes-", { query: "Minutes-" }), undefined);
 });

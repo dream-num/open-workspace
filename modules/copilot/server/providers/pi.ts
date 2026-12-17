@@ -382,7 +382,8 @@ function piTool(tool: AgentTool, remember: (call: string, result: Awaited<Return
     name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
     async execute(call, params, signal) {
       const result = await tool.execute(call, params, signal ?? new AbortController().signal);
-      if (!result.isError && (tool.capability === "office.sheet.read" || tool.capability === "office.sheet.cell.get" || tool.capability === "automation.datanode.read")) remember(call, result);
+      if (!result.isError && (tool.capability === "office.sheet.read" || tool.capability === "office.sheet.cell.get" || tool.capability === "automation.datanode.read"
+        || tool.capability === "automation.connection.read" || tool.capability === "drive.file.list" || tool.capability === "drive.file.search")) remember(call, result);
       return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError, terminate: result.incompleteSource };
     },
   };

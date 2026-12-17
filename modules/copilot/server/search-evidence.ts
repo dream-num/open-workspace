@@ -1,4 +1,4 @@
-import { requestedSearches } from "./tool-discovery.ts";
+import { filenamePrefix, requestedSearches } from "./tool-discovery.ts";
 
 type Row = Record<string, unknown>;
 type Projection = { key: string; fields: string[] };
@@ -71,4 +71,48 @@ export function searchCalls(input: unknown, allowed: readonly string[]) {
   return sources.map(name => ({
     name, input: { [searchFields.get(name)!]: query, ...(name === "mail_message_search" && { folder: "all" }) },
   }));
+}
+
+/** Only echo short, complete literals. Leave links, markup and compound requests on the normal path. */
+function plainValue(value: unknown) {
+  if (typeof value === "string" && /^[\p{L}\p{N}][\p{L}\p{N} ,.!?()_-]{0,255}$/u.test(value)
+    && !/\bwww\.|\.\S+\./i.test(value)) return value;
+}
+
+export function exactResult(prompt: string, capability: string, result: unknown, filename?: string, input?: unknown) {
+  if (!result || typeof result !== "object") return;
+  const source = result as Row;
+  if (source.failed || source.error || source.truncated || source.injectionFlagged || source.requiresDetailReview
+    || source.next != null || source.nextCursor || source.hasMore) return;
+  if ((capability === "drive.file.list" || capability === "drive.file.search") && filename && filenamePrefix(prompt) === filename) {
+    const args = (input ?? {}) as Row;
+    if (Object.keys(args).some(key => key !== "query") || (capability === "drive.file.search" && args.query !== filename)) return;
+    const files = Array.isArray(result) ? result : source.files;
+    if (!Array.isArray(files)) return;
+    const matches = files.filter(file => file?.kind !== "folder" && typeof file?.name === "string" && file.name.startsWith(filename));
+    if (matches.length === 1) return plainValue(matches[0].name);
+    return;
+  }
+  if (capability === "drive.file.search" && filename && /(?:\u544a\u8bc9\u6211|\u5217\u51fa)(?:\u5b8c\u6574\u7684?)?\u6587\u4ef6\u540d[\u3002\uff01]?$/u.test(prompt)) {
+    const files = Array.isArray(result) ? result : source.files;
+    if (!Array.isArray(files) || files.length !== 1) return;
+    const name = plainValue(files[0]?.name);
+    if (name?.includes(filename)) return name;
+  }
+  if (capability !== "automation.connection.read" || !source.outsideOrg) return;
+  const data = source.data;
+  const title = /^what is the (?:exact )?title of the first (.+?) search result from ([\w -]+)\?\s*(?:just|only) (?:the )?title[.!]?$/i.exec(prompt.trim());
+  if (title && Array.isArray(data) && !data[0]?.injectionFlagged && typeof source.connector === "string"
+    && source.connector.toLowerCase() === title[2].toLowerCase()) {
+    const query = (source.sentArguments as Row)?.query;
+    if (typeof query === "string" && query.toLowerCase() === title[1].toLowerCase()) return plainValue(data[0]?.title);
+  }
+  if (!data || typeof data !== "object") return;
+  const { files, repository, sourceType } = data as Row;
+  const readme = /^what does the readme (?:file )?in the (?:public )?([\w.-]+\/[\w.-]+) repository say\?\s*(?:return|show) (?:its |the )?exact contents[.!]?$/i.exec(prompt.trim());
+  if (readme && sourceType === "github" && repository === readme[1] && Array.isArray(files)
+    && files.length === 1 && /^readme(?:\.\w+)?$/i.test(files[0]?.path)) {
+    const text = files[0].excerpt;
+    if (typeof text === "string" && plainValue(text.replace(/\r?\n$/, "")) && Buffer.byteLength(text) === files[0].size) return text;
+  }
 }

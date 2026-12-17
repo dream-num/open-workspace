@@ -3,6 +3,11 @@ import type { AgentTool } from "./agent.ts";
 
 export { CONVERSATION_TOOLS, FIND_TOOLS } from "@open-workspace/server-core/agent-access";
 
+/** Limit literal prefix reads to requests for a name alone, without additional filters. */
+export function filenamePrefix(prompt: string) {
+  return /^(?:which|what) file(?: name)?(?: in (?:my )?drive)? (?:starts|begins) with ["\u201c]?([\p{L}\p{N}_.-]{1,100})["\u201d]?\?(?:\s*(?:reply with|return|give me) (?:the )?(?:exact |full )*file ?name(?: including (?:its |the )?suffix)?[.!]?)?$/iu.exec(prompt.trim())?.[1];
+}
+
 /** Lock an explicit filename literal without narrowing a filtered or ambiguous search. */
 export function filenameQuery(prompt: string) {
   const match = /(?:\bfile\s*name\s+contains?\s+["\u201c]([^"\u201d]+)["\u201d]|\u6587\u4ef6\u540d\u5305\u542b["\u201c]?([^\s\u3002\uff0c"\u201d]{1,100}?)["\u201d]?\u7684\u6587\u4ef6)(?:[.!?\u3002]|[\uff0c,]\s*(?:\u544a\u8bc9\u6211|\u5217\u51fa)(?:\u5b8c\u6574\u7684?)?\u6587\u4ef6\u540d[\u3002\uff01]?)?$/iu.exec(prompt.trim());

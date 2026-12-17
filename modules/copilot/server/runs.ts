@@ -1,7 +1,7 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
-import { lookupSources, sourceQuotes } from "./search-evidence.ts";
+import { exactResult, lookupSources, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, textCost } from "@open-workspace/server-core/models";
-import { CONVERSATION_TOOLS, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
+import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -154,8 +154,23 @@ function initialConversationTools(tools: AgentTool[], prompt: string, resolved?:
   const mentioned = new Set(prompt.toLowerCase().match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g));
   const exact = tools.filter(tool => mentioned.has(tool.name.toLowerCase()));
   if (exact.length) return exact.map(tool => tool.name);
+  if (!resolved && !attachments?.length && filenamePrefix(prompt)) {
+    return tools.filter(tool => tool.capability === "drive.file.list" || tool.capability === "drive.file.search").map(tool => tool.name);
+  }
   const matching = matchingTools(tools, prompt, false);
   const reads = matchingReads(tools, prompt);
+  // For literal reads keep discovery available without loading unrelated writes or similarly named APIs.
+  if (!resolved && !attachments?.length && /\b(?:just|only|exact)\b/i.test(prompt) &&
+    !/\b(?:then|also|send|share|change|delete|write|update|create|export|compare|and)\b/i.test(prompt)) {
+    if (reads.length) return reads;
+    const words = new Set(prompt.toLowerCase().match(/\b[a-z]{3,}\b/g));
+    const nodes = tools.filter(tool => tool.capability === "automation.datanode.read"
+      && tool.name.split("__")[1]?.split("_").some(word => words.has(word)));
+    if (nodes.length) return nodes.map(tool => tool.name);
+    const readNames = new Set(tools.filter(tool => tool.effect === "none").map(tool => tool.name));
+    const relevant = matching.filter(name => readNames.has(name));
+    if (relevant.length) return relevant;
+  }
   // Avoid crowding out narrower service matches with the other providers' search schemas.
   const connections = new Set(tools.filter(tool => tool.capability === "automation.connection.read").map(tool => tool.name));
   const candidates = reads.length ? matching.filter(name => !connections.has(name) || reads.includes(name)) : matching;
@@ -985,7 +1000,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     };
     const personalMailbox = discover && !sources && !localOnly && !connector && searches.has("mail.message.search")
       && offered.some(entry => entry.id === "mail.mailbox.list");
-    const filename = discover && filenameQuery(live.record.prompt);
+    const filename = discover && (filenameQuery(live.record.prompt) ?? filenamePrefix(live.record.prompt));
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       // Drive combines both fields. Adding a translation as a second constraint can hide a real hit.
@@ -1196,7 +1211,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: t("copilot.attachment.noText"), isError: true, incompleteSource: true };
           }
           if (nodeRead) {
-            const readback = nodeReadback(live.record.prompt, material, offset);
+            const readback = nodeReadback(live.record.prompt, material, offset, (input as { parameters?: Record<string, unknown> }).parameters);
             if (readback !== undefined) return { text: JSON.stringify(material), isError: false, readback };
             if (requestsSum(live.record.prompt)) {
               return { text: "The requested total could not be verified.", isError: true, incompleteSource: true };
@@ -1210,6 +1225,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (quotes !== undefined) live.searchQuotes.set(entry.id, quotes);
           }
           const serialized = JSON.stringify(material ?? null);
+          if ((filename || entry.id === "automation.connection.read") && live.conversation && !live.shared && !live.bounded
+            && !live.background && !connector && !sources && !live.searchQuotes && textCost(serialized) <= pageBudget) {
+            const readback = exactResult(live.record.prompt, entry.id, material, filename || undefined, given);
+            if (readback) return { text: serialized, isError: false, readback };
+          }
           const target = live.record.target?.resource;
           const cell = given as { id?: string; sheetId?: string; cell?: string };
           if (live.lookupSheet && target?.type === FILE_RESOURCE && target.id === cell?.id) {
@@ -1219,6 +1239,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               snapshot = { range: cell.cell, values: [[(material as { value?: unknown })?.value]] };
             }
             const readback = sheetReadback(live.record.prompt, snapshot, TOOL_TEXT);
+            if (readback === null) return { text: "The requested cell is empty.", isError: true, incompleteSource: true };
             if (readback) return { text: readback, isError: false, readback };
           }
           if (live.contextSources && textCost(serialized) > pageBudget) {
@@ -2230,19 +2251,32 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           ? await loadAttachmentImages({ documents: options.documents, blobs: options.blobs }, context, storedAttachments, supportsImages)
           : undefined;
         const discover = searchable && tools.length > CONVERSATION_TOOLS;
-        const initialTools = discover ? initialConversationTools(tools, prompt, resolved, storedAttachments).slice(0, CONVERSATION_TOOLS - 2) : undefined;
+        let initialTools = discover ? initialConversationTools(tools, prompt, resolved, storedAttachments).slice(0, CONVERSATION_TOOLS - 2) : undefined;
         const serverSkills = sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, provider.toolDiscovery ? "" : prompt);
         const pages = provider.toolDiscovery && !sources && !bounded && !identity && !connectorMention && !fileSummary
           ? skillSources(context, chosen, serverSkills) : undefined;
         const previous = bounded ? [] : earlier.slice(-HISTORY);
         let history = previous;
         const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
-          /^(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());
+          /^(?:looking back,?\s+)?(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages|the main (?:subject|topic) of (?:the |our )?[\w -]+ (?:entries|messages)(?: in one (?:short )?sentence)?)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());
         if (pages) {
           live.contextSources = pages;
           const selected = resolved?.selection as { sheet?: unknown; sheetId?: unknown } | undefined;
           if (resolved?.providerId === "office.sheet" && typeof selected?.sheet === "string" && !live.shared && !live.background && sheetLookup(prompt)) {
             live.lookupSheet = { name: selected.sheet, ...(typeof selected.sheetId === "string" && { id: selected.sheetId }) };
+            // Cell.get requires a native id. A display name alone can only identify a range read.
+            if (initialTools) {
+              const readers = tools.filter(tool => tool.capability === "office.sheet.read"
+                || (live.lookupSheet?.id && tool.capability === "office.sheet.cell.get" && sheetLookup(prompt) !== "rows"));
+              initialTools = readers.map(tool => tool.name);
+              if (!live.lookupSheet.id) {
+                for (const reader of readers) {
+                  const properties = { ...reader.input.properties as Record<string, unknown> };
+                  delete properties.sheetId;
+                  reader.input = { ...reader.input, properties };
+                }
+              }
+            }
           }
           if (resolved?.viewState && textCost(JSON.stringify(resolved.viewState)) > 1200) {
             const view = contextRecords(resolved.viewState);
@@ -2286,7 +2320,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
-          discover ? `Answer the latest message directly when it is self-contained. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
+          (setup || meeting) && discover ? "If essential details are missing, respond only with a short question naming the task and the missing inputs. Skip introductions, optional details, examples and proposed defaults." : "",
+          discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
         if (exists && connectorMention) await requireMentionAccess(mention.task, context, true);

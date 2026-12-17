@@ -161,15 +161,21 @@ export function requestsSum(question: string) {
 }
 
 /** A direct answer must be a field in the requested row or the server's complete reduction. */
-export function nodeReadback(prompt: string, result: unknown, offset?: number) {
+export function nodeReadback(prompt: string, result: unknown, offset?: number, parameters?: Record<string, unknown>) {
   const page = result as {
     aggregate?: { operation?: string; value?: unknown; column?: string };
-    sampleRows?: Record<string, unknown>[]; offset?: number;
+    sampleRows?: Record<string, unknown>[]; offset?: number; rowCount?: number; next?: number; truncated?: boolean;
   };
   const question = prompt.toLowerCase();
-  if (offset !== undefined) {
+  // A one-row preview is not necessarily the whole result. Bind explicit filters as well.
+  const filters = Object.entries(parameters ?? {});
+  const single = page?.rowCount === 1 && page.offset === 0 && page.next === undefined && !page.truncated
+    && page.sampleRows?.length === 1 && filters.length === 1 && filters.every(([key, value]) =>
+      typeof value === "string" && value.length && question.includes(key.toLowerCase() + " " + value.toLowerCase() + "?"))
+    && /^what is (?:the )?[\w -]+ for [\w -]+\? (?:return|give|show) (?:just |only )?(?:the )?[\w-]+(?: only)?[.!]?$/.test(question);
+  if (offset !== undefined || single) {
     const row = page?.sampleRows?.[0];
-    if (page?.offset !== offset || !row) return;
+    if (page?.offset !== (offset ?? 0) || !row) return;
     const field = /\b(?:return|give|show) (?:just |only )?(?:the )?([\w-]+)(?: only)?[.!]?$/i.exec(question)?.[1];
     const columns = Object.keys(row).filter(column => column.toLowerCase() === field);
     if (columns.length !== 1) return;

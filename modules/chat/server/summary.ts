@@ -1,4 +1,4 @@
-import { highlights, messagePages } from "./summary-pages.ts";
+import { citedPoint, highlights, messagePages } from "./summary-pages.ts";
 import { summaryReason } from "./summary-messages.ts";
 import {
   CHAT_CATCH_UP_USE, CONVERSATION,
@@ -127,7 +127,7 @@ export function extractSnapshotText(snapshot: unknown): string {
   return parts.join("\n").slice(0, MAX_FILE_EXCERPT_CHARS);
 }
 
-function summaryPointsOf(answer: unknown, messages: ChatMessage[]): CatchUpPoint[] {
+function summaryPointsOf(answer: unknown, messages: ChatMessage[], attachments: Map<string, string>): CatchUpPoint[] {
   const said = (answer ?? {}) as { points?: unknown };
   if (!Array.isArray(said.points)) return [];
   const points: CatchUpPoint[] = [];
@@ -136,8 +136,12 @@ function summaryPointsOf(answer: unknown, messages: ChatMessage[]): CatchUpPoint
     if (typeof text !== "string" || !text.trim() || !Array.isArray(numbers)) continue;
     const named = [...new Set(numbers.filter((number): number is number => Number.isInteger(number) && number >= 1 && number <= messages.length))].sort((a, b) => a - b);
     if (!named.length) continue;
+    const cited = named.slice(0, 5).map(number => messages[number - 1]);
+    const excerpts = cited.flatMap(message => message.files.map(file => attachments.get(file.id) ?? ""));
+    const supported = citedPoint(text, cited.map(message => message.text), excerpts);
+    if (!supported) continue;
     points.push({
-      text: text.trim().slice(0, 500),
+      text: supported,
       links: named.slice(0, 5).map((number) => {
         const message = messages[number - 1];
         return { message: message.id, ...(message.thread ? { thread: message.thread } : {}) };
@@ -324,6 +328,7 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
     const points: CatchUpPoint[] = [];
     const notices = new Set<string>();
     const records = materialMessages;
+    const attachments = new Map(included.map(file => [file.id, file.excerpt]));
     for (const { group, rows, files } of messagePages(messages, records, included)) {
       const answer = await models.generate({
         use: CHAT_CATCH_UP_USE,
@@ -342,7 +347,7 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
           },
         ],
       }, context);
-      points.push(...summaryPointsOf(answer.output, group));
+      points.push(...summaryPointsOf(answer.output, group, attachments));
       for (const notice of answer.notices ?? []) notices.add(notice);
     }
 

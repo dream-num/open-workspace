@@ -31,6 +31,20 @@ export function messagePages<T extends { text: string; number: number }>(
   });
 }
 
+/** Message indices and compression counts are metadata, never quantities a sender asserted.
+ * For an unsupported claim, use a plain-text excerpt from the cited message. */
+export function citedPoint(text: string, sources: readonly string[], attachments: readonly string[] = []) {
+  const figures = (s: string) => s.normalize("NFKC").match(/[+\-\u2212]?\p{Nd}+(?:[.,:/-]\p{Nd}+)*(?:%|\u2030|\u4e07|\u4ebf)?/gu) ?? [];
+  const claims = figures(text);
+  if (!claims.length) return text.trim().slice(0, 500);
+  const evidence = new Set([...sources, ...attachments].flatMap(figures));
+  if (claims.every(value => evidence.has(value))) return text.trim().slice(0, 500);
+  const quote = sources.find(source => source.trim())?.trim();
+  if (!quote) return;
+  const first = /^[\s\S]{1,498}?[.!?\u3002\uff01\uff1f](?:\s|$|(?=[^\x00-\x7f]))/u.exec(quote)?.[0];
+  return (first || quote.slice(0, 498)).trim();
+}
+
 /** Preserve the digest length contract and represent both ends of a long reporting period. */
 export function highlights<T extends { text: string }>(points: T[], limit: number) {
   const seen = new Set<string>();

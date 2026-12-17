@@ -1,4 +1,5 @@
 export default {
+  "copilot.flow.auditUnavailable": "无人值守的流程无法读取管理审计日志或请求管理操作计划。未读取任何审计记录。",
   "copilot.lookup.drive": "云端硬盘",
   "copilot.lookup.mail": "邮件",
   "copilot.lookup.chat": "聊天",

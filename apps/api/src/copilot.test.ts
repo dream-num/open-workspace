@@ -858,20 +858,35 @@ copilotScenario("a flow's step that starts an administrator's own agent gets no 
   };
   const flow = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition });
   await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+  const runFlow = async (id: string) => {
+    const { run } = await ok<{ run: string }>("automation.flow.run", { id, mode: "live" });
+    let view: { state: string; answer?: { id?: string }; error?: unknown } = { state: "queued" };
+    for (let tries = 0; tries < 400 && !ended(view); tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      view = await ok("automation.run.get", { id: run });
+    }
+    assert.equal(view.state, "done", JSON.stringify(view));
+    return await until(server, view.answer!.id!, ended);
+  };
+  const before = (await asked()).length;
+  const denied = await runFlow(flow.id);
+  assert.equal(denied.state, "done");
+  assert.match(denied.answer ?? "", /No audit records were read/);
+  assert.equal(denied.steps.length, 0);
+  assert.equal((await asked()).length, before);
+
+  const other = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
+    document: { ...definition.document, name: "review" },
+    do: [{ ask: { call: start, with: { prompt: "Recommend a review schedule." } } }],
+  } });
+  await ok("automation.flow.turnon", { id: other.id, revision: other.draftRevision });
   // The model tries an administration read and a plan: neither is a tool of a run a flow's step started.
   await script([
     { toolCalls: [{ name: "admin_audit_list", arguments: {} }] },
     { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Slow down", acts: [{ tool: "admin_setting_change", input: { key: "copilot.agentWakeMinutes", value: 120, expectedVersion: 0 } }] } }] },
     { text: "Nothing I may do." },
   ]);
-  const { run: flowRun } = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live" });
-  let flowView: { state: string; answer?: { id?: string }; error?: unknown } = { state: "queued" };
-  for (let tries = 0; tries < 400 && !ended(flowView); tries++) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    flowView = await ok("automation.run.get", { id: flowRun });
-  }
-  assert.equal(flowView.state, "done", JSON.stringify(flowView));
-  const finished = await until(server, flowView.answer!.id!, ended) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
+  const finished = await runFlow(other.id) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
   assert.equal(finished.state, "done", JSON.stringify(finished));
   const requests = await asked();
   assert.ok(requests.length >= 1);

@@ -1,4 +1,5 @@
 export default {
+  "copilot.flow.auditUnavailable": "This unattended flow cannot read the administration audit log or request an administration plan. No audit records were read.",
   "copilot.lookup.drive": "Drive",
   "copilot.lookup.mail": "Mail",
   "copilot.lookup.chat": "Chat",

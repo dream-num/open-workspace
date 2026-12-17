@@ -1,3 +1,4 @@
+import { remoteLiveChecks, startLiveAuthority, type LiveAuthority } from "./live-authority.ts";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -36,15 +37,21 @@ const pathOf = (url = "") => url.split("?")[0];
 /** A transport waits for the subscription reservation before completing the handshake. */
 export type AttachLive = (request: IncomingMessage, peer: LivePeer, accept: () => void, closed: AbortSignal) => Promise<LiveConnection | undefined>;
 
-export function serveLive(context: ServerContext, options: {
+export async function serveLive(context: ServerContext, options: {
+  checks?: LiveAuthority;
   events: Events;
   transport?(attach: AttachLive): void;
   localBinding?: Parameters<typeof createLiveHub>[0]["localBinding"];
   authorization(): Authorization | undefined;
   modulesOff(workspace: string): Promise<ReadonlySet<string>>;
-}): { hub: LiveHub; close(): Promise<void> } {
-  const { app, http, config, identify, allow } = context;
+}): Promise<{ hub: LiveHub; close(): Promise<void> }> {
+  const { app, http, config, allow } = context;
+  const checks = options.checks;
+  const listener = checks?.role === "primary" ? await startLiveAuthority(checks, context.identify, options.authorization) : undefined;
+  const remote = checks?.role === "client" ? remoteLiveChecks(checks, context.identify) : undefined;
+  const identify = remote?.identify ?? context.identify;
   const hub = createLiveHub({
+    remoteReads: remote?.read,
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
     modulesOff: options.modulesOff, router: config.liveRouter, localBinding: options.localBinding,
     credentialPages: config.roles.includes("live") && config.database === "postgres"
@@ -162,6 +169,8 @@ export function serveLive(context: ServerContext, options: {
     async close() {
       clearInterval(rechecks);
       hub.close();
+      remote?.close();
+      await listener?.close();
       // Clients are told the server goes away; those that do not answer at once are cut off.
       const until = Date.now() + CLOSING_MS;
       while (sockets.size && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));

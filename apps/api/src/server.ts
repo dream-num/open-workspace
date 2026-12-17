@@ -217,6 +217,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * `accounts` lets a test that stands in for a port of Identity's take it from Identity's own modules.
    */
   machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[];
+    liveChecks?: Parameters<typeof serveLive>[1]["checks"];
     liveTransport?: (attach: AttachLive) => void;
     /** Optional benchmark adapter. Production installation requires no native routing artifact. */
     liveBinding?: Parameters<typeof serveLive>[1]["localBinding"];
@@ -273,6 +274,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // interface, so the module itself holds no SQL and another database is another set of answers.
   const database = await openWorkspaceDatabase(config.database as DatabaseKind, {
     directory: config.data, url: config.databaseUrl, replicaUrl: config.databaseReplicaUrl, pool: config.databasePool,
+    liveDelivery: config.roles.length === 1 && config.roles.includes("live"),
     failoverWait: config.databaseFailoverWait, ...(config.node ? { self: config.node.node } : {}),
   })
     .catch(async (error: unknown) => {
@@ -1346,7 +1348,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const serveSockets = config.roles.includes("live") || (config.roles.includes("api") && !config.liveDedicated);
-  const live = serveSockets ? serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff, transport: machine.liveTransport, localBinding: machine.liveBinding }) : undefined;
+  const live = serveSockets ? await serveLive(context, { events, checks: machine.liveChecks, authorization: () => started?.find(AUTHORIZATION), modulesOff, transport: machine.liveTransport, localBinding: machine.liveBinding }) : undefined;
   // The worker, beside the API unless the deployment runs it apart.
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;

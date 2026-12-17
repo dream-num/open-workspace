@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { modelBatches } from "@open-workspace/server-core/models";
 import {
-  checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
+  aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
   parseAiFormula, parsedAiCellAnswers, parseRangeBounds, sanitizeAiCellValue,
 } from "./sheets-ai.ts";
 
@@ -62,4 +63,19 @@ test("checkedSheetPlan, checkedSheetEdits and layoutSheetCanvas validate structu
   assert.equal(layout.tableTitleRows.length, 1);
   assert.equal(layout.tableHeaderRows[0].columns, 2);
   assert.equal(layout.rows[0][0], "Sales Dashboard");
+});
+
+test("all fifty long cell prompts survive as complete JSON and answers must match the requested cells", () => {
+  const tasks = Array.from({ length: 50 }, (_, index) => ({ cell: "A" + (index + 1), prompt: "\u5b63".repeat(2000) }));
+  const groups = modelBatches(tasks, 8000);
+  assert.ok(groups.length > 1);
+  const sent = groups.flatMap(batch => {
+    const message = aiCellMessages("Sheet1", batch, "check")[1];
+    return JSON.parse(String(message.content).split("\n")[2]).tasks;
+  });
+  assert.deepEqual(sent, tasks);
+  const one = { cell: "A1", value: "yes" };
+  for (const results of [[one], [one, one], [one, { ...one, cell: "A3" }]]) {
+    assert.throws(() => parsedAiCellAnswers({ results }, tasks.slice(0, 2)), { code: "invalid_input" });
+  }
 });

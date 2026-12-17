@@ -7,7 +7,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
-import { imageShapes, type ImageShape, type ModelService } from "@open-workspace/server-core/models";
+import { imageShapes, modelBatches, textParts, type ImageShape, type ModelService } from "@open-workspace/server-core/models";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { OfficeRepository } from "../locale/repository.ts";
@@ -24,7 +24,7 @@ import { protectedEdit, type UnitKind } from "../tools/session.ts";
 import { openWorkbook, previewOf as sheetPreview, readSheet, writeRows, type Cell, type Workbook } from "../tools/sheets.ts";
 import { presentations } from "../tools/slide.tools.ts";
 import { readPresentation } from "../tools/slides.ts";
-import { checkedDocBlocks, docBlockSchema, MAX_BLOCKS, type DocBlock } from "./doc-draft.ts";
+import { checkedDocBlocks, docBlocksText, docBlockSchema, MAX_BLOCKS, type DocBlock } from "./doc-draft.ts";
 import {
   applyProofreadEdits, checkedAcceptedEdits, condenseMessages, condenseModelSchema, condenseStyles,
   MAX_CONDENSE_CHARS, MAX_EXTRA_INSTRUCTIONS, MAX_PROOFREAD_CHARS, MAX_SUGGESTIONS, parsedCondense, parsedProofread,
@@ -296,15 +296,19 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       }
     };
 
-    const answer = await models.generate({
-      use: SHEET_AI_USE,
-      output: aiCellEvalSchema,
-      maxOutputTokens: Math.min(4_000, 128 * collected.tasks.length + 256),
-      authorize,
-      messages: aiCellMessages(collected.sheet, collected.tasks),
-    }, context);
-
-    const mapped = parsedAiCellAnswers(answer.output, collected.tasks);
+    const mapped = new Map<string, string>();
+    const notices = new Set<string>();
+    for (const tasks of modelBatches(collected.tasks, 8000)) {
+      const answer = await models.generate({
+        use: SHEET_AI_USE,
+        output: aiCellEvalSchema,
+        maxOutputTokens: Math.min(4_000, 128 * tasks.length + 256),
+        authorize,
+        messages: aiCellMessages(collected.sheet, tasks),
+      }, context);
+      for (const [cell, value] of parsedAiCellAnswers(answer.output, tasks)) mapped.set(cell, value);
+      for (const notice of answer.notices ?? []) notices.add(notice);
+    }
     const results = collected.tasks.map((task) => ({
       cell: task.cell,
       prompt: task.prompt,
@@ -319,7 +323,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
         range: collected.range,
         revision: sourceRevision,
         results,
-        ...together(answer.notices),
+        ...together([...notices]),
       };
     }
 
@@ -356,7 +360,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       revision: resultRevision,
       results,
       provenance: { id: provenanceId, recordedAt },
-      ...together(answer.notices),
+      ...together([...notices]),
     };
   });
 
@@ -930,25 +934,31 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       }
       changed = correctedText !== originalText;
     } else {
-      const answer = await models.generate({
-        use: DRAFT_USE,
-        output: proofreadModelSchema,
-        maxOutputTokens: 4_000,
-        async authorize() {
-          const now = await documents.find(owner, file.id);
-          if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
-          requireNonProtected(now);
-          if (!await documents.allowed(owner, file.id, "edit")) {
-            throw new WorkspaceError("forbidden", "Editing this document is no longer allowed.");
-          }
-        },
-        messages: proofreadMessages({ name: file.name, text: originalText, focus }),
-      }, context);
-      const parsed = parsedProofread(answer.output, originalText);
-      suggestions = parsed.suggestions;
-      correctedText = parsed.correctedText;
-      changed = parsed.changed;
-      modelNotices = answer.notices;
+      const parts = textParts(originalText, 2800);
+      const corrections: string[] = [];
+      suggestions = [];
+      for (const part of parts) {
+        const answer = await models.generate({
+          use: DRAFT_USE,
+          output: proofreadModelSchema,
+          maxOutputTokens: 4_000,
+          async authorize() {
+            const now = await documents.find(owner, file.id);
+            if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
+            requireNonProtected(now);
+            if (!await documents.allowed(owner, file.id, "edit")) {
+              throw new WorkspaceError("forbidden", "Editing this document is no longer allowed.");
+            }
+          },
+          messages: proofreadMessages({ name: file.name, text: part, focus }),
+        }, context);
+        modelNotices = answer.notices ?? modelNotices;
+        const parsed = parsedProofread(answer.output, part);
+        for (const item of parsed.suggestions) suggestions.push({ ...item, id: "s-" + (suggestions.length + 1) });
+        corrections.push(part.trim() ? part.replace(part.trim(), () => parsed.correctedText) : part);
+      }
+      correctedText = corrections.join("");
+      changed = suggestions.length > 0 || correctedText !== originalText;
     }
 
     if (!apply || !changed) {
@@ -1070,24 +1080,29 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       const blocks = checkedDocBlocks(input.blocks);
       condensed = { blocks, text: blocks.map((b) => b.kind === "heading" ? `${"#".repeat(b.level ?? 2)} ${b.text}` : b.text).join("\n") };
     } else {
-      const answer = await models.generate({
-        use: DRAFT_USE,
-        output: condenseModelSchema,
-        maxOutputTokens: 2_500,
-        async authorize() {
-          const now = await documents.find(owner, file.id);
-          if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
-          requireNonProtected(now);
-          if (!await documents.allowed(owner, file.id, "edit")) {
-            throw new WorkspaceError("forbidden", "Editing this document is no longer allowed.");
-          }
-        },
-        messages: condenseMessages({ name: file.name, text: originalText, style, maxWords: input.maxWords, instructions: extra }),
-      }, context);
-      const parsed = parsedCondense(answer.output);
-      if (!parsed) throw new WorkspaceError("unavailable", "The model answered with an empty condensed version. Try again.");
-      condensed = parsed;
-      modelNotices = answer.notices;
+      const parts = textParts(originalText, 5500);
+      const blocks: DocBlock[] = [];
+      for (const part of parts) {
+        const answer = await models.generate({
+          use: DRAFT_USE,
+          output: condenseModelSchema,
+          maxOutputTokens: 2_500,
+          async authorize() {
+            const now = await documents.find(owner, file.id);
+            if (!now) throw new WorkspaceError("forbidden", "The document can no longer be read. Nothing was sent to a model.");
+            requireNonProtected(now);
+            if (!await documents.allowed(owner, file.id, "edit")) {
+              throw new WorkspaceError("forbidden", "Editing this document is no longer allowed.");
+            }
+          },
+          messages: condenseMessages({ name: file.name, text: part, style, maxWords: input.maxWords && Math.ceil(input.maxWords / parts.length), instructions: extra }),
+        }, context);
+        modelNotices = answer.notices ?? modelNotices;
+        const parsed = parsedCondense(answer.output);
+        if (!parsed) throw new WorkspaceError("unavailable", "The model answered with an empty condensed version. Try again.");
+        blocks.push(...parsed.blocks);
+      }
+      condensed = { blocks, text: docBlocksText(blocks) };
     }
 
     const condensedWords = wordCount(condensed.text);

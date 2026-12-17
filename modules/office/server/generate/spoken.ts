@@ -318,7 +318,7 @@ export function slideNarrationMessages(input: {
   });
   const system = [
     "You write concise, natural spoken narration scripts for presentation slides that have no speaker notes.",
-    "Return JSON matching the requested schema with one entry per provided slideId, in order.",
+    "Return JSON {\"scripts\":[{\"slideId\":\"...\",\"script\":\"...\"}]} with one entry per provided slideId, in order. Summarize each in one or two short sentences. Never repeat a sentence.",
     "Write plain spoken prose suitable for text-to-speech: no Markdown, no bullet characters, no stage directions.",
     input.language ? `Write the narration scripts in ${input.language}.` : "Match the language of each slide.",
   ].join(" ");

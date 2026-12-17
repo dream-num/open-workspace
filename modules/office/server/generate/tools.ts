@@ -1,3 +1,4 @@
+import { modelBatches } from "@open-workspace/server-core/models";
 import { createHash, randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -785,15 +786,17 @@ export function generationTools(options: GenerationOptions): Capability[] {
     if (missingNotes.length) {
       const draftReady = await models.available(DRAFT_USE, context);
       if (draftReady.state === "ready") {
-        const answer = await models.generate({
-          use: DRAFT_USE,
-          output: slideNarrationSchema,
-          maxOutputTokens: Math.min(8_000, 300 * missingNotes.length + 256),
-          authorize,
-          messages: slideNarrationMessages({ deckName: file.name, slides: missingNotes, language }),
-        }, context);
-        generatedScripts = parsedSlideNarrations(answer.output, missingNotes);
-        modelNotices = answer.notices;
+        for (const slides of modelBatches(missingNotes, 8000, slide => JSON.stringify(slideNarrationMessages({ deckName: file.name, slides: [slide], language })))) {
+          const answer = await models.generate({
+            use: DRAFT_USE,
+            output: slideNarrationSchema,
+            maxOutputTokens: Math.min(8_000, 300 * slides.length + 256),
+            authorize,
+            messages: slideNarrationMessages({ deckName: file.name, slides, language }),
+          }, context);
+          for (const [id, script] of parsedSlideNarrations(answer.output, slides)) generatedScripts.set(id, script);
+          modelNotices = answer.notices;
+        }
       } else {
         for (const slide of missingNotes) generatedScripts.set(slide.id, fallbackSlideScript(slide));
         extraNotices.push("Slides without speaker notes were narrated directly from slide text because Generated presentations is not enabled.");

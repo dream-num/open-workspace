@@ -157,4 +157,30 @@ test.describe("The Workspace Agent and flows", () => {
     await expect(every).not.toBeChecked();
     await expect.poll(async () => (await capability<{ flows: string[] }>(request, "copilot.approvals.get")).body.flows).toEqual([]);
   });
+
+  test("Agent shows the proposed draft inline, discloses live evidence and saves only an inactive flow", async ({ page, request }) => {
+    const call = ok(request);
+    const title = "Review the shipment manifest";
+    const task = await call("todos.item.create", { title, due: "2020-03-01" });
+    try {
+      await expect.poll(async () => (await call("knowledge.graph.context", {})).risks.length).toBeGreaterThan(0);
+      await call("copilot.agent.wake", {});
+      await expect.poll(async () => (await call("workspace.request.list", { role: "decider" }))
+        .some((item: { capability: string }) => item.capability === "automation.flow.create"), { timeout: 15_000 }).toBe(true);
+      await page.goto("/#/agent");
+      const proposal = page.locator('li[data-capability="automation.flow.create"]').first();
+      const save = proposal.getByRole("button", { name: "Save as draft" });
+      await expect(save).toBeVisible();
+      expect((await proposal.boundingBox())!.width).toBeLessThanOrEqual(440);
+      await expect(proposal.getByText(title)).toHaveCount(0);
+      await proposal.getByText("View current evidence").click();
+      await expect(proposal.getByText(title)).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(() => proposal.evaluate(card => card.scrollWidth <= card.clientWidth && card.getBoundingClientRect().right <= innerWidth)).toBe(true);
+      await save.click();
+      await expect.poll(async () => (await call("automation.flow.list", { format: "document" }))[0]?.enabled).toBe(false);
+    } finally {
+      await call("todos.item.complete", { item: task.id });
+    }
+  });
 });

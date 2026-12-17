@@ -314,4 +314,4 @@ Covered by [copilot.spec.ts](../../tests/copilot.spec.ts), [workspace-agent.spec
 
 ### Saving a proposed flow
 
-On the Agent page, a flow creation request explains that approval saves an inactive draft in Studio. The row retains the request link and decline action. In desktop Chrome the 792 px row showed a 40 px high information strip and adjacent 40 px high **Save as draft** and **Decline** buttons. Other requests keep their usual approval wording.
+On the Agent page, **Waiting for you** contains inline proposals. In Chrome at 1440 × 900 a flow proposal now measures 440 px across, down from the full 792 px content row. At 390 × 844 it measures 366 px with a 12 px margin on either side. The evidence disclosure reads its source only when opened. A 36 px summary target and 40 px actions keep the request link and **Decline** available alongside **Save as draft**. The link moves above the buttons at narrow widths. Other requests keep their existing layout and wording. See [the browser test](../../tests/agent-flows.spec.ts).

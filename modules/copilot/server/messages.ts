@@ -1,4 +1,6 @@
 export default {
+  "copilot.flow.inspectTitle": "Inspect related work for a possible blocker",
+  "copilot.flow.inspectReason": "An open task may need your attention. Run this manually to inspect related work you can still access. It makes no changes.",
   "copilot.attachment.noText": "No readable text was found in this file. Check the OCR settings for scans or provide a copy with selectable text.",
   "copilot.flow.queued": "The flow was queued. Check its progress in Studio under Activity.",
   "copilot.flow.version": "The flow did not start. Select the active manual version in Studio and try again.",

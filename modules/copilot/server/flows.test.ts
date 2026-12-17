@@ -33,7 +33,7 @@ import { createAgents } from "./workspace-agent.ts";
  */
 
 const TUESDAY_10 = Date.parse("2026-11-24T10:00:00Z");
-const utc = { timeZone: "UTC", uiLocale: "en-US" } as unknown as LocalizationContext;
+const utc = { timeZone: "UTC", uiLocale: "en-US", formatLocale: "en-US" } as unknown as LocalizationContext;
 const ada: ExecutionContext = { workspace: "acme", role: "member", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: "r1", localization: utc };
 const item = { source: "default" as const };
 const profile: ProfileInEffect = {
@@ -53,7 +53,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-async function world(review?: object) {
+async function world(review?: object, items: { id: string; title: string; state: string; owner: { id: string } }[] = []) {
   let clock = TUESDAY_10;
   const now = () => clock;
   const repository = memoryCopilot();
@@ -80,6 +80,11 @@ async function world(review?: object) {
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
+      if (id === "knowledge.graph.context") return {
+        entities: items.map(item => ({ id: "entity-" + item.id, resource: { workspace: "acme", type: "todos.item", id: item.id } })),
+        sample: { truncated: false },
+      };
+      if (id === "todos.item.get") return items.find(item => item.id === input.item);
       if (id === "automation.template.list") return { templates: [review] };
       if (id === "chat.message.get") return { id: input.message, text: messages.get(input.message as string) ?? "" };
       if (id === "office.range.read") return { state: "found", headers: ["Week", "Signups"], rows: [["47", 120]] };
@@ -327,4 +332,28 @@ test("WSA-029: an approval addressed to Ada is approved by her agent where her r
   const [proposal] = at.asked;
   assert.deepEqual([proposal.capability, proposal.input.approved], ["automation.decision.answer", true]);
   assert.equal(at.executed.length, 1);
+});
+
+test("a quoted blocker can only propose a manual inspection of one current task belonging to the person", async () => {
+  const quote = "The handoff is blocked";
+  const current = { id: "a", title: quote + " until the owner responds", state: "open", owner: ada.actor };
+  const change = { workspace: "acme", person: "ada", id: "signal", at: TUESDAY_10, source: { kind: "event" as const }, text: quote };
+  async function inspect(items: Parameters<typeof world>[1], excerpt = quote) {
+    const { flows, asked } = await world({}, items);
+    const signal = AbortSignal.timeout(5000);
+    await flows.graphReview.run(ada, TUESDAY_10, signal);
+    await flows.graphReview.review!(ada, [change], excerpt, signal);
+    return asked;
+  }
+  const proposals = await inspect([current]);
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].capability, "automation.flow.create");
+  const definition = proposals[0].input.definition as Record<string, unknown>;
+  assert.deepEqual(definition.do, [{ review: { call: "knowledge.graph.context:1@default", with: { entity: "entity-a" } } }]);
+  assert.equal(definition.schedule, undefined);
+  assert.ok(!JSON.stringify(proposals).includes(quote));
+  assert.deepEqual(await inspect([current], "until the owner responds"), []);
+  assert.deepEqual(await inspect([{ ...current, state: "done" }]), []);
+  assert.deepEqual(await inspect([{ ...current, owner: { id: "other" } }]), []);
+  assert.deepEqual(await inspect([current, { ...current, id: "b" }]), []);
 });

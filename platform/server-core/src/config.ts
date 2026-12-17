@@ -5,7 +5,7 @@ import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license"
 import { readDeploymentFile } from "./config/loader.ts";
 import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
-import { chatBatchReadsSetting, chatWriterNodeSetting, chatWritersSetting, liveDirectSetting, platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
+import { chatBatchReadsSetting, chatWriterNodeSetting, chatWritersSetting, liveDedicatedSetting, liveDirectSetting, platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
 import { parseTrustedProxies } from "./transport.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
@@ -105,6 +105,8 @@ export interface Config {
   liveRouter?: string;
   /** Enable recipient channels after the whole installation understands them. */
   liveDirect?: boolean;
+  /** Keep the live endpoint off API processes, including during a live pool outage. */
+  liveDedicated?: boolean;
   /** Preferred API processes for buffered conversation writes. Omit for rotation. */
   chatWriters?: number;
   /** Optional roster node to prefer when choosing the write processes. */
@@ -566,6 +568,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     databaseFailoverWait: Math.max(0, Number(env.WORKSPACE_DATABASE_FAILOVER_WAIT?.trim() || 60) || 0) * 1000,
     storage, bus,
     liveRouter: env.WORKSPACE_LIVE_ROUTER?.trim() || undefined,
+    liveDedicated: routing(liveDedicatedSetting, env.WORKSPACE_LIVE_DEDICATED) === true,
     liveDirect: routing(liveDirectSetting, env.WORKSPACE_LIVE_DIRECT) === true,
     chatBatchReads: routing(chatBatchReadsSetting, env.WORKSPACE_CHAT_BATCH_READS) === true,
     chatWriterNode,

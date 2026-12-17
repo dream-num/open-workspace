@@ -124,6 +124,10 @@ export default {
     label: "聊天写入首选节点",
     description: "优先处理会话写入的集群节点 ID。节点不可用时，网关会改用其他就绪的 API 进程。",
   },
+  "workspace.liveDedicated": {
+    label: "独立实时推送进程",
+    description: "仅允许独立实时推送进程处理 WebSocket 连接，禁止回退到 API 进程。",
+  },
   "workspace.liveDirect": {
     label: "实时定向投递",
     description: "将个人事件和双人消息路由到收件人的通道。请在所有集群进程升级后再开启。",

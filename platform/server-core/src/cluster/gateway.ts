@@ -113,6 +113,8 @@ const hash = (text: string) => createHash("md5").update(text).digest().readUInt3
 const hopByHop = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
 
 export interface GatewayOptions {
+  /** Restrict the live route to the ready live pool even during an outage. */
+  liveDedicated?: boolean;
   /** Optional affinity for a buffered API request. It never selects a host outside the healthy roster. */
   apiAffinity?(request: IncomingMessage, body: Buffer): string | undefined;
   /** All gateways elect the same preferred processes, with the rest retained for failover. */
@@ -238,7 +240,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
   function roleOf(request: IncomingMessage): "api" | "collab" | "live" {
     const path = request.url ?? "/";
-    if (routes.live?.length && path.split("?", 1)[0] === LIVE_ROUTE) return "live";
+    if ((options.liveDedicated || routes.live?.length) && path.split("?", 1)[0] === LIVE_ROUTE) return "live";
     return collaborationOf(path) && routes.collab.length ? "collab" : "api";
   }
 
@@ -248,15 +250,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     let ordered: Endpoint[];
     const role = roleOf(request);
     if (request.url?.split("?", 1)[0] === LIVE_ROUTE) {
-      // Keep live rotation independent of intervening HTTP traffic. APIs remain
-      // the last resort if the live pool disappears between roster refreshes.
+      // Keep live rotation independent of intervening HTTP traffic.
       function balanced(list: Endpoint[]) {
         if (!list.length) return [];
         const start = liveTurn % list.length;
         return [...list.slice(start), ...list.slice(0, start)].sort((a, b) => load(a) - load(b));
       }
       liveTurn++;
-      ordered = [...balanced(routes.live ?? []), ...balanced(routes.api)];
+      ordered = balanced(routes.live ?? []);
+      if (!options.liveDedicated) ordered.push(...balanced(routes.api));
     } else if (role === "collab" && collaboration) {
       const key = collaboration.unit ?? stickyKey(request.headers, request.socket.remoteAddress);
       ordered = key ? ring.order(key) : rotate(routes.collab);

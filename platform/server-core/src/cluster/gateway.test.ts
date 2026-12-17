@@ -53,8 +53,8 @@ function call(port: number, path: string, options: { method?: string; body?: str
   });
 }
 
-async function gatewayFor(t: TestContext, routes: () => Routes | Promise<Routes>) {
-  const gateway = await startGateway({ routes: async () => routes(), reloadMs: 60_000, passOverMs: 60_000 });
+async function gatewayFor(t: TestContext, routes: () => Routes | Promise<Routes>, liveDedicated = false) {
+  const gateway = await startGateway({ liveDedicated, routes: async () => routes(), reloadMs: 60_000, passOverMs: 60_000 });
   const port = await gateway.listen(0);
   t.after(() => gateway.close(1000));
   return { gateway, port };
@@ -495,6 +495,20 @@ test("RT1: live shards balance concurrent upgrades and replace a disconnected pe
   await t.waitFor(() => assert.equal(gateway.stats().sockets.api, 2));
   await call(port, "/read");
   assert.deepEqual((await Promise.all([open(), open()])).map(peer => peer.name), ["first", "first"]);
+});
+
+test("RT1: a dedicated live route never spills over to a ready API", async t => {
+  const api = await backend(t, "api");
+  const live = await backend(t, "live");
+  const routes: Routes = { api: [api.endpoint], collab: [], live: [live.endpoint] };
+  const { gateway, port } = await gatewayFor(t, () => routes, true);
+  assert.equal((await call(port, "/workspace-api/live")).body.name, "live");
+  await live.stop();
+  assert.equal((await call(port, "/workspace-api/live?resume=1")).status, 503);
+  routes.live = [];
+  await gateway.reload();
+  assert.equal((await call(port, "/workspace-api/live")).status, 503);
+  assert.equal((await call(port, "/workspace-api/live/other")).body.name, "api");
 });
 
 test("RT1: only the live channel uses the dedicated pool and falls back to API after a refusal or withdrawal", async t => {

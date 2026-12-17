@@ -83,4 +83,7 @@ export interface OrganizationMailServer {
   records?(workspace: string, domain: string): Promise<SenderRecord[]>;
 }
 
+/** Local delivery must never fall back to an external sign-in address. */
+export const LOCAL_MAILBOXES = token<(workspace: string) => Promise<Map<string, string>>>("workspace.local-mailboxes", "active personal mailboxes by user");
+
 export const OUTBOUND_MAIL = token<OutboundMail>("workspace.outbound-mail", "mail the workspace sends of its own accord");

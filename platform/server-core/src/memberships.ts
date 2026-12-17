@@ -167,7 +167,7 @@ export interface Memberships {
    * Enforces guest refusal, `postPolicy`, moderation hold (pending groups return `recipients: []` so they are
    * excluded from outbound SMTP until approved), loop stripping of group addresses, and recipient caps.
    */
-  expandGroupAddresses?(context: ExecutionContext, addresses: string[]): Promise<{
+  expandGroupAddresses?(context: ExecutionContext, addresses: string[], ownsAddress?: (address: string) => Promise<boolean>): Promise<{
     expanded: string[];
     matchedGroups: { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[];
   }>;

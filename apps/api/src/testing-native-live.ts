@@ -1,6 +1,7 @@
 // Qualification only. The parent keeps the hub, Redis reservations and the identity
 // provider. The child owns the upgraded stream and never resolves a recipient.
 import { spawn } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { IncomingMessage, type IncomingHttpHeaders } from "node:http";
 import { Socket } from "node:net";
@@ -144,7 +145,10 @@ export async function nativeLive(executable: string, attach: AttachLive) {
     }
     if (kind === "open") open(id, data);
     if (kind === "text") void devices.get(id)?.connection.then(c => c?.receive(data));
-    if (kind === "end") end(id);
+    if (kind === "end") {
+      channel("open-workspace.live.native-end").publish({ id, reason: data });
+      end(id);
+    }
   });
   child.stderr.resume();
   pipe.on("error", () => child.kill());

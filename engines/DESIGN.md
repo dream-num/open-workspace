@@ -38,3 +38,5 @@ Mail terminates its own TLS and chooses its own router. The shared [connection d
 adapts the stream to Hyper, runs the service and observes shutdown. Each process owns its listener, its
 connection limit, its drain deadline and any upgraded sockets. A transport change cannot introduce a
 second source of identity, authorization or history. See [the evaluation](../docs/decisions/0119-native-live-transport.md).
+
+The qualification gateway gives a probe bounded time to enter the shared parent pipe. It flushes consecutive control records together without crossing a receipt boundary. A full per-device queue still evicts only that device. Every end record reports which side closed or which deadline expired.

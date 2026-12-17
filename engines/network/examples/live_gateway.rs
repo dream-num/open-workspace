@@ -173,11 +173,15 @@ async fn upgrade(
             ready.send(()).ok()?;
             upgraded.await.ok()
         };
-        if let Ok(Some(stream)) = timeout(HANDSHAKE, start).await {
-            run(&state, id, stream, queue).await;
-        }
+        let reason = match timeout(HANDSHAKE, start).await {
+            Ok(Some(stream)) => run(&state, id, stream, queue).await,
+            _ => "handshake",
+        };
         state.peers.lock().unwrap().remove(&id);
-        let _ = state.parent.send(Output::Control(json!(["end", id]))).await;
+        let _ = state
+            .parent
+            .send(Output::Control(json!(["end", id, reason])))
+            .await;
     });
     accepted
         .await
@@ -185,12 +189,18 @@ async fn upgrade(
     Ok(response)
 }
 
+// A room can report more probes than the shared parent pipe can hold.
+// Pause this reader for capacity, with the same bound as a socket write.
+async fn forward(parent: &mpsc::Sender<Output>, item: Output) -> bool {
+    matches!(timeout(WRITE, parent.send(item)).await, Ok(Ok(())))
+}
+
 async fn run(
     state: &Gateway,
     id: u64,
     stream: hyper::upgrade::Upgraded,
     mut queue: mpsc::Receiver<Frame>,
-) {
+) -> &'static str {
     let config = WebSocketConfig::default()
         .max_frame_size(Some(state.limit))
         .max_message_size(Some(state.limit))
@@ -209,47 +219,50 @@ async fn run(
                     let Some(limit)=remaining(until) else {
                         // No byte entered the socket. The parent may repeat
                         // the policy check while preserving this peer's order.
-                        if state.parent.send(Output::Expired(id)).await.is_err(){break;}
+                        if !forward(&state.parent, Output::Expired(id)).await {return "receipt-pipe";}
                         continue;
                     };
                     approved = until != 0;
                     (Message::Text(text), limit)
                 }
                 Some(Frame::Close(close)) => (Message::Close(Some(close)),WRITE),
-                _=>break,
+                _=>return "peer-queue",
             },
             input=ws.next()=>match input {
                 Some(Ok(Message::Text(text))) => {
-                    if state.parent.try_send(Output::Control(json!(["text",id,text.as_str()]))).is_err(){break;}
+                    if !forward(&state.parent, Output::Control(json!(["text",id,text.as_str()]))).await {return "control-pipe";}
                     continue;
                 }
                 Some(Ok(Message::Pong(_)))=>{answered=true;continue;}
                 Some(Ok(Message::Ping(_)))=>{continue;}
-                Some(Ok(Message::Close(_)))=>{let _=timeout(WRITE,ws.flush()).await;break;}
+                Some(Ok(Message::Close(_)))=>{let _=timeout(WRITE,ws.flush()).await;return "client-close";}
                 Some(Ok(Message::Binary(_)))=>(Message::Close(Some(CloseFrame{code:1003.into(),reason:"Text expected".into()})),WRITE),
-                _=>break,
+                _=>return "socket-read",
             },
             _=ping.tick()=> {
-                if !answered {break;}
+                if !answered {return "pong-timeout";}
                 answered=false;
                 (Message::Ping(Default::default()),WRITE)
             }
         };
         let close = message.is_close();
         let sent_ping = message.is_ping();
-        if queue.is_closed()
-            || !matches!(timeout(limit, ws.send(message)).await, Ok(Ok(())))
-            || close
-        {
-            break;
+        if queue.is_closed() {
+            return "peer-queue";
+        }
+        match timeout(limit, ws.send(message)).await {
+            Err(_) => return "socket-timeout",
+            Ok(Err(_)) => return "socket-write",
+            Ok(Ok(())) if close => return "server-close",
+            _ => {}
         }
         // A blocked receipt pipe can delay a scheduled ping. Start the pong
         // window at the actual write, never at a missed interval tick.
         if sent_ping {
             ping.reset();
         }
-        if approved && state.parent.send(Output::Written(id)).await.is_err() {
-            break;
+        if approved && !forward(&state.parent, Output::Written(id)).await {
+            return "receipt-pipe";
         }
     }
 }
@@ -258,7 +271,17 @@ fn write_output(queue: &mut mpsc::Receiver<Output>, mut out: impl Write) -> io::
     let mut written = Vec::new();
     let mut expired = Vec::new();
     while let Some(first) = queue.blocking_recv() {
-        let mut control = None;
+        let receipts = |written: &mut Vec<u64>,
+                        expired: &mut Vec<u64>,
+                        out: &mut dyn Write|
+         -> io::Result<()> {
+            if !written.is_empty() || !expired.is_empty() {
+                writeln!(out, "{}", json!(["receipts", written, expired]))?;
+                written.clear();
+                expired.clear();
+            }
+            Ok(())
+        };
         for item in std::iter::once(first)
             .chain(std::iter::from_fn(|| queue.try_recv().ok()))
             .take(PIPE)
@@ -267,20 +290,13 @@ fn write_output(queue: &mut mpsc::Receiver<Output>, mut out: impl Write) -> io::
                 Output::Written(id) => written.push(id),
                 Output::Expired(id) => expired.push(id),
                 Output::Control(value) => {
-                    control = Some(value);
-                    break;
+                    receipts(&mut written, &mut expired, &mut out)?;
+                    writeln!(out, "{value}")?;
                 }
             }
         }
-        // A control record (especially an end) cannot overtake a receipt.
-        if !written.is_empty() || !expired.is_empty() {
-            writeln!(out, "{}", json!(["receipts", written, expired]))?;
-            written.clear();
-            expired.clear();
-        }
-        if let Some(value) = control {
-            writeln!(out, "{value}")?;
-        }
+        // Flush at the batch boundary, never once per probe.
+        receipts(&mut written, &mut expired, &mut out)?;
         out.flush()?;
     }
     Ok(())
@@ -351,6 +367,18 @@ async fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn a_full_shared_pipe_applies_backpressure_without_losing_the_probe() {
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send(Output::Written(1)).unwrap();
+        let probe = json!(["text", 2, "probe"]);
+        let (sent, first) = tokio::join!(biased;
+            forward(&tx, Output::Control(probe.clone())), rx.recv());
+        assert!(sent);
+        assert!(matches!(first, Some(Output::Written(1))));
+        assert!(matches!(rx.recv().await, Some(Output::Control(v)) if v == probe));
+    }
+
     #[test]
     fn receipts_are_batched_without_crossing_a_disconnect() {
         let (tx, mut rx) = mpsc::channel(4);

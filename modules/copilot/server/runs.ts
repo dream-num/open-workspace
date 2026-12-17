@@ -935,6 +935,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
+      // Drive combines both fields. Adding a translation as a second constraint can hide a real hit.
+      ...(discover && entry.id === "drive.file.search" && {
+        description: 'For a filename search use only {"query":"<original words>"} in the original language. Omit q, type, source and other filters unless explicitly requested. ' + entry.description,
+      }),
       ...(entry.id === "chat.link.read" && { input: {
         type: "object", required: ["url"], additionalProperties: false, properties: { url: { type: "string", enum: [...pages] } },
       } }),

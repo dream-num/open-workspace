@@ -200,6 +200,8 @@ export interface ModuleManifest {
    * Checked by `scripts/capabilities.mjs` in `pnpm check`.
    */
   attentionKinds?: readonly AttentionKindDeclaration[];
+  /** Details of deliveries for these targets require the recipient to retain read access. */
+  notificationResources?: readonly { app: string; type: string }[];
   /**
    * Workspace link patterns and resource types this module resolves into per-reader cards (LK0; CHAT-129).
    * Checked by `scripts/resource-links.mjs` in `pnpm check` and verified at server startup.

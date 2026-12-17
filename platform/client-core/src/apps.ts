@@ -1,3 +1,4 @@
+import type { NotificationSource, NotificationView } from "@open-workspace/core/notification";
 import type { IconComponent } from "./ui/symbol";
 import type { ComponentType, ReactNode } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
@@ -187,7 +188,25 @@ export interface SidePanel {
   Panel: ComponentType<SidePanelProps>;
 }
 
+/** Apps contribute sources and load their own actions only when a card is displayed. */
+export interface NotificationFeed {
+  sources: readonly NotificationSource[];
+  Actions?: ComponentType<{ entry: NotificationView; onRead(): void }>;
+}
+
+export interface NotificationStreamProps {
+  title: string;
+  appId?: string;
+  since?: number;
+  historyApp?: string;
+  emptyHistory?: ReactNode;
+  /** Personal history owned by the host can outlive delivery records. */
+  mentions?: (before?: number) => Promise<{ rows: { id: string; at: number; unread: boolean; content: ReactNode }[]; next?: number }>;
+}
+
 export interface AppManifest {
+  notificationFeed?: NotificationFeed;
+  NotificationStream?: ComponentType<NotificationStreamProps>;
   /** The first part of the app's addresses: `#/<id>` and everything under it. */
   id: string;
   /**
@@ -349,6 +368,20 @@ export function publicPageFor(route: string) {
 }
 /** Whether the organization turned the app's service off, by what the session says. */
 export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) => Boolean(off?.includes(app.service ?? app.id));
+/** Resolve both hosts and contributions from the same installed services, including aliases such as Tasks. */
+export function notificationStream(off?: readonly string[]) {
+  return installed.find(app => app.NotificationStream && app.state !== "planned" && !turnedOff(app, off))?.NotificationStream;
+}
+
+export function notificationFeeds(off?: readonly string[]) {
+  if (!notificationStream(off)) return [];
+  return installed.flatMap(app => {
+    if (!app.notificationFeed || app.state === "planned" || turnedOff(app, off)) return [];
+    const sources = app.notificationFeed.sources.filter(source => !off?.includes(source.app));
+    return sources.length ? [{ ...app, notificationFeed: { ...app.notificationFeed, sources } }] : [];
+  });
+}
+
 export const appById = (id: string) => installed.find((app) => app.id === id);
 export const homeApp = () => installed.find((app) => app.home)!;
 /** Installed, built, enabled apps declaring `startPage: true` (`HOME-003`), in launcher order. */

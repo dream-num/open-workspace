@@ -271,6 +271,32 @@ async function withGroupMembers(browser: Browser, names: string[], run: (page: P
   }
 }
 
+test("Long directory names and addresses keep user actions and access review in view", async ({ browser }) => {
+  await withGroupMembers(browser, ["InternationalOperationsCoordinator"], async (admin, [member]) => {
+    await visit(admin, "#/admin/p/organization.users");
+    const row = admin.getByRole("row").filter({ hasText: member.email });
+    const review = row.getByRole("link", { name: "Review access" });
+    await expect(review).toBeVisible();
+    await admin.evaluate(() => document.fonts.ready);
+    for (const width of [1440, 1280]) {
+      await admin.setViewportSize({ width, height: 900 });
+      await expect(row.getByRole("button", { name: "Assign manager" })).toBeVisible();
+      await expect.poll(() => row.evaluate(element => {
+        const bounds = element.closest(".og-table-wrap")!.getBoundingClientRect();
+        return [...element.querySelectorAll("a, button")].flatMap(control => {
+          const rect = control.getBoundingClientRect();
+          if (!rect.width || (rect.left >= bounds.left && rect.right <= Math.min(bounds.right, window.innerWidth))) return [];
+          return [{ control: control.textContent, left: rect.left, right: rect.right, edge: bounds.right }];
+        });
+      })).toEqual([]);
+    }
+    if (process.env.GOUT) await admin.screenshot({ animations: "disabled", path: `${process.env.GOUT}/screens/${process.env.WORKSPACE_E2E_PACK}/59-directory.png` });
+    await review.click();
+    await expect.poll(() => admin.url().split("#")[1]).toBe("/admin/p/organization.accessReview/person/" + encodeURIComponent(member.id));
+    await expect(admin.getByRole("heading", { name: "Access review" })).toBeVisible();
+  });
+});
+
 test("Nested groups across Chat, mail delivery, Drive revocation and Calendar invitations", async ({ browser }) => {
   await withGroupMembers(browser, ["Direct", "Nested", "Outside"], async (page, [direct, nested, outside]) => {
     const owner = await sessionUserId(page);

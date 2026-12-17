@@ -190,6 +190,10 @@ export function createLiveHub(options: {
   const now = options.now ?? (() => performance.now());
   const maxBuffered = options.maxBuffered ?? 1024 * 1024;
   const maxReplay = options.maxReplay ?? 1000;
+  // A device may be idle for thousands of *other people's* inbox events.
+  // Bound storage work independently from the number of replay candidates.
+  const scanLimit = Math.max(maxReplay + 1, Math.min(16_000, maxReplay * 16));
+  const hintLimit = Math.min(scanLimit, 4096);
   const log = options.log ?? (() => {});
   const connections = new Set<Connection>();
   let borrowed = 0;
@@ -778,7 +782,7 @@ export function createLiveHub(options: {
   function deliver(event: EventEnvelope, liveCandidates?: readonly string[], recipient?: string) {
     if (liveCandidates?.length && liveCandidates.length < connections.size && liveCandidates.length <= READ_BATCH) {
       hints.set(event.id, liveCandidates);
-      if (hints.size > maxReplay) hints.delete(hints.keys().next().value!);
+      if (hints.size > hintLimit) hints.delete(hints.keys().next().value!);
     }
     const candidates = candidatesFor(event, recipient ? [recipient] : liveCandidates);
     if (!candidates.length) return;
@@ -901,18 +905,33 @@ export function createLiveHub(options: {
     const missed: EventEnvelope[] = [];
     let before: string | undefined;
     let found = false;
-    while (!found && missed.length <= maxReplay) {
-      const page = await options.history.list({ workspace: connection.workspace, ...(before ? { before } : {}), limit: PAGE });
+    let scanned = 0;
+    const actor = connection.context.actor.id;
+    while (!found && missed.length <= maxReplay && scanned < scanLimit) {
+      if (connection.closed || !types.some(type => connection.types.has(type))) return;
+      const limit = Math.min(PAGE, scanLimit - scanned);
+      const page = await options.history.list({ workspace: connection.workspace, ...(before ? { before } : {}), limit });
       for (const event of page) {
+        scanned++;
+        // A cursor is a position even when the device changed subscriptions.
         if (event.id === after) { found = true; break; }
+        if (!typeMatches(types, event.type)) continue;
+        if (definitionOf(event.type)?.liveRecipient === "subject" && event.subject && event.subject !== actor) continue;
+        const recipients = hints.get(event.id);
+        if (recipients && !recipients.includes(actor)) continue;
         missed.push(event);
+        if (missed.length > maxReplay) break;
       }
-      if (page.length < PAGE) break;
+      if (page.length < limit) break;
       before = page[page.length - 1].id;
     }
-    if (!found || missed.length > maxReplay) {
-      return send(connection, { type: "reset", reason: found ? "Too much happened since the last event this client received. Reload what it shows." : "The workspace no longer keeps what happened since the last event this client received. Reload what it shows." });
+    const overflow = missed.length > maxReplay || (!found && scanned >= scanLimit);
+    if (delivery.hasSubscribers) observe("resume", connection, undefined, scanned);
+    if (!found || overflow) {
+      return send(connection, { type: "reset", reason: overflow ? "Too much happened since the last event this client received. Reload what it shows." : "The workspace no longer keeps what happened since the last event this client received. Reload what it shows." });
     }
+    // Hints only skip irrelevant work. Each remaining event still passes
+    // through the current credential and resource checks in its original order.
     for (const event of missed.reverse()) {
       if (connection.closed) return;
       if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;

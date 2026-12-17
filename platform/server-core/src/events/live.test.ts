@@ -132,6 +132,33 @@ test("the messages a client sends are read by their schema", () => {
   assert.ok(!typeMatches(["files.*"], "filesystem.file.changed"));
 });
 
+test("RT1: an application probe bypasses a blocked read without acknowledging an event", async t => {
+  let start!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const decision = new Promise<void>(resolve => { release = resolve; });
+  const { hub, connect, publish } = workspace({ beforeCheck: () => {
+    start();
+    return decision;
+  } });
+  t.after(() => { release(); hub.close(); });
+  const reader = connect(person("ada"));
+  reader.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.added", "secret", "n1");
+  await started;
+  reader.say({ type: "ping", sequence: 17 });
+  assert.deepEqual(reader.end.messages.at(-1), { type: "pong", sequence: 17 });
+  for (const sequence of [-1, 0.5, "17", Number.MAX_SAFE_INTEGER + 1]) {
+    reader.say({ type: "ping", sequence });
+    assert.equal(reader.end.messages.at(-1)?.type, "error");
+  }
+  reader.say({ type: "ping", sequence: 18, after: "ignored" });
+  assert.equal(reader.end.messages.at(-1)?.type, "error");
+  release();
+  await settle();
+  assert.deepEqual(reader.end.events(), []);
+});
+
 test("RT1: a focus is bounded, private to one device and cannot grant access or survive a revoke", async t => {
   const { hub, events, readable, connect, publish } = workspace();
   t.after(() => hub.close());
@@ -474,6 +501,23 @@ test("unsubscribing cancels replay and live deliveries still waiting for a read 
     assert.deepEqual(ada.end.events(), [], mode);
     ada.connection!.end();
   }
+});
+
+test("RT1: another inbox cannot exhaust the device replay budget or grant read access", async t => {
+  const { hub, publish, connect, readable } = workspace({ maxReplay: 2 });
+  t.after(() => hub.close());
+  readable.add("ada:n1");
+  const other = connect(person("bea"));
+  other.say({ type: "subscribe", types: ["notes.*"] });
+  const cursor = await publish("ada", "notes.note.added", "seen", "n1");
+  await publish("ada", "notes.note.changed", "first", "n1");
+  for (let i = 0; i < 4; i++) await publish("bea", "notes.inbox.changed", "private", "bea");
+  await publish("ada", "notes.note.changed", "revoked", "n2");
+  const reader = connect(person("ada"));
+  reader.say({ type: "subscribe", types: ["notes.*"], after: cursor.id });
+  await settle();
+  assert.deepEqual(reader.end.events(), ["first"]);
+  assert.equal(reader.end.messages.some(frame => frame.type === "reset"), false);
 });
 
 test("what the outbox no longer keeps, or too much to send, is a reset", async () => {

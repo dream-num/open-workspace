@@ -1036,15 +1036,18 @@ export const lastPreview = (time: string) => `SELECT recent.id FROM (
 export const unreadTables = `FROM chat_members cm LEFT JOIN chat_reads main_read ON main_read.workspace_id = cm.workspace_id AND main_read.conversation_id = cm.conversation_id
         AND main_read.user_id = cm.user_id AND main_read.thread_id = ''`;
 
+// A manually removed root can still have readable replies. A cleared or expired one cannot.
+const visibleThreadRoot = (floor: string, time?: string) => `root.thread_id = '' AND root.position >= (${floor})
+      AND (root.removed_by IS NULL OR root.removed_by <> 'expiry') AND root.notice IS NULL${time ? ` AND (root.expires_at IS NULL OR root.expires_at > ${time})` : ""}`;
+
 // Start with the timeline's nonempty thread range. CROSS JOIN keeps SQLite on replies first
 // and unary + keeps its position-only index from scanning a long reply-free timeline.
 export function hasVisibleThreads(time: string) {
   return `EXISTS (SELECT 1 FROM chat_messages r CROSS JOIN chat_messages root
     WHERE root.workspace_id = r.workspace_id AND root.conversation_id = r.conversation_id AND root.id = r.thread_id
       AND r.workspace_id = cm.workspace_id AND r.conversation_id = cm.conversation_id AND r.thread_id > ''
-      AND +r.position >= (${memberFloor}) AND root.position >= (${memberFloor}) AND root.thread_id = ''
-      AND (root.removed_by IS NULL OR root.removed_by <> 'expiry') AND root.notice IS NULL AND r.removed_at IS NULL AND r.notice IS NULL
-      AND (r.expires_at IS NULL OR r.expires_at > ${time}) AND (root.expires_at IS NULL OR root.expires_at > ${time}))`;
+      AND +r.position >= (${memberFloor}) AND ${visibleThreadRoot(memberFloor, time)}
+      AND r.removed_at IS NULL AND r.notice IS NULL AND (r.expires_at IS NULL OR r.expires_at > ${time}))`;
 }
 
 export function unreadColumns(time?: string) {
@@ -1065,7 +1068,9 @@ export function unreadColumns(time?: string) {
             AND thread_read.conversation_id = f.conversation_id AND thread_read.thread_id = f.thread_id AND thread_read.user_id = f.user_id
           WHERE f.workspace_id = cm.workspace_id AND f.conversation_id = cm.conversation_id AND f.user_id = cm.user_id AND f.following = 1
             AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id
-              AND m.thread_id = f.thread_id AND m.position > ${after("thread_read")} AND ${eligibleThread})) AS thread_unread`;
+              AND m.thread_id = f.thread_id AND m.position > ${after("thread_read")} AND ${eligibleThread})
+            AND EXISTS (SELECT 1 FROM chat_messages root WHERE root.workspace_id = f.workspace_id AND root.conversation_id = f.conversation_id
+              AND root.id = f.thread_id AND ${visibleThreadRoot(memberFloor, time)})) AS thread_unread`;
 }
 const threadStats = (root: string, total: Row, senders: Row[], last: Row[]) => {
   const repliers = senders.filter((row) => row.thread_id === root).sort((left, right) => Number(right.latest) - Number(left.latest)).slice(0, 3).map((row) => String(row.sender));
@@ -1986,8 +1991,7 @@ export const chatStatements: ChatStatements = {
     SELECT root.*, l.last_position FROM latest l CROSS JOIN chat_messages root
     ${followed ? "LEFT JOIN chat_follows f ON f.workspace_id = root.workspace_id AND f.conversation_id = root.conversation_id AND f.thread_id = root.id AND f.user_id = ?" : ""}
     ${options.resolution ? "LEFT JOIN chat_thread_resolutions s ON s.workspace_id = root.workspace_id AND s.conversation_id = root.conversation_id AND s.thread_id = root.id" : ""}
-    WHERE root.id = l.thread_id AND root.workspace_id = ? AND root.conversation_id = ? AND root.thread_id = '' AND root.position >= ?
-      AND (root.removed_by IS NULL OR root.removed_by <> 'expiry') AND root.notice IS NULL AND (root.expires_at IS NULL OR root.expires_at > ?)
+    WHERE root.id = l.thread_id AND root.workspace_id = ? AND root.conversation_id = ? AND ${visibleThreadRoot("?", "?")}
       ${options.resolution ? options.resolution === "open" ? "AND s.thread_id IS NULL" : "AND s.thread_id IS NOT NULL" : ""}
       ${options.followedOnly ? "AND f.following = 1" : ""}
       ${options.before !== undefined ? "AND l.last_position < ?" : ""}
@@ -2097,7 +2101,7 @@ export const chatStatements: ChatStatements = {
     const rows = yield q(`SELECT cm.conversation_id,
         ${unreadColumns(now === undefined ? undefined : "?")}
       ${unreadTables}
-      WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active'${selection} ORDER BY cm.conversation_id`, ...nowArgs, ...nowArgs, ...nowArgs, ...nowArgs, workspace, user, ...(ids ?? []));
+      WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active'${selection} ORDER BY cm.conversation_id`, ...nowArgs, ...nowArgs, ...nowArgs, ...nowArgs, ...nowArgs, workspace, user, ...(ids ?? []));
     return rows.map((row) => ({ conversation: String(row.conversation_id), unread: Number(row.unread), mentions: Number(row.mentions), threadUnread: Number(row.thread_unread) }));
   },
   *unreadMessages(workspace, user, conversation, from, limit, now) {

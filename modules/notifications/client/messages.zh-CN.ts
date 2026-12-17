@@ -1,6 +1,8 @@
 // Notifications's messages in Simplified Chinese.
 export default {
   "notifications.app.notifications.name": "通知",
+  "notifications.allApps": "所有应用",
+  "notifications.feedError": "无法加载通知。",
   "notifications.title": "通知",
   "notifications.decisions": "决策",
   "notifications.settings": "通知设置",

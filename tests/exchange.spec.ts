@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { cell, saved, menu, downloadSnapshot, startEmpty } from "./support/workspace";
+import { cell, saved, menu, downloadSnapshot, startEmpty, openDriveDocument } from "./support/workspace";
 
 // Office files in and out, through the workspace server.
 test.beforeEach(startEmpty);
@@ -34,10 +34,11 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   await page.getByLabel("File upload").setInputFiles("tests/fixtures/prices.xlsx");
   await expect(cell(page, "prices")).toBeVisible();
   await expect(cell(page, "prices.xlsx")).toHaveCount(0);
-  await cell(page, "prices").dblclick();
+  const editor = await openDriveDocument(cell(page, "prices"));
   // Its first opening converts it, as above.
-  await saved(page, 20_000);
-  const prices = await downloadSnapshot(page);
+  await saved(editor, 20_000);
+  const prices = await downloadSnapshot(editor);
+  await editor.close();
   expect(prices.kind).toBe("sheet");
   expect(prices.data.sheets[prices.data.sheetOrder[0]].cellData[1][0].v).toBe("Pens");
 

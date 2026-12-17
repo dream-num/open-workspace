@@ -244,6 +244,7 @@ export default {
   "chat.allowGuests": "允许组织外部的人员加入",
   "chat.allowGuestsMeans": "可以添加贵组织的访客。以后无法再开启此设置。",
   "chat.anyone": "任何人",
+  "chat.feedUnavailable": "此应用暂不可用。",
   "chat.apps": "应用",
   "chat.apps.connections": "管理我的连接",
   "chat.apps.empty": "当前会话没有可用的已连接应用。",

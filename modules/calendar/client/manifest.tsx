@@ -31,6 +31,7 @@ const CalendarPage = lazy(() => import("./Calendar"));
  */
 export const calendar: AppManifest = {
   id: "calendar",
+  notificationFeed: { sources: [{ app: "calendar" }], Actions: lazy(() => import("./CalendarActions")) },
   name: "Calendar",
   color: "#1967d2",
   icon: CalendarDays,
@@ -59,6 +60,7 @@ export const calendar: AppManifest = {
  */
 export const tasks: AppManifest = {
   id: "tasks",
+  notificationFeed: { sources: [{ app: "todos" }], Actions: lazy(() => import("./TaskActions")) },
   name: "Tasks",
   messages: "calendar",
   service: "todos",

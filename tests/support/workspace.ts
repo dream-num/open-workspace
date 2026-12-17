@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 /*
@@ -13,6 +13,11 @@ export const side = (page: Page, name: string) => page.getByRole("navigation", {
 /** A file or folder in Drive's grid layout. One click selects it and a double click opens it, as in Google Drive. */
 export const cell = (page: Page, name: string) => page.getByRole("gridcell", { name, exact: true });
 export const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
+/** A native document opens in its own tab while Drive keeps its current view. */
+export async function openDriveDocument(target: Locator) {
+  const [editor] = await Promise.all([target.page().waitForEvent("popup"), target.dblclick()]);
+  return editor;
+}
 export const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${name}`, { exact: true });
 export const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 // The end-to-end tests run with the workspace server, which is where the files are then kept.
@@ -55,7 +60,7 @@ export async function openProduct(page: Page, name: string) {
       await onRail.click();
       return;
     }
-    await page.getByLabel("Apps").click();
+    await rail.getByRole("button", { name: "Apps", exact: true }).click();
     const inMore = page.locator(".apps-card").getByRole("link", { name, exact: true });
     if (await inMore.count()) {
       await inMore.click();

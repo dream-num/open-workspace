@@ -1,5 +1,7 @@
 // Notifications's messages in English, their source (ICU MessageFormat).
 export default {
+  "notifications.allApps": "All apps",
+  "notifications.feedError": "Couldn’t load notifications.",
   "notifications.title": "Notifications",
   "notifications.decisions": "Decisions",
   "notifications.settings": "Notification settings",

@@ -1,6 +1,14 @@
 // Drive's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "drive.page.activity": "Activity",
+  "drive.feed.reply": "Reply",
+  "drive.feed.resolve": "Resolve",
+  "drive.feed.resolved": "Resolved",
+  "drive.feed.sent": "Reply sent",
+  "drive.feed.error": "Unable to update this comment. Check your access and try again.",
+  "drive.feed.open": "Open document",
+  "drive.feed.cancel": "Cancel",
   "drive.citationChanged": "This source changed or access ended. Search again for a current citation.",
   "drive.firstDaySample": "Sample",
   "drive.setup.samples": "Samples in My Drive",

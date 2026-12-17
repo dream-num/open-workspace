@@ -39,6 +39,7 @@ const driveResourceLinks: ResourceLinkDeclaration = {
 
 export const drive: AppManifest = {
   id: "drive",
+  notificationFeed: { sources: [{ app: "drive" }, { app: "office" }, { app: "requests", category: "file_access" }], Actions: lazy(() => import("./DriveActions")) },
   name: "Drive",
   color: "#1a73e8",
   icon: HardDrive,

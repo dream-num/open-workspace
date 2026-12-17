@@ -241,6 +241,7 @@ export default {
   "chat.allowGuests": "Allow people outside your organization",
   "chat.allowGuestsMeans": "Your organization's guests can be added. This can't be turned on later.",
   "chat.anyone": "Anyone",
+  "chat.feedUnavailable": "This app is unavailable.",
   "chat.apps": "Apps",
   "chat.apps.connections": "Manage my connections",
   "chat.apps.empty": "No connected apps are available in this conversation.",

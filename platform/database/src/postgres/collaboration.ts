@@ -44,7 +44,17 @@ export async function postgresCollaboration(database: PostgresDatabase, objects?
     : [];
   // The adapters hold nothing of their own: the pool is the workspace's, and ends with it; the object store's client
   // is the workspace's too.
-  return { database: documents, commitChecklist: (context, input) => checklist.inside(() => documents.commitChangeset(context, input)), files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
+  // Both PostgreSQL block stores use the SDK's collaboration.units and comments tables.
+  // A snapshot file can become a collaboration unit at any commit. Never cache absence across reads.
+  const fileHeads: NonNullable<CollaborationStorage["fileHeads"]> = async (workspace, ids) => {
+    const { rows } = await pool.query<{ unit_id: string; head_revision: number; comments: boolean }>(
+      `SELECT u.unit_id, u.head_revision,
+              EXISTS (SELECT 1 FROM collaboration.comments c WHERE c.unit_id=u.unit_id) AS comments
+       FROM collaboration.units u WHERE u.unit_id=ANY($1::text[]) AND u.metadata->'workspace'=to_jsonb($2::text)
+         AND u.metadata->'file'='true'::jsonb AND jsonb_typeof(u.metadata->'kind')='string'`, [ids, workspace]);
+    return new Map(rows.map(row => [row.unit_id, { revision: row.head_revision, comments: row.comments }]));
+  };
+  return { database: documents, fileHeads, commitChecklist: (context, input) => checklist.inside(() => documents.commitChangeset(context, input)), files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
 }
 
 /** The SDK migrates v1. Serialize conversion of the two Insiders layouts on the version row. */

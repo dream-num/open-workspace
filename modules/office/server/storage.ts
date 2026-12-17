@@ -16,6 +16,8 @@ import { token } from "@open-workspace/server-core/module";
  */
 export interface CollaborationStorage {
   database: IDatabaseAdapter;
+  /** Live committed file heads. A unit with comments needs a separate anchor and thread check. */
+  fileHeads?(workspace: string, ids: readonly string[]): Promise<Map<string, { revision: number; comments: boolean }>>;
   /** Commits only inside the private-checklist guard. An adapter without that guarantee leaves the sheet a snapshot. */
   commitChecklist?: IDatabaseAdapter["commitChangeset"];
   files: IFileDatabaseAdapter;

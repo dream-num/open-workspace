@@ -5,7 +5,7 @@ import { indexPdf } from "./knowledge-pdf.ts";
 import type { IPdfUnitData } from "@univerjs-pro/pdfs";
 import type { ISlideData } from "@univerjs-pro/slides";
 import { slideElementText } from "./slide-text.ts";
-import { indexWorkbook } from "./knowledge-sheet.ts";
+import { indexWorkbook, type SheetDependencies } from "./knowledge-sheet.ts";
 import { commentLocations, visibleBoardPages, visibleSlides } from "./knowledge-comments.ts";
 
 export type AddPassage = (anchor: SourcePassage["anchor"], text: string | undefined, field?: SourcePassage["field"], key?: string) => void;
@@ -122,7 +122,7 @@ function indexBase(base: IBaseSnapshot, add: AddPassage) {
   }
 }
 
-export function officePassages(kind: string, snapshot: unknown, includeSnapshotComments = true): SourcePassage[] {
+export function officePassages(kind: string, snapshot: unknown, includeSnapshotComments = true, dependencies?: SheetDependencies): SourcePassage[] {
   const passages: SourcePassage[] = [];
   if (!snapshot || typeof snapshot !== "object") return passages;
   const add = addPassage(passages, sourceLanguage((snapshot as { locale?: string }).locale));
@@ -147,7 +147,7 @@ export function officePassages(kind: string, snapshot: unknown, includeSnapshotC
     collect(doc.body);
     for (const [segmentId, segment] of [...Object.entries(doc.headers ?? {}), ...Object.entries(doc.footers ?? {})]) collect(segment?.body, segmentId);
   } else if (kind === "sheet") {
-    indexWorkbook(snapshot as IWorkbookData, add);
+    indexWorkbook(snapshot as IWorkbookData, add, dependencies);
   } else if (kind === "slide") {
     const deck = snapshot as ISlideData;
     for (const [slideId, slide] of visibleSlides(deck)) {

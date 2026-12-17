@@ -156,6 +156,8 @@ type Delivery = ((connection: Connection) => Promise<void>) & { broadcast?: Broa
 
 export function createLiveHub(options: {
   now?: () => number;
+  /** A dedicated PostgreSQL role can overlap bounded pages of primary reads. */
+  credentialPages?: number;
   source: LiveSource;
   history: LiveHistory;
   /** The kinds of event the modules declare, to find what each is about. */
@@ -230,6 +232,11 @@ export function createLiveHub(options: {
   type IdentityCheck = { principal: Principal | undefined; checkedAt: number };
   const confirming = new Map<string, Promise<IdentityCheck>>();
   const waiting = new Set<() => void>();
+  // A single page serializes every network round trip on a remote primary.
+  // Only overlap separate pages. Keep the read size, freshness deadline and
+  // in-flight deduplication per credential independent of this window.
+  const pages = Math.max(1, Math.min(4, Math.floor(options.credentialPages ?? 1)));
+  const credentialWindow = CREDENTIAL_BATCH * pages;
   let identifying = 0;
   let refill: NodeJS.Immediate | undefined;
 
@@ -238,7 +245,7 @@ export function createLiveHub(options: {
   function refillCredentials() {
     refill = undefined;
     for (const start of waiting) {
-      if (identifying >= CREDENTIAL_BATCH) break;
+      if (identifying >= credentialWindow) break;
       waiting.delete(start);
       start();
     }
@@ -267,7 +274,7 @@ export function createLiveHub(options: {
           if (waiting.size && !refill) refill = setImmediate(refillCredentials);
         });
       }
-      if (identifying < CREDENTIAL_BATCH && !waiting.size) start();
+      if (identifying < credentialWindow && !waiting.size) start();
       else waiting.add(start);
     });
     confirming.set(connection.credentials, check);

@@ -39,6 +39,7 @@ function peer() {
 }
 
 function workspace({ beforeCheck, readChecks, readBatch, projection, ...options }: {
+  credentialPages?: number;
   projection?: ReturnType<typeof memoryOutbox>["project"];
   now?(): number;
   maxReplay?: number;
@@ -586,6 +587,28 @@ test("live rechecks bound concurrent identity work and keep going past a slow cr
     await rechecking;
     hub.close();
   }
+});
+
+test("RT1: a dedicated Live hub overlaps at most four credential pages and shares duplicate lookups", async t => {
+  const { hub } = workspace({ credentialPages: 12 });
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  t.after(() => { resume(); hub.close(); });
+  let started = 0;
+  for (let i = 0; i < 514; i++) {
+    const credentials = String(i % 513);
+    const principal = person(credentials);
+    hub.open(principal, peer(), { channel: "page", credentials, async again() {
+      started++;
+      await gate;
+      return principal;
+    } });
+  }
+  const round = hub.recheck();
+  await t.waitFor(() => assert.equal(started, 512));
+  resume();
+  await round;
+  assert.equal(started, 513);
 });
 
 test("expired live and replay readers wait and are checked again after a saturated recheck", async () => {

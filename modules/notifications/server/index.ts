@@ -176,6 +176,7 @@ export const notifications: ServerModule = {
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
       capabilities: () => services.find(CAPABILITIES),
       actionSigningKey: () => cachedActionSigningKey ??= secretKey(config.secretKey, join(config.data, "secret.key")),
+      assertCanHandOver: service.assertCanHandOver,
       renderNotifications: (workspace, stored, user) => service.renderNotifications!(workspace, stored, user),
       notifySystem: async (ctx, request, opts) => {
         const ids: string[] = [];

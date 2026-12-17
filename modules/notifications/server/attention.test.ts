@@ -160,6 +160,7 @@ async function setup(authorization?: Authorization) {
     awayDelegate: () => awayDelegate,
     emergencyStop: () => emergencyStop,
     adminPrivileges: () => adminPrivileges,
+    assertCanHandOver: service.assertCanHandOver,
     renderNotifications: (w, stored, user) => service.renderNotifications!(w, stored, user),
     notifySystem: async (ctx, req, opts) => {
       const ids: string[] = [];
@@ -180,10 +181,10 @@ async function setup(authorization?: Authorization) {
 }
 
 test("Revoking a task hides its decision data on every attention surface and prevents action by id", async () => {
-  let allowed = true;
+  const readers = new Set(["ada"]);
   const { service, engine } = await setup({
     async check(context: ExecutionContext) {
-      if (!allowed || context.actor.id !== "ada") throw new WorkspaceError("not_found", "No such task.");
+      if (!readers.has(context.actor.id)) throw new WorkspaceError("not_found", "No such task.");
     },
   } as unknown as Authorization);
   const ada = as("ada");
@@ -202,7 +203,7 @@ test("Revoking a task hides its decision data on every attention surface and pre
   assert.equal(visible.account, "Private notes");
   const id = visible.id;
   assert.equal((await engine.get(ada, id)).item.actions.length, 1);
-  allowed = false;
+  readers.delete("ada");
   const [hidden] = (await engine.list(ada, { status: "all" })).items;
   assert.equal(hidden.title, "Notification details are unavailable.");
   assert.doesNotMatch(JSON.stringify(hidden), /private/i);
@@ -212,9 +213,16 @@ test("Revoking a task hides its decision data on every attention surface and pre
   assert.equal((await engine.nextCard(ada)).item, undefined);
   await assert.rejects(engine.get(ada, id), { code: "not_found" });
   await assert.rejects(engine.act(ada, { id, actionId: "hand_over", via: "panel" }), { code: "not_found" });
-  allowed = true;
+  readers.add("ada");
   assert.equal((await engine.get(ada, id)).item.account, "Private notes");
-  await engine.act(ada, { id, actionId: "hand_over", delegateUserId: "grace", via: "panel" });
+  const handover = { id, actionId: "hand_over", delegateUserId: "grace", via: "panel" } as const;
+  await assert.rejects(engine.act(ada, handover), { code: "forbidden", message: /already has access/ });
+  const localization = deriveContext({ uiLocale: "zh-CN", formatLocale: "zh-CN", timeZone: "Asia/Shanghai" }).context;
+  await assert.rejects(engine.act({ ...ada, localization }, handover), { code: "forbidden", message: "无法转交。请选择已有访问权限的同事。" });
+  assert.equal((await engine.list(ada, { status: "todo" })).items[0].id, id);
+  readers.add("grace");
+  await engine.act(ada, handover);
+  readers.delete("grace");
   const [delegated] = (await engine.list(as("grace"), { status: "all" })).items;
   assert.equal(delegated.title, hidden.title);
   assert.doesNotMatch(JSON.stringify(delegated), /private/i);

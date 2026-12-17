@@ -133,6 +133,8 @@ export interface NotificationsService extends Notifications {
   stop(context: ExecutionContext, request: NotificationRequest): Promise<{ user: string; actor?: { id: string; name: string }; at: number }[]>;
   /** Attaches the Part K attention engine once constructed. */
   attachAttention?(hook: NotificationAttentionHook): void;
+  /** Handing over attention does not grant the delegate access to a resource. */
+  assertCanHandOver(context: ExecutionContext, notification: StoredNotification, delegate: string): Promise<void>;
   /** Renders stored notifications in one recipient's language and time zone, keyed by notification id. */
   renderNotifications?(workspace: string, stored: StoredNotification[], user: string): Promise<Map<string, NotificationView>>;
 }
@@ -222,8 +224,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     return kept;
   };
 
-  /** Notifications as one reader sees them: every person named as the directory names them now. */
-  async function views(workspace: string, stored: StoredNotification[], reader: LocalizationContext): Promise<NotificationView[]> {
+  async function blockedTargets(workspace: string, stored: StoredNotification[]) {
     // History outlives access. Check each protected target once per page, including a page hydrated for the bell.
     const authorization = options.authorization?.();
     const readable = new Map<string, boolean>();
@@ -249,6 +250,12 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       }
       if (!readable.get(key)) blocked.add(row.id);
     }
+    return blocked;
+  }
+
+  /** Notifications as one reader sees them: every person named as the directory names them now. */
+  async function views(workspace: string, stored: StoredNotification[], reader: LocalizationContext): Promise<NotificationView[]> {
+    const blocked = await blockedTargets(workspace, stored);
     const kept = new Map<string, string>();
     const pictures = new Map<string, string>();
     const ids = stored.flatMap((entry) => [...renderer.people(entry.title), ...renderer.people(entry.body), ...(entry.actor ? [entry.actor.id] : [])]);
@@ -530,6 +537,12 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     attachAttention(hook) { attentionHook = hook; },
     async recordAttentionReaction(workspace, userId, kind, reaction) {
       await attentionHook?.recordReaction?.(workspace, userId, kind, reaction);
+    },
+    async assertCanHandOver(context, notification, delegate) {
+      const blocked = await blockedTargets(context.workspace, [{ ...notification, user: delegate }]);
+      if (blocked.has(notification.id)) {
+        throw new WorkspaceError("forbidden", renderer.text({ id: "notifications.delegateNeedsAccess" }, await readerOf(context), new Map()));
+      }
     },
     async renderNotifications(workspace, stored, user) {
       if (!stored.length) return new Map();

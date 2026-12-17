@@ -329,16 +329,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(detail.item.level, "P0");
       assert.ok(detail.history.length >= 1);
 
-      const delegated = await ok<{ item: AttentionItemView }>("notifications.attention.act", {
-        id: card.id,
-        actionId: "hand_over",
-        via: "panel",
-        delegateUserId: "carol",
-        note: "Please cover while I am offline",
-      }, ada);
+      const handover = { id: card.id, actionId: "hand_over", via: "panel", delegateUserId: "carol", note: "Please cover while I am offline" };
+      // A handover cannot bypass the approval chain or consume the original decision on failure.
+      assert.equal((await api.capability("notifications.attention.act", handover, ada)).status, 403);
+      const pending = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo" }, ada);
+      assert.ok(pending.items.some(item => item.id === card.id));
+      await ok("approvals.approver.add", { id: req.id, userId: "carol", position: "current_step" }, ada);
+      const delegated = await ok<{ item: AttentionItemView }>("notifications.attention.act", handover, ada);
       assert.equal(delegated.item.state, "decided");
       const carolAttention = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo" }, carol);
-      assert.ok(carolAttention.items.some((item) => item.onBehalfOfUserId === "ada" || item.resource?.id === req.id), "delegated item must reach Carol");
+      assert.ok(carolAttention.items.some((item) => item.onBehalfOfUserId === "ada" && item.resource?.id === req.id), "delegated item must reach Carol");
     });
 
     // -------------------------------------------------------------------------

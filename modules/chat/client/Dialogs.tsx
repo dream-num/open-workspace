@@ -282,6 +282,16 @@ export function AddPeopleDialog({ conversation, me, onClose, onDone }: { convers
 }
 
 /** The people of a conversation, their roles, and what a manager may change (CHAT-003). */
+export function MemberSources({ sources }: { sources?: Member["sources"] }) {
+  const t = useT();
+  if (!sources) return null;
+  return <span className="ch-member-sources">
+    {sources.manual && <small>{t("chat.sources.direct")}</small>}
+    {sources.groups.map((name, index) => <small key={index}>{t("chat.sources.group", { name })}</small>)}
+    {sources.hidden && <small>{t("chat.sources.hidden")}</small>}
+  </span>;
+}
+
 export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }: { conversation: ConversationView; me: string; onClose: () => void; onChanged: () => void; onAgent?: () => void }) {
   const t = useT();
   const [members, setMembers] = useState<Member[]>();
@@ -300,7 +310,9 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
     <ul className="ch-members" aria-label={t("chat.people")}>
       {(members ?? []).map((member) => <li key={member.id}>
         <Avatar person={member} size={32}/>
-        <span className="ch-member-name"><strong>{member.name}{member.id === me ? ` ${t("chat.youMark")}` : ""}</strong>{member.email && <small>{member.email}</small>}</span>
+        <span className="ch-member-name"><strong>{member.name}{member.id === me ? ` ${t("chat.youMark")}` : ""}</strong>{member.email && <small>{member.email}</small>}
+          <MemberSources sources={member.sources}/>
+        </span>
         {member.external && <External/>}
         {member.role === "manager" && <span className="ch-chip">{t("chat.manager")}</span>}
         {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button" className="text-button"

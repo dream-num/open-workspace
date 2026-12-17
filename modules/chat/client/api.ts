@@ -31,7 +31,12 @@ import type { AgentFace } from "@open-workspace/core/agent-face";
 export interface Page { timelineRevision?: string; windowToken?: string; reuse?: number[]; messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage; firstPosition: number }
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
 
-export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
+export interface Member extends ChatPerson {
+  role: ConversationRole;
+  addedAt: number;
+  history: HistoryGrant;
+  sources?: { manual: boolean; groups: string[]; hidden: boolean };
+}
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean; grantable?: SendingRole[] }[] }
 /** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
 export interface VoiceDraft { quote?: string; audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }

@@ -1,5 +1,8 @@
 // Chat's messages in Chinese (ICU MessageFormat), translated from messages.ts.
 export default {
+  "chat.sources.direct": "直接加入",
+  "chat.sources.group": "来自「{name}」",
+  "chat.sources.hidden": "通过群组加入",
   "chat.sections.show": "查看{name}中的全部会话",
   "chat.sections.noUnread": "没有未读会话",
   "chat.board.saved": "已添加到置顶板",

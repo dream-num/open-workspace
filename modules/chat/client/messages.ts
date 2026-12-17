@@ -1,5 +1,8 @@
 // Chat's messages in English, their source (ICU MessageFormat).
 export default {
+  "chat.sources.direct": "Added directly",
+  "chat.sources.group": "Via {name}",
+  "chat.sources.hidden": "Via a group",
   "chat.sections.show": "Show all conversations in {name}",
   "chat.sections.noUnread": "No unread conversations",
   "chat.board.saved": "Pinned to board",

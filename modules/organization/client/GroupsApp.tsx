@@ -7,7 +7,8 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Lock, Plus, UserMinus, Users, Clock3, Building, Folder, Star, StarFilled, UserPlus, Settings, Menu, LogOut, X, ChevronLeft, ChevronRight } from "@open-workspace/client-core/ui/icons";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { ArrowDown, ArrowLeft, ArrowUp, Lock, Plus, UserMinus, Users, Clock3, Building, Folder, Star, StarFilled, UserPlus, Settings, Menu, LogOut, X, ChevronLeft, ChevronRight } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   groupSubscriptions, type GroupPreference, type GroupSubscription, groupArchiveVisibilities, groupJoinPolicies, groupModerationPolicies, groupPostPolicies, groupRoles, groupTopicStatuses,
@@ -15,6 +16,7 @@ import {
   type GroupModerationPolicy, type GroupPost, type GroupPostPolicy, type GroupRole, type GroupTopic, type GroupTopicStatus,
 } from "@open-workspace/core/groups";
 import { administers, type GroupMember } from "@open-workspace/core/organization";
+import { ChatChoiceField, GroupSpaces, type ChatChoice } from "./GroupSpaces";
 import { useDate } from "./shared";
 import "./groups-app.css";
 
@@ -79,19 +81,19 @@ export default function GroupsApp({ app, route }: AppPageProps) {
         <div className="grp-toolbar"><h2 id="grp-drawer-title">{t("organization.groups.app.title")}</h2>
           <button className="grp-icon" onClick={() => setDrawer(false)} aria-label={t("organization.cancel")}><X/></button></div>{navigation}
       </Modal>}
-      {creating && <CreateGroupModal onClose={() => setCreating(false)} onCreated={group => {
+      {creating && <CreateGroupModal onClose={() => setCreating(false)} onCreated={(group, choice) => {
         setCreating(false);
         setView("my_groups");
-        location.hash = `#/groups/${encodeURIComponent(group.id)}`;
+        location.hash = `#/groups/${encodeURIComponent(group.id)}${choice === "none" ? "" : "/settings/" + choice}`;
       }}/>}
     </>}>
     <main className="grp-main">
       {!id && !drawer && <div className="grp-compact-nav">
+        <SelectControl aria-label={t("organization.groups.app.filterLabel")} value={view}
+          onChange={e => selectView(e.target.value as View)}>
+          {views.map(entry => <option key={entry} value={entry}>{t(`organization.groups.app.filter.${entry}`)}</option>)}
+        </SelectControl>
         {create}
-        <div className="grp-tabs" role="group" aria-label={t("organization.groups.app.filterLabel")}>
-          {views.map(entry => <button key={entry} className={view === entry ? "grp-tab active" : "grp-tab"}
-            aria-pressed={view === entry} onClick={() => selectView(entry)}>{t(`organization.groups.app.filter.${entry}`)}</button>)}
-        </div>
       </div>}
       {id ? <GroupDetailView key={id + destination + topic} id={id} destination={destination} topic={topic} search={search}/>
         : <AllGroupsView key={view} view={view} query={search}/>}
@@ -136,7 +138,8 @@ function AllGroupsView({ query, view }: { query: string; view: View }) {
     }).catch(cause => { if (live) setError(errorText(cause)); });
     return () => { live = false; };
   }, [revision, view]);
-  useEffect(() => { setPage(0); setSelected([]); }, [query, managed, reverse]);
+  useEffect(() => { setPage(0); }, [query, managed, reverse]);
+  useEffect(() => { setSelected([]); }, [page, query, managed, reverse]);
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true); setError(""); setNotice("");
@@ -171,7 +174,7 @@ function AllGroupsView({ query, view }: { query: string; view: View }) {
           <option disabled value="">{t("organization.groups.bulk")}</option>
           {groupSubscriptions.map(option => <option key={option} value={option}>{t(`organization.groups.subscription.${option}`)}</option>)}
         </SelectControl>}
-        {view === "my_groups" && <label className="grp-check"><input type="checkbox" checked={managed} onChange={e => setManaged(e.target.checked)}/>{t("organization.groups.app.filter.managed")}</label>}
+        {view === "my_groups" && <label className="grp-check"><Checkbox checked={managed} onChange={e => setManaged(e.target.checked)}/>{t("organization.groups.app.filter.managed")}</label>}
         {filtered.length > 50 && <>
           <button className="grp-icon" disabled={!page} title={t("organization.groups.previous")} onClick={() => setPage(page - 1)}><ChevronLeft/></button>
           <button className="grp-icon" disabled={filtered.length <= (page + 1) * 50} title={t("organization.groups.next")} onClick={() => setPage(page + 1)}><ChevronRight/></button>
@@ -190,16 +193,18 @@ function AllGroupsView({ query, view }: { query: string; view: View }) {
       <span className="grp-meta">{groups?.find(group => group.id === topic.groupId)?.name}</span>
     </div>) : rows.length > 0 && <>
       <div className="grp-record grp-columns">
-        <input type="checkbox" aria-label={t("organization.groups.selectAll")} checked={!!selected.length && selected.length === selectable.length}
+        <Checkbox aria-label={t("organization.groups.selectAll")} checked={!!selected.length && selected.length === selectable.length}
+          indeterminate={!!selected.length && selected.length < selectable.length}
           disabled={!selectable.length} onChange={e => setSelected(e.target.checked ? selectable : [])}/>
-        <button onClick={() => setReverse(!reverse)}>{t("organization.groups.app.title")} {reverse ? "↓" : "↑"}</button>
-        <span>{t("organization.groups.joinDate")}</span><span>{t("organization.groups.subscription")}</span>
+        <button onClick={() => setReverse(!reverse)}>{t("organization.groups.app.title")}{reverse ? <ArrowDown size={16}/> : <ArrowUp size={16}/>}</button>
+        <span className="grp-date">{t("organization.groups.joinDate")}</span>
+        <span className="grp-subscription-title">{t("organization.groups.subscription")}</span>
       </div>
       {rows.map(group => {
         const url = `#/groups/${encodeURIComponent(group.id)}`;
         const manages = administers(session?.principal?.workspace?.role) || group.myRole === "owner" || group.myRole === "manager";
-        return <article className="grp-record" key={group.id}>
-          <input type="checkbox" aria-label={group.name} disabled={!selectable.includes(group.id)} checked={selected.includes(group.id)}
+        return <article className="grp-record" data-selected={selected.includes(group.id) || undefined} key={group.id}>
+          <Checkbox aria-label={group.name} disabled={!selectable.includes(group.id)} checked={selected.includes(group.id)}
             onChange={e => setSelected(e.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))}/>
           <a className="grp-name" href={url}><Users size={20}/><span>{group.name}<small>{group.email ?? group.description}</small></span></a>
           <span className="grp-date">{date(group.joinedAt)}</span>
@@ -224,7 +229,8 @@ function AllGroupsView({ query, view }: { query: string; view: View }) {
   </>;
 }
 
-function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreated: (group: GroupDetail) => void }) {
+function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreated: (group: GroupDetail, choice: ChatChoice) => void }) {
+  const [chat, setChat] = useState<ChatChoice>("none");
   const t = useT();
   const titleId = useId();
   const [name, setName] = useState("");
@@ -256,7 +262,7 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
         subscription: email.trim() ? subscription : "each",
         settings: { joinPolicy, collaborativeInbox, moderationPolicy, postPolicy, archiveVisibility, discoverable },
       });
-      onCreated(created);
+      onCreated(created, chat);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -267,6 +273,9 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
   return <Modal className="og-dialog" labelledBy={titleId} onClose={onClose}>
     <form className="grp-create" onSubmit={(e) => void submit(e)}>
       <h2 id={titleId}>{t("organization.groups.create")} <small>{step} / 3</small></h2>
+      <div className="grp-progress" aria-hidden="true">
+        {[1, 2, 3].map(n => <span key={n} data-complete={n <= step || undefined}/>)}
+      </div>
       {error && <p className="grp-alert" role="alert">{error}</p>}
       {step === 1 && <>
       <label className="grp-field">{t("organization.name")}<input value={name} onChange={(e) => setName(e.target.value)} autoFocus required/></label>
@@ -275,7 +284,7 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
       <label className="grp-field">{t("organization.description")}<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)}/></label>
       </>}
       {step === 2 && <>
-      <label className="grp-check"><input type="checkbox" checked={discoverable} onChange={e => setDiscoverable(e.target.checked)}/>{t("organization.groups.settings.discoverable")}</label>
+      <label className="grp-check"><Checkbox checked={discoverable} onChange={e => setDiscoverable(e.target.checked)}/>{t("organization.groups.settings.discoverable")}</label>
       <div className="grp-form-grid">
         <label className="grp-field">{t("organization.groups.settings.postPolicy")}
         <SelectControl value={postPolicy} onChange={(e) => setPostPolicy(e.target.value as GroupPostPolicy)}>
@@ -300,7 +309,7 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
         </label>
       </div>
       <label className="grp-check">
-        <input type="checkbox" checked={collaborativeInbox} onChange={(e) => setCollaborativeInbox(e.target.checked)}/>
+        <Checkbox checked={collaborativeInbox} onChange={(e) => setCollaborativeInbox(e.target.checked)}/>
         <span>{t("organization.groups.settings.collaborativeInbox")}</span>
       </label>
       </>}
@@ -317,6 +326,7 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
           </SelectControl>
           <button type="button" className="grp-icon" aria-label={t("organization.cancel")} onClick={() => setPeople(people.filter(p => p.id !== person.id))}><X/></button>
         </div>)}
+        <ChatChoiceField choice={chat} change={setChat}/>
         {email.trim() && <label className="grp-field">{t("organization.groups.initialSubscription")}<Subscription value={subscription} change={setSubscription}/></label>}
       </>}
       <div className="grp-row-end">
@@ -381,10 +391,13 @@ function GroupDetailView({ id, destination, topic, search }: { id: string; desti
     {!group && !error && <p className="grp-meta" role="status">{t("organization.loading")}</p>}
     {group && <>
       <div className="grp-toolbar">
-        <div>
-          <h1>{group.name}</h1>
-          <div className="grp-meta">
-            {[group.email, group.description].filter(Boolean).join(" · ")}
+        <div className="grp-identity">
+          <Users size={24}/>
+          <div>
+            <h1>{group.name}</h1>
+            <div className="grp-meta">
+              {[group.email, group.description].filter(Boolean).join(" · ")}
+            </div>
           </div>
         </div>
         <div className="grp-card-actions">
@@ -440,6 +453,7 @@ function GroupDetailView({ id, destination, topic, search }: { id: string; desti
       {tab === "conversations" && <ConversationsTab group={group} initial={topic} search={search} save={save} refreshKey={refresh} onChanged={() => setRefresh((n) => n + 1)}/>}
       {tab === "moderation" && manages && <ModerationTab group={group} refreshKey={refresh} onChanged={() => setRefresh((n) => n + 1)}/>}
       {tab === "members" && <MembersTab group={group} manages={manages} owns={owns} membershipBlocked={membershipBlocked} refreshKey={refresh} onChanged={() => setRefresh((n) => n + 1)}/>}
+      {tab === "settings" && manages && !group.departmentId && <GroupSpaces group={group} initial={topic}/>}
       {tab === "settings" && manages && <SettingsTab group={group} isOrgAdmin={isOrgAdmin} onSaved={(updated) => { setGroup(updated); setNotice(t("organization.saved")); }}/>}
     </>}
   </>;
@@ -934,9 +948,9 @@ function SettingsTab({ group, isOrgAdmin, onSaved }: { group: GroupDetail; isOrg
         </SelectControl>
       </label>
     </div>
-    <label className="grp-check"><input type="checkbox" checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)}/><span>{t("organization.groups.settings.discoverable")}</span></label>
-    <label className="grp-check"><input type="checkbox" checked={collaborativeInbox} onChange={(e) => setCollaborativeInbox(e.target.checked)}/><span>{t("organization.groups.settings.collaborativeInbox")}</span></label>
-    <label className="grp-check"><input type="checkbox" checked={distributionEnabled} onChange={(e) => setDistributionEnabled(e.target.checked)}/><span>{t("organization.groups.settings.distributionEnabled")}</span></label>
+    <label className="grp-check"><Checkbox checked={discoverable} onChange={(e) => setDiscoverable(e.target.checked)}/><span>{t("organization.groups.settings.discoverable")}</span></label>
+    <label className="grp-check"><Checkbox checked={collaborativeInbox} onChange={(e) => setCollaborativeInbox(e.target.checked)}/><span>{t("organization.groups.settings.collaborativeInbox")}</span></label>
+    <label className="grp-check"><Checkbox checked={distributionEnabled} onChange={(e) => setDistributionEnabled(e.target.checked)}/><span>{t("organization.groups.settings.distributionEnabled")}</span></label>
     <div className="grp-row-end">
       <button type="submit" className="grp-btn primary" disabled={busy || !name.trim()}>{t("organization.save")}</button>
     </div>

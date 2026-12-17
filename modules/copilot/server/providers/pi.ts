@@ -520,7 +520,10 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         },
         async finishTurn({ message }) {
           if (incompleteSource) return { action: "end" };
-          const calls = message.content.filter(part => part.type === "toolCall");
+          // Local discovery can accompany the read in one turn. It contributes no evidence and
+          // must not send an already verified value back through free-form generation.
+          const calls = message.content.filter(part => part.type === "toolCall")
+            .filter(call => !visible || call.name !== FIND_TOOLS);
           const reading = task.searchReadback?.() ?? (calls.length === 1 && !task.sourceRead && !task.authorizeSources && verified.get(calls[0].id));
           verified.clear();
           if (reading) {

@@ -597,6 +597,31 @@ test("a large catalog stays local across keyword searches and an exact lookup pa
   assert.deepEqual(after, []);
 });
 
+test("a local lookup alongside one verified read preserves its value without hiding a second operation", async () => {
+  const search: AgentTool = {
+    ...sheetRead, name: "drive_file_search", capability: "drive.file.search",
+    execute: async () => ({ text: "record", isError: false, readback: "Contract-42" }),
+  };
+  for (const single of [true, false]) {
+    const { models, asked } = scriptedModels([
+      { toolCalls: [
+        { id: "lookup", name: "find_workspace_tools", input: { query: "drive_file_search" } },
+        { id: "first", name: search.name, input: { id: "a" } },
+        ...(single ? [] : [{ id: "second", name: search.name, input: { id: "b" } }]),
+      ] },
+      { text: "Two records." },
+    ]);
+    const { hooks, after } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Read the filename", use: "copilot.chat", maxTurns: 3, context, initialTools: [],
+    }, [search], hooks).done;
+    assert.equal(result.state, "done");
+    assert.equal(result.answer, single ? "Contract-42" : "Two records.");
+    assert.equal(after.length, single ? 1 : 2);
+    assert.equal(asked.length, single ? 1 : 2);
+  }
+});
+
 test("file searches in Chinese and English load only the eligible Drive operation", async () => {
   const { models, asked } = scriptedModels([
     { toolCalls: [{ id: "lookup", name: "find_workspace_tools", input: { query: "文件搜索" } }] },

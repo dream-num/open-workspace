@@ -684,10 +684,8 @@ export function createDepartments(options: {
         requireMember(context);
         const input = rawInput as { id: string; includeDescendants?: boolean };
         const includeDescendants = input.includeDescendants ?? true;
-        const [all, target] = await Promise.all([
-          repository.departments(context.workspace, { includeArchived: true }),
-          repository.department(context.workspace, input.id),
-        ]);
+        const all = await repository.departments(context.workspace, { includeArchived: true });
+        const target = all.find(dept => dept.id === input.id);
         const visible = await visibleDepartmentIdsFor(repository, configuration, context, all);
         if (!target || (visible && !visible.has(target.id))) {
           throw new WorkspaceError("not_found", "There is no such department in this organization.");

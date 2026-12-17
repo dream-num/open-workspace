@@ -142,11 +142,9 @@ function summarize(record: StoredFileLabel, defs: Map<string, LabelDefinition>):
 /** Attaches organization classification label summaries to visible Drive file views in two bulk queries. */
 export async function enrichViewsWithLabels(repository: FilesRepository, workspace: string, views: FileView[]): Promise<FileView[]> {
   if (!views.length) return views;
-  const [definitions, assignments] = await Promise.all([
-    repository.labelDefinitions(workspace, true),
-    repository.allFileLabels(workspace),
-  ]);
+  const assignments = await repository.allFileLabels(workspace);
   if (!assignments.length) return views;
+  const definitions = await repository.labelDefinitions(workspace, true);
   const defs = new Map(definitions.map((def) => [def.id, def]));
   const byFile = new Map<string, FileLabelSummary[]>();
   for (const assigned of assignments) {

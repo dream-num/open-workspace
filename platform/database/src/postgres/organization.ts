@@ -584,8 +584,14 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       "DELETE FROM workspace_target_audiences WHERE workspace_id = $1 AND id = $2", [workspace, id],
     )).rowCount ?? 0) > 0,
     departments: async (on, workspace, options) => {
-      const stateFilter = options?.includeArchived ? "" : " AND state = 'active'";
-      return (await on.query<DepartmentRow>(`SELECT ${departmentColumns} WHERE workspace_id = $1${stateFilter} ORDER BY length(path), sort_order, lower(name), id`, [workspace])).rows.map(departmentRow);
+      const stateFilter = options?.includeArchived ? "" : " AND d.state = 'active'";
+      const result = await on.query<DepartmentRow>(`SELECT d.*, COALESCE(m.total,0) AS direct_member_count
+        FROM workspace_departments d LEFT JOIN (
+          SELECT department_id, COUNT(*)::integer AS total FROM workspace_department_members
+          WHERE workspace_id=$1 GROUP BY department_id
+        ) m ON m.department_id=d.id
+        WHERE d.workspace_id=$1${stateFilter} ORDER BY length(d.path), d.sort_order, lower(d.name), d.id`, [workspace]);
+      return result.rows.map(departmentRow);
     },
     department: async (on, workspace, id) => {
       const [row] = (await on.query<DepartmentRow>(`SELECT ${departmentColumns} WHERE workspace_id = $1 AND id = $2`, [workspace, id])).rows;

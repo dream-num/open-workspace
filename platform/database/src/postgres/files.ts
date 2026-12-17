@@ -15,7 +15,7 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, legacyKeys, markOf, ownedEntry, partColumns, partValues,
+  catalogQuery, catalogRows, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, legacyKeys, markOf, ownedEntry, partColumns, partValues,
   settlement, storedContent, storedDraft, storedFreedPart, storedPart, storedUpload, uploadColumns, uploadValues,
   type ContentRow, type DraftRow, type FileRow, type FreedPartRow, type MarkRow, type PartRow, type UploadRow,
   storedSentPlace, type SentPlaceRow,
@@ -187,11 +187,12 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       return (await on.query<{ id: string }>("SELECT id FROM files WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit])).rows.map(row => row.id);
     },
     async catalogForReader(on, workspace, reader, shared) {
-      // Only discard someone else's unshared, ordinary root leaves. The recursive
-      // query also retains a legacy parent even if its kind has changed.
-      const requested = `SELECT id FROM files WHERE workspace_id=$1 AND
-        (owner=$2 OR id=ANY($3::text[]) OR parent_id IS NOT NULL OR source_json IS NOT NULL OR kind IN ('folder','project'))`;
-      const result = await on.query<FileRow & { owner_name: string | null }>(catalogQuery("$1", requested), [workspace, reader, shared]);
+      // Every nested file is already a candidate. Adding its parent covers all ancestors,
+      // including cycles and old roots whose kind changed, without a recursive catalog join.
+      const candidates = `files.owner=$2 OR files.id=ANY($3::text[]) OR files.parent_id IS NOT NULL
+        OR files.source_json IS NOT NULL OR files.kind IN ('folder','project')
+        OR files.id IN (SELECT parent_id FROM files WHERE workspace_id=$1 AND parent_id IS NOT NULL)`;
+      const result = await on.query<FileRow & { owner_name: string | null }>(catalogRows("$1", candidates), [workspace, reader, shared]);
       return result.rows.map(ownedEntry);
     },
     async catalog(on, workspace, ids) {

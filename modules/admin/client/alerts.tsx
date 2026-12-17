@@ -2,12 +2,14 @@ import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { holdsPrivilege, useAdminGrants } from "@open-workspace/client-core/admin";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import {
   securityAlertCapabilities, securityAlertKinds, securityAlertSeverities, securityAlertStatuses,
   type AlertEvaluationResult, type SecurityAlert, type SecurityAlertKind,
@@ -43,6 +45,9 @@ export default function AlertCenter() {
   const t = useT();
   const locale = useLocale();
   const modelsConfigured = useModelsConfigured();
+  const grants = useAdminGrants();
+  // A role may handle incidents and not the security alerts behind them.
+  const readsAlerts = !grants || holdsPrivilege(grants, adminPrivilegeIds.adminSecurityManage);
   const [alerts, setAlerts] = useState<SecurityAlert[]>();
   const [statusFilter, setStatusFilter] = useState<"" | SecurityAlertStatus>("");
   const [severityFilter, setSeverityFilter] = useState<"" | SecurityAlertSeverity>("");
@@ -87,7 +92,7 @@ export default function AlertCenter() {
     }
   }, [statusFilter, severityFilter, kindFilter]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (readsAlerts) void load(); }, [load, readsAlerts]);
 
   async function evaluateNow() {
     setBusy(true);
@@ -142,7 +147,7 @@ export default function AlertCenter() {
 
     <IncidentsSection onOpenIncident={setOpenIncidentId}/>
 
-    <section className="ad-section" aria-label={t("admin.alerts.securityHeading")}>
+    {readsAlerts && <section className="ad-section" aria-label={t("admin.alerts.securityHeading")}>
     <h2>{t("admin.alerts.securityHeading")}</h2>
     <div className="al-toolbar">
       <label className="ad-field">
@@ -224,7 +229,7 @@ export default function AlertCenter() {
         </table>
       </div>
     ))}
-    </section>
+    </section>}
 
     {selected && (
       <Dialog title={selected.title} onClose={() => setSelected(undefined)}>

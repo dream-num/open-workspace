@@ -30,7 +30,7 @@ import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefu
  */
 export default function OrgRoles({ roleAssignments }: AdminPageProps) {
   const t = useT();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationRolesManage);
   const refusal = useRefusal();
   const roles = useAnswer<{ roles: OrganizationRole[] }>(orgRoleCapabilities.list.id, {});
   const holders = useAnswer<{ holders: OrganizationRoleHolder[] }>(orgRoleCapabilities.holderList.id, {});

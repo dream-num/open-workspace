@@ -1,5 +1,6 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds as ids } from "@open-workspace/core/admin-privileges";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
 registerMessages("office", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -16,6 +17,7 @@ export const officePages: AdminPage[] = [
   },
   {
     id: "office.document-management", section: "apps", name: "Document templates & branding", messages: "office", order: 51,
+    privileges: { organization: [ids.officeTemplatesManage] },
     Page: lazy(() => import("./AdminDocumentManagement")),
   },
 ];

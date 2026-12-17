@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { trustedDomainCapabilities, trustedDomainSettingKeys, type TrustedDomain, type TrustedDomainsView } from "@open-workspace/core/trusted-domains";
 import { capability, Failure, FormDialog, Heading, useDate, useReader, useRefusal } from "./shared";
 
@@ -15,7 +16,7 @@ export default function TrustedDomains() {
   const t = useT();
   const id = useId();
   const date = useDate();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationTrustedDomainsManage);
   const refusal = useRefusal();
   const [setting, setSetting] = useState<Setting>();
   const [view, setView] = useState<TrustedDomainsView>();

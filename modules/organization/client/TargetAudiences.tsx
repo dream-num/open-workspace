@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Users as AudienceIcon } from "@open-workspace/client-core/ui/icons";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import type { Department } from "@open-workspace/core/departments";
 import type { TargetAudience } from "@open-workspace/core/groups";
 import type { Group } from "@open-workspace/core/organization";
@@ -13,7 +14,7 @@ import { capability, Failure, FormDialog, Heading, useAnswer, useReader } from "
  */
 export default function TargetAudiences(_props: AdminPageProps) {
   const t = useT();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationGroupsManage);
   const audiences = useAnswer<TargetAudience[]>("organization.audience.list");
   const groups = useAnswer<Group[]>("organization.group.list");
   const departments = useAnswer<{ departments: Department[] }>("organization.department.list");

@@ -21,7 +21,7 @@ import {
   type DelegatableAdminPrivilege,
   type Department,
 } from "@open-workspace/core/departments";
-import { workspaceRoles, type Group, type Member } from "@open-workspace/core/organization";
+import { administers, workspaceRoles, type Group, type Member } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal, useRoleName } from "./shared";
 
 /**
@@ -39,7 +39,9 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
   const members = useAnswer<Member[]>("organization.member.list");
   const groups = useAnswer<Group[]>("organization.group.list");
   const departments = useAnswer<{ departments: Department[] }>(departmentCapabilities.list.id, {});
-  const scopes = useAnswer<{ scopes: AdminScope[] }>(adminScopeCapabilities.list.id, {});
+  // The server lists these older assignments to the organization's administrators and to whoever holds one.
+  const readsScopes = reader.deployment || administers(reader.role) || Boolean(delegatedScopes?.length);
+  const scopes = useAnswer<{ scopes: AdminScope[] }>(readsScopes ? adminScopeCapabilities.list.id : undefined, {});
   const privilegesCatalog = useAnswer<{ privileges: AdminPrivilegeDefinition[] }>(adminRoleCapabilities.privilegesList.id, {});
   const adminRoles = useAnswer<{ roles: AdminRole[] }>(adminRoleCapabilities.list.id, {});
   const assignments = useAnswer<{ assignments: AdminRoleAssignment[] }>(adminRoleCapabilities.assignmentList.id, {});
@@ -228,7 +230,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
     </section>
 
     {/* Legacy BP51 Delegated Department Administrators section (kept for BP51 compatibility & E2E) */}
-    <section className="og-section" aria-label={t("organization.adminscopes.title")}>
+    {readsScopes && <section className="og-section" aria-label={t("organization.adminscopes.title")}>
       <div className="og-dept-subhead">
         <div>
           <h2>{t("organization.adminscopes.title")}</h2>
@@ -282,7 +284,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
               </td>}
             </tr>)}</tbody>
           </table></div>)}
-    </section>
+    </section>}
 
     {(creatingRole || editingRole) && <CustomRoleDialog
       role={editingRole}

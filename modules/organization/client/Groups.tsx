@@ -6,6 +6,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Search, ShieldCheck, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { collaborationGroup, type ExpandedGroupMember } from "@open-workspace/core/groups";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
 import { GroupSpaces } from "./GroupSpaces";
@@ -30,7 +31,7 @@ export default function Groups({ route }: AdminPageProps) {
 
 function GroupList() {
   const t = useT();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationGroupsManage);
   const groups = useAnswer<Group[]>("organization.group.list");
   const [purpose, setPurpose] = useState("collaboration");
   const [query, setQuery] = useState("");
@@ -127,7 +128,7 @@ function GroupDialog({ group, onClose, onSaved, policy }: { policy?: boolean; gr
 
 function GroupPage({ id }: { id: string }) {
   const t = useT();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationGroupsManage);
   const refusal = useRefusal();
   const groups = useAnswer<Group[]>("organization.group.list");
   const members = useAnswer<GroupMember[]>("organization.group.members", { id });
@@ -169,7 +170,7 @@ function GroupPage({ id }: { id: string }) {
           <Building size={16}/>{t("organization.groups.openDepartment")}
         </a>
       )}
-      {group && <a className="ad-button" href={`#/admin/p/organization.accessReview/group/${encodeURIComponent(group.id)}`}>{t("organization.groups.access")}</a>}
+      {group && reader.holds(adminPrivilegeIds.authorizationReviewRead, adminPrivilegeIds.auditRead) && <a className="ad-button" href={`#/admin/p/organization.accessReview/group/${encodeURIComponent(group.id)}`}>{t("organization.groups.access")}</a>}
       {group && collaborationGroup(group) && <a className="ad-button" href={`#/groups/${encodeURIComponent(group.id)}`}>{t("organization.groups.openInGroups")}</a>}
       {reader.administers && group && isDynamicGroup && <>
         <button type="button" className="ad-button" onClick={openDynamicEditor}><Bolt size={16}/>{t("organization.dynamic.editAction")}</button>

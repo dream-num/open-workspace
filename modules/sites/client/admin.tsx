@@ -1,5 +1,6 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds as ids } from "@open-workspace/core/admin-privileges";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
 registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -10,5 +11,5 @@ registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => 
  * Sites' settings under it: whether people land on the company home, whether programs publish, a draft's limits.
  */
 export const sitesPages: AdminPage[] = [
-  { id: "sites.settings", section: "apps", name: "Sites", messages: "sites", order: 45, Page: lazy(() => import("./AdminSites")) },
+  { id: "sites.settings", section: "apps", name: "Sites", messages: "sites", order: 45, privileges: { organization: [ids.sitesHomeManage] }, Page: lazy(() => import("./AdminSites")) },
 ];

@@ -3,6 +3,7 @@ import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { workspaceRoles, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, useDate, useReader, useRefusal, useRoleName } from "./shared";
 
@@ -123,7 +124,7 @@ export function FormerMembersPanel({ onRestored, onCountChange }: {
 }) {
   const t = useT();
   const date = useDate();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.peopleManage);
   const refusal = useRefusal();
   const refusalRef = useRef(refusal);
   refusalRef.current = refusal;

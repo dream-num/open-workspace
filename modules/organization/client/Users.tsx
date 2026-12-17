@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
   accountCapabilities,
   OWN_ACCOUNTS,
@@ -14,11 +15,12 @@ import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { KeyRound, MailPlus, PenLine, RefreshCw, UserMinus } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
-import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
+import { administers, workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
 import { FormerMembersPanel, OffboardDialog } from "./FormerMembers";
 import {
@@ -38,7 +40,7 @@ export default function Users() {
   const t = useT();
   const date = useDate();
   const roleName = useRoleName();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.peopleManage);
   const refusal = useRefusal();
   const session = useSession();
   const own = Boolean(session?.methods.some((method) => method.id === OWN_ACCOUNTS));
@@ -67,6 +69,8 @@ export default function Users() {
   const [notice, setNotice] = useState("");
   const [busyInvitationIds, setBusyInvitationIds] = useState<ReadonlySet<string>>(() => new Set());
   const [mailReady, setMailReady] = useState(false);
+  // A role that invites people need not be one that reads the sender: then nothing is said about it.
+  const [mailRefused, setMailRefused] = useState(false);
   const [credentialRows, setCredentialRows] = useState<PasswordReportRow[]>([]);
   const [activationRecords, setActivationRecords] = useState<ActivationSummary[]>([]);
   const onboardingPass = useRef(0);
@@ -93,7 +97,11 @@ export default function Users() {
       .catch(() => undefined);
     capability<MailSenderView>("outbound.sender.get")
       .then((view) => { if (active) setMailReady(view.state === "ready"); })
-      .catch(() => { if (active) setMailReady(false); });
+      .catch((error: unknown) => {
+        if (!active) return;
+        setMailReady(false);
+        setMailRefused(error instanceof CapabilityRefusal && error.code === "forbidden");
+      });
     return () => { active = false; };
   }, [reader.administers]);
 
@@ -213,7 +221,9 @@ export default function Users() {
   };
   const pending = invitations.answer ?? [];
   // Owners make owners; an administrator offers the roles below it.
-  const offered = workspaceRoles.filter((role) => reader.owner || role !== "owner");
+  // A recovery link is the administrators' own to issue, whatever role someone holds.
+  const mayRecover = reader.deployment || administers(reader.role);
+  const offered = workspaceRoles.filter((role) => role === "owner" ? reader.owner : role === "admin" ? reader.whole : true);
 
   const change = (member: Member, patch: { role?: WorkspaceRole; state?: "active" | "suspended" }) => {
     setFailure("");
@@ -309,7 +319,7 @@ export default function Users() {
           <span>{t("organization.seats.usage", { active: seats.answer.activeSeats, limit: seats.answer.limit, percent: seats.answer.utilizationPercent })}</span>
           <span className={`ad-status og-seat-${seats.answer.status}`}>{t(`organization.seats.status.${seats.answer.status}`)}</span>
         </div>
-        {reader.administers && <a href="#/admin/p/organization.account" className="ad-button">{t("organization.seats.manage")}</a>}
+        {reader.holds(adminPrivilegeIds.organizationDirectoryManage) && <a href="#/admin/p/organization.account" className="ad-button">{t("organization.seats.manage")}</a>}
       </div>
     </div>}
 
@@ -380,8 +390,8 @@ export default function Users() {
       </tr></thead>
       <tbody>{visibleMembers.map((member) => {
         const self = member.userId === reader.id;
-        // An administrator leaves owners to the owners.
-        const locked = !reader.owner && member.role === "owner";
+        // An administrator leaves owners to the owners, and an admin role leaves administrators to the administrators.
+        const locked = (!reader.owner && member.role === "owner") || (!reader.whole && member.role === "admin");
         const manager = member.managerId ? membersById.get(member.managerId) : undefined;
         const isPendingActivation = own && member.state === "active" && unactivatedUserIds.has(member.userId);
         const userActivations = activationsByUser.get(member.userId) ?? [];
@@ -396,7 +406,7 @@ export default function Users() {
             {(self || reader.administers) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
           <td data-label={t("organization.email")}>{member.email ?? "—"}
-            {reader.administers && member.state === "active" && <div><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}>{t("organization.groups.access")}</a></div>}
+            {reader.holds(adminPrivilegeIds.authorizationReviewRead) && member.state === "active" && <div><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}>{t("organization.groups.access")}</a></div>}
           </td>
           <td data-label={t("organization.role")}>{reader.administers && !locked
             ? <SelectControl className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
@@ -445,7 +455,7 @@ export default function Users() {
               {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
             <button type="button" className="ad-button" onClick={() => setOffboarding(member)}>
               {t("organization.users.markDeparted")}</button>
-            {own && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
+            {own && mayRecover && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
               title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={16}/></button>
           </>}</div></td>}
@@ -517,6 +527,7 @@ export default function Users() {
 
     {inviting && <Invite
       roles={offered}
+      mailRefused={mailRefused}
       departments={activeDepartments}
       own={own}
       mailReady={mailReady}
@@ -612,6 +623,7 @@ function Invite({
   departments,
   own,
   mailReady,
+  mailRefused,
   hasExternalProvider,
   onClose,
   onDone,
@@ -620,6 +632,7 @@ function Invite({
   departments: readonly Department[];
   own: boolean;
   mailReady: boolean;
+  mailRefused: boolean;
   hasExternalProvider: boolean;
   onClose: () => void;
   onDone: (result: { email: string; link?: string }) => void;
@@ -674,7 +687,7 @@ function Invite({
     {own && !link && mailReady && (
       <p className="og-info-banner">{t("organization.users.inviteMailReady")}</p>
     )}
-    {own && !link && !mailReady && (hasExternalProvider ? (
+    {own && !link && !mailReady && !mailRefused && (hasExternalProvider ? (
       <p className="og-hint">{t("organization.users.inviteNoMailSso")}</p>
     ) : (
       <p className="og-lock-banner" role="alert">
@@ -682,7 +695,7 @@ function Invite({
         <a href={OUTBOUND_SETTINGS_HREF} className="og-link">{t("organization.users.workspaceMail")}</a>
       </p>
     ))}
-    {own && link && !mailReady && (
+    {own && link && !mailReady && !mailRefused && (
       <p className="og-hint">
         {t("organization.users.inviteMailSetupHint")}{" "}
         <a href={OUTBOUND_SETTINGS_HREF} className="og-link">{t("organization.users.workspaceMail")}</a>

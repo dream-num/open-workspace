@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import type { AdminPage } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds as ids } from "@open-workspace/core/admin-privileges";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Bell } from "@open-workspace/client-core/ui/icons";
 import {
@@ -19,6 +20,7 @@ export const adminNotifications: AdminPage = {
   order: 47,
   messages: "notifications",
   managedSettings: [P0_DAILY_CAP_SETTING, P0_ESCALATION_MINUTES_SETTING, CARD_COLLAPSE_SECONDS_SETTING, KIND_OVERRIDES_SETTING],
+  privileges: { organization: [ids.notificationsAttentionAdmin] },
   Page: lazy(() => import("./AdminNotifications")),
 };
 

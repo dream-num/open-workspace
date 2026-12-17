@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { holdsPrivilege, useAdminGrants } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { AdminForwardRules } from "./ForwardRules";
 import { ForwardPolicy } from "./ForwardPolicy";
 import { AdminEmoji } from "./OrganizationEmoji";
@@ -21,6 +23,9 @@ interface Listed { id: string; kind: string; name: string; department?: string; 
 export default function AdminChat() {
   const t = useT();
   const locale = useLocale();
+  const grants = useAdminGrants();
+  // Forwarding is ruled per connected chat platform, and those are listed to whoever manages the connections.
+  const managesPlatforms = !grants || holdsPrivilege(grants, adminPrivilegeIds.identityAppsManage);
   const [overview, setOverview] = useState<Overview>();
   const [conversations, setConversations] = useState<Listed[]>();
   const [error, setError] = useState("");
@@ -59,9 +64,9 @@ export default function AdminChat() {
     </dl>}
     <ChatPolicyPanel/>
     <AdminEmoji/>
-    <ForwardPolicy conversations={(conversations ?? []).map(room => ({ ...room, name: room.name || room.members.map(member => member.name).join(", ") || room.id }))}
+    {managesPlatforms && <ForwardPolicy conversations={(conversations ?? []).map(room => ({ ...room, name: room.name || room.members.map(member => member.name).join(", ") || room.id }))}
       onBind={(id, department) => setConversations(rooms => rooms?.map(room => room.id === id ? { ...room, department: department ?? undefined } : room))}
-      onConflict={() => void readConversations()}/>
+      onConflict={() => void readConversations()}/>}
     {more && <button type="button" className="text-button" disabled={loading} onClick={() => void readConversations(conversations?.at(-1)?.id)}>{t("chat.rules.moreConversations")}</button>}
     <AdminForwardRules/>
     <h2>{t("chat.adminConversations")}</h2>

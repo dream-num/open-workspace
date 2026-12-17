@@ -1383,6 +1383,7 @@ export default {
   "workspace.capability.office.comment.list": "列出评论",
   "workspace.capability.office.comment.reaction.set": "设置评论表情回应",
   "workspace.capability.office.comment.reply": "回复评论",
+  "workspace.capability.office.comment.resolve": "解决评论",
   "workspace.capability.office.comment.translate": "翻译评论",
   "workspace.capability.office.doc.condense": "精简文档",
   "workspace.capability.office.doc.illustrate": "为文档配图",

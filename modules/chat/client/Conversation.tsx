@@ -259,7 +259,8 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
   // An open workspace policy alone does not put decision actions on every message.
   const canMarkDecision = projectsCoreEnabled && (projectIdentity.hasActiveDeciderIdentity
     || (projectIdentity.initiationPolicyMode === "scoped" && projectIdentity.canInitiateGoal));
-  const projectsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance) && projectIdentity.mayShowDecisionButtons;
+  // Existing proposals are visible to authorized readers even when they collect no project materials.
+  const projectsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance) && projectsCoreEnabled;
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
     if (!projectsGovernanceEnabled) {

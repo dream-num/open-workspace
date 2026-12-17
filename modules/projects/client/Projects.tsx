@@ -113,7 +113,7 @@ function ProjectList({ workspaceId, currentUserId, create }: { workspaceId?: str
         </a>
       </li>)}
     </ul> : <div className="prj-empty">
-      <FolderKanban size={36} aria-hidden/>
+      <FolderKanban size={48} aria-hidden/>
       <p>{t(query ? "projects.noMatches" : state === "active" ? "projects.empty" : "projects.noArchive")}</p>
     </div>}
     {creating && workspaceId && <ProjectForm workspaceId={workspaceId} currentUserId={currentUserId}

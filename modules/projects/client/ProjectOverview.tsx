@@ -110,7 +110,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
     <div className="prj-metrics">
       {metrics.map(({ tab, Icon, label, value, detail }) =>
         <button key={tab} type="button" onClick={() => select(tab)} className="prj-metric" title={detail}>
-          <span className="po-icon"><Icon size={17} aria-hidden/></span>
+          <span className="po-icon"><Icon size={18} aria-hidden/></span>
           <span className="po-stat"><span>{label}</span><strong>{value}</strong></span>
           {tab === "progress" && tasks.length > 0 && <progress aria-label={label} value={done} max={tasks.length}/>}
         </button>)}
@@ -124,25 +124,25 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
         <section className="po-card">
           <div className="po-heading">
             <h2>{t("projects.summary.action")}</h2>
-            <button type="button" onClick={() => select("progress")}>{t("projects.summary.allTasks")}<ChevronRight size={15}/></button>
+            <button type="button" onClick={() => select("progress")}>{t("projects.summary.allTasks")}<ChevronRight size={16}/></button>
           </div>
           {notices.slice(0, 2).map(item => <button type="button" className="po-line" key={item.id} onClick={() => {
             document.getElementById("project-reminders")?.focus();
-          }}><span className="po-icon"><Clock3 size={17}/></span><bdi>{item.conditionSummary}</bdi><small>{t("projects.summary.reminder")}</small></button>)}
+          }}><span className="po-icon"><Clock3 size={18}/></span><bdi>{item.conditionSummary}</bdi><small>{t("projects.summary.reminder")}</small></button>)}
           {first && <a href={first.href} className="po-focus">
-            <div><span><first.Icon size={17}/>{t("projects.summary.next")}</span>
+            <div><span><first.Icon size={18}/>{t("projects.summary.next")}</span>
               <small className={first.urgent ? "po-urgent" : ""}>{first.status}</small>
             </div>
-            <strong>{first.title}<ChevronRight size={19}/></strong>
+            <strong>{first.title}<ChevronRight size={20}/></strong>
           </a>}
           {rest.slice(0, 3).map(({ title, href, status, urgent, Icon }) => <a key={href} className="po-line" href={href}>
-            <span className="po-icon"><Icon size={17}/></span><bdi>{title}</bdi><small className={urgent ? "po-urgent" : ""}>{status}</small>
+            <span className="po-icon"><Icon size={18}/></span><bdi>{title}</bdi><small className={urgent ? "po-urgent" : ""}>{status}</small>
           </a>)}
           {ready && !notices.length && !actions.length && <p>{t("projects.summary.noAction")}</p>}
           {events.length > 0 && <div className="po-appointment">
             <h3>{t("projects.summary.schedule")}</h3>
             {events.slice(0, 3).map(item => <a key={item.href} className="po-line" href={item.href}>
-              <span className="po-icon"><CalendarDays size={17}/></span><bdi>{item.title}</bdi><small>{date(item.start!, item.allDay)}</small>
+              <span className="po-icon"><CalendarDays size={18}/></span><bdi>{item.title}</bdi><small>{date(item.start!, item.allDay)}</small>
             </a>)}
           </div>}
         </section>
@@ -165,7 +165,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
         <section className="po-card">
           <div className="po-heading">
             <h2>{t("projects.summary.people")}</h2>
-            <button type="button" onClick={() => select("people")}>{t("projects.summary.roles")}<ChevronRight size={15}/></button>
+            <button type="button" onClick={() => select("people")}>{t("projects.summary.roles")}<ChevronRight size={16}/></button>
           </div>
           {ordered.slice(0, 4).map(person => <button type="button" key={person.userId} className="po-line" onClick={() => select("people")}>
             <Avatar user={{ id: person.userId, name: badge(person), email: person.email }} size={34}/>
@@ -181,17 +181,17 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
               <small>{t("projects.panel.kind.conversation")}</small></span><ChevronRight size={16}/>
           </a>)}
           <button type="button" className="po-line" onClick={() => select("communication")}>
-            <span className="po-icon"><MessagesSquare size={17}/></span><span className="po-copy">
+            <span className="po-icon"><MessagesSquare size={18}/></span><span className="po-copy">
               <bdi>{t("projects.nav.communication")}</bdi><small>{t("projects.summary.channelCount", { count: rows.filter(row => row.kind === "meeting" && row.item).length })}</small>
             </span><ChevronRight size={16}/>
           </button>
           <button type="button" className="po-line" onClick={() => select("progress")}>
-            <span className="po-icon"><CalendarDays size={17}/></span><span className="po-copy"><bdi>{t("projects.summary.manageSchedule")}</bdi>
+            <span className="po-icon"><CalendarDays size={18}/></span><span className="po-copy"><bdi>{t("projects.summary.manageSchedule")}</bdi>
               <small>{events.length ? t("projects.summary.eventCount", { count: events.length }) : t("projects.summary.noSchedule")}</small>
             </span><ChevronRight size={16}/>
           </button>
           <button type="button" className="po-line" onClick={() => select("approvals")}>
-            <span className="po-icon"><ClipboardList size={17}/></span><span className="po-copy"><bdi>{t("projects.nav.approvals")}</bdi>
+            <span className="po-icon"><ClipboardList size={18}/></span><span className="po-copy"><bdi>{t("projects.nav.approvals")}</bdi>
               <small>{t("projects.summary.approvalCount", { count: requests.filter(row => row.status === "approved").length })}</small>
             </span><ChevronRight size={16}/>
           </button>
@@ -199,7 +199,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
         {!!references.length && <section className="po-card">
           <div className="po-heading"><h2>{t("projects.nav.reference")}</h2></div>
           {references.map(item => <a key={item.id} href={item.href} className="po-line">
-            <span className="po-icon"><FolderKanban size={17}/></span><bdi>{item.title}</bdi><ChevronRight size={16}/>
+            <span className="po-icon"><FolderKanban size={18}/></span><bdi>{item.title}</bdi><ChevronRight size={16}/>
           </a>)}
         </section>}
         {children}

@@ -17,7 +17,7 @@ import type { Results } from "./sources";
 
 export function NewLink({ href, label, empty }: { href: string; label: string; empty: boolean }) {
   return <a className="wb-add" href={href} title={label} aria-label={label}>
-    <Plus size={17} aria-hidden/>{empty && label}
+    <Plus size={18} aria-hidden/>{empty && label}
   </a>;
 }
 
@@ -33,7 +33,7 @@ function SectionMenu({ label, trigger, className, children }: {
 }
 
 function NewMenu({ label, empty, children }: { label: string; empty: boolean; children: ReactNode }) {
-  return <SectionMenu className="wb-add" label={label} trigger={<><Plus size={17} aria-hidden/>{empty && label}</>}>
+  return <SectionMenu className="wb-add" label={label} trigger={<><Plus size={18} aria-hidden/>{empty && label}</>}>
     {children}
   </SectionMenu>;
 }
@@ -61,8 +61,8 @@ export function NewGroup({ empty }: { empty: boolean }) {
 export function NewEvent({ empty }: { empty: boolean }) {
   const t = useT();
   return <NewMenu label={t("workbench.schedule")} empty={empty}>
-    <a href="#/calendar?create=event"><CalendarDays size={17}/>{t("workbench.schedule")}</a>
-    <a href="#/calendar?create=meeting"><Video size={17}/>{t("workbench.meet")}</a>
+    <a href="#/calendar?create=event"><CalendarDays size={18}/>{t("workbench.schedule")}</a>
+    <a href="#/calendar?create=meeting"><Video size={18}/>{t("workbench.meet")}</a>
   </NewMenu>;
 }
 
@@ -70,9 +70,9 @@ export function ContactMenu({ data, channels }: { data: Results; channels: ("mai
   const t = useT();
   const address = data.mail?.sendFrom;
   return <NewMenu label={t("workbench.newContact")} empty={channels.every(id => data[id]?.rows.length === 0)}>
-    {channels.includes("chat") && <a href="#/chat?create=conversation"><MessagesSquare size={17}/>{t("workbench.startChat")}</a>}
-    {address && <a href={"#/mail/" + encodeURIComponent(address) + "/inbox?compose=1"}><Mail size={17}/>{t("workbench.compose")}</a>}
-    {data.mail?.canConnect && <a href="#/mail?setup=1"><Mail size={17}/>{t("workbench.connect")}</a>}
+    {channels.includes("chat") && <a href="#/chat?create=conversation"><MessagesSquare size={18}/>{t("workbench.startChat")}</a>}
+    {address && <a href={"#/mail/" + encodeURIComponent(address) + "/inbox?compose=1"}><Mail size={18}/>{t("workbench.compose")}</a>}
+    {data.mail?.canConnect && <a href="#/mail?setup=1"><Mail size={18}/>{t("workbench.connect")}</a>}
     {channels.includes("chat") && <a href="#/chat">{t("workbench.title.chat")}</a>}
     {channels.includes("mail") && <a href="#/mail">{t("workbench.title.mail")}</a>}
   </NewMenu>;
@@ -117,9 +117,9 @@ export function NewFile({ empty }: { empty: boolean }) {
     }}/>
     <NewMenu label={t("workbench.newFile")} empty={empty}>
       {kinds.map(kind => kind === "upload"
-        ? <button type="button" key={kind} disabled={saving} onClick={() => file.current?.click()}><Upload size={17}/>{t("workbench.upload")}</button>
+        ? <button type="button" key={kind} disabled={saving} onClick={() => file.current?.click()}><Upload size={18}/>{t("workbench.upload")}</button>
         : <button type="button" key={kind} disabled={saving} onClick={() => void create(kind)}>
-          <ProductIcon kind={kind} size={17}/>{kind === "doc" ? t("workbench.newDoc") : t("workbench.newSheet")}
+          <ProductIcon kind={kind} size={18}/>{kind === "doc" ? t("workbench.newDoc") : t("workbench.newSheet")}
         </button>)}
     </NewMenu>
   </>;

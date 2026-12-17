@@ -5,6 +5,7 @@ import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-co
 import { Cover } from "@open-workspace/client-core/covers";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { displayTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { displayDate, formatWhen, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { filePath, ProductIcon } from "@open-workspace/client-core/shell";
@@ -130,7 +131,7 @@ function Explore({ href, title, hint, icon }: { href: string; title: string; hin
   return <a className="wb-row wb-explore" href={href}>
     <span className="wb-symbol wb-projects">{icon}</span>
     <span className="wb-copy"><strong>{title}</strong><small>{hint}</small></span>
-    <ChevronRight size={17} aria-hidden/>
+    <ChevronRight size={18} aria-hidden/>
   </a>;
 }
 
@@ -193,7 +194,7 @@ function Dashboard({ areas, files, query, secretary }: Props) {
       <time>{displayDate(range.now, locale, { month: "long", day: "numeric", weekday: "long" })}</time>
       <PeriodControl days={retention} value={period} range={range} select={changePeriod}/>
       <button type="button" className="wb-refresh" disabled={refreshing} onClick={refresh}>
-        <RefreshCw size={15} aria-hidden/>{t("workbench.refresh")}
+        <RefreshCw size={16} aria-hidden/>{t("workbench.refresh")}
       </button>
     </header>
     {!!enabled.length && <Metrics {...stats} choose={id => { setProject(undefined); setCategory(id); }}/>}
@@ -209,7 +210,7 @@ function Dashboard({ areas, files, query, secretary }: Props) {
           <NewProject empty={data.projects?.rows.length === 0}/>
         </Heading>
         {data.projects?.rows.length === 0
-          ? <Explore href={links.projects} icon={<FolderKanban size={21}/>} title={t("workbench.browseProjects")} hint={t("workbench.empty.projects")}/>
+          ? <Explore href={links.projects} icon={<FolderKanban size={20}/>} title={t("workbench.browseProjects")} hint={t("workbench.empty.projects")}/>
           : <Status data={data} ids={["projects"]} empty={t("workbench.empty.projects")}/>}
         <ProjectWork summary={summary} data={data} focus={href => {
           setProject(href);
@@ -222,7 +223,7 @@ function Dashboard({ areas, files, query, secretary }: Props) {
           <NewFile empty={!catalog.recent.length}/>
         </Heading>
         {!catalog.recent.length
-          ? <Explore href="#/files" icon={<FileText size={21}/>} title={t("workbench.openDrive")} hint={t("workbench.empty.drive")}/>
+          ? <Explore href="#/files" icon={<FileText size={20}/>} title={t("workbench.openDrive")} hint={t("workbench.empty.drive")}/>
           : <div className="wb-files">
           {catalog.recent.map(file => <a key={file.id} href={filePath(file)} title={file.name}>
             <div className="wb-cover">{file.protected ? <ProductIcon kind={file.kind} size={40}/> : <Cover file={file}><ProductIcon kind={file.kind} size={40}/></Cover>}</div>
@@ -235,13 +236,13 @@ function Dashboard({ areas, files, query, secretary }: Props) {
     <aside className="wb-side">
       {!!pending.length && <section aria-label={t("workbench.pending")}>
         <Heading title={t("workbench.pending")} count={total(todo)}>
-          {pending.length > 1 && <select aria-label={t("workbench.filter")} value={filter} onChange={event => setFilter(event.target.value)}>
+          {pending.length > 1 && <SelectControl aria-label={t("workbench.filter")} value={filter} onChange={event => setFilter(event.target.value)}>
             <option value="all">{t("workbench.allWork")}</option>
             {pending.map(id => <option key={id} value={id}>{t(`workbench.title.${id}`)}</option>)}
-          </select>}
+          </SelectControl>}
           {has("tasks") && <button type="button" className="wb-add" aria-expanded={adding} title={t("workbench.newTask")}
             aria-label={t("workbench.newTask")} onClick={() => { setFilter("all"); setAdding(!adding); }}>
-            <Plus size={17} aria-hidden/>{!adding && !tasks.length && data.tasks && t("workbench.newTask")}
+            <Plus size={18} aria-hidden/>{!adding && !tasks.length && data.tasks && t("workbench.newTask")}
           </button>}
         </Heading>
         {adding ? <NewTask close={() => setAdding(false)} refresh={refresh}/> : <Status data={data} ids={todo} empty={t("workbench.clear")}/>}
@@ -259,7 +260,7 @@ function Dashboard({ areas, files, query, secretary }: Props) {
       {has("calendar") && <section aria-label={t("workbench.title.calendar")}>
         <Heading title={t("workbench.title.calendar")}>
           <NewEvent empty={data.agenda?.rows.length === 0}/>
-          <a href={links.calendar} aria-label={t("workbench.title.calendar")}><CalendarDays size={17} aria-hidden/></a>
+          <a href={links.calendar} aria-label={t("workbench.title.calendar")}><CalendarDays size={18} aria-hidden/></a>
         </Heading>
         <Status data={data} ids={["agenda"]} empty={t("workbench.empty.calendar")}/>
         {data.agenda && data.agenda.rows.length > 0 && <Week range={range} appointments={data.agenda.rows}/>}
@@ -277,7 +278,7 @@ function Dashboard({ areas, files, query, secretary }: Props) {
         </Heading>
         <Status data={data} ids={processes} empty={t("workbench.empty.flows")}/>
         {running.map(row => <a key={row.id + row.href} className="wb-row" href={row.href}>
-          <span className={"wb-symbol wb-" + row.id}>{row.id === "sent" ? <ClipboardList size={17}/> : <Workflow size={17}/>}</span>
+          <span className={"wb-symbol wb-" + row.id}>{row.id === "sent" ? <ClipboardList size={18}/> : <Workflow size={18}/>}</span>
           <span className="wb-copy"><bdi>{row.title}</bdi><small>{row.detail}</small></span>
           <span className={"wb-tag wb-" + row.id}>{row.id === "sent" ? t("workbench.waiting") : t("workbench.running")}</span>
         </a>)}
@@ -329,7 +330,7 @@ function Agenda({ row, first }: { row: Row; first: boolean }) {
   if (!first) return <a className="wb-row wb-event" href={row.href}><small>{when}</small><bdi>{row.title}</bdi></a>;
   return <div className="wb-next">
     <a href={row.href}>
-      <time><Clock3 size={15} aria-hidden/>{when}{row.end ? " – " + displayDate(row.end, locale, { hour: "numeric", minute: "2-digit" }) : ""}</time>
+      <time><Clock3 size={16} aria-hidden/>{when}{row.end ? " – " + displayDate(row.end, locale, { hour: "numeric", minute: "2-digit" }) : ""}</time>
       <strong>{row.title}</strong>
     </a>
     <div>
@@ -338,7 +339,7 @@ function Agenda({ row, first }: { row: Row; first: boolean }) {
         <small>{t("workbench.guests", { count: row.guests.length })}</small>
       </span> : <small>{row.detail}</small>}
       {row.meeting ? <a href={row.meeting} target="_blank" rel="noopener noreferrer">
-      <Video size={15} aria-hidden/>{t("workbench.join")}</a> : <a href={row.href}>{t("workbench.details")}<ChevronRight size={14} aria-hidden/></a>}</div>
+      <Video size={16} aria-hidden/>{t("workbench.join")}</a> : <a href={row.href}>{t("workbench.details")}<ChevronRight size={14} aria-hidden/></a>}</div>
   </div>;
 }
 
@@ -350,7 +351,7 @@ function Secretary() {
     focusSecretaryComposer({ starter: text.trim() || t("workbench.prompt") });
     setText("");
   }}>
-    <AgentEntryMark size={19}/>
+    <AgentEntryMark size={20}/>
     <input aria-label={t("workbench.ask")} placeholder={t("workbench.ask")} value={text} onChange={event => setText(event.target.value)}/>
     {!text && <button type="button" onClick={() => focusSecretaryComposer({ starter: t("workbench.prompt") })}>{t("workbench.plan")}</button>}
     <button type="submit" title={t("workbench.openDraft")} aria-label={t("workbench.openDraft")}><ArrowUp size={18} aria-hidden/></button>

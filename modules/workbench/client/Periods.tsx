@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { EventStorageDays } from "@open-workspace/core/event";
 import { addMonths } from "@open-workspace/intl/time";
 import { earliestDate, rolling, validDates, type Period, type WorkWindow } from "./activity";
@@ -27,7 +28,7 @@ export function PeriodControl({ value, range, select, days }: {
     <div role="group" className="wb-period" aria-label={t("workbench.period")}>
       {main.map(period => <button type="button" key={period} disabled={period === "month" && month < first} aria-pressed={period === value}
         onClick={() => apply(period)}>{t(`workbench.period.${period}`)}</button>)}
-      <select value={current} className={current ? "wb-chosen" : ""} aria-label={t("workbench.moreDates")}
+      <SelectControl value={current} className={current ? "wb-chosen" : ""} aria-label={t("workbench.moreDates")}
         onChange={event => {
           const period = allowed.find(option => option === event.target.value);
           if (period) return apply(period);
@@ -38,7 +39,7 @@ export function PeriodControl({ value, range, select, days }: {
         <option value="" disabled>{t("workbench.more")}</option>
         {allowed.map(id => <option key={id} value={id}>{t(`workbench.period.${id}`)}</option>)}
         <option value="custom">{t("workbench.custom")}</option>
-      </select>
+      </SelectControl>
     </div>
     {typeof value === "object" && !editing && <button type="button" onClick={() => {
       setFrom(value.from); setThrough(value.through); setEditing(true);

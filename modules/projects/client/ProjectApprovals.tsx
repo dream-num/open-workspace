@@ -255,6 +255,7 @@ function ApprovalList({ goal, canEdit, reload }: Props) {
     reload();
   }
   async function start() {
+    if (busy) return;
     setBusy(true);
     setFailure("");
     try {
@@ -288,7 +289,7 @@ function ApprovalList({ goal, canEdit, reload }: Props) {
           <button type="button" disabled={busy} onClick={() => setDialog("link")}>
             <LinkIcon size={16} aria-hidden/>{t("projects.approval.link")}
           </button>
-          <button type="button" className="psect-primary" disabled={busy || !appById("approvals")?.approvalForm}
+          <button type="button" className="psect-primary" aria-disabled={busy} disabled={!appById("approvals")?.approvalForm}
             data-testid="goal-start-approval-btn" onClick={() => void start()}>
             <Plus size={16} aria-hidden/>{t("projects.approval.start")}
           </button>

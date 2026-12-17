@@ -140,7 +140,7 @@ export function ActivityFeed({ summary, enabled, data, selected, choose, project
       </div>
     </div>
     {focus && <button type="button" className="wb-clear" onClick={() => chooseProject()}>
-      <FolderKanban size={15}/><bdi>{focus.project.title}</bdi>{t("workbench.clearFilter")}
+      <FolderKanban size={16}/><bdi>{focus.project.title}</bdi>{t("workbench.clearFilter")}
     </button>}
     {!focus && selected === "all" && related.length > 0 && <div className="wb-related">
       <small>{t("workbench.related")}</small>
@@ -190,7 +190,7 @@ export function ActivityFeed({ summary, enabled, data, selected, choose, project
     {!items.length && loading && <p>{t("workbench.loading")}</p>}
     {!items.length && !loading && !partial && <div className="wb-quiet">
       {empty && selected === "all" ? <>
-        <span className="wb-symbol wb-projects"><CalendarDays size={21} aria-hidden/></span>
+        <span className="wb-symbol wb-projects"><CalendarDays size={20} aria-hidden/></span>
         <div><strong>{t(reviewLast ? "workbench.firstWeek" : "workbench.quiet")}</strong>
           <p>{t(enabled.includes("tasks") && enabled.includes("drive") ? "workbench.firstHint" : "workbench.emptyHint")}</p>
         </div>
@@ -204,9 +204,9 @@ export function ActivityFeed({ summary, enabled, data, selected, choose, project
       const subtitle = [t(`workbench.action.${entry.action}`), entry.person].filter(Boolean).join(" · ");
       return <a key={entry.action + entry.href + entry.at} className={"wb-row wb-activity-item wb-tone-" + entry.kind} href={entry.href}>
         {entry.fileKind ? <ProductIcon kind={entry.fileKind} size={30}/> : entry.person
-          ? <Avatar user={{ name: entry.person }} size={32}/> : <span className="wb-mark"><Icon size={17}/></span>}
+          ? <Avatar user={{ name: entry.person }} size={32}/> : <span className="wb-mark"><Icon size={18}/></span>}
         <span className="wb-copy"><bdi>{entry.unread && <i className="wb-dot"/>}{entry.title}</bdi><small>{subtitle}</small></span>
-        {linked && <span className="wb-context"><FolderKanban size={13}/><bdi>{linked.project.title}</bdi></span>}
+        {linked && <span className="wb-context"><FolderKanban size={14}/><bdi>{linked.project.title}</bdi></span>}
         <small>{formatWhen(entry.at, locale)}</small>
       </a>;
     })}
@@ -234,7 +234,7 @@ export function Communications({ summary, data, channels }: {
     const Icon = icons[item.kind];
     const sender = item.person || t(`workbench.action.${item.action}`);
     return <a key={item.action + item.href} href={item.href} className={"wb-row wb-tone-" + item.kind}>
-      <span className="wb-mark"><Icon size={17} aria-hidden/></span>
+      <span className="wb-mark"><Icon size={18} aria-hidden/></span>
       <span className="wb-copy"><bdi>{item.title}</bdi><small>{sender}</small></span>
       <small className="wb-stamp">{formatWhen(item.at, locale)}
         {item.unread && <span>{item.mentions ? t("workbench.mention", { count: item.mentions }) : t("workbench.unread")}</span>}

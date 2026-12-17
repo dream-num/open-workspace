@@ -34,17 +34,19 @@ function excludedOperations(clauses: string[], entries: CatalogEntry[]) {
   if (!clauses.length) return forbidden;
   const operations = entries.flatMap(entry => {
     const parts = words(entry.id).map(canonical);
-    const verb = parts.pop()!;
-    const pairs = [{ verb, targets: parts }];
+    const verb = parts.at(-1)!;
+    const pairs = [{ verb, targets: parts.slice(0, -1) }];
     for (const { act, resource } of entry.acts) {
       if (act === "spend" || (entry.effect !== "none" && act === "read")) continue;
-      const target = [...parts, ...words(resource).map(canonical)];
-      pairs.push({ verb: act, targets: target }, { verb, targets: target });
+      const resourceTerms = words(resource).map(canonical);
+      pairs.push({ verb: act, targets: [...parts, ...resourceTerms] }, { verb, targets: resourceTerms });
     }
     return pairs.map(pair => ({ ...pair, id: entry.id }));
   });
   for (const clause of clauses) {
     const terms = concepts(clause);
+    // Documents are stored as Drive files, including reports made by AI steps.
+    if (terms.has("document")) terms.add("file");
     const verbs = new Set(terms);
     if (terms.has("created") || terms.has("make") || terms.has("creating")) verbs.add("create");
     if (terms.has("save") || terms.has("saving") || terms.has("persist")) {
@@ -59,7 +61,7 @@ function excludedOperations(clauses: string[], entries: CatalogEntry[]) {
     // An explicit resource narrows the ban. With no matching resource, exclude the
     // operation across the catalog rather than guessing which target was intended.
     const matching = operations.filter(op => verbs.has(op.verb));
-    const targeted = matching.filter(op => op.targets.some(term => terms.has(term) && !ignored.test(term)));
+    const targeted = matching.filter(op => op.targets.some(term => term !== op.verb && terms.has(term) && !ignored.test(term)));
     for (const op of targeted.length ? targeted : matching) forbidden.add(op.id);
   }
   return forbidden;

@@ -600,6 +600,10 @@ test("drafts bind one accessible mapping and declared state without exposing ide
   await assert.rejects(shipmentDraft([note], []).draft(request, ada));
   await assert.rejects(shipmentDraft([note], [shipment, { ...shipment, id: "org.Second" }]).draft(request, ada));
   await assert.rejects(shipmentDraft([note]).draft(request.replace("Held", "Unknown"), ada));
+  const combined = shipmentDraft([note]);
+  await assert.rejects(combined.draft("When an outside shipment is updated, only if there are risks create a note", ada),
+    { code: "precondition_failed" });
+  assert.deepEqual(combined.verified, []);
 });
 
 test("a risk condition binds a unique visible target and gates writes on that same entity", async () => {
@@ -709,6 +713,19 @@ test("a name with no visible graph target stays a query and cannot authorize a m
   await assert.rejects(unsafe.draft('Manually list records related to "Arch" and create a note', ada), (e: unknown) =>
     e instanceof WorkspaceError && (e.toBody().detail as { draftNeeds: string }).draftNeeds === "target");
   assert.deepEqual(unsafe.verified, []);
+});
+
+test("an explicit risk condition cannot disappear when graph ranking is disabled or unavailable", async () => {
+  const entries = [entry("knowledge.graph.context", { effect: "none" }), entry(note.function)];
+  for (const graph of [undefined, () => { throw new Error("denied"); }]) {
+    for (const goal of ["Manually inspect my risks. Only if there are risks create a note", "手动检查我的工作，有风险才创建笔记"]) {
+      const { draft, verified, asked } = drafts([], { entries, graph });
+      await assert.rejects(draft(goal, ada), (error: unknown) =>
+        error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "target");
+      assert.deepEqual(asked, []);
+      assert.deepEqual(verified, []);
+    }
+  }
 });
 
 test("a personal risk review uses caller scope and checks the sample before a write", async () => {
@@ -879,22 +896,26 @@ test("next steps use only visible catalog context and accept distinct ready cand
 test("a forbidden resource effect applies to aliases in drafts and suggestions without blocking another creation", async () => {
   const entries = [
     entry("tasks.todo.create", { acts: [{ act: "create", resource: "todos.todo" }] }),
+    entry("office.document.create", { acts: [{ act: "create", resource: "drive.file" }] }),
+    entry(aiSteps.document.id, { acts: [{ act: "create", resource: "drive.file" }] }),
     entry("reports.compile", { acts: [{ act: "create", resource: "drive.file", unless: "id" }] }),
     entry("minutes.publish", { acts: [{ act: "create", resource: "drive.file" }, { act: "spend", resource: "models.use" }] }),
   ];
   const task = { kind: "step", name: "record", function: "tasks.todo.create" };
   const good = { name: "Follow up", starter: { kind: "manual" }, steps: [task] };
   const bad = { ...good, steps: [task, { kind: "step", name: "report", function: "reports.compile" }] };
-  for (const goal of ["Manually create a todo, do not create any files", "手动创建一个待办，不要保存文件"]) {
+  for (const goal of ["Manually create a todo, do not create any files", "手动创建一个待办，不要保存文件",
+    "Manually create a todo. Do not create a document.", "手动创建一个待办，不要创建文档。"]) {
     const { draft, suggest, verified, asked } = drafts([structuredClone(bad), structuredClone(good), {
       suggestions: [{ id: "minutes.publish", reason: "Report" }, { id: "tasks.todo.create", reason: "Follow up" }],
     }], { entries });
     const result = await draft(goal, ada);
     assert.equal(result.definition.do.length, 1);
     assert.deepEqual(verified, [result.definition]);
-    assert.doesNotMatch(String(asked[0].messages[0].content), /reports\.compile|minutes\.publish/);
+    const excluded = /reports\.compile|minutes\.publish|office\.document\.create|automation\.ai\.document/;
+    assert.doesNotMatch(String(asked[0].messages[0].content), excluded);
     const answer = await suggest({ goal, starter: "manual" }, ada);
     assert.deepEqual(answer.suggestions.map(item => item.id), ["tasks.todo.create"]);
-    assert.doesNotMatch(String(asked[2].messages[1].content), /reports\.compile|minutes\.publish/);
+    assert.doesNotMatch(String(asked[2].messages[1].content), excluded);
   }
 });

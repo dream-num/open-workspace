@@ -37,8 +37,15 @@ export async function businessIntent(
   registry: Reader, context: ExecutionContext, description: string, sample: GraphContext | undefined,
   catalog: ReadonlyMap<string, CatalogEntry>,
 ): Promise<BusinessIntent | undefined> {
-  if (!sample || !catalog.has(contextId)) return;
   const plain = description.replace(quotedMaterial, " ");
+  const risk = riskRequired.test(plain) || /\b(?:only )?if\b[^.]{0,50}\brisks?\b/i.test(plain);
+  // Optional ranking may fall back to the catalog. A requested condition must
+  // survive the same fallback, or the caller has to resolve it before drafting.
+  if (risk && (negativeRisk.test(plain) || /\b(?:no|without) (?:current )?risks?\b/i.test(plain))) clarify("effects");
+  if (!sample || !catalog.has(contextId)) {
+    if (risk) clarify("target");
+    return;
+  }
   const terms: DescribedType[] = [];
   if (sample.types.some(type => type.startsWith("org.")) && catalog.has(graph.describe.id)) {
     const text = normalize(plain);
@@ -58,8 +65,6 @@ export async function businessIntent(
   for (const pattern of [stateEquality, /\b(?:state|status)\s*(?:is|equals|=|becomes)\s*["“]([^"”]+)["”]/gi]) {
     for (const match of description.matchAll(pattern)) states.add(match[1].trim());
   }
-  const negative = negativeRisk.test(plain) || /\b(?:no|without) (?:current )?risks?\b/i.test(plain);
-  const risk = !negative && (riskRequired.test(plain) || /\bonly if\b[^.]{0,50}\brisks?\b/i.test(plain));
   const personal = personalRisk.test(plain) || /\b(?:my|personal|all visible)\b[^.]{0,40}\brisks?\b/i.test(plain);
   const lookup = risk || relatedRead.test(plain) || riskRead.test(plain) || /\b(?:related|relationships?|linked|risks?|graph)\b/i.test(plain);
   const names = Array.from(description.matchAll(quotedMaterial), match => match[0].slice(1, -1).trim());
@@ -83,6 +88,7 @@ function bind(document: FlowDocument, scope: Scope) {
 export function compileBusinessScope(document: FlowDocument, intent: BusinessIntent | undefined, entries: ReadonlyMap<string, CatalogEntry>) {
   const filter = document.schedule?.on?.one?.with;
   if (filter?.type === observed) {
+    if (intent?.risk) clarify("effects");
     const term = intent?.term;
     if (!intent || !term?.outside || !term.lifecycle?.includes(observed)) clarify("source");
     const { states } = intent;

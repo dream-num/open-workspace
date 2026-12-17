@@ -122,13 +122,13 @@ scenario("a model cannot turn a result or an excluded file into a document step 
       { kind: "step", name: "save", function: "automation.ai.document", input: { name: "Summary", instructions: "Format", material: "${ $context.summarize.summary }" } },
     ],
   };
-  await script([plan, plan, plan, plan, plan, plan]);
+  await script([plan, plan, plan, plan, plan]);
   const denied = await call("automation.flow.draft", { description: "手动运行，输入一段交接记录，请 AI 总结，只返回摘要，不要创建任何文件。" });
   assert.equal(denied.status, 412);
   assert.equal(denied.body.detail.draftNeeds, "effects");
-  const excluded = await mcp("automation_flow_draft", { description: "Manually summarize the notes I enter. Do not create any files." });
+  const excluded = await mcp("automation_flow_draft", { description: "Manually summarize the notes I enter. Do not create a document." });
   assert.equal(excluded.error, true);
-  const allowed = await ok<{ definition: FlowDocument }>("automation.flow.draft", { description: "Manually summarize the notes I enter and save a document using automation.ai.document" });
+  const allowed = await ok<{ definition: FlowDocument }>("automation.flow.draft", { description: "手动运行，输入一段交接记录，请 AI 总结，创建一个文档。" });
   assert.equal(allowed.definition.do.length, 2);
   assert.deepEqual(await ok("automation.flow.list", { format: "document" }), []);
 });
